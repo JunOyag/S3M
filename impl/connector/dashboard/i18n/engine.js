@@ -16,9 +16,73 @@
   } catch (_) {}
   if (!LANGS.some((l) => l[0] === lang)) lang = "fr";
   document.documentElement.lang = lang;
-  const D = lang === "fr" ? null : S3M_DICT[lang] || null;
+  const col = { fr: 0, en: 1, ko: 2 }[lang];
+  // Libellés fixes : texte français → traduction ; modèles : expression
+  // reconnaissant le texte français, et ses paramètres dans l'ordre.
+  const D = col === 0 ? null : {};
+  const TPL = [];
+  const PARAM = /\{([A-Za-z0-9_]*)(?::[^}]*)?\}/g;
+  const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  for (const k in S3M_CATALOG) {
+    const row = S3M_CATALOG[k];
+    if (!D) break;
+    if (row[0].indexOf("{") < 0) {
+      D[row[0]] = row[col];
+      continue;
+    }
+    const names = [];
+    let re = "^";
+    let last = 0;
+    row[0].replace(PARAM, (m, name, at) => {
+      re += esc(row[0].slice(last, at)) + "([\\s\\S]*?)";
+      names.push(name || String(names.length));
+      last = at + m.length;
+      return m;
+    });
+    re += esc(row[0].slice(last)) + "$";
+    TPL.push([new RegExp(re), names, row[col]]);
+  }
+  // Paramètres d'un modèle : `{nom}` ou `{0}` ; `{}` : par position.
+  function fill(t, params) {
+    let i = 0;
+    return t.replace(PARAM, (m, name) => {
+      const key = name || String(i++);
+      return params[key] !== undefined ? String(params[key]) : m;
+    });
+  }
+  // Libellé du catalogue par sa clé anglaise, dans la langue choisie.
+  function byKey(key, params) {
+    const row = S3M_CATALOG[key];
+    if (!row) return key;
+    return fill(row[col] || row[0], params || {});
+  }
 
+  // Résultats gardés : les mêmes textes reviennent à chaque rafraîchissement.
+  const memo = new Map();
   function lookup(k) {
+    if (memo.has(k)) return memo.get(k);
+    const v = search(k);
+    if (memo.size > 5000) memo.clear();
+    memo.set(k, v);
+    return v;
+  }
+  function search(k) {
+    const v = exact(k);
+    if (v !== undefined) return v;
+    if (!/[A-Za-zÀ-ÿ]{2}/.test(k)) return undefined;
+    for (const [re, names, target] of TPL) {
+      const m = re.exec(k);
+      if (m) {
+        const p = {};
+        names.forEach((n, j) => {
+          if (p[n] === undefined) p[n] = m[j + 1];
+        });
+        return fill(target, p);
+      }
+    }
+    return undefined;
+  }
+  function exact(k) {
     let v = D[k];
     if (v !== undefined) return v;
     // Clé en minuscule affichée avec une majuscule (et l'inverse).
@@ -118,6 +182,7 @@
     return box;
   }
   window.s3mT = tr;
+  window.T = byKey;
   window.s3mLang = lang;
   window.s3mLangSwitch = langSwitch;
 })();

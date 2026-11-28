@@ -639,18 +639,25 @@ Ajout du 2026-11-28. Le sélecteur de langue de l'en-tête (drapeaux)
 propose Français, English et 한국어. Le choix est mémorisé dans le
 navigateur et suivi par l'Explorateur.
 
-- **Libellés externalisés** dans `impl/connector/dashboard/i18n/part*.json`,
-  une ligne `[français, anglais, coréen]` par libellé. Le français, langue
-  source, sert de clé, à la manière de gettext.
-- **Génération** : `python impl/connector/dashboard/i18n/build.py` produit
-  `i18n.js` pour les deux tableaux de bord.
-- **Traduction à l'affichage** : textes, infobulles, champs et titres de
-  page sont traduits quand le texte français a une entrée exacte. Un
-  libellé en minuscule affiché avec une majuscule est reconnu.
-- **Limite** : les textes composés à la volée (avec un nombre ou un nom)
-  restent en français tant qu'ils n'ont pas d'entrée.
-- **Ajouter un libellé** : une ligne dans un `part*.json`, puis relancer
-  la génération.
+- **Catalogue** dans `impl/connector/dashboard/i18n/` : une ligne
+  `[clé anglaise, français, anglais, coréen]` par libellé.
+  - `part*.json` : libellés fixes (clés `label.…`) ;
+  - `templates.json` : modèles paramétrés (`explorer.…`, `volumes.…`,
+    `partners.…`…), avec des paramètres nommés `{n}`, `{name}` ou numérotés
+    `{0}`, `{1}`, dont l'ordre peut changer d'une langue à l'autre.
+- **Dans le code du tableau de bord**, un texte composé s'écrit
+  `T("explorer.selected", { n, size })` : il sort dans la langue choisie,
+  et en français par défaut.
+- **Textes du moteur** (envoyés en français) : traduits à l'affichage, par
+  texte exact ou par modèle dont les paramètres sont repris. Un libellé en
+  minuscule affiché avec une majuscule est reconnu.
+- **Génération et contrôle** : `python impl/connector/dashboard/i18n/build.py`
+  produit `i18n.js` pour les deux tableaux de bord, et refuse une clé en
+  double. `node impl/connector/dashboard/i18n/test.js` vérifie les
+  traductions et que chaque modèle a les mêmes paramètres dans les trois
+  langues.
+- **Ajouter un libellé** : une ligne dans le catalogue, puis relancer la
+  génération.
 
 ### Affichage commun des tableaux de bord {: #affichage }
 

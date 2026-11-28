@@ -1,4 +1,6 @@
 "use strict";
+// Libellés : `T("clé anglaise", { paramètres })` (i18n.js), en français par défaut.
+const T = window.T || ((k) => k);
 // Explorateur de l'espace S3m (dashboard Connecteur) : navigation, dossiers,
 // envoi par glisser-déposer, sélection multiple, déplacement, téléchargement,
 // partage, suppression, « garder sur cet appareil », couleurs de dossier.
@@ -318,9 +320,9 @@ async function load(path) {
     const old = version ? 0 : r["éléments à l'ancienne clé"] || 0;
     $("oldkey").hidden = !old;
     $("oldkeytext").textContent = old
-      ? old + " élément(s) de ce dossier sont encore protégés par votre ancienne clé, compromise (marqués 🔓). Rechiffrez-les pour qu'elle ne permette plus de les lire."
+      ? T("explorer.old_key_items", { n: old })
       : "";
-    $("bannertext").textContent = version ? "Version du " + versionLabel + " — lecture seule" : "";
+    $("bannertext").textContent = version ? T("explorer.version_readonly", { date: versionLabel }) : "";
     $("restoredir").hidden = !version || cwd === "/";
     try {
       sessionStorage.setItem("s3m-explorer", cwd);
@@ -407,7 +409,7 @@ function paintSelection() {
   bar.hidden = selected.size === 0;
   document.body.classList.toggle("has-sel", selected.size > 0);
   $("selall").hidden = selected.size >= entries.length;
-  const allTitle = (window.s3mT || ((x) => x))("Tout sélectionner") + " (" + entries.length + ")";
+  const allTitle = T("explorer.selection_all", { n: entries.length });
   $("selall").title = allTitle;
   $("selall").setAttribute("aria-label", allTitle);
   if (selected.size) {
@@ -416,7 +418,7 @@ function paintSelection() {
     const dirs = list.length - files.length;
     const vol = files.reduce((s, e) => s + (e["taille"] || 0), 0);
     $("seltext").textContent =
-      list.length + " élément(s) sélectionné(s) — " + size(vol) + (dirs ? " (hors contenu de " + dirs + " dossier(s))" : "");
+      dirs ? T("explorer.outside_folders", { n: list.length, size: size(vol), d: dirs }) : T("explorer.selected", { n: list.length, size: size(vol) });
     const w = list.every(writableEntry);
     for (const id of ["selmove", "seldelete", "selkeep", "selfree"]) $(id).hidden = !w;
     $("seldownload").hidden = !files.length;
@@ -448,7 +450,7 @@ function rows() {
     td.appendChild(document.createTextNode("Dossier parent"));
     td.colSpan = 4;
     tr.appendChild(td);
-    tr.title = "Remonter dans " + (parent(cwd) === "/" ? "Mon espace" : base(parent(cwd)));
+    tr.title = T("explorer.go_up_to", { name: parent(cwd) === "/" ? T("label.my_space") : base(parent(cwd)) });
     tr.addEventListener("dblclick", () => load(parent(cwd)));
     tr.addEventListener("click", () => {
       selected.clear();
@@ -478,7 +480,7 @@ function rows() {
     const ck = el("td", undefined, "ck");
     const c = el("input", undefined, "check");
     c.type = "checkbox";
-    c.setAttribute("aria-label", "Sélectionner " + e["nom"]);
+    c.setAttribute("aria-label", T("explorer.select_one", { name: e["nom"] }));
     c.addEventListener("click", (ev) => {
       ev.stopPropagation();
       if (c.checked) selected.add(path);
@@ -492,7 +494,7 @@ function rows() {
     if (e["partages"]) {
       const s = el("button", "", "shared");
       s.type = "button";
-      s.title = "Partagé (" + e["partages"] + ") : modifier le partage";
+      s.title = T("explorer.shared_edit", { n: e["partages"] });
       s.appendChild(icon("people"));
       s.addEventListener("click", (ev) => {
         ev.stopPropagation();
@@ -551,7 +553,7 @@ function rows() {
       const more = el("button", "⋯", "more");
       more.type = "button";
       more.title = "Actions";
-      more.setAttribute("aria-label", "Actions sur " + e["nom"]);
+      more.setAttribute("aria-label", T("explorer.actions_on", { name: e["nom"] }));
       more.setAttribute("aria-haspopup", "menu");
       more.addEventListener("click", (ev) => {
         ev.stopPropagation();
@@ -644,7 +646,7 @@ function pager() {
   nav.appendChild(lp);
   btn("Suivante ›", pageNo + 1, pageNo >= n - 1);
   box.appendChild(nav);
-  box.appendChild(el("span", entries.length + " élément(s)", "muted"));
+  box.appendChild(el("span", T("explorer.items_n", { n: entries.length }), "muted"));
 }
 
 function menuItems(e) {
@@ -668,7 +670,7 @@ function menuItems(e) {
     ];
     if (e["dossier"]) org.push({ label: "Couleur de dossier…", fn: () => pickColor(e) });
     items.push({ label: "Organiser", sub: org });
-    if (e["ancienne clé"]) btn("Rechiffrer avec la nouvelle clé", () => run("Rechiffrement de " + e["nom"], () => call("explorer_reencrypt", { chemin: path })));
+    if (e["ancienne clé"]) btn("Rechiffrer avec la nouvelle clé", () => run(T("explorer.reencrypting", { name: e["nom"] }), () => call("explorer_reencrypt", { chemin: path })));
     btn(e["gardé"] ? "Ne plus garder hors connexion" : "Rendre disponible hors connexion", () => keep([path], !e["gardé"]));
     if (!e["gardé"]) btn("Libérer l'espace", () => freeSpace([path]));
     btn("Supprimer", () => removeMany([path]), "danger");
@@ -864,7 +866,7 @@ async function rename(path) {
   const dot = n.lastIndexOf(".");
   const e = byPath(path);
   const sel = e && !e["dossier"] && dot > 0 ? dot : n.length;
-  const v = await dialog("Renommer « " + n + " »", [["Nouveau nom (ou chemin)", n, "", null, sel]], "Renommer", async ([x]) => {
+  const v = await dialog(T("explorer.rename_one", { name: n }), [["Nouveau nom (ou chemin)", n, "", null, sel]], "Renommer", async ([x]) => {
     if (!x) return "Saisissez un nom.";
     if (x === n) return null;
     const to = x.startsWith("/") ? x : join(parent(path), x);
@@ -882,7 +884,7 @@ async function moveMany(list) {
   if (!list.length) return;
   let at = parent(list[0]);
   let dirs = [];
-  const title = list.length > 1 ? "Déplacer " + list.length + " éléments" : "Déplacer « " + base(list[0]) + " »";
+  const title = list.length > 1 ? T("explorer.move_n", { n: list.length }) : T("explorer.move_one", { name: base(list[0]) });
   const picked = await modal(
     title,
     (f) => {
@@ -953,7 +955,7 @@ async function moveTo(list, dir) {
   let n = 0;
   for (const p of list) {
     if (parent(p) === dir) continue;
-    status("Déplacement de " + base(p) + "…");
+    status(T("explorer.moving", { name: base(p) }));
     try {
       await call("explorer_move", { de: p, vers: join(dir, base(p)) });
       n++;
@@ -963,7 +965,7 @@ async function moveTo(list, dir) {
   }
   busy--;
   selected.clear();
-  status(n + " élément(s) déplacé(s)", errs.length > 0);
+  status(T("explorer.moved_n", { n }), errs.length > 0);
   if (errs.length) uiAlert("Déplacement incomplet", errs.join("\n"));
   load(cwd);
 }
@@ -971,16 +973,16 @@ async function moveTo(list, dir) {
 async function removeMany(list) {
   if (!list.length) return;
   const one = list.length === 1 ? byPath(list[0]) : null;
-  const what = one
+  const question = one
     ? one["dossier"]
-      ? "le dossier « " + one["nom"] + " » et tout son contenu"
-      : "« " + one["nom"] + " »"
-    : list.length + " éléments (dossiers compris avec leur contenu)";
-  if (!(await uiConfirm("Supprimer", "Supprimer " + what + " ? Il reste récupérable dans l'historique des versions.", "Supprimer", true))) return;
+      ? T("explorer.delete_confirm_folder", { name: one["nom"] })
+      : T("explorer.delete_confirm_one", { name: one["nom"] })
+    : T("explorer.delete_confirm_n", { n: list.length });
+  if (!(await uiConfirm("Supprimer", question, "Supprimer", true))) return;
   busy++;
   const errs = [];
   for (const p of list) {
-    status("Suppression de " + base(p) + "…");
+    status(T("explorer.deleting", { name: base(p) }));
     try {
       await call("explorer_delete", { chemin: p });
     } catch (e) {
@@ -989,7 +991,7 @@ async function removeMany(list) {
   }
   busy--;
   selected.clear();
-  status(errs.length ? "Suppression incomplète" : list.length + " élément(s) supprimé(s)", errs.length > 0);
+  status(errs.length ? "Suppression incomplète" : T("explorer.deleted_n", { n: list.length }), errs.length > 0);
   if (errs.length) uiAlert("Suppression incomplète", errs.join("\n"));
   load(cwd);
 }
@@ -1006,7 +1008,7 @@ async function each(label, list, fn) {
     }
   }
   busy--;
-  status(errs.length ? label + " incomplète" : label + " : " + list.length + " élément(s)", errs.length > 0);
+  status(errs.length ? label + " incomplète" : T("explorer.done_n", { label, n: list.length }), errs.length > 0);
   if (errs.length) uiAlert(label + " incomplète", errs.join("\n"));
   load(cwd);
 }
@@ -1036,7 +1038,7 @@ function recentColors() {
 async function pickColor(e) {
   let chosen = e["couleur"] || "";
   const v = await modal(
-    "Couleur du dossier « " + e["nom"] + " »",
+    T("explorer.folder_colour_of", { name: e["nom"] }),
     (f) => {
       const swatches = (label, list) => {
         if (!list.length) return;
@@ -1047,7 +1049,7 @@ async function pickColor(e) {
           b.type = "button";
           b.style.background = c;
           b.title = c;
-          b.setAttribute("aria-label", "Couleur " + c);
+          b.setAttribute("aria-label", T("explorer.colour", { c }));
           b.addEventListener("click", () => {
             chosen = c;
             f.querySelectorAll(".swatch").forEach((x) => x.classList.toggle("on", x.title === c));
@@ -1090,7 +1092,7 @@ async function pickColor(e) {
 
 async function share(path) {
   const v = await dialog(
-    "Partager « " + base(path) + " »",
+    T("explorer.share_one", { name: base(path) }),
     [
       ["Destinataire (pseudo d'un contact ou identifiant S3m ; vide : lien public)", "", "pseudo ou identifiant", contacts],
       ["Expiration (jours, vide : jamais)", "", "0"],
@@ -1125,7 +1127,7 @@ async function editShares(path) {
   }
   let action = null;
   const v = await modal(
-    "Partages de « " + base(path) + " »",
+    T("explorer.shares_of", { name: base(path) }),
     (f) => {
       const list = r["partages"] || [];
       if (!list.length) f.appendChild(el("p", "Aucun partage actif.", "muted"));
@@ -1171,7 +1173,7 @@ async function editShares(path) {
     }
     return editShares(path);
   }
-  if (await uiConfirm("Retirer le partage", "Retirer le partage avec " + action.pour + " ? Il ne pourra plus rien lire ; ce qu'il a déjà téléchargé ne peut pas lui être repris.", "Retirer", true)) {
+  if (await uiConfirm("Retirer le partage", T("explorer.revoke_confirm", { who: action.pour }), "Retirer", true)) {
     await run("Retrait du partage", () => call("revoke_share", { id: action.id }));
   }
 }
@@ -1182,7 +1184,7 @@ async function download(path, total) {
   let off = 0;
   try {
     for (;;) {
-      status("Téléchargement de " + base(path) + (total ? " : " + Math.round((100 * off) / total) + " %" : "…"));
+      status(total ? T("explorer.downloading_pct", { name: base(path), p: Math.round((100 * off) / total) }) : T("explorer.downloading", { name: base(path) }));
       const r = await call("explorer_read", version ? { chemin: path, offset: off, version } : { chemin: path, offset: off });
       const b = fromHex(r["données"] || "");
       parts.push(b);
@@ -1198,7 +1200,7 @@ async function download(path, total) {
       URL.revokeObjectURL(a.href);
       a.remove();
     }, 1000);
-    status(base(path) + " téléchargé");
+    status(T("explorer.downloaded_one", { name: base(path) }));
     return true;
   } catch (e) {
     status(e.message, true);
@@ -1213,7 +1215,7 @@ async function downloadMany() {
   const files = [...selected].map(byPath).filter((e) => e && !e["dossier"] && !e["indisponible"]);
   let ok = 0;
   for (const e of files) if (await download(e.path, e["taille"])) ok++;
-  status(ok + " / " + files.length + " fichier(s) téléchargé(s)", ok < files.length);
+  status(T("explorer.downloaded_of", { ok, n: files.length }), ok < files.length);
 }
 
 // ------------------------------------------------------------ envoi
@@ -1224,7 +1226,7 @@ async function upload(file, dir) {
   do {
     const slice = new Uint8Array(await file.slice(off, off + CHUNK).arrayBuffer());
     const last = off + slice.length >= file.size;
-    status("Envoi de " + file.name + (file.size ? " : " + Math.round((100 * off) / file.size) + " %" : ""));
+    status(T("explorer.uploading_pct", { name: file.name, p: file.size ? Math.round((100 * off) / file.size) : 0 }));
     await call("explorer_write", { chemin: path, offset: off, "données": toHex(slice), fin: last });
     off += slice.length;
   } while (off < file.size);
@@ -1255,9 +1257,9 @@ async function sendAll(items, dir) {
       await upload(file, sub);
       done++;
     }
-    status(done + " fichier(s) importé(s) ; synchronisation avec votre Nœud en cours");
+    status(T("explorer.imported_n", { n: done }));
   } catch (e) {
-    status("Import interrompu après " + done + " fichier(s) : " + e.message, true);
+    status(T("explorer.import_stopped", { n: done, e: e.message }), true);
   } finally {
     busy--;
     load(cwd);
@@ -1347,10 +1349,10 @@ function browse(v, label, path) {
 }
 
 async function restore(path, v, label) {
-  if (!(await uiConfirm("Restaurer", "Restaurer « " + path + " » tel qu'il était le " + label + " ? La version actuelle reste dans l'historique.", "Restaurer"))) return;
+  if (!(await uiConfirm("Restaurer", T("explorer.restore_confirm", { path, date: label }), "Restaurer"))) return;
   const keepVersion = version;
   version = null;
-  run("Restauration de " + base(path), () => call("explorer_restore", { chemin: path, version: v })).then(() => {
+  run(T("explorer.restoring", { name: base(path) }), () => call("explorer_restore", { chemin: path, version: v })).then(() => {
     version = keepVersion;
     load(cwd);
   });
@@ -1371,9 +1373,9 @@ async function versionsOf(path, isDir) {
   }
   let then = null;
   await modal(
-    path === "/" ? "Historique des versions : mon espace" : "Historique des versions de « " + base(path) + " »",
+    path === "/" ? "Historique des versions : mon espace" : T("explorer.history_of", { name: base(path) }),
     (f) => {
-      f.appendChild(el("p", "Versions gardées " + (r["conservation (jours)"] || 0) + " jours, comptées dans votre quota (Mon compte pour les purger).", "muted"));
+      f.appendChild(el("p", T("explorer.versions_kept", { n: r["conservation (jours)"] || 0 }), "muted"));
       const list = r["versions"] || [];
       if (!list.length) f.appendChild(el("p", "Aucune version passée."));
       const days = [];
@@ -1388,7 +1390,7 @@ async function versionsOf(path, isDir) {
       days.forEach((g, gi) => {
         const det = el("details", undefined, "day");
         det.open = gi === 0;
-        det.appendChild(el("summary", g.day.charAt(0).toUpperCase() + g.day.slice(1) + " — " + g.rows.length + " version(s)"));
+        det.appendChild(el("summary", T("explorer.day_versions", { day: g.day.charAt(0).toUpperCase() + g.day.slice(1), n: g.rows.length })));
         const t = el("table");
         const head = el("tr");
         const cols = isDir ? ["Heure", "Ajouts", "Suppressions", "Modifications", ""] : ["Heure", "Taille", ""];
@@ -1444,10 +1446,10 @@ $("reencryptall").addEventListener("click", () =>
 $("current").addEventListener("click", () => browse(null, "", cwd));
 $("restoredir").addEventListener("click", () => restore(cwd, version, versionLabel));
 $("restoreall").addEventListener("click", async () => {
-  if (!(await uiConfirm("Restaurer tout l'espace", "Remettre TOUT votre espace dans l'état du " + versionLabel + " ? (après un rançongiciel par exemple) La version actuelle reste dans l'historique.", "Tout restaurer", true))) return;
+  if (!(await uiConfirm("Restaurer tout l'espace", T("explorer.restore_all_confirm", { date: versionLabel }), "Tout restaurer", true))) return;
   const v = version;
   version = null;
-  run("Retour de tout l'espace au " + versionLabel, () => call("explorer_restore_all", { version: v }));
+  run(T("explorer.restore_all_to", { date: versionLabel }), () => call("explorer_restore_all", { version: v }));
 });
 
 const zone = $("zone");
