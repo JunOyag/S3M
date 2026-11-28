@@ -3710,6 +3710,11 @@ const ASSETS: &[Asset] = &[
         "text/javascript; charset=utf-8",
         include_bytes!("../dashboard/app.js"),
     ),
+    (
+        "i18n.js",
+        "text/javascript; charset=utf-8",
+        include_bytes!("../dashboard/i18n.js"),
+    ),
 ];
 
 /// Démarre le Connecteur ; rend le contexte et l'URL du dashboard.
@@ -3849,8 +3854,12 @@ pub async fn start(
     // arrêtée.
     let st_fn: StatusFn = {
         let weak = Arc::downgrade(&shared);
+        let idir = identity_dir(&shared);
         Arc::new(move || match weak.upgrade() {
             Some(sh) => status(&sh),
+            // Démontée depuis S3m : explication et marche à suivre.
+            None if !crate::identities::is_mounted(&idir) => json!({ "titre": "Identité démontée",
+                "identité démontée": "Cette identité est démontée : ses fichiers ne sont pas accessibles sur cet ordinateur et elle n'est pas lancée au démarrage de S3m. Pour y accéder de nouveau, ouvrez le menu de l'icône S3m (barre des tâches), choisissez cette identité puis « Monter cette identité »." }),
             None => json!({ "titre": "Redémarrage de l'identité…", "redémarrage": true,
                 "état": RESTARTING_TEXT }),
         })

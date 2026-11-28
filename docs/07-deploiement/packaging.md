@@ -587,8 +587,7 @@ Ajout du 2026-11-28, même principe que le 2FA des utilisateurs
 - **Bandeau rouge** tant que le 2FA n'est pas activé, avec les risques
   expliqués simplement.
 - **Actions critiques** : remplacer la clé d'annonce, envoyer une alerte de
-  compromission, appliquer des modifications de volumes qui déclarent un
-  volume perdu ou en effacent un, remettre la phrase secrète en clair,
+  compromission, appliquer des modifications de volumes (toutes, depuis le 2026-11-28), remettre la phrase secrète en clair,
   régénérer ou désactiver le 2FA. Leur formulaire porte un champ « code
   2FA » :
   - avec un code valide, elles sont exécutées aussitôt (un code ne sert
@@ -633,6 +632,25 @@ Ajout du 2026-11-28.
 - **Connexion** : « ● En ligne » ou « ● Hors ligne » dans l'en-tête.
 - **Explorateur** : recliquer sur la seule ligne sélectionnée la
   désélectionne. Les icônes d'action n'apparaissent qu'au survol.
+
+### Langues {: #langues }
+
+Ajout du 2026-11-28. Le sélecteur de langue de l'en-tête (drapeaux)
+propose Français, English et 한국어. Le choix est mémorisé dans le
+navigateur et suivi par l'Explorateur.
+
+- **Libellés externalisés** dans `impl/connector/dashboard/i18n/part*.json`,
+  une ligne `[français, anglais, coréen]` par libellé. Le français, langue
+  source, sert de clé, à la manière de gettext.
+- **Génération** : `python impl/connector/dashboard/i18n/build.py` produit
+  `i18n.js` pour les deux tableaux de bord.
+- **Traduction à l'affichage** : textes, infobulles, champs et titres de
+  page sont traduits quand le texte français a une entrée exacte. Un
+  libellé en minuscule affiché avec une majuscule est reconnu.
+- **Limite** : les textes composés à la volée (avec un nombre ou un nom)
+  restent en français tant qu'ils n'ont pas d'entrée.
+- **Ajouter un libellé** : une ligne dans un `part*.json`, puis relancer
+  la génération.
 
 ### Affichage commun des tableaux de bord {: #affichage }
 

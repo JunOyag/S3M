@@ -1,0 +1,123 @@
+// Traduction de l'affichage (`deploiement.packaging#langues`) : le texte
+// français, source des libellés, est remplacé à l'affichage par sa
+// traduction dans la langue choisie (Français, English, 한국어). Les textes
+// composés à la volée (nombres, noms) restent en français s'ils n'ont pas
+// d'entrée exacte.
+(function () {
+  "use strict";
+  const LANGS = [
+    ["fr", "Français", '<rect width="1" height="2" fill="#0055a4"/><rect x="1" width="1" height="2" fill="#fff"/><rect x="2" width="1" height="2" fill="#ef4135"/>', "0 0 3 2"],
+    ["en", "English", '<rect width="60" height="30" fill="#012169"/><path d="M0 0l60 30M60 0L0 30" stroke="#fff" stroke-width="6"/><path d="M0 0l60 30M60 0L0 30" stroke="#c8102e" stroke-width="2"/><path d="M30 0v30M0 15h60" stroke="#fff" stroke-width="10"/><path d="M30 0v30M0 15h60" stroke="#c8102e" stroke-width="6"/>', "0 0 60 30"],
+    ["ko", "한국어", '<rect width="36" height="24" fill="#fff"/><circle cx="18" cy="12" r="6" fill="#cd2e3a"/><path d="M12 12a6 6 0 0 0 12 0a3 3 0 0 0-6 0a3 3 0 0 1-6 0" fill="#0047a0"/><g stroke="#000" stroke-width="1.2"><path d="M6 4l3 4M5 5l3 4M4 6l3 4"/><path d="M30 4l-3 4M31 5l-3 4M32 6l-3 4"/><path d="M6 20l3-4M5 19l3-4M4 18l3-4"/><path d="M30 20l-3-4M31 19l-3-4M32 18l-3-4"/></g>', "0 0 36 24"],
+  ];
+  let lang = "fr";
+  try {
+    lang = localStorage.getItem("s3m-lang") || (navigator.language || "fr").slice(0, 2);
+  } catch (_) {}
+  if (!LANGS.some((l) => l[0] === lang)) lang = "fr";
+  document.documentElement.lang = lang;
+  const D = lang === "fr" ? null : S3M_DICT[lang] || null;
+
+  function lookup(k) {
+    let v = D[k];
+    if (v !== undefined) return v;
+    // Clé en minuscule affichée avec une majuscule (et l'inverse).
+    const lo = k.charAt(0).toLowerCase() + k.slice(1);
+    if ((v = D[lo]) !== undefined) return v.charAt(0).toUpperCase() + v.slice(1);
+    const up = k.charAt(0).toUpperCase() + k.slice(1);
+    if ((v = D[up]) !== undefined) return v;
+    return undefined;
+  }
+  function tr(s) {
+    if (!D || typeof s !== "string") return s;
+    const k = s.trim();
+    if (!k) return s;
+    const v = lookup(k);
+    return v === undefined ? s : s.replace(k, v);
+  }
+  const ATTRS = ["title", "placeholder", "aria-label"];
+  function translate(node) {
+    if (!D) return;
+    if (node.nodeType === 3) {
+      const t = tr(node.nodeValue);
+      if (t !== node.nodeValue) node.nodeValue = t;
+      return;
+    }
+    if (node.nodeType !== 1 || node.tagName === "SCRIPT" || node.tagName === "STYLE" || node.tagName === "TEXTAREA") return;
+    for (const a of ATTRS) {
+      const x = node.getAttribute && node.getAttribute(a);
+      if (x) {
+        const t = tr(x);
+        if (t !== x) node.setAttribute(a, t);
+      }
+    }
+    if (node.tagName === "INPUT" && (node.type === "button" || node.type === "submit") && node.value) node.value = tr(node.value);
+    for (const c of node.childNodes) translate(c);
+  }
+  if (D) {
+    const start = () => {
+      translate(document.body);
+      document.title = tr(document.title);
+      new MutationObserver((list) => {
+        for (const m of list) {
+          if (m.type === "characterData") translate(m.target);
+          else if (m.type === "attributes") translate(m.target);
+          else m.addedNodes.forEach(translate);
+        }
+        const t = tr(document.title);
+        if (t !== document.title) document.title = t;
+      }).observe(document.body, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ATTRS });
+    };
+    if (document.body) start();
+    else document.addEventListener("DOMContentLoaded", start);
+  }
+
+  // Sélecteur de langue (drapeaux), pour l'en-tête du tableau de bord.
+  function flag(l) {
+    const s = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    s.setAttribute("viewBox", l[3]);
+    s.setAttribute("class", "flag");
+    s.setAttribute("aria-hidden", "true");
+    s.innerHTML = l[2];
+    return s;
+  }
+  function langSwitch() {
+    const box = document.createElement("div");
+    box.className = "lang-switch";
+    const cur = LANGS.find((l) => l[0] === lang);
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "lang-current";
+    b.title = tr("Langue de l'affichage");
+    b.setAttribute("aria-haspopup", "listbox");
+    b.append(flag(cur), document.createTextNode(cur[1]));
+    const list = document.createElement("div");
+    list.className = "lang-list";
+    list.setAttribute("role", "listbox");
+    list.hidden = true;
+    for (const l of LANGS) {
+      const o = document.createElement("button");
+      o.type = "button";
+      o.setAttribute("role", "option");
+      o.setAttribute("aria-selected", String(l[0] === lang));
+      o.append(flag(l), document.createTextNode(l[1]));
+      o.addEventListener("click", () => {
+        try {
+          localStorage.setItem("s3m-lang", l[0]);
+        } catch (_) {}
+        location.reload();
+      });
+      list.appendChild(o);
+    }
+    b.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      list.hidden = !list.hidden;
+    });
+    document.addEventListener("click", () => (list.hidden = true));
+    box.append(b, list);
+    return box;
+  }
+  window.s3mT = tr;
+  window.s3mLang = lang;
+  window.s3mLangSwitch = langSwitch;
+})();

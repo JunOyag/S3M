@@ -702,6 +702,11 @@ pub const ASSETS: &[Asset] = &[
         include_bytes!("../dashboard/app.js"),
     ),
     (
+        "i18n.js",
+        "text/javascript; charset=utf-8",
+        include_bytes!("../dashboard/i18n.js"),
+    ),
+    (
         "map.html",
         "text/html; charset=utf-8",
         include_bytes!("../dashboard/map.html"),
@@ -2240,10 +2245,7 @@ fn unix_now() -> u64 {
 /// volumes si le brouillon déclare un volume perdu ou en efface un.
 fn is_critical(sh: &Shared, name: &str) -> bool {
     crate::node2fa::CRITICAL.contains(&name)
-        || (name == "volume_apply"
-            && sh.volumes_ui.lock().unwrap().draft.iter().any(|c| {
-                matches!(c, crate::volumes::Change::Lost { .. } | crate::volumes::Change::Wipe { .. })
-            }))
+        || (name == "volume_apply" && !sh.volumes_ui.lock().unwrap().draft.is_empty())
 }
 
 fn twofa_save(sh: &Shared) {
@@ -2348,7 +2350,7 @@ fn node2fa_status(sh: &Shared, v: &mut Value) {
         ])
     };
     v["2FA du nœud"] = json!({ "_contenu": content, "_formulaires": forms,
-        "_note": "Le même 2FA sert à l'administration à distance. Sans code, les actions critiques (clé d'annonce, alerte de compromission, volume perdu ou effacé, phrase secrète en clair, 2FA) attendent 72 h." });
+        "_note": "Le même 2FA sert à l'administration à distance. Sans code, les actions critiques (clé d'annonce, alerte de compromission, modifications de volumes, phrase secrète en clair, 2FA) attendent 72 h." });
     let rows: Vec<Value> = st.pending.iter().map(|o| json!({
         "opération": o.label, "demandée le": o.created_at, "exécutée le": o.due_at,
         "_actions": [{ "nom": "cancel_node_op", "libellé": "Annuler", "style": "danger", "valeurs": { "id": o.id.to_string() },

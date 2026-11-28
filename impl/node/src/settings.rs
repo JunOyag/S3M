@@ -197,7 +197,7 @@ pub const FIELDS: &[Field] = &[
         "partner_policy.offer_auto",
         Kind::Bool,
         true,
-        "Calculé par le Nœud : trois fois les quotas de ses utilisateurs (10 Gio au moins), sans dépasser les trois quarts des volumes. Désactivez pour fixer l'espace offert ci-dessous.",
+        "Calculé par le Nœud : l'espace restant une fois réservés les utilisateurs, l'espace de secours et le système. Désactivez pour fixer l'espace offert ci-dessous.",
     ),
     f(
         "Partenaires",
