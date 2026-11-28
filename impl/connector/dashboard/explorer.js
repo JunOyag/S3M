@@ -407,7 +407,9 @@ function paintSelection() {
   bar.hidden = selected.size === 0;
   document.body.classList.toggle("has-sel", selected.size > 0);
   $("selall").hidden = selected.size >= entries.length;
-  $("selall").textContent = "Tout sélectionner (" + entries.length + " éléments, toutes pages)";
+  const allTitle = (window.s3mT || ((x) => x))("Tout sélectionner") + " (" + entries.length + ")";
+  $("selall").title = allTitle;
+  $("selall").setAttribute("aria-label", allTitle);
   if (selected.size) {
     const list = [...selected].map(byPath).filter(Boolean);
     const files = list.filter((e) => !e["dossier"]);

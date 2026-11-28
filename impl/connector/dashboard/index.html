@@ -172,14 +172,25 @@ td.short{white-space:nowrap}
   .date-filter { display: flex; align-items: center; gap: 6px; }
   .date-filter .table-filter { min-width: 0; }
   .mode-switch input { vertical-align: middle; }
-  .theme-switch { align-self: center; }
+  .theme-switch { align-self: center; display: inline-flex; gap: 2px; padding: 2px; border: 1px solid var(--line); border-radius: 999px; background: var(--card); }
+  .theme-switch button { background: transparent; color: var(--muted); border: 0; border-radius: 999px; width: 30px; height: 26px; padding: 0; display: inline-flex; align-items: center; justify-content: center; }
+  .theme-switch button svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+  .theme-switch button:hover { color: var(--fg); }
+  .theme-switch button[aria-checked="true"] { background: var(--accent); color: var(--bg); }
+  .lang-switch { position: relative; align-self: center; }
+  .lang-switch .lang-current, .lang-switch .lang-list button { display: inline-flex; align-items: center; gap: 6px; background: transparent; color: var(--fg); border: 1px solid var(--line); border-radius: 999px; padding: 3px 10px; font-size: 13px; }
+  .lang-switch .lang-list { position: absolute; right: 0; top: calc(100% + 4px); z-index: 20; display: grid; gap: 2px; padding: 4px; background: var(--card); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 6px 24px #0003; }
+  .lang-switch .lang-list[hidden] { display: none; }
+  .lang-switch .lang-list button { border: 0; border-radius: 5px; white-space: nowrap; }
+  .lang-switch .lang-list button:hover, .lang-switch .lang-list button[aria-selected="true"] { background: color-mix(in srgb, var(--accent) 12%, transparent); }
+  svg.flag { width: 20px; height: 14px; border-radius: 2px; box-shadow: 0 0 0 1px #0002; flex: none; }
+  #toasts[popover] { inset: auto 20px 20px auto; margin: 0; padding: 0; border: 0; background: transparent; overflow: visible; color: inherit; }
   .form-buttons { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
   .form-buttons > form, .form-buttons > .form-button { margin: 0; padding: 0; border: 0; }
   /* Tableaux clé / valeur : colonnes de libellés de largeur fixe, valeurs
      alignées d'une section à l'autre (y compris dans les sous-tableaux). */
   table.kv > tbody > tr > th { width: 18em; white-space: normal; }
   td table.kv > tbody > tr > th { width: 15em; }
-  .theme-switch select { font-size: 13px; padding: 3px 6px; }
   .copyable { display: inline-flex; align-items: center; gap: 4px; max-width: 100%; }
   .copyable .code { font-family: ui-monospace, Consolas, monospace; font-size: 12px; word-break: break-all; }
   button.copy-btn { background: transparent; color: var(--muted); border: 1px solid var(--line); padding: 2px 5px; line-height: 0; border-radius: 4px; flex: none; }
@@ -198,6 +209,7 @@ td.short{white-space:nowrap}
 <body>
 <header><h1 id="title-wrap"><img src="logo.png" alt="" width="28" height="28" style="vertical-align:middle;margin-right:8px"><span id="title">S3m</span></h1><span id="live">connexion…</span></header>
 <main id="main"></main>
+<script src="i18n.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

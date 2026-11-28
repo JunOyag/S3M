@@ -510,7 +510,15 @@ function toast(message, kind = "ok", href) {
     box.id = "toasts";
     box.setAttribute("role", "status");
     box.setAttribute("aria-live", "polite");
+    if (box.showPopover) box.popover = "manual";
     document.body.appendChild(box);
+  }
+  // Remis au sommet du premier plan, au-dessus des fenêtres déjà ouvertes.
+  if (box.showPopover) {
+    try {
+      if (box.matches(":popover-open")) box.hidePopover();
+      box.showPopover();
+    } catch (_) {}
   }
   const t = el("div", message, "toast " + kind);
   if (href) {
@@ -1580,27 +1588,40 @@ function applyTheme(t) {
   else delete document.documentElement.dataset.theme;
 }
 applyTheme(themeChoice());
+const THEME_ICONS = {
+  clair: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>',
+  fonce: '<path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z"/>',
+  systeme: '<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/>',
+};
 function themeSwitch() {
   if (document.getElementById("theme")) return;
-  const box = el("label", undefined, "theme-switch");
-  box.title = "Thème de l'affichage";
-  const s = el("select");
-  s.id = "theme";
-  s.setAttribute("aria-label", "Thème");
-  for (const [v, t] of [["systeme", "Thème : système"], ["clair", "Thème : clair"], ["fonce", "Thème : foncé"]]) {
-    const o = el("option", t);
-    o.value = v;
-    s.appendChild(o);
+  const box = el("div", undefined, "theme-switch");
+  box.id = "theme";
+  box.setAttribute("role", "radiogroup");
+  box.setAttribute("aria-label", "Thème de l'affichage");
+  const paint = () => box.querySelectorAll("button").forEach((b) => b.setAttribute("aria-checked", String(b.dataset.theme === themeChoice())));
+  for (const [v, t] of [["clair", "Thème clair"], ["fonce", "Thème foncé"], ["systeme", "Thème du système"]]) {
+    const b = el("button");
+    b.type = "button";
+    b.dataset.theme = v;
+    b.title = t;
+    b.setAttribute("role", "radio");
+    b.setAttribute("aria-label", t);
+    b.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true">' + THEME_ICONS[v] + "</svg>";
+    b.addEventListener("click", () => {
+      try {
+        localStorage.setItem("s3m-theme", v);
+      } catch (_) {}
+      applyTheme(v);
+      paint();
+    });
+    box.appendChild(b);
   }
-  s.value = themeChoice();
-  s.addEventListener("change", () => {
-    try {
-      localStorage.setItem("s3m-theme", s.value);
-    } catch (_) {}
-    applyTheme(s.value);
-  });
-  box.appendChild(s);
-  document.querySelector("header").insertBefore(box, document.getElementById("live"));
+  paint();
+  const header = document.querySelector("header");
+  header.insertBefore(box, document.getElementById("live"));
+  // Langue (drapeaux) : `i18n.js`.
+  if (window.s3mLangSwitch) header.insertBefore(window.s3mLangSwitch(), box);
 }
 themeSwitch();
 

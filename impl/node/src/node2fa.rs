@@ -13,8 +13,8 @@ use serde_json::{json, Value};
 pub const DEFER_S: u64 = 72 * 3600;
 const FILE: &str = "operations-noeud.json";
 
-/// Actions toujours critiques ; `volume_apply` l'est si le brouillon
-/// déclare un volume perdu ou en efface un.
+/// Actions toujours critiques ; `volume_apply` aussi, dès que la liste des
+/// modifications de volumes n'est pas vide.
 pub const CRITICAL: &[&str] = &[
     "replace_announce_key",
     "send_alert",
@@ -118,7 +118,7 @@ pub fn label(name: &str) -> &'static str {
         "regenerate_totp" => "régénération du 2FA",
         "vault_plain" => "remise en clair de la phrase secrète du Nœud",
         "disable_node_2fa" => "désactivation du 2FA du Nœud",
-        "volume_apply" => "application des modifications de volumes (volume perdu ou effacé)",
+        "volume_apply" => "application des modifications de volumes",
         _ => "action critique",
     }
 }
