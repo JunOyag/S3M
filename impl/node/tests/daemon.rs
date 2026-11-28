@@ -165,6 +165,16 @@ async fn node_starts_serves_a_guarded_dashboard_and_persists_its_state() {
     let simple = body["pages simples"].as_array().unwrap();
     assert_eq!(simple.len(), 5);
     assert_eq!(body["santé du nœud"].as_array().unwrap().len(), 5);
+    // Aucun texte français en transit (`s3m_protocol::i18n`).
+    {
+        let mut k = body.clone();
+        s3m_protocol::i18n::keyify(&mut k);
+        let left = s3m_protocol::i18n::french_leftovers(&k);
+        for l in &left {
+            eprintln!("RESTE {l}");
+        }
+        assert!(left.is_empty(), "{} texte(s) français en transit", left.len());
+    }
     // Équilibre (100 Gio ; 10 × 10 Gio autorisés ; 20 Gio de secours ; 2 % de
     // système) : il manque 22 Gio aux partenaires, alerte et solutions.
     let bal = &body["équilibre du stockage"];
@@ -313,7 +323,8 @@ async fn critical_actions_need_the_node_2fa_or_wait_72_hours() {
     let dir = temp_dir("node2fa");
     let (sh, _url) = start(config(&dir)).await.unwrap();
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
-    let st = status(&sh, now);
+    let st = status(&sh, now);
+    s3m_protocol::i18n::assert_no_french(&st);
     assert!(st["bandeau"]["texte"].as_str().unwrap().contains("2FA"));
     // Le formulaire d'une action critique porte le champ « code 2FA ».
     assert!(st.to_string().contains("code 2FA"));
@@ -357,7 +368,8 @@ async fn storage_balance_follows_attach_and_manual_offer_settings() {
         s.partner_policy.offer_auto = false;
         s.partner_policy.offer_bytes = 10 * G;
     }
-    let st = status(&sh, now);
+    let st = status(&sh, now);
+    s3m_protocol::i18n::assert_no_french(&st);
     let b = &st["équilibre du stockage"];
     assert_eq!(b["espace des utilisateurs"], "0.0 Gio / 0.0 Gio", "{b}");
     // 100 − 0 − 20 − 2 = 78 Gio restants, 10 offerts : 68 inexploités.
@@ -369,7 +381,8 @@ async fn storage_balance_follows_attach_and_manual_offer_settings() {
     };
     assert!(!banners(&st).iter().any(|t| t.contains("espace offert")));
     sh.service.lock().unwrap().partner_policy.offer_bytes = 90 * G;
-    let st = status(&sh, now);
+    let st = status(&sh, now);
+    s3m_protocol::i18n::assert_no_french(&st);
     assert!(banners(&st).iter().any(|t| t.contains("espace offert")), "bandeau d'alerte");
     assert!(banners(&st).iter().any(|t| t.contains("2FA")), "le bandeau 2FA reste");
     assert!(st["équilibre du stockage"].get("espace vide inexploité").is_none());

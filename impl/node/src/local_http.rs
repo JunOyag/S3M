@@ -86,7 +86,7 @@ async fn status(State(st): State<AppState>, h: HeaderMap) -> Response {
     if let Err(r) = check(&st, &h) {
         return r;
     }
-    Json((st.status)()).into_response()
+    Json(keyed_value((st.status)())).into_response()
 }
 
 async fn map(State(st): State<AppState>, h: HeaderMap) -> Response {
@@ -94,7 +94,7 @@ async fn map(State(st): State<AppState>, h: HeaderMap) -> Response {
         return r;
     }
     match &st.map {
-        Some(f) => Json(f()).into_response(),
+        Some(f) => Json(keyed_value(f())).into_response(),
         None => StatusCode::NOT_FOUND.into_response(),
     }
 }
@@ -109,8 +109,8 @@ async fn action(
         return r;
     }
     match (st.action)(&name, body) {
-        Ok(v) => Json(v).into_response(),
-        Err(e) => (StatusCode::BAD_REQUEST, e).into_response(),
+        Ok(v) => Json(keyed_value(v)).into_response(),
+        Err(e) => (StatusCode::BAD_REQUEST, s3m_protocol::i18n::keyed(&e)).into_response(),
     }
 }
 
@@ -130,7 +130,7 @@ async fn ws(State(st): State<AppState>, h: HeaderMap, upgrade: WebSocketUpgrade)
             return;
         }
         loop {
-            let msg = Message::Text((st.status)().to_string());
+            let msg = Message::Text(keyed_value((st.status)()).to_string());
             if socket.send(msg).await.is_err() {
                 return;
             }
@@ -282,4 +282,10 @@ impl Switch {
         )
         .await
     }
+}
+
+/// Aucun texte français en sortie : clés du catalogue (`s3m_protocol::i18n`).
+fn keyed_value(mut v: Value) -> Value {
+    s3m_protocol::i18n::keyify(&mut v);
+    v
 }

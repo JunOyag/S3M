@@ -45,15 +45,14 @@ pub struct Pending {
 
 impl PendingKind {
     /// Message de sécurité envoyé aux appareils (accordé à l'opération).
+    /// Avis envoyé à l'Utilisateur : une phrase complète par opération
+    /// (traduite telle quelle, `s3m_protocol::i18n`).
     pub fn notice(&self, hours: u64) -> String {
-        let (op, e, la) = match self {
-            PendingKind::Rotate { .. } => ("un changement d'identité a été demandé", "il", "annulez-le"),
-            PendingKind::Purge { .. } => ("une purge de l'historique a été demandée", "elle", "annulez-la"),
-            PendingKind::Remove2fa => ("un retrait du 2FA a été demandé", "il", "annulez-le"),
-        };
-        format!(
-            "Sécurité : {op} pour votre compte ; {e} prendra effet dans {hours} h. Si ce n'est pas vous, {la} depuis « Mon compte » et activez le 2FA."
-        )
+        match self {
+            PendingKind::Rotate { .. } => format!("Sécurité : un changement d'identité a été demandé pour votre compte ; il prendra effet dans {hours} h. Si ce n'est pas vous, annulez-le depuis « Mon compte » et activez le 2FA."),
+            PendingKind::Purge { .. } => format!("Sécurité : une purge de l'historique a été demandée pour votre compte ; elle prendra effet dans {hours} h. Si ce n'est pas vous, annulez-la depuis « Mon compte » et activez le 2FA."),
+            PendingKind::Remove2fa => format!("Sécurité : un retrait du 2FA a été demandé pour votre compte ; il prendra effet dans {hours} h. Si ce n'est pas vous, annulez-le depuis « Mon compte » et activez le 2FA."),
+        }
     }
 
     pub fn label(&self) -> &'static str {

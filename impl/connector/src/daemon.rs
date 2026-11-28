@@ -1349,15 +1349,16 @@ fn channel_status(sh: &Shared, v: &mut Value) {
             texte = announce_text.clone();
             forms.extend(announce_forms.as_array().cloned().unwrap_or_default());
         }
-        if m.text.starts_with("Sécurité : ") {
-            forms.extend(cancel_forms(sh, &m.text));
+        let text = s3m_protocol::i18n::render_fr(&m.text);
+        if text.starts_with("Sécurité : ") {
+            forms.extend(cancel_forms(sh, &text));
         }
         forms.push(reply_form);
         let reply = json!({
             "titre": format!("Message de votre Nœud ({kind})"),
             "texte": texte,
             "contenu": { "reçu le": m.timestamp, "pour": if m.personal { "vous seul" } else { "tous les utilisateurs" } },
-            "message": name_devices(sh, &m.text),
+            "message": name_devices(sh, &text),
             "ouverture": { "nom": "mark_message_read", "valeurs": { "sorte": if alert { "alerte" } else { "info" }, "n°": m.seq } },
             "formulaires": forms,
         });
@@ -2348,7 +2349,7 @@ pub fn tray_view(sh: &Shared) -> TrayView {
         (
             c.received_total,
             c.unread(),
-            c.received.last().map(|m| m.text.clone()),
+            c.received.last().map(|m| s3m_protocol::i18n::render_fr(&m.text)),
         )
     };
     TrayView {
@@ -2747,7 +2748,8 @@ fn migration_status(sh: &Shared, v: &mut Value) {
         "_contenu": {
             "empreinte du nouveau Nœud": s3m_protocol::pseudo::fingerprint(&to),
             "identifiant du nouveau Nœud": hex::encode(to),
-            "_note": notes.join(" "),
+            // Phrase par phrase : chacune passe sous sa clé.
+            "_note": notes.iter().map(|n| s3m_protocol::i18n::keyed(n)).collect::<Vec<_>>().join(" "),
         },
         "_formulaires": [
             { "nom": "ignore_migration", "libellé": "Ignorer cette annonce", "style": "secondary", "champs": [],

@@ -585,7 +585,7 @@ fn twofa_guards_identity_rotation_and_deferred_operations_can_be_cancelled() {
     assert_eq!(s.channel.outbox.sent.len(), 1, "appareils prévenus");
     assert!(s3m_node::user2fa::PendingKind::Purge { before: 0 }.notice(72).starts_with("Sécurité : une purge de l'historique a été demandée pour votre compte ; elle prendra effet dans 72 h. Si ce n'est pas vous, annulez-la"));
     let Response::PendingList { twofa, ops } = call(&mut s, Body::ListPending) else { panic!() };
-    assert!(!twofa && ops.len() == 1 && ops[0].kind == "changement d'identité");
+    assert!(!twofa && ops.len() == 1 && s3m_protocol::i18n::render_fr(&ops[0].kind) == "changement d'identité");
     call(&mut s, Body::CancelPending { id });
     assert_eq!(s.run_due_ops(NOW + DEFER_S), 0, "annulé");
     // Activation : le premier code doit être bon.

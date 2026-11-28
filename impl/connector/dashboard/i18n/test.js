@@ -38,11 +38,16 @@ eq(ko.s3mT("3 utilisés sur 10 (30 %)"), "10 중 3 사용(30%)", "paramètres r�
 eq(en.T("explorer.selected", { n: 2, size: "3 Mo" }), "2 item(s) selected — 3 Mo", "clé et paramètres");
 eq(fr.T("explorer.move_one", { name: "a.txt" }), "Déplacer « a.txt »", "clé en français avec paramètre");
 eq(en.s3mT("Texte inconnu 42"), "Texte inconnu 42", "inconnu inchangé");
+// Clés envoyées par les moteurs (paramètres imbriqués), dans chaque langue.
+eq(en.s3mT("⟦label.save⟧"), "Save", "marqueur");
+eq(fr.s3mT("⟦label.save⟧"), "Enregistrer", "marqueur en français");
+eq(ko.s3mT('⟦node2fa.done|{"0":"⟦label.save⟧"}⟧'), "지연 작업 실행됨: 저장", "marqueur imbriqué");
+eq(en.s3mT('⟦explorer.moved_n|{"n":"3"}⟧ !'), "3 item(s) moved !", "marqueur dans un texte");
 // Catalogue : chaque modèle a les mêmes paramètres dans toutes les langues.
 const cat = vm.runInNewContext(src.slice(0, src.indexOf(";\n") + 1) + "; S3M_CATALOG");
 const P = /\{([A-Za-z0-9_]*)(?::[^}]*)?\}/g;
 for (const [k, row] of Object.entries(cat)) {
-  const names = (s) => [...s.matchAll(P)].map((m) => m[1]).filter((n) => !/^\d+$/.test(n)).sort().join(",");
+  const names = (s) => [...s.matchAll(P)].map((m) => m[1]).filter((n) => n && !/^\d+$/.test(n)).sort().join(",");
   if (row[0].includes("{")) {
     for (const i of [1, 2]) if (names(row[i]) && names(row[i]) !== names(row[0])) {
       failed++;

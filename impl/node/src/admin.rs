@@ -425,8 +425,15 @@ pub async fn serve(
                             },
                     },
                 )) => {
-                    let resp =
-                        auth.handle(peer, request, Instant::now(), now_s(), &status, &action);
+                    let resp = match auth.handle(peer, request, Instant::now(), now_s(), &status, &action) {
+                        // Aucun texte français vers le connecteur : clés du catalogue.
+                        AdminResponse::Result(mut v) => {
+                            s3m_protocol::i18n::keyify(&mut v);
+                            AdminResponse::Result(v)
+                        }
+                        AdminResponse::Error(e) => AdminResponse::Error(s3m_protocol::i18n::keyed(&e)),
+                        r => r,
+                    };
                     let _ = swarm.behaviour_mut().rr.send_response(channel, resp);
                 }
                 _ => {}
