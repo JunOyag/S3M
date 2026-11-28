@@ -92,8 +92,65 @@
     if ((v = D[up]) !== undefined) return v;
     return undefined;
   }
+  // Clés envoyées par les moteurs : `⟦clé⟧` ou `⟦clé|{paramètres}⟧`,
+  // paramètres eux-mêmes à clés ; un instant Unix devient une date locale.
+  const OPEN = "⟦", CLOSE = "⟧";
+  function param(v) {
+    if (/^\d{10}$/.test(v) && +v > 1.4e9 && +v < 4.2e9) return new Date(+v * 1000).toLocaleString(lang);
+    return decode(v);
+  }
+  function decode(s) {
+    if (s.indexOf(OPEN) < 0) return s;
+    let out = "";
+    let i = 0;
+    while (i < s.length) {
+      const a = s.indexOf(OPEN, i);
+      if (a < 0) {
+        out += s.slice(i);
+        break;
+      }
+      out += s.slice(i, a);
+      let depth = 0;
+      let e = -1;
+      for (let j = a + 1; j < s.length; j++) {
+        if (s[j] === OPEN) depth++;
+        else if (s[j] === CLOSE) {
+          if (depth === 0) {
+            e = j;
+            break;
+          }
+          depth--;
+        }
+      }
+      if (e < 0) {
+        out += s.slice(a);
+        break;
+      }
+      const body = s.slice(a + 1, e);
+      const bar = body.indexOf("|");
+      let key = body;
+      let params = {};
+      if (bar >= 0) {
+        key = body.slice(0, bar);
+        try {
+          params = JSON.parse(body.slice(bar + 1));
+        } catch (_) {}
+      }
+      const p = {};
+      for (const n in params) p[n] = param(String(params[n]));
+      out += byKey(key, p);
+      i = e + 1;
+    }
+    return out;
+  }
   function tr(s) {
-    if (!D || typeof s !== "string") return s;
+    if (typeof s !== "string") return s;
+    if (s.indexOf(OPEN) >= 0) {
+      const d = decode(s);
+      // Texte affiché en tête de cellule : majuscule initiale, comme ailleurs.
+      return s.trimStart().startsWith(OPEN) ? d.replace(/^(\s*)(\S)/, (m, w, c) => w + c.toUpperCase()) : d;
+    }
+    if (!D) return s;
     const k = s.trim();
     if (!k) return s;
     const v = lookup(k);
@@ -101,7 +158,6 @@
   }
   const ATTRS = ["title", "placeholder", "aria-label"];
   function translate(node) {
-    if (!D) return;
     if (node.nodeType === 3) {
       const t = tr(node.nodeValue);
       if (t !== node.nodeValue) node.nodeValue = t;
@@ -118,7 +174,7 @@
     if (node.tagName === "INPUT" && (node.type === "button" || node.type === "submit") && node.value) node.value = tr(node.value);
     for (const c of node.childNodes) translate(c);
   }
-  if (D) {
+  {
     const start = () => {
       translate(document.body);
       document.title = tr(document.title);

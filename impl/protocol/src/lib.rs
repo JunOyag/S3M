@@ -31,6 +31,8 @@ pub mod dispersal;
 pub mod emergency;
 pub mod entries;
 pub mod exchange;
+pub mod i18n;
+mod i18n_catalog;
 pub mod index;
 pub mod layout;
 pub mod local_api;

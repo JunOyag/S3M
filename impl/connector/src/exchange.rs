@@ -462,7 +462,14 @@ impl NodeSession {
     /// `(2FA actif, opérations différées)`.
     pub async fn list_pending(&self) -> Result<(bool, Vec<s3m_protocol::exchange::PendingOp>), ExchangeError> {
         match self.call(Body::ListPending).await? {
-            Response::PendingList { twofa, ops } => Ok((twofa, ops)),
+            // Type d'opération reçu en clé : relu en français pour la
+            // logique locale (le tableau de bord le traduit à la sortie).
+            Response::PendingList { twofa, mut ops } => {
+                for o in &mut ops {
+                    o.kind = s3m_protocol::i18n::render_fr(&o.kind);
+                }
+                Ok((twofa, ops))
+            }
             _ => Err(ExchangeError::Unexpected),
         }
     }

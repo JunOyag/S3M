@@ -159,12 +159,14 @@ async fn a_compromised_phrase_is_replaced_without_losing_files() {
         assert_eq!(read(&s, "/d/y.txt"), "contenu Y");
         // Nouvelle phrase réaffichée jusqu'à confirmation.
         let st = status(&s);
+        s3m_protocol::i18n::assert_no_french(&st);
         assert_eq!(st["nouvelle phrase de récupération"]["_contenu"]["24 mots"].as_str().unwrap().split_whitespace().count(), 24);
         // Nœud qui ne connaît plus le 2FA (changement de Nœud, Nœud
         // reconstruit) : rappel de réactivation, en tête de l'accueil.
         assert!(st.get("2FA à réactiver").is_none());
         *s.security.lock().unwrap() = Some((false, Vec::new()));
         let st = status(&s);
+        s3m_protocol::i18n::assert_no_french(&st);
         assert!(st.get("2FA à réactiver").is_some());
         assert_eq!(st["pages simples"][0]["sections"][0], "2FA à réactiver");
         security_action(&s, "forget_2fa", &json!({})).unwrap();
@@ -173,9 +175,10 @@ async fn a_compromised_phrase_is_replaced_without_losing_files() {
         *s.migration_offer.lock().unwrap() =
             (s3m_connector::bootstrap::Migration::Proposed { to: [9; 32], chained: true }, 1_000_000);
         let st = status(&s);
+        s3m_protocol::i18n::assert_no_french(&st);
         let m = &st["remplacement de mon nœud annoncé"];
         assert_eq!(m["_contenu"]["identifiant du nouveau Nœud"], hex::encode([9u8; 32]));
-        assert!(m["_contenu"]["_note"].as_str().unwrap().contains("redoublez"));
+        assert!(m["_contenu"]["_note"].as_str().unwrap().contains("label.migration_note_chained"));
         assert_eq!(st["pages simples"][0]["sections"][0], "remplacement de mon nœud annoncé");
         security_action(&s, "ignore_migration", &json!({ "noeud": hex::encode([9u8; 32]) })).unwrap();
         assert!(status(&s).get("remplacement de mon nœud annoncé").is_none());
@@ -285,6 +288,7 @@ async fn devices_are_named_merged_and_shown_in_node_messages() {
     blocking(move || {
         device_action(&s, "rename_device", &json!({ "nom": "PC bureau" })).unwrap();
         let st = status(&s);
+        s3m_protocol::i18n::assert_no_french(&st);
         let rows = st["mes appareils"]["_contenu"].as_array().unwrap().clone();
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0]["nom"]["_texte"], "PC bureau");

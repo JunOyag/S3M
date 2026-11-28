@@ -88,7 +88,7 @@ async fn status(State(st): State<AppState>, h: HeaderMap) -> Response {
     if let Err(r) = check(&st, &h) {
         return r;
     }
-    Json((st.status)()).into_response()
+    Json(keyed_value((st.status)())).into_response()
 }
 
 async fn action(
@@ -103,8 +103,8 @@ async fn action(
     // Fil bloquant : une action peut attendre une réponse du réseau.
     let f = st.action.clone();
     match tokio::task::spawn_blocking(move || f(&name, body)).await {
-        Ok(Ok(v)) => Json(v).into_response(),
-        Ok(Err(e)) => (StatusCode::BAD_REQUEST, e).into_response(),
+        Ok(Ok(v)) => Json(keyed_value(v)).into_response(),
+        Ok(Err(e)) => (StatusCode::BAD_REQUEST, s3m_protocol::i18n::keyed(&e)).into_response(),
         Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response(),
     }
 }
@@ -125,7 +125,7 @@ async fn ws(State(st): State<AppState>, h: HeaderMap, upgrade: WebSocketUpgrade)
             return;
         }
         loop {
-            let msg = Message::Text((st.status)().to_string());
+            let msg = Message::Text(keyed_value((st.status)()).to_string());
             if socket.send(msg).await.is_err() {
                 return;
             }
@@ -240,4 +240,10 @@ pub async fn serve_with_map(
     });
     // Arrêter le serveur libère le port (identité arrêtée sans quitter S3m).
     Ok((url, server.abort_handle()))
+}
+
+/// Aucun texte français en sortie : clés du catalogue (`s3m_protocol::i18n`).
+fn keyed_value(mut v: Value) -> Value {
+    s3m_protocol::i18n::keyify(&mut v);
+    v
 }

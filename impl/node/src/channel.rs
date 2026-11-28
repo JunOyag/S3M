@@ -122,6 +122,9 @@ impl Channel {
         announce_replacement: Option<Id>,
         now: u64,
     ) -> Result<u64, String> {
+        // Textes du Nœud : clés du catalogue (aucun texte français en
+        // transit) ; un texte saisi par l'opérateur part tel quel.
+        let text = &s3m_protocol::i18n::keyed(text);
         check_text(text)?;
         let node_id = pub_of(priv_node);
         let seq = self.outbox.next_seq(Kind::Info);

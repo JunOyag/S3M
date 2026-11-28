@@ -648,9 +648,26 @@ navigateur et suivi par l'Explorateur.
 - **Dans le code du tableau de bord**, un texte composé s'écrit
   `T("explorer.selected", { n, size })` : il sort dans la langue choisie,
   et en français par défaut.
-- **Textes du moteur** (envoyés en français) : traduits à l'affichage, par
-  texte exact ou par modèle dont les paramètres sont repris. Un libellé en
-  minuscule affiché avec une majuscule est reconnu.
+- **Aucun texte français en transit** (ajout du 2026-11-28) : les moteurs
+  convertissent chaque texte au catalogue en clé anglaise avant de
+  l'envoyer, sous la forme `⟦clé⟧` ou `⟦clé|{"n":"3"}⟧`. Les paramètres sont
+  eux-mêmes à clés, et « le <instant> » devient une date locale.
+  - **Où** : la conversion se fait en sortie (`s3m_protocol::i18n::keyify`),
+    sur l'état et les réponses du tableau de bord local, sur les erreurs, sur
+    le WebSocket et sur l'administration à distance (Nœud → Connecteur).
+    Les identifiants (clés de section, noms de champ, valeurs saisies) ne
+    sont pas convertis.
+  - **Canal Nœud → Utilisateurs** : les messages produits par le Nœud
+    (nouvel appareil, maintenance, restauration, avis d'opération différée)
+    et le type des opérations différées (`ListPending`) partent en clés. Un
+    texte saisi par l'opérateur part tel quel.
+  - **Lecture** : le Connecteur relit ces clés en français pour sa logique
+    locale et ses notifications Windows (`render_fr`). Le tableau de bord
+    les décode dans la langue choisie, y compris en français.
+- **Contrôles** : les tests du Nœud et du Connecteur vérifient qu'aucun
+  texte français ne reste dans l'état converti (`assert_no_french`).
+  `python impl/connector/dashboard/i18n/coverage.py` liste les textes du
+  code Rust qui n'ont pas encore d'entrée au catalogue.
 - **Génération et contrôle** : `python impl/connector/dashboard/i18n/build.py`
   produit `i18n.js` pour les deux tableaux de bord, et refuse une clé en
   double. `node impl/connector/dashboard/i18n/test.js` vérifie les

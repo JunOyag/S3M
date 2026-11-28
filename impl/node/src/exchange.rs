@@ -770,7 +770,8 @@ impl NodeService {
                         v.iter()
                             .map(|p| s3m_protocol::exchange::PendingOp {
                                 id: p.id,
-                                kind: p.kind.label().into(),
+                                // Clé du catalogue : aucun texte français en transit.
+                                kind: s3m_protocol::i18n::keyed(p.kind.label()),
                                 created_at: p.created_at,
                                 due_at: p.due_at,
                             })

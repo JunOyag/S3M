@@ -30,4 +30,19 @@ out = ("// Généré par i18n/build.py — ne pas éditer : modifier i18n/part*.
        "const S3M_CATALOG = " + json.dumps(cat, ensure_ascii=False, separators=(",", ":")) + ";\n" + engine)
 for target in [dash / "i18n.js", dash.parents[1] / "node" / "dashboard" / "i18n.js"]:
     target.write_text(out, encoding="utf-8", newline="\n")
-print(len(cat), "libellés,", sum(1 for v in cat.values() if "{" in v[0]), "modèles")
+# Moteurs (Rust) : texte français → clé, pour qu'aucun texte français ne
+# transite (`s3m_protocol::i18n`).
+def lit(x):
+    return json.dumps(x, ensure_ascii=False)
+exact = sorted(((v[0], k) for k, v in cat.items() if "{" not in v[0]), key=lambda x: x[0].encode("utf-8"))
+seen = set()
+exact = [x for x in exact if not (x[0] in seen or seen.add(x[0]))]
+tpls = sorted(((v[0], k) for k, v in cat.items() if "{" in v[0] and not k.startswith("date.")), key=lambda x: -len(x[0]))
+rs = ["// Généré par connector/dashboard/i18n/build.py — ne pas éditer.",
+      "pub static EXACT: &[(&str, &str)] = &["]
+rs += [f"    ({lit(a)}, {lit(b)})," for a, b in exact]
+rs += ["];", "pub static TEMPLATES: &[(&str, &str)] = &["]
+rs += [f"    ({lit(a)}, {lit(b)})," for a, b in tpls]
+rs += ["];", ""]
+(dash.parents[1] / "protocol" / "src" / "i18n_catalog.rs").write_text("\n".join(rs), encoding="utf-8", newline="\n")
+print(len(cat), "libellés,", len(tpls), "modèles")

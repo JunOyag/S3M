@@ -122,7 +122,8 @@ async fn connector_watches_its_node_keeps_a_rescue_grant_and_serves_its_dashboar
     let port: u16 = base.rsplit(':').next().unwrap().parse().unwrap();
     let ok = http_get(port, "/api/status", token).await;
     assert!(
-        ok.starts_with("HTTP/1.1 200") && ok.contains("Connecteur"),
+        // Titre envoyé sous sa clé (aucun texte français en transit).
+        ok.starts_with("HTTP/1.1 200") && ok.contains("label.s3m_connector"),
         "{ok}"
     );
     assert!(http_get(port, "/api/status", "00")
@@ -250,6 +251,16 @@ async fn a_new_identity_explains_its_setup_steps() {
     // Nouvelle clé d'alerte proposée : panneau en tête de l'accueil simple,
     // décision dans sa fenêtre (`protocols.canal-noeud`).
     shared.channel.lock().unwrap().pending_announce = Some(([9; 32], 3));
+    // Aucun texte français en transit (`s3m_protocol::i18n`).
+    {
+        let mut k = st.clone();
+        s3m_protocol::i18n::keyify(&mut k);
+        let left = s3m_protocol::i18n::french_leftovers(&k);
+        for l in &left {
+            eprintln!("RESTE {l}");
+        }
+        assert!(left.is_empty(), "{} texte(s) français en transit", left.len());
+    }
     let st2 = status(&shared);
     assert_eq!(st2["pages simples"][0]["sections"][0], "nouvelle clé d'alerte à vérifier");
     let panel = &st2["nouvelle clé d'alerte à vérifier"]["_formulaires"][0]["panneau"];
