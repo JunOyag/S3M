@@ -8,10 +8,10 @@
 //! perçage DCUtR. Les poignées `DhtNode` et `BlockServer` habituelles en
 //! sont des vues.
 //!
-//! Pas de mDNS : seul un Nœud à configurer s'annonce sur le réseau local
-//! (`network.bootstrap#reseau-local`, canal d'administration). Aucune
-//! adresse de réseau local n'est publiée ni ajoutée à la table de routage
-//! (`network.traversee-nat#annonce`).
+//! mDNS (`mdns`, `network.bootstrap#reseau-local`) : annonce sur le réseau
+//! local seulement ; les Nœuds découverts ainsi n'entrent pas dans la table
+//! de routage. Aucune adresse de réseau local n'est publiée ni ajoutée à la
+//! table de routage (`network.traversee-nat#annonce`).
 //!
 //! Réseau (`network.reseaux`) : prologue Noise et protocoles propres au
 //! réseau ; une connexion sans Identify du même réseau sous
@@ -29,7 +29,7 @@ use libp2p::request_response::{self, ProtocolSupport};
 use libp2p::swarm::behaviour::toggle::Toggle;
 use libp2p::swarm::{NetworkBehaviour, SwarmEvent};
 use libp2p::{
-    autonat, dcutr, identify, identity, kad, noise, relay, tcp, yamux, Multiaddr, PeerId,
+    autonat, dcutr, identify, identity, kad, mdns, noise, relay, tcp, yamux, Multiaddr, PeerId,
     StreamProtocol, Swarm,
 };
 use s3m_protocol::network::{self as s3m_net, Network};
@@ -109,6 +109,8 @@ pub struct NetConfig {
     /// Tests en boucle locale uniquement : adresses d'écoute tenues pour
     /// publiques et publiées, adresses privées admises. Jamais en production.
     pub assume_listen_public: bool,
+    /// Annonce sur le réseau local (mDNS), jamais dans l'annuaire.
+    pub mdns: bool,
     /// Entrées de l'annuaire gardées sur disque (`None` : en mémoire seule).
     pub records_file: Option<std::path::PathBuf>,
 }
@@ -212,6 +214,7 @@ pub(crate) struct NodeBehaviour {
     relay_server: Toggle<relay::Behaviour>,
     relay_client: relay::client::Behaviour,
     dcutr: dcutr::Behaviour,
+    mdns: Toggle<mdns::tokio::Behaviour>,
 }
 
 impl RrHost for Swarm<NodeBehaviour> {
@@ -323,7 +326,7 @@ pub async fn start(cfg: NetConfig) -> Result<NodeNet, String> {
     let keypair = identity::Keypair::from(identity::ed25519::Keypair::from(secret));
     let peer_id = keypair.public().to_peer_id();
     let limits = cfg.relay_limits;
-    let (upnp_on, relay_on) = (cfg.upnp, cfg.relay_server);
+    let (upnp_on, relay_on, mdns_on) = (cfg.upnp, cfg.relay_server, cfg.mdns);
     let n = cfg.network;
     let mut swarm = libp2p::SwarmBuilder::with_existing_identity(keypair)
         .with_tokio()
@@ -338,6 +341,9 @@ pub async fn start(cfg: NetConfig) -> Result<NodeNet, String> {
             kcfg.set_record_filtering(kad::StoreInserts::FilterBoth);
             kcfg.set_publication_interval(None);
             kcfg.set_record_ttl(None);
+            // Index par adresse IP publique (`network.decouverte-noeuds`).
+            kcfg.set_provider_record_ttl(Some(crate::dht_directory::PROVIDER_TTL));
+            kcfg.set_provider_publication_interval(Some(crate::dht_directory::PROVIDER_REPUBLISH));
             let mut kad = kad::Behaviour::with_config(id, MemoryStore::new(id), kcfg);
             kad.set_mode(Some(kad::Mode::Server));
             let relay_cfg = relay::Config {
@@ -358,6 +364,11 @@ pub async fn start(cfg: NetConfig) -> Result<NodeNet, String> {
                 relay_server: Toggle::from(relay_on.then(|| relay::Behaviour::new(id, relay_cfg))),
                 relay_client,
                 dcutr: dcutr::Behaviour::new(id),
+                mdns: Toggle::from(
+                    mdns_on
+                        .then(|| mdns::tokio::Behaviour::new(mdns::Config::default(), id).ok())
+                        .flatten(),
+                ),
             }
         })
         .map_err(|e| net(&e))?
@@ -697,6 +708,8 @@ async fn run(
                     NodeBehaviourEvent::RelayServer(relay::Event::CircuitReqAccepted { .. }) => {
                         nat.lock().unwrap().relay_circuits_served += 1;
                     }
+                    // Nœuds du réseau local : jamais dans la table de routage.
+                    NodeBehaviourEvent::Mdns(_) => {}
                     NodeBehaviourEvent::Dcutr(e) => {
                         let mut n = nat.lock().unwrap();
                         if e.result.is_ok() {

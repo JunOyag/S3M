@@ -80,8 +80,17 @@ struct Behaviour {
     identify: libp2p::identify::Behaviour,
 }
 
+/// Durée de vie d'une déclaration de fournisseur (`network.decouverte-noeuds`).
+pub const PROVIDER_TTL: Duration = Duration::from_secs(3 * 3600);
+/// Republication des déclarations de fournisseur.
+pub const PROVIDER_REPUBLISH: Duration = Duration::from_secs(3600);
+
 pub(crate) enum Command {
     Put(Vec<u8>, Vec<u8>, oneshot::Sender<Result<(), DhtNodeError>>),
+    /// Se déclarer fournisseur de la clé (index par IP publique).
+    Provide(Vec<u8>),
+    /// Cesser de fournir la clé.
+    Unprovide(Vec<u8>),
     Get(Vec<u8>, oneshot::Sender<Option<Vec<u8>>>),
     ListenAddr(oneshot::Sender<Option<Multiaddr>>),
     /// Pairs les plus proches d'une clé (découverte de partenaires).
@@ -184,6 +193,17 @@ impl DhtNode {
             .await
             .map_err(|_| DhtNodeError::Stopped)?;
         rx.await.map_err(|_| DhtNodeError::Stopped)
+    }
+
+    /// Se déclare fournisseur de `key` (`network.decouverte-noeuds#meme-ip`),
+    /// republié automatiquement toutes les heures.
+    pub async fn provide(&self, key: Vec<u8>) -> Result<(), DhtNodeError> {
+        self.tx.send(Command::Provide(key)).await.map_err(|_| DhtNodeError::Stopped)
+    }
+
+    /// Cesse de fournir `key` (adresse publiée changée).
+    pub async fn unprovide(&self, key: Vec<u8>) -> Result<(), DhtNodeError> {
+        self.tx.send(Command::Unprovide(key)).await.map_err(|_| DhtNodeError::Stopped)
     }
 
     /// Lit l'enveloppe valide publiée sous `key` (locale ou réseau).
@@ -365,6 +385,10 @@ impl DhtLoop {
             Command::ListenAddr(reply) => {
                 let _ = reply.send(listen);
             }
+            Command::Provide(key) => {
+                let _ = kad.start_providing(RecordKey::new(&key));
+            }
+            Command::Unprovide(key) => kad.stop_providing(&RecordKey::new(&key)),
             Command::Closest(key, reply) => {
                 let id = kad.get_closest_peers(key);
                 self.pending_closest.insert(id, reply);
@@ -445,6 +469,17 @@ impl DhtLoop {
                     peers.dedup();
                     let _ = reply.send(peers);
                 }
+            }
+            // Déclaration de fournisseur reçue (`StoreInserts::FilterBoth`) :
+            // gardée ; le lecteur la vérifie par l'entrée Node signée
+            // (`network.decouverte-noeuds#meme-ip`).
+            kad::Event::InboundRequest {
+                request:
+                    kad::InboundRequest::AddProvider {
+                        record: Some(record),
+                    },
+            } => {
+                let _ = kad.store_mut().add_provider(record);
             }
             // Enregistrement poussé par un pair : vérifié avant stockage.
             kad::Event::InboundRequest {

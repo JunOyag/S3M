@@ -330,9 +330,9 @@ synchronisation courantes :
   (24 mots), ou reprise d'une identité existante par ses 24 mots, recherche des
   Nœuds du réseau local
   ([`network.bootstrap`](../01-network-dht/bootstrap.md#reseau-local)).
-  Seuls les Nœuds à configurer (identité temporaire) s'y annoncent depuis
-  le 2026-11-30 ; un Nœud déjà configuré se désigne par son adresse ou son
-  identifiant.
+  Les Nœuds proposés (réseau local, même box, Nœuds proches) suivent
+  [`network.decouverte-noeuds`](../01-network-dht/decouverte-noeuds.md) ;
+  un Nœud peut aussi se désigner par son adresse ou son identifiant.
   Ceux qui n'acceptent pas de nouveaux utilisateurs portent le badge
   « Fermé au rattachement automatique » (ajout du 2026-11-28) :
   `ProbeReply.accepting_users` est vrai si le rattachement automatique est

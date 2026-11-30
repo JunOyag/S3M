@@ -287,7 +287,7 @@ entries:
       - daemon::critical_actions_need_the_node_2fa_or_wait_72_hours
       - daemon::saved_state_roundtrips_users_partners_and_addresses
       - daemon::connector_watches_its_node_keeps_a_rescue_grant_and_serves_its_dashboard
-      - lan::a_configured_node_is_not_announced_on_the_lan
+      - lan::local_node_is_found_by_mdns_and_confirmed_by_probe
       - assets::every_page_serves_the_scripts_of_its_index_including_the_translation
     notes: >-
       Livrés (2026-11-20) : exécutables s3m-node et
@@ -1311,6 +1311,33 @@ entries:
       enrichie, carte du monde (dashboard/map.*, geo.rs, base DB-IP City Lite
       par geoip-update). connector : rattachement automatique avec preuve VDF.
       Essai réel : carte géolocalisée et regroupée vérifiée par capture.
+  network.decouverte-noeuds:
+    kind: narrative
+    status: done
+    owner: claude-code
+    tests:
+      - network::the_public_ip_index_key_is_bound_to_the_network_and_the_address
+      - discovery::an_entry_publishes_an_ip_only_as_a_direct_address
+      - discovery::a_connector_finds_the_nodes_of_its_ip_and_the_nearest_ones
+      - lan::local_node_is_found_by_mdns_and_confirmed_by_probe
+      - node_moved::connector_finds_its_node_again_after_an_address_change
+      - twin::only_announcements_of_our_own_identity_count
+      - twin::running_node_with_the_same_identity_is_detected_on_the_lan
+      - daemon::fixing_the_identity_enables_upnp_and_keeps_mdns
+    notes: >-
+      Livré le 2026-11-30. protocol : ip_key (index par IP publique, lié au
+      réseau). node : déclaration de fournisseur Kademlia pour l'adresse
+      directe publiée (TTL 3 h, republication 1 h, retrait au changement
+      d'adresse), déclarations reçues gardées ; mDNS rétabli (réglage mdns,
+      activé par défaut, gardé à la confirmation de l'identité), annonce
+      seule, découvertes hors table de routage ; détection de jumeau au
+      démarrage rétablie. connector : IP publique par UPnP (lecture seule)
+      sinon Identify ; fournisseurs vérifiés par l'entrée Node ; 20 plus
+      proches de pub_user ; Probe ; assistant (colonne « trouvé par ») et
+      tableau de bord (« Nœuds proposés ») ; Nœud retrouvé par mDNS s'il
+      change d'adresse. Non couverts par un test automatique : interrogation
+      UPnP réelle de la box ; déclaration de fournisseur par la boucle de
+      publication du démon (testée au niveau de DhtNode::provide).
   network.reseaux:
     kind: narrative
     status: done
@@ -1389,7 +1416,7 @@ entries:
       - admin::recovery_input_accepts_the_words_only
       - appairage::a_temporary_node_is_configured_remotely_with_its_pairing_code
       - appairage::a_configured_node_is_administered_with_the_totp_code_only
-      - daemon::fixing_the_identity_enables_upnp_and_disables_mdns
+      - daemon::fixing_the_identity_enables_upnp_and_keeps_mdns
     notes: >-
       2026-11-30 : configuration initiale sans UPnP, avec mDNS ; identité
       fixée dans l'assistant -> upnp: true, mdns: false enregistrés.

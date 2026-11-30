@@ -39,6 +39,7 @@ async fn node_with(
         external: vec![],
         records_file,
         assume_listen_public: true,
+        mdns: false,
     })
     .await
     .unwrap()

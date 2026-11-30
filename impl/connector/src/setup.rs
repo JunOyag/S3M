@@ -20,7 +20,7 @@ use crate::daemon::{
     generate_mnemonic, random32, user_keys, Config, NodeLink, DEFAULT_Q_MAX_BYTES,
     DEFAULT_WATCH_INTERVAL_S,
 };
-use crate::lan::{node_id_of, scan, FoundNode};
+use crate::lan::{node_id_of, scan, FoundNode, Origin};
 use crate::local_http::{self, ActionFn, Asset, StatusFn};
 
 /// Répertoire de l'application : `%APPDATA%\S3m\<réseau>` (sinon
@@ -258,6 +258,12 @@ struct SetupState {
     lookup: Option<String>,
     done: Option<PathBuf>,
     notify: Option<oneshot::Sender<PathBuf>>,
+    /// Dossier de l'application et identité préparée : découverte des Nœuds
+    /// proposés (`network.decouverte-noeuds`).
+    dir: PathBuf,
+    prepared: Option<Arc<Mutex<Prepared>>>,
+    /// Dernière découverte (annuaire), au plus toutes les 2 min.
+    discovered_at: Option<std::time::Instant>,
 }
 
 /// Fichiers de la page : `index.html` charge `app.js` et `i18n.js` (traduction).
@@ -286,13 +292,56 @@ pub const ASSETS: &[Asset] = &[
 /// Période de la recherche continue pendant l'assistant.
 const SETUP_RESCAN_S: u64 = 30;
 
+/// Période de la découverte par l'annuaire pendant l'assistant.
+const SETUP_DISCOVERY_S: u64 = 120;
+
 fn rescan(state: Arc<Mutex<SetupState>>) {
     state.lock().unwrap().scanning = true;
     tokio::spawn(async move {
         let found = scan(Duration::from_secs(4)).await.unwrap_or_default();
+        {
+            let mut s = state.lock().unwrap();
+            // Les Nœuds proposés par l'annuaire restent jusqu'à la
+            // prochaine découverte.
+            let kept: Vec<FoundNode> = s
+                .found
+                .iter()
+                .filter(|n| n.origin != Origin::Lan && !found.iter().any(|f| f.node_id == n.node_id))
+                .cloned()
+                .collect();
+            s.found = found.clone();
+            s.found.extend(kept);
+            s.scanning = false;
+        }
+        // Nœuds proposés (`network.decouverte-noeuds`) : même IP publique,
+        // 20 plus proches de l'identité.
+        let (dir, prepared, due) = {
+            let s = state.lock().unwrap();
+            let due = s
+                .discovered_at
+                .is_none_or(|t| t.elapsed() >= Duration::from_secs(SETUP_DISCOVERY_S));
+            (s.dir.clone(), s.prepared.clone(), due)
+        };
+        let Some(prepared) = prepared.filter(|_| due) else { return };
+        state.lock().unwrap().discovered_at = Some(std::time::Instant::now());
+        let mnemonic = prepared.lock().unwrap().mnemonic.clone();
+        let Ok((_, pub_user)) = user_keys(&mnemonic, 0) else { return };
+        let lan: Vec<String> = found
+            .iter()
+            .filter(|n| !n.to_configure)
+            .map(|n| n.addr.clone())
+            .collect();
+        let dht = crate::find_node::client(crate::find_node::entry_points(&dir, &lan))
+            .await
+            .ok();
+        let proposed = crate::discovery::discover(dht.as_ref(), &pub_user, &found).await;
         let mut s = state.lock().unwrap();
-        s.found = found;
-        s.scanning = false;
+        s.found.retain(|n| n.origin == Origin::Lan);
+        for n in proposed {
+            if !s.found.iter().any(|f| f.node_id == n.node_id) {
+                s.found.push(n);
+            }
+        }
     });
 }
 
@@ -384,6 +433,8 @@ pub async fn serve_setup(dir: PathBuf) -> Result<(String, oneshot::Receiver<Path
     let (tx, rx) = oneshot::channel();
     let state = Arc::new(Mutex::new(SetupState {
         notify: Some(tx),
+        dir: dir.clone(),
+        prepared: Some(prepared.clone()),
         ..Default::default()
     }));
     rescan(state.clone());
@@ -425,6 +476,7 @@ pub async fn serve_setup(dir: PathBuf) -> Result<(String, oneshot::Receiver<Path
                             "numéro": i + 1,
                             "nœud": format!("{}…", &hex::encode(n.node_id)[..16]),
                             "adresse": n.addr,
+                            "trouvé par": n.origin.label(),
                             "état": "à configurer (code d'appairage)",
                             "_actions": [{ "nom": "configure_node", "libellé": "Ouvrir son assistant",
                                            "champs": ["code d'appairage"],
@@ -436,6 +488,7 @@ pub async fn serve_setup(dir: PathBuf) -> Result<(String, oneshot::Receiver<Path
                         "numéro": i + 1,
                         "nœud": s3m_protocol::pseudo::display(&[n.name.as_deref()], &n.node_id),
                         "adresse": n.addr,
+                        "trouvé par": n.origin.label(),
                         "état": match (chosen, n.accepting_users) {
                             (true, true) => json!("✔ choisi"),
                             (true, false) => json!({ "_texte": "✔ choisi", "_badge": "Fermé au rattachement automatique" }),

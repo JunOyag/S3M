@@ -44,6 +44,7 @@ async fn node(
         external: vec![],
         records_file: None,
         assume_listen_public: listen,
+        mdns: false,
     })
     .await
     .unwrap()

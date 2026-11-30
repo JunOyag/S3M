@@ -814,3 +814,19 @@ non identifiés) ? À trancher à l'implémentation de la partie node.
 
 **Impact si non résolu** : contournable — fenêtre courte, aucune donnée S3m
 échangée (protocoles S3m préfixés).
+
+## network.decouverte-noeuds — Découverte de Nœuds ; mDNS des Nœuds configurés rétabli
+
+**Arbitrage** (utilisateur, 2026-11-30) : le Connecteur propose les Nœuds
+du réseau local, de la même adresse IP publique (fournisseurs Kademlia sur
+`SHA-256("s3m/<réseau>/ip-publique/v1" ‖ IP)`, vérifiés par l'entrée Node)
+et les 20 plus proches de `pub_user` ; dans l'assistant et le tableau de
+bord ; Nœud de la même box joint par adresse locale (mDNS), puis publique,
+puis relais. **Révision de l'arbitrage « adresses publiées, mDNS » du même
+jour** : l'annonce mDNS d'un Nœud configuré est rétablie, réglable
+(`mdns`, activé par défaut, plus coupé à la confirmation de l'identité),
+confinée au réseau local (jamais dans l'annuaire ni dans la table de
+routage) ; recherche du Nœud par son identité sur le réseau local et
+détection de jumeau au démarrage rétablies. Spécifié dans
+`network.decouverte-noeuds`, `network.bootstrap`, `deploiement.appairage-admin`,
+`securite.incidents-compromissions`.

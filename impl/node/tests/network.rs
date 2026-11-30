@@ -29,6 +29,7 @@ async fn node(seed: u8, network: Network) -> NodeNet {
         external: vec![],
         records_file: None,
         assume_listen_public: true,
+        mdns: false,
     })
     .await
     .unwrap()

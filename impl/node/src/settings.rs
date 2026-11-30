@@ -121,6 +121,14 @@ pub const FIELDS: &[Field] = &[
     ),
     f(
         "Réseau",
+        "annonce sur le réseau local",
+        "mdns",
+        Kind::Bool,
+        false,
+        "Permet aux Connecteurs du réseau local de trouver ce Nœud.",
+    ),
+    f(
+        "Réseau",
         "port du tableau de bord",
         "api_port",
         Kind::Number,

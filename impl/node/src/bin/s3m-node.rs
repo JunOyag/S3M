@@ -57,8 +57,8 @@ fn init(dir: &Path, identity: bool) -> Result<(), Box<dyn std::error::Error>> {
         alerts: Default::default(),
         journal_days: 90,
         // Configuration initiale (`deploiement.appairage-admin#temporaire`) :
-        // pas d'UPnP, annonce mDNS ; basculées dès l'identité fixée par
-        // l'assistant. `--identite` (essais) garde ces réglages.
+        // pas d'UPnP (activé dès l'identité fixée par l'assistant), annonce
+        // mDNS. `--identite` (essais) garde ces réglages.
         upnp: false,
         relay_server: true,
         relay_limits: Default::default(),

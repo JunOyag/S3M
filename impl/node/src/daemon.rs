@@ -141,9 +141,9 @@ pub struct Config {
     /// Réserver des relais même sans NAT détecté.
     #[serde(default)]
     pub force_relay: bool,
-    /// Annonce sur le réseau local (mDNS) du Nœud à configurer : l'assistant
-    /// du Connecteur le trouve. Coupée dès l'identité fixée ; un Nœud
-    /// configuré ne s'annonce jamais (`network.bootstrap#reseau-local`).
+    /// Annonce sur le réseau local (mDNS), activée par défaut : le
+    /// Connecteur trouve ce Nœud, à configurer ou configuré
+    /// (`network.bootstrap#reseau-local`). Jamais dans l'annuaire.
     #[serde(default = "default_true")]
     pub mdns: bool,
     /// Administration à distance par le canal `/s3m/admin/1`
@@ -3227,9 +3227,26 @@ pub async fn start_with(
         .iter()
         .map(|s| parse(s))
         .collect::<Result<Vec<_>, _>>()?;
-    // Identité dupliquée : plus de contrôle mDNS (un Nœud configuré ne
-    // s'annonce pas), relecture de l'annuaire seule
-    // (`securite.incidents-compromissions#identite-dupliquee`).
+    // Identité déjà annoncée sur le réseau local par un autre Nœud :
+    // pas de pile réseau (`securite.incidents-compromissions#identite-dupliquee`).
+    if config.mdns {
+        let me = crate::twin::peer_id_of(seed).map_err(|e| start(&e))?;
+        if let Ok(twins) = crate::twin::scan(me, crate::twin::SCAN).await {
+            if !twins.is_empty() {
+                let msg = crate::twin::message(&twins);
+                let page = json!({
+                    "titre": "Nœud S3m — identité déjà utilisée",
+                    "alerte": { "problème": msg.clone(), "identifiant réseau": me.to_string() },
+                    "actions": [],
+                });
+                let st_fn: crate::local_http::StatusFn = Arc::new(move || page.clone());
+                let act_fn: crate::local_http::ActionFn =
+                    Arc::new(|_, _| Err("Nœud arrêté : identité déjà utilisée".to_string()));
+                switch.set(st_fn, act_fn, None);
+                return Err(DaemonError::Start(msg));
+            }
+        }
+    }
     // Réseau courant (`network.reseaux`) : liste d'amorçage de confiance
     // inscrite dans le code, puis adresses de la configuration.
     let network = s3m_protocol::network::current();
@@ -3259,6 +3276,7 @@ pub async fn start_with(
         force_relay: config.force_relay,
         external: declared_external(&config),
         assume_listen_public: false,
+        mdns: config.mdns,
         records_file: Some(config.data_dir.join("dht_records.json")),
     })
     .await
@@ -3410,6 +3428,7 @@ pub async fn start_with(
                 }
             };
             sh.node_entry.lock().unwrap().proof_ready = true;
+            let mut provided_ip: Option<std::net::IpAddr> = None;
             loop {
                 // Sauvegarde pas encore reprise : rien n'est publié (elle
                 // serait écrasée).
@@ -3421,6 +3440,23 @@ pub async fn start_with(
                     let n = sh.nat.lock().unwrap();
                     (announced_direct(&sh.config, &n), n.announced())
                 };
+                // Index par adresse IP publique : déclaration de fournisseur
+                // pour l'adresse directe publiée (`network.decouverte-noeuds`).
+                {
+                    let ip = direct
+                        .as_ref()
+                        .and_then(|(ip, _)| ip.parse::<std::net::IpAddr>().ok());
+                    if ip != provided_ip {
+                        let n = s3m_protocol::network::current();
+                        if let Some(old) = &provided_ip {
+                            let _ = dht.unprovide(s3m_protocol::network::ip_key(n, old)).await;
+                        }
+                        if let Some(new) = &ip {
+                            let _ = dht.provide(s3m_protocol::network::ip_key(n, new)).await;
+                        }
+                        provided_ip = ip;
+                    }
+                }
                 // Sans adresse publiable, l'entrée est publiée quand même
                 // (pointeur de snapshot, clé d'annonce), sans adresse
                 // (`network.traversee-nat#annonce`).

@@ -43,6 +43,7 @@ async fn node(
         external: vec![],
         records_file: None,
         assume_listen_public: seed == 0x71,
+        mdns: false,
     })
     .await
     .unwrap()

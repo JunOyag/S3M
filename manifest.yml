@@ -146,6 +146,22 @@ pages:
       - network::data_live_in_a_folder_per_network_and_the_other_network_is_refused
       - lan_setup::a_new_connector_finds_a_temporary_node_of_its_own_network_only
 
+  - id: network.decouverte-noeuds
+    kind: narrative
+    path: 01-network-dht/decouverte-noeuds.md
+    title: "Découverte de Nœuds par le Connecteur"
+    section: "§2"
+    refs: [network.reseaux, network.bootstrap, network.traversee-nat, network.dht-directory, network.NodeEntry, protocols.echange-blocs, deploiement.appairage-admin, deploiement.packaging, securite.incidents-compromissions]
+    verified_by:
+      - network::the_public_ip_index_key_is_bound_to_the_network_and_the_address
+      - discovery::an_entry_publishes_an_ip_only_as_a_direct_address
+      - discovery::a_connector_finds_the_nodes_of_its_ip_and_the_nearest_ones
+      - lan::local_node_is_found_by_mdns_and_confirmed_by_probe
+      - node_moved::connector_finds_its_node_again_after_an_address_change
+      - twin::only_announcements_of_our_own_identity_count
+      - twin::running_node_with_the_same_identity_is_detected_on_the_lan
+      - daemon::fixing_the_identity_enables_upnp_and_keeps_mdns
+
   - id: network.bootstrap
     kind: narrative
     path: 01-network-dht/bootstrap.md
@@ -1300,7 +1316,7 @@ pages:
       - admin::recovery_input_accepts_the_words_only
       - appairage::a_temporary_node_is_configured_remotely_with_its_pairing_code
       - appairage::a_configured_node_is_administered_with_the_totp_code_only
-      - daemon::fixing_the_identity_enables_upnp_and_disables_mdns
+      - daemon::fixing_the_identity_enables_upnp_and_keeps_mdns
 
   # ------------------------------------------------------------ agilité crypto
   - id: agilite.kem-vs-nike
