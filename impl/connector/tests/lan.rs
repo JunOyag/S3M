@@ -1,4 +1,6 @@
-//! Recherche des Nœuds du réseau local (`network.bootstrap` § réseau local).
+//! Recherche des Nœuds du réseau local (`network.bootstrap` § réseau local) :
+//! depuis le 2026-11-30, seul un Nœud à configurer s'y annonce ; un Nœud
+//! configuré n'est jamais trouvé ainsi.
 
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -14,7 +16,7 @@ fn pk(s: &[u8; 32]) -> [u8; 32] {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn local_node_is_found_by_mdns_and_confirmed_by_probe() {
+async fn a_configured_node_is_not_announced_on_the_lan() {
     let seed = [0x5A; 32];
     let _node = start(NetConfig {
         node_seed: seed,
@@ -30,15 +32,14 @@ async fn local_node_is_found_by_mdns_and_confirmed_by_probe() {
         force_relay: false,
         external: vec![],
         assume_listen_public: false,
-        mdns: true,
         records_file: None,
     })
     .await
     .unwrap();
     let found = scan(Duration::from_secs(5)).await.unwrap();
     assert!(
-        found.iter().any(|n| n.node_id == pk(&seed)),
-        "nœud local introuvable : {found:?}"
+        !found.iter().any(|n| n.node_id == pk(&seed)),
+        "Nœud configuré annoncé sur le réseau local : {found:?}"
     );
 }
 

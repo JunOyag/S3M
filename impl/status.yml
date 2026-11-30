@@ -287,7 +287,7 @@ entries:
       - daemon::critical_actions_need_the_node_2fa_or_wait_72_hours
       - daemon::saved_state_roundtrips_users_partners_and_addresses
       - daemon::connector_watches_its_node_keeps_a_rescue_grant_and_serves_its_dashboard
-      - lan::local_node_is_found_by_mdns_and_confirmed_by_probe
+      - lan::a_configured_node_is_not_announced_on_the_lan
     notes: >-
       Livrés (2026-11-20) : exécutables s3m-node et
       s3m-connector (init + config JSON, phrase de récupération BIP-39),
