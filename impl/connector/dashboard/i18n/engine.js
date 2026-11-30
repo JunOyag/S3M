@@ -40,7 +40,10 @@
       return m;
     });
     re += esc(row[0].slice(last)) + "$";
-    TPL.push([new RegExp(re), names, row[col]]);
+    // Modèle très court à plusieurs paramètres (« {0} sur {1} ») : ses
+    // paramètres restent courts, sans quoi il avalerait n'importe quelle phrase.
+    const literal = row[0].replace(PARAM, "").replace(/\s+/g, "").length;
+    TPL.push([new RegExp(re), names, row[col], names.length > 1 && literal < 12]);
   }
   // Paramètres d'un modèle : `{nom}` ou `{0}` ; `{}` : par position.
   function fill(t, params) {
@@ -70,8 +73,9 @@
     const v = exact(k);
     if (v !== undefined) return v;
     if (!/[A-Za-zÀ-ÿ]{2}/.test(k)) return undefined;
-    for (const [re, names, target] of TPL) {
+    for (const [re, names, target, short] of TPL) {
       const m = re.exec(k);
+      if (m && short && m.slice(1).some((x) => x.length > 40)) continue;
       if (m) {
         const p = {};
         names.forEach((n, j) => {
@@ -95,9 +99,15 @@
   // Clés envoyées par les moteurs : `⟦clé⟧` ou `⟦clé|{paramètres}⟧`,
   // paramètres eux-mêmes à clés ; un instant Unix devient une date locale.
   const OPEN = "⟦", CLOSE = "⟧";
+  // Tailles écrites en français par les moteurs (« 1,5 Gio ») : unités de la langue.
+  const SIZE_UNITS = { o: "unit.b", Ko: "unit.kb", Kio: "unit.kb", Mo: "unit.mb", Mio: "unit.mb", Go: "unit.gb", Gio: "unit.gb", To: "unit.tb", Tio: "unit.tb", Po: "unit.pb" };
+  function sizes(v) {
+    if (col === 0) return v;
+    return v.replace(/(\d+(?:[.,]\d+)?)\s?(Kio|Mio|Gio|Tio|Ko|Mo|Go|To|Po|o)(?![A-Za-zÀ-ÿ])/g, (m, n, u) => n.replace(",", ".") + " " + byKey(SIZE_UNITS[u]));
+  }
   function param(v) {
     if (/^\d{10}$/.test(v) && +v > 1.4e9 && +v < 4.2e9) return new Date(+v * 1000).toLocaleString(lang);
-    return decode(v);
+    return sizes(decode(v));
   }
   function decode(s) {
     if (s.indexOf(OPEN) < 0) return s;
@@ -145,6 +155,11 @@
   }
   function tr(s) {
     if (typeof s !== "string") return s;
+    // Infobulle de plusieurs lignes (aide + « Cliquer pour trier ») : ligne par ligne.
+    if (s.trim().indexOf("\n") >= 0) return s.split("\n").map(tr1).join("\n");
+    return tr1(s);
+  }
+  function tr1(s) {
     if (s.indexOf(OPEN) >= 0) {
       const d = decode(s);
       // Texte affiché en tête de cellule : majuscule initiale, comme ailleurs.

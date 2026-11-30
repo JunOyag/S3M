@@ -108,6 +108,13 @@
   #banner strong { flex: 1 1 240px; }
   dialog table { margin-top: 8px; }
   @media (max-width: 640px) { td.num.date, th.num.date { display: none; } }
+  /* Polices Unicode : Segoe UI / Cascadia (barre oblique inverse « \ »
+     correcte), Malgun Gothic / Noto Sans KR pour le coréen (jamais Gulim,
+     qui affiche « ₩ »). */
+  :root { --font: "Segoe UI", "Noto Sans", "Noto Sans KR", "Malgun Gothic", "Apple SD Gothic Neo", system-ui, sans-serif;
+          --mono: "Cascadia Mono", Consolas, "DejaVu Sans Mono", "Noto Sans Mono", "Malgun Gothic", monospace; }
+  body, button, input, textarea, select { font-family: var(--font); }
+  td, code, .code, ol.words, textarea.to-copy, .mono { font-family: var(--mono); }
 </style>
 </head>
 <body>

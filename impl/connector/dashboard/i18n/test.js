@@ -43,6 +43,16 @@ eq(en.s3mT("⟦label.save⟧"), "Save", "marqueur");
 eq(fr.s3mT("⟦label.save⟧"), "Enregistrer", "marqueur en français");
 eq(ko.s3mT('⟦node2fa.done|{"0":"⟦label.save⟧"}⟧'), "지연 작업 실행됨: 저장", "marqueur imbriqué");
 eq(en.s3mT('⟦explorer.moved_n|{"n":"3"}⟧ !'), "3 item(s) moved !", "marqueur dans un texte");
+// Retours de la passe de traduction (2026-11-30).
+const hint = "Double-clic : ouvrir un dossier ou télécharger un fichier. Clic : sélectionner (Ctrl+clic : ajouter, Maj+clic : intervalle, Ctrl+A : tout, toutes pages). Glissez des fichiers ou des dossiers ici pour les importer ; glissez des éléments sur un dossier (ou sur l'emplacement en haut) pour les y déplacer.";
+eq(ko.s3mT(hint).startsWith("두 번 클릭"), true, "aide de l'explorateur, pas avalée par « {0} sur {1} »");
+eq(en.s3mT("Favoris"), "Favourites", "titre de section");
+eq(en.s3mT("État"), "State", "colonne");
+eq(en.s3mT("Phrase de passe\nCliquer pour trier"), "Passphrase\nClick to sort", "infobulle de plusieurs lignes");
+eq(en.T("unit.minutes", { n: 5 }), "5 minutes", "unité");
+eq(ko.T("unit.b"), "바이트", "octets en coréen");
+eq(en.s3mT('⟦space.used_of|{"0":"1,5 Gio","1":"10 Gio","2":"15"}⟧'), "1.5 GB used of 10 GB (15 %)", "tailles des moteurs");
+eq(en.s3mT("Périphérique"), "Device", "accès Périphérique");
 // Catalogue : chaque modèle a les mêmes paramètres dans toutes les langues.
 const cat = vm.runInNewContext(src.slice(0, src.indexOf(";\n") + 1) + "; S3M_CATALOG");
 const P = /\{([A-Za-z0-9_]*)(?::[^}]*)?\}/g;

@@ -123,6 +123,13 @@ pub fn keyify_str(s: &str) -> Option<String> {
     }
     for (tpl, key) in TEMPLATES {
         if let Some(vals) = capture(tpl, t) {
+            // Modèle très court à plusieurs paramètres (« {0} sur {1} ») :
+            // paramètres courts seulement, sinon il avalerait toute phrase.
+            let (lits, _) = parse(tpl);
+            let literal: usize = lits.iter().map(|l| l.chars().filter(|c| !c.is_whitespace()).count()).sum();
+            if vals.len() > 1 && literal < 12 && vals.iter().any(|(_, v)| v.chars().count() > 40) {
+                continue;
+            }
             let mut p = Map::new();
             for (n, v) in vals {
                 let v = keyify_str(&v).unwrap_or(v);

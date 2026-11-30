@@ -1,4 +1,7 @@
 // Dashboard local S3m (Nœud et Connecteur, même fichier).
+// Libellé du catalogue (i18n.js), en français par défaut.
+const T = window.T || ((k) => k);
+const NUM = (n, digits) => Number(n).toLocaleString(window.s3mLang || "fr", { maximumFractionDigits: digits || 0 });
 // Jeton remis par le fragment d'URL (#token=…), retenu par le navigateur
 // pour cette adresse et retiré de la barre d'adresse : l'adresse nue peut
 // être mise en favori (docs/07-deploiement/packaging.md § API locale).
@@ -92,7 +95,7 @@ const LABELS = {
   "mutations en attente": ["Modifications en attente", ""],
   "volume en attente (octets)": ["Taille", "Volume des modifications faites sur cet appareil et pas encore reçues par votre Nœud."],
   "budget hors ligne (octets)": ["Budget hors ligne", "Volume maximal de modifications gardées sur cet appareil pendant une coupure (4 Gio par défaut)."],
-  "intervalle de surveillance (s)": ["Intervalle de surveillance (secondes)", "Fréquence des vérifications de la joignabilité du Nœud."],
+  "intervalle de surveillance (s)": ["Intervalle de surveillance", "Fréquence des vérifications de la joignabilité du Nœud."],
   "configuration": ["Configuration", ""],
 
   // ---- Écriture d'urgence (Connecteur)
@@ -746,13 +749,13 @@ function cap(s) {
 
 // Valeur lisible selon son libellé : tailles en octets, instants Unix.
 function bytes(n) {
-  const u = ["o", "Ko", "Mo", "Go", "To", "Po"];
+  const u = ["unit.b", "unit.kb", "unit.mb", "unit.gb", "unit.tb", "unit.pb"];
   let i = 0;
   while (n >= 1024 && i < u.length - 1) {
     n /= 1024;
     i++;
   }
-  return (i ? n.toFixed(n < 10 ? 1 : 0).replace(".", ",") : String(n)) + " " + u[i];
+  return NUM(n, i && n < 10 ? 1 : 0) + " " + T(u[i]);
 }
 
 // Libellés de tailles et de quantités : jamais pris pour des dates.
@@ -774,12 +777,12 @@ function shortDuration(sec) {
   return sec + "s";
 }
 function humanDuration(sec) {
-  if (sec === 0) return "0 (aucune)";
+  if (sec === 0) return T("unit.none");
   const parts = [];
-  for (const [n, one, many] of [[86400, "jour", "jours"], [3600, "heure", "heures"], [60, "minute", "minutes"], [1, "seconde", "secondes"]]) {
+  for (const [n, one, many] of [[86400, "unit.day", "unit.days"], [3600, "unit.hour", "unit.hours"], [60, "unit.minute", "unit.minutes"], [1, "unit.second", "unit.seconds"]]) {
     const q = Math.floor(sec / n);
     if (q) {
-      parts.push(q + " " + (q > 1 ? many : one));
+      parts.push(T(q > 1 ? many : one, { n: q }));
       sec -= q * n;
     }
   }
@@ -1113,9 +1116,9 @@ function render(value, key) {
         next.disabled = st.page >= pages - 1;
         prev.addEventListener("click", () => { st.page--; fill(); });
         next.addEventListener("click", () => { st.page++; fill(); });
-        foot.append(prev, el("span", `page ${st.page + 1} / ${pages} · ${rows.length} lignes`, "muted"), next);
+        foot.append(prev, el("span", T("table.page_rows", { page: st.page + 1, pages: pages, n: NUM(rows.length) }), "muted"), next);
       } else if (rows.length) {
-        foot.append(el("span", `${rows.length} ligne${rows.length > 1 ? "s" : ""}`, "muted"));
+        foot.append(el("span", T(rows.length > 1 ? "table.rows" : "table.row", { n: NUM(rows.length) }), "muted"));
       }
       if (key) {
         const csv = el("button", "Exporter en CSV", "small");

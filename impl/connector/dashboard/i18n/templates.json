@@ -314,5 +314,17 @@
 ["settings.help_restart", "{0} (au prochain redémarrage)", "{0} (at the next restart)", "{0}(다음 재시작 때)"],
 ["shares.revoked_suffix", "{0} (retiré)", "{0} (revoked)", "{0}(철회됨)"],
 ["health.users_n", "{0} utilisateur(s)", "{0} user(s)", "사용자 {0}명"],
-["settings.webhook_help", "Reçoit {0} en JSON (supervision, messagerie d'équipe) ; vide : aucun.", "Receives {0} as JSON (monitoring, team chat); empty: none.", "{0}을(를) JSON으로 받습니다(모니터링, 팀 메신저). 비우면 없음."]
+["settings.webhook_help", "Reçoit {0} en JSON (supervision, messagerie d'équipe) ; vide : aucun.", "Receives {0} as JSON (monitoring, team chat); empty: none.", "{0}을(를) JSON으로 받습니다(모니터링, 팀 메신저). 비우면 없음."],
+["unit.day", "{n} jour", "{n} day", "{n}일"],
+["unit.days", "{n} jours", "{n} days", "{n}일"],
+["unit.hour", "{n} heure", "{n} hour", "{n}시간"],
+["unit.hours", "{n} heures", "{n} hours", "{n}시간"],
+["unit.minute", "{n} minute", "{n} minute", "{n}분"],
+["unit.minutes", "{n} minutes", "{n} minutes", "{n}분"],
+["unit.second", "{n} seconde", "{n} second", "{n}초"],
+["unit.seconds", "{n} secondes", "{n} seconds", "{n}초"],
+["table.page_rows", "page {page} / {pages} · {n} lignes", "page {page} / {pages} · {n} rows", "{page} / {pages} 페이지 · {n}행"],
+["table.row", "{n} ligne", "{n} row", "{n}행"],
+["table.rows", "{n} lignes", "{n} rows", "{n}행"],
+["msg.s3m_connector_pseudo", "Connecteur S3m — {pseudo}", "S3m Connector — {pseudo}", "S3m 커넥터 — {pseudo}"]
 ]

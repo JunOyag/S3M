@@ -87,13 +87,14 @@ function status(text, err) {
 }
 
 function size(n) {
-  const u = ["o", "Ko", "Mo", "Go", "To"];
+  const u = ["unit.b", "unit.kb", "unit.mb", "unit.gb", "unit.tb"];
   let i = 0;
   while (n >= 1024 && i < u.length - 1) {
     n /= 1024;
     i++;
   }
-  return (i ? n.toFixed(n < 10 ? 1 : 0).replace(".", ",") : String(n)) + " " + u[i];
+  const v = Number(n).toLocaleString(window.s3mLang || "fr", { maximumFractionDigits: i && n < 10 ? 1 : 0 });
+  return v + " " + T(u[i]);
 }
 
 // Icônes (SVG : un dossier prend sa couleur).
