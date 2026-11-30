@@ -25,11 +25,11 @@ param(
     [string]$Racine = "D:\nodes",
     [int]$Nombre = 30,
     [int]$PremierPort = 4101,
-    [int]$CapaciteGo = 2,
+    [int]$CapaciteGo = 50,
     # Partenaires minimum par stripe (0 = valeur normale, 6).
     [int]$MinPartenaires = 0,
     # Rattachement automatique : quota par utilisateur (Mo) et utilisateurs au plus.
-    [int]$QuotaMo = 256,
+    [int]$QuotaMo = 1024,
     [int]$UtilisateursMax = 4,
     [switch]$SansRattachementAuto,
     # Réapplique la configuration aux Nœuds déjà créés.
