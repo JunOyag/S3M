@@ -390,9 +390,9 @@ async fn storage_balance_follows_attach_and_manual_offer_settings() {
 }
 
 /// Identité fixée par l'assistant (`deploiement.appairage-admin#temporaire`) :
-/// UPnP activé, mDNS coupé, enregistrés dans `node.json`.
+/// UPnP activé, mDNS gardé (`network.bootstrap#reseau-local`), dans `node.json`.
 #[test]
-fn fixing_the_identity_enables_upnp_and_disables_mdns() {
+fn fixing_the_identity_enables_upnp_and_keeps_mdns() {
     let dir = temp_dir("identity-fixed");
     let path = dir.join("node.json");
     let mut init = config(&dir);
@@ -401,9 +401,9 @@ fn fixing_the_identity_enables_upnp_and_disables_mdns() {
     std::fs::write(&path, serde_json::to_string_pretty(&init).unwrap()).unwrap();
     let mut c = Config::load(&path).unwrap();
     s3m_node::setup::on_identity_fixed(&mut c).unwrap();
-    assert!(c.upnp && !c.mdns);
+    assert!(c.upnp && c.mdns);
     let saved = Config::load(&path).unwrap();
-    assert!(saved.upnp && !saved.mdns);
+    assert!(saved.upnp && saved.mdns);
 }
 
 /// Adresse directe publiée (`network.traversee-nat#annonce`) : adresse et

@@ -12,6 +12,7 @@ pub mod cloud_folder;
 pub mod contacts;
 pub mod daemon;
 pub mod dht_directory;
+pub mod discovery;
 pub mod drive;
 pub mod emergency;
 pub mod exchange;

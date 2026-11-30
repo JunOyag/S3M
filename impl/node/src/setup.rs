@@ -151,15 +151,13 @@ fn act(st: &mut State, seed_file: &PathBuf, name: &str, v: &Value) -> Result<Val
 }
 
 /// Identité fixée (`deploiement.appairage-admin#temporaire`) : ouverture
-/// de port UPnP activée, annonce mDNS coupée (seul un Nœud à configurer
-/// s'annonce sur le réseau local), enregistrés dans `node.json`.
+/// de port UPnP activée, enregistrée dans `node.json` ; l'annonce mDNS
+/// garde son réglage (`network.bootstrap#reseau-local`).
 pub fn on_identity_fixed(config: &mut Config) -> Result<(), String> {
     config.upnp = true;
-    config.mdns = false;
     if let Some(path) = config.source.as_deref() {
         crate::settings::edit_raw(path, |file| {
             file["upnp"] = json!(true);
-            file["mdns"] = json!(false);
         })?;
     }
     Ok(())

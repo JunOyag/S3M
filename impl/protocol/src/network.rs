@@ -52,6 +52,17 @@ pub fn is_foreign_identify(protocol_version: &str, n: Network) -> bool {
         .any(|&o| o != n && protocol_version == identify_protocol(o))
 }
 
+/// Clé d'index des Nœuds par adresse IP publique
+/// (`network.decouverte-noeuds#meme-ip`) :
+/// `SHA-256("s3m/<réseau>/ip-publique/v1" ‖ IP)`, IP en texte (IPv6 sous
+/// forme canonique). Les Nœuds qui publient cette adresse s'en déclarent
+/// fournisseurs Kademlia.
+pub fn ip_key(n: Network, ip: &std::net::IpAddr) -> Vec<u8> {
+    let mut m = n.tag_bytes(b"s3m/ip-publique/v1");
+    m.extend_from_slice(ip.to_string().as_bytes());
+    s3m_core::symmetric_suite::hash_sha256(&m).to_vec()
+}
+
 /// Nœuds d'amorçage de confiance du réseau, inscrits dans le code.
 pub fn bootstrap(n: Network) -> &'static [&'static str] {
     match n {

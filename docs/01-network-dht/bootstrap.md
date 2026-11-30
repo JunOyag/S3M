@@ -20,22 +20,31 @@ tard (arbitrage du 2026-11-19, `impl/SPEC_GAPS.md`).
 
 ## Découverte sur le réseau local {: #reseau-local }
 
-Ajout du 2026-11-20, restreint le 2026-11-30 : **seul un Nœud à configurer**
-(sous [identité temporaire](../07-deploiement/appairage-admin.md#temporaire))
-s'annonce sur le réseau local par **mDNS** (libp2p, `mdns: true` dans la
-configuration initiale), avec cette identité, sur son port d'administration.
-Il ne répond pas au `Probe` mais au `hello` du canal d'administration
-(`mode: setup`), et l'assistant de premier lancement du Connecteur
-([`deploiement.packaging`](../07-deploiement/packaging.md#barre-des-taches))
-le liste comme « à configurer ». L'annonce ne révèle que la présence d'un
-Nœud S3m à configurer et son adresse locale.
+Ajout du 2026-11-20, révisé le 2026-11-30. Un Nœud s'annonce sur le réseau
+local par **mDNS** (libp2p), selon le réglage `mdns` de `node.json`,
+**activé par défaut** :
+
+- **Nœud à configurer** (sous [identité temporaire](../07-deploiement/appairage-admin.md#temporaire)) :
+  annonce de cette identité sur son port d'administration. Il ne répond pas
+  au `Probe` mais au `hello` du canal d'administration (`mode: setup`), et
+  le Connecteur le liste comme « à configurer ».
+- **Nœud configuré** : annonce de son identité définitive et de ses adresses
+  d'écoute, **sur le réseau local seulement**. Ces adresses locales ne sont
+  jamais publiées dans l'annuaire ni ajoutées à sa table de routage
+  ([`network.traversee-nat`](traversee-nat.md#annonce)) ; les Nœuds
+  découverts ainsi n'entrent pas non plus dans la table de routage. Le
+  Connecteur le confirme par un `Probe` et le liste dans « Nœuds du réseau
+  local » ([`network.decouverte-noeuds`](decouverte-noeuds.md)).
+  `mdns: false` coupe l'annonce.
+
+L'annonce ne révèle que la présence d'un Nœud S3m et son adresse locale. Un
+Nœud de l'autre réseau S3m qui s'annonce est écarté : `Probe` et `hello` sont
+liés au réseau ([`network.reseaux`](reseaux.md#couches)).
 
 **Recherche permanente** (arbitrage du 2026-11-30) : un Connecteur cherche
-**toujours** les Nœuds temporaires du réseau local appartenant au **même
-réseau S3m** (mainnet ou testnet), en plus de l'annuaire. Le `hello` passe
-par le canal d'administration, lié au réseau
-([`network.reseaux`](reseaux.md#couches)), si bien qu'un Nœud temporaire de
-l'autre réseau n'est jamais listé.
+**toujours** les Nœuds du réseau local appartenant au **même réseau S3m**
+(mainnet ou testnet), à configurer ou configurés, en plus de l'annuaire
+([`network.decouverte-noeuds`](decouverte-noeuds.md)).
 
 - Assistant de premier lancement : recherche à l'ouverture puis toutes les
   30 s ; les Nœuds à configurer sont listés avec « Ouvrir son assistant »
@@ -48,16 +57,14 @@ l'autre réseau n'est jamais listé.
   identités du poste (`dht_peers.json`) et une adresse saisie. Un Nœud à
   configurer n'en fait pas partie et ne sert jamais de point d'entrée.
 
-Dès que l'identité est fixée, le Nœud cesse toute annonce et toute écoute
-mDNS (`mdns: false` est enregistré dans `node.json`) : un Nœud configuré
-n'est trouvé que par l'annuaire DHT, à partir de son identifiant, et ses
-adresses de réseau local ne sont jamais publiées
-([`network.traversee-nat`](traversee-nat.md#annonce)).
-
 **Nœud qui change d'adresse** (box, DHCP, autre réseau) : il republie son
-entrée Node ([`network.traversee-nat`](traversee-nat.md#annonce)) ; un
+entrée Node ([`network.traversee-nat`](traversee-nat.md#annonce)). Un
 Connecteur dont le Nœud reste injoignable relit cette entrée et essaie les
-adresses publiées.
+adresses publiées ; il le recherche aussi sur le réseau local par son
+identité (même `node_id`), au plus toutes les 2 minutes. L'adresse qui
+répond est retenue, pour le réseau S3m courant (fichier `node.addr` du
+dossier du réseau, ignoré s'il désigne un autre `PeerId`), et préférée au
+démarrage suivant ; la configuration n'est pas réécrite.
 
 ## Amorçage d'un Nœud {: #amorcage-noeud }
 

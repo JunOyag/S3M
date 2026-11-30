@@ -56,3 +56,21 @@ fn each_network_has_its_trusted_bootstrap_list() {
     assert_eq!(all.len(), 2);
     assert_eq!(all[1], extra);
 }
+
+/// Clé d'index par IP publique (`network.decouverte-noeuds#meme-ip`) :
+/// vecteur calculé indépendamment (SHA-256 de la chaîne exacte), propre au
+/// réseau et à l'adresse.
+#[test]
+fn the_public_ip_index_key_is_bound_to_the_network_and_the_address() {
+    use sha2::{Digest, Sha256};
+    let ip: std::net::IpAddr = "203.0.113.9".parse().unwrap();
+    let want = Sha256::digest(b"s3m/testnet/ip-publique/v1203.0.113.9").to_vec();
+    assert_eq!(ip_key(Network::Testnet, &ip), want);
+    assert_ne!(ip_key(Network::Mainnet, &ip), want);
+    assert_ne!(ip_key(Network::Testnet, &"203.0.113.10".parse().unwrap()), want);
+    let v6: std::net::IpAddr = "2001:0db8:0000::0001".parse().unwrap();
+    assert_eq!(
+        ip_key(Network::Mainnet, &v6),
+        Sha256::digest(b"s3m/mainnet/ip-publique/v12001:db8::1").to_vec()
+    );
+}

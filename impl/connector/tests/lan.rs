@@ -1,6 +1,6 @@
 //! Recherche des Nœuds du réseau local (`network.bootstrap` § réseau local) :
-//! depuis le 2026-11-30, seul un Nœud à configurer s'y annonce ; un Nœud
-//! configuré n'est jamais trouvé ainsi.
+//! un Nœud configuré qui s'annonce (`mdns`, par défaut) est trouvé et
+//! confirmé par un `Probe`.
 
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -16,7 +16,7 @@ fn pk(s: &[u8; 32]) -> [u8; 32] {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_configured_node_is_not_announced_on_the_lan() {
+async fn local_node_is_found_by_mdns_and_confirmed_by_probe() {
     let seed = [0x5A; 32];
     let _node = start(NetConfig {
         network: s3m_protocol::network::Network::Mainnet,
@@ -33,15 +33,20 @@ async fn a_configured_node_is_not_announced_on_the_lan() {
         force_relay: false,
         external: vec![],
         assume_listen_public: false,
+        mdns: true,
         records_file: None,
     })
     .await
     .unwrap();
-    let found = scan(Duration::from_secs(5)).await.unwrap();
-    assert!(
-        !found.iter().any(|n| n.node_id == pk(&seed)),
-        "Nœud configuré annoncé sur le réseau local : {found:?}"
-    );
+    let mut found = Vec::new();
+    for _ in 0..3 {
+        found = scan(Duration::from_secs(5)).await.unwrap();
+        if found.iter().any(|n| n.node_id == pk(&seed)) {
+            break;
+        }
+    }
+    let n = found.iter().find(|n| n.node_id == pk(&seed));
+    assert!(n.is_some_and(|n| !n.to_configure), "nœud local introuvable : {found:?}");
 }
 
 /// Recherches répétées (Nœud injoignable : toutes les 2 minutes) : aucune

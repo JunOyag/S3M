@@ -78,6 +78,10 @@ ouverte par UPnP le remplace s'il y en a une). L'entrée Node est publiée même
 snapshot, clé d'annonce) : le Nœud n'est alors joignable que par les pairs
 qui le connaissent déjà. Un Nœud à configurer (identité temporaire) ne publie
 rien ([`deploiement.appairage-admin`](../07-deploiement/appairage-admin.md#temporaire)).
+L'annonce mDNS d'un Nœud ([`network.bootstrap`](bootstrap.md#reseau-local))
+reste confinée au réseau local : elle ne publie rien dans l'annuaire. Un
+Nœud qui publie une adresse directe s'y déclare aussi par son adresse IP
+publique ([`network.decouverte-noeuds`](decouverte-noeuds.md#meme-ip)).
 
 Les pairs, la recherche de partenaires, la restauration et le Connecteur
 essaient les adresses dans l'ordre publié.
