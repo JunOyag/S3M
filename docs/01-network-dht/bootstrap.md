@@ -18,34 +18,56 @@ tard (arbitrage du 2026-11-19, `impl/SPEC_GAPS.md`).
 
 ## Découverte sur le réseau local {: #reseau-local }
 
-Ajout du 2026-11-20. Chaque Nœud s'annonce sur le réseau local par **mDNS**
-(libp2p, désactivable par `mdns: false`) ; les Nœuds découverts ainsi
-entrent aussi dans sa table DHT. L'assistant de premier lancement du
-Connecteur ([`deploiement.packaging`](../07-deploiement/packaging.md#barre-des-taches))
-écoute ces annonces quelques secondes, vérifie chaque candidat par un
-`Probe` ([`protocols.echange-blocs`](../04-protocols/echange-blocs.md)) et
-propose la liste ; le `node_id` se déduit du `PeerId` annoncé. L'annonce ne
-révèle que la présence d'un Nœud S3m et son adresse locale.
+Ajout du 2026-11-20, restreint le 2026-11-30 : **seul un Nœud à configurer**
+(sous [identité temporaire](../07-deploiement/appairage-admin.md#temporaire))
+s'annonce sur le réseau local par **mDNS** (libp2p, `mdns: true` dans la
+configuration initiale), avec cette identité, sur son port d'administration.
+Il ne répond pas au `Probe` mais au `hello` du canal d'administration
+(`mode: setup`), et l'assistant de premier lancement du Connecteur
+([`deploiement.packaging`](../07-deploiement/packaging.md#barre-des-taches))
+le liste comme « à configurer ». L'annonce ne révèle que la présence d'un
+Nœud S3m à configurer et son adresse locale.
 
-Un Nœud encore sous [identité temporaire](../07-deploiement/appairage-admin.md#temporaire)
-s'annonce de même, avec cette identité, sur son port d'administration ; il
-ne répond pas au `Probe` mais au `hello` du canal d'administration
-(`mode: setup`), et l'assistant le liste comme « à configurer ».
+Dès que l'identité est fixée, le Nœud cesse toute annonce et toute écoute
+mDNS (`mdns: false` est enregistré dans `node.json`) : un Nœud configuré
+n'est trouvé que par l'annuaire DHT, à partir de son identifiant, et ses
+adresses de réseau local ne sont jamais publiées
+([`network.traversee-nat`](traversee-nat.md#annonce)).
 
-**Nœud qui change d'adresse** (box, DHCP, autre réseau) : un Connecteur dont
-le Nœud reste injoignable, y compris aux adresses de son entrée DHT, le
-recherche sur le réseau local par son identité (même `node_id`), au plus
-toutes les 2 minutes. L'adresse qui répond est retenue (fichier `node.addr`
-des données du Connecteur, ignoré s'il désigne un autre `PeerId`) et
-préférée au démarrage suivant ; la configuration n'est pas réécrite.
+**Nœud qui change d'adresse** (box, DHCP, autre réseau) : il republie son
+entrée Node ([`network.traversee-nat`](traversee-nat.md#annonce)) ; un
+Connecteur dont le Nœud reste injoignable relit cette entrée et essaie les
+adresses publiées.
+
+## Amorçage d'un Nœud {: #amorcage-noeud }
+
+Précisé le 2026-11-30. Les adresses `bootstrap` de `node.json`
+(`/ip4/…/tcp/…/p2p/<PeerId>`) servent **uniquement à rejoindre un réseau
+existant** :
+
+1. connexion aux Nœuds d'amorçage, puis requête d'amorçage Kademlia
+   (recherche de son propre identifiant), renouvelée périodiquement :
+   découverte des autres Nœuds **de proche en proche** (les adresses reçues
+   des pairs n'entrent dans la table de routage que si elles sont
+   publiques) ;
+2. à la première requête d'amorçage réussie, **rafraîchissement de
+   l'annuaire local** : chaque entrée rechargée du disque
+   (`dht_records.json`) est relue sur le réseau et remplacée par la version
+   la plus récente trouvée (vérifiée par les règles habituelles : `seq`
+   strictement croissant, horodatage jamais antérieur).
+
+Elles ne deviennent jamais des adresses du Nœud lui-même (ni directes, ni
+via relais) : seules les règles de
+[`network.traversee-nat`](traversee-nat.md#annonce) décident de ce qui est
+publié. Un Nœud d'amorçage peut servir de relais s'il a une adresse
+publique.
 
 **Annuaire sans le Nœud** (ajout du 2026-11-24) : le Nœud est souvent le
 seul Nœud d'amorçage DHT d'un Connecteur. Tant que l'annuaire répond, le
 Connecteur garde (fichier `dht_peers.json`, 32 adresses au plus) les
 adresses des partenaires de son catalogue de dispersion et celles de sa
 table de routage ; il s'en sert comme Nœuds d'amorçage supplémentaires au
-démarrage, et les ajoute — avec les autres Nœuds trouvés sur le réseau
-local — quand son Nœud est hors ligne. L'écriture d'urgence
+démarrage, et les ajoute quand son Nœud est hors ligne. L'écriture d'urgence
 ([`protocols.espace-secours`](../04-protocols/espace-secours.md)) et la
 lecture de secours ([`protocols.integrite-lecture`](../04-protocols/integrite-lecture.md#noeud-hors-ligne))
 restent ainsi possibles.
@@ -93,16 +115,17 @@ Aucun état local préexistant n'est requis — seule la seed BIP-39 suffit
    est implémentée avec lui (Phase 4), pas par cet id.
 
 Dans l'assistant de premier lancement (ajout du 2026-11-25), une identité
-reprise déclenche aussitôt cette résolution : points d'entrée = Nœuds du
-réseau local et Nœuds vus par les autres identités du poste
-(`dht_peers.json`) ; le Nœud du rattachement le plus récent est choisi et le
+reprise déclenche aussitôt cette résolution : points d'entrée = Nœuds vus
+par les autres identités du poste (`dht_peers.json`) et adresse de Nœud
+saisie (les Nœuds configurés ne s'annoncent plus sur le réseau local depuis
+le 2026-11-30, voir [Découverte sur le réseau local](#reseau-local)) ; le Nœud du rattachement le plus récent est choisi et le
 sel de cet attachement repris ([`crypto.k-attach`](../03-crypto/k-attach.md)).
 Sans entrée User, l'Utilisateur saisit l'identité de son Nœud
 (identifiant de 64 caractères hexadécimaux ou PeerId), dont l'entrée Node
 est cherchée de proche en proche dans l'annuaire ; une empreinte
 ([`deploiement.pseudos`](../07-deploiement/pseudos.md)) n'étant pas une
 clé de l'annuaire, elle n'est reconnue que parmi les Nœuds déjà connus
-(réseau local, table de routage).
+(table de routage).
 
 Entrée User expirée (plus de 6 mois sans appareil connecté) : le Nœud,
 choisi par l'Utilisateur, rend la racine courante et son descripteur

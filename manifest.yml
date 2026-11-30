@@ -119,6 +119,8 @@ pages:
       - nat::announced_addresses_put_direct_tcp_first_then_quic_then_relays
       - nat::connector_reaches_a_node_behind_nat_through_its_relay
       - entries::node_entry_is_accepted_with_proof_on_tagged_pub_node
+      - daemon::only_configured_or_upnp_public_addresses_are_published
+      - partnering::lan_addresses_are_never_announced_and_preferred_on_the_same_lan
 
   - id: network.bootstrap
     kind: narrative
@@ -132,6 +134,7 @@ pages:
       - bootstrap::unknown_user_without_cache_is_an_explicit_error
       - bootstrap::migration_pointer_is_followed_one_hop_only
       - bootstrap::local_cache_roundtrips_and_rejects_corruption
+      - partition::local_entries_are_replaced_by_newer_ones_after_bootstrap
 
   # ------------------------------------------------------ schemas: network.*
   - id: network.DhtEnvelope
@@ -1272,6 +1275,7 @@ pages:
       - admin::recovery_input_accepts_the_words_only
       - appairage::a_temporary_node_is_configured_remotely_with_its_pairing_code
       - appairage::a_configured_node_is_administered_with_the_totp_code_only
+      - daemon::fixing_the_identity_enables_upnp_and_disables_mdns
 
   # ------------------------------------------------------------ agilité crypto
   - id: agilite.kem-vs-nike

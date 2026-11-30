@@ -89,8 +89,9 @@ pub struct Config {
     #[serde(default)]
     pub upkeep: UpkeepConfig,
     /// Adresse publique annoncée dans l'entrée DHT Node (IP joignable par
-    /// les Connecteurs et partenaires). Absente : IP d'écoute de l'échange
-    /// de blocs si elle est explicite.
+    /// les Connecteurs et partenaires). Absente : adresse de la box ouverte
+    /// par UPnP, sinon aucune adresse directe. Une adresse de réseau local
+    /// n'est jamais publiée (`network.traversee-nat#annonce`).
     #[serde(default)]
     pub public_ip: Option<String>,
     /// Port public de l'échange de blocs (défaut : port d'écoute).
@@ -119,7 +120,9 @@ pub struct Config {
     /// Alertes critiques hors tableau de bord (`deploiement.packaging#alertes`).
     #[serde(default)]
     pub alerts: crate::alerts::AlertConfig,
-    /// Ouverture automatique du port sur la box (UPnP).
+    /// Ouverture automatique du port sur la box (UPnP). Désactivée dans la
+    /// configuration initiale, activée dès l'identité fixée
+    /// (`crate::setup::on_identity_fixed`).
     #[serde(default = "default_true")]
     pub upnp: bool,
     /// Service de relais rendu aux Nœuds derrière un NAT.
@@ -133,8 +136,9 @@ pub struct Config {
     /// Réserver des relais même sans NAT détecté.
     #[serde(default)]
     pub force_relay: bool,
-    /// Annonce sur le réseau local (mDNS) : l'assistant du Connecteur trouve
-    /// ce Nœud.
+    /// Annonce sur le réseau local (mDNS) du Nœud à configurer : l'assistant
+    /// du Connecteur le trouve. Coupée dès l'identité fixée ; un Nœud
+    /// configuré ne s'annonce jamais (`network.bootstrap#reseau-local`).
     #[serde(default = "default_true")]
     pub mdns: bool,
     /// Administration à distance par le canal `/s3m/admin/1`
@@ -233,15 +237,12 @@ pub fn node_recovery_pub(mnemonic: &str, index: u32) -> Result<[u8; 32], DaemonE
         .to_bytes())
 }
 
-/// Adresse TCP directe annoncée : configuration, sinon adresse externe
-/// confirmée par la traversée de NAT, sinon IP et port d'écoute explicites.
+/// Adresse TCP directe publiée (`network.traversee-nat#annonce`) :
+/// adresse et port publics paramétrés, sinon adresse de la box et port
+/// ouverts par UPnP, sinon aucune. Jamais une adresse de réseau local, ni
+/// une adresse observée par un pair ou celle d'un Nœud d'amorçage.
 pub fn announced_direct(c: &Config, nat: &NatState) -> Option<(String, u16)> {
-    if c.public_ip.is_none() {
-        if let Some((ip, port)) = nat.direct_tcp() {
-            return Some((ip, c.public_port.unwrap_or(port)));
-        }
-    }
-    announced_addr(c)
+    announced_addr(c).or_else(|| nat.published_tcp())
 }
 
 /// Adresses externes déclarées par `public_ip` (TCP et QUIC, même port).
@@ -259,19 +260,28 @@ pub fn declared_external(c: &Config) -> Vec<Multiaddr> {
     .collect()
 }
 
-/// Adresse annoncée : configuration, sinon IP et port d'écoute explicites.
+/// Adresse publique paramétrée : `public_ip` (adresse publique seulement)
+/// et `public_port`, à défaut port d'écoute.
 pub fn announced_addr(c: &Config) -> Option<(String, u16)> {
-    let listen: Multiaddr = c.listen_addrs().first()?.parse().ok()?;
-    let (mut ip, mut port) = (None, 0);
-    for p in listen.iter() {
-        match p {
-            libp2p::multiaddr::Protocol::Ip4(v) if !v.is_unspecified() => ip = Some(v.to_string()),
-            libp2p::multiaddr::Protocol::Tcp(v) => port = v,
-            _ => {}
-        }
+    let ip = c.public_ip.clone()?;
+    if !ip
+        .parse::<std::net::IpAddr>()
+        .is_ok_and(|a| crate::net::is_public_ip(&a))
+    {
+        return None;
     }
-    let ip = c.public_ip.clone().or(ip)?;
-    let port = c.public_port.unwrap_or(port);
+    let listen_port = c
+        .listen_addrs()
+        .first()
+        .and_then(|l| l.parse::<Multiaddr>().ok())
+        .and_then(|m| {
+            m.iter().find_map(|p| match p {
+                libp2p::multiaddr::Protocol::Tcp(v) => Some(v),
+                _ => None,
+            })
+        })
+        .unwrap_or(0);
+    let port = c.public_port.unwrap_or(listen_port);
     (port != 0).then_some((ip, port))
 }
 
@@ -3180,26 +3190,9 @@ pub async fn start_with(
         .iter()
         .map(|s| parse(s))
         .collect::<Result<Vec<_>, _>>()?;
-    // Identité déjà annoncée sur le réseau local par un autre Nœud :
-    // pas de pile réseau (`securite.incidents-compromissions#identite-dupliquee`).
-    if config.mdns {
-        let me = crate::twin::peer_id_of(seed).map_err(|e| start(&e))?;
-        if let Ok(twins) = crate::twin::scan(me, crate::twin::SCAN).await {
-            if !twins.is_empty() {
-                let msg = crate::twin::message(&twins);
-                let page = json!({
-                    "titre": "Nœud S3m — identité déjà utilisée",
-                    "alerte": { "problème": msg.clone(), "identifiant réseau": me.to_string() },
-                    "actions": [],
-                });
-                let st_fn: crate::local_http::StatusFn = Arc::new(move || page.clone());
-                let act_fn: crate::local_http::ActionFn =
-                    Arc::new(|_, _| Err("Nœud arrêté : identité déjà utilisée".to_string()));
-                switch.set(st_fn, act_fn, None);
-                return Err(DaemonError::Start(msg));
-            }
-        }
-    }
+    // Identité dupliquée : plus de contrôle mDNS (un Nœud configuré ne
+    // s'annonce pas), relecture de l'annuaire seule
+    // (`securite.incidents-compromissions#identite-dupliquee`).
     let node_net = crate::net::start(NetConfig {
         node_seed: seed,
         listen,
@@ -3222,7 +3215,6 @@ pub async fn start_with(
         force_relay: config.force_relay,
         external: declared_external(&config),
         assume_listen_public: false,
-        mdns: config.mdns,
         records_file: Some(config.data_dir.join("dht_records.json")),
     })
     .await
@@ -3385,12 +3377,10 @@ pub async fn start_with(
                     let n = sh.nat.lock().unwrap();
                     (announced_direct(&sh.config, &n), n.announced())
                 };
-                if direct.is_none() && addrs.is_empty() {
-                    sh.node_entry.lock().unwrap().last_error = Some(
-                        "aucune adresse joignable encore (public_ip, UPnP ou relais en attente)"
-                            .into(),
-                    );
-                } else {
+                // Sans adresse publiable, l'entrée est publiée quand même
+                // (pointeur de snapshot, clé d'annonce), sans adresse
+                // (`network.traversee-nat#annonce`).
+                {
                     let snapshot = sh.snapshot_pointer.lock().unwrap().clone();
                     let (announce, name) = {
                         let s = sh.service.lock().unwrap();

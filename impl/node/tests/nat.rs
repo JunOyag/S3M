@@ -40,7 +40,6 @@ async fn node(
         relays,
         force_relay,
         external: vec![],
-        mdns: false,
         records_file: None,
         assume_listen_public: seed == 0x71,
     })
@@ -93,13 +92,9 @@ async fn one_swarm_carries_dht_blocks_and_relayed_reachability() {
     );
     let relayed: Multiaddr = n.nat.lock().unwrap().relayed[0].parse().unwrap();
     assert!(relayed.iter().any(|p| matches!(p, Protocol::P2pCircuit)));
-    assert!(n
-        .nat
-        .lock()
-        .unwrap()
-        .announced()
-        .iter()
-        .any(|x| x.contains("p2p-circuit")));
+    // Relais d'adresse locale (127.0.0.1) : jamais publié
+    // (`network.traversee-nat#annonce`).
+    assert!(n.nat.lock().unwrap().announced().is_empty());
 
     // C joint N uniquement par l'adresse via relais.
     let c = node(0x74, vec![r_addr], vec![], false).await;
@@ -137,6 +132,9 @@ async fn one_swarm_carries_dht_blocks_and_relayed_reachability() {
     );
 }
 
+/// Annonce (`network.traversee-nat#annonce`) : adresses publiables (TCP
+/// puis QUIC), relais publics ; jamais d'adresse observée par un pair, de
+/// réseau local, ni de relais d'adresse locale.
 #[test]
 fn announced_addresses_put_direct_tcp_first_then_quic_then_relays() {
     let me = libp2p::identity::Keypair::generate_ed25519()
@@ -146,16 +144,34 @@ fn announced_addresses_put_direct_tcp_first_then_quic_then_relays() {
         .public()
         .to_peer_id();
     let n = NatState {
-        external: vec![
+        published: vec![
             format!("/ip4/203.0.113.9/udp/4002/quic-v1/p2p/{me}"),
             format!("/ip4/203.0.113.9/tcp/4002/p2p/{me}"),
+            format!("/ip4/192.168.1.20/tcp/4002/p2p/{me}"),
         ],
-        relayed: vec![format!(
-            "/ip4/198.51.100.1/tcp/4002/p2p/{relay}/p2p-circuit/p2p/{me}"
-        )],
+        // Adresse observée par le Nœud d'amorçage : jamais publiée.
+        external: vec![format!("/ip4/198.51.100.7/tcp/51000/p2p/{me}")],
+        relayed: vec![
+            format!("/ip4/198.51.100.1/tcp/4002/p2p/{relay}/p2p-circuit/p2p/{me}"),
+            format!("/ip4/192.168.1.5/tcp/4001/p2p/{relay}/p2p-circuit/p2p/{me}"),
+            format!("/ip4/100.64.0.9/tcp/4001/p2p/{relay}/p2p-circuit/p2p/{me}"),
+        ],
+        lan: vec![format!("/ip4/192.168.1.20/tcp/4002/p2p/{me}")],
         ..Default::default()
     };
     let a = n.announced();
+    assert_eq!(a.len(), 3, "{a:?}");
     assert!(a[0].contains("/tcp/") && a[1].contains("/quic-v1") && a[2].contains("p2p-circuit"));
-    assert_eq!(n.direct_tcp(), Some(("203.0.113.9".into(), 4002)));
+    assert!(a.iter().all(|x| !x.contains("192.168.") && !x.contains("100.64.") && !x.contains("198.51.100.7")));
+    assert_eq!(n.published_tcp(), Some(("203.0.113.9".into(), 4002)));
+    assert_eq!(n.direct_tcp(), Some(("198.51.100.7".into(), 51000)));
+
+    // Ni adresse paramétrée, ni UPnP, ni relais : rien.
+    let none = NatState {
+        external: vec![format!("/ip4/198.51.100.7/tcp/51000/p2p/{me}")],
+        lan: vec![format!("/ip4/10.0.0.5/tcp/4001/p2p/{me}")],
+        ..Default::default()
+    };
+    assert!(none.announced().is_empty());
+    assert_eq!(none.published_tcp(), None);
 }

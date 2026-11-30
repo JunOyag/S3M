@@ -284,7 +284,11 @@ différée, indicateur des synchronisations en attente et action
   (`creer-noeuds.ps1`, `lancer-noeuds.ps1`, `arreter-noeuds.ps1`) créent,
   lancent et arrêtent des dizaines de Nœuds sur une même machine, chacun
   avec ses ports, sans UPnP, rattachement automatique des utilisateurs
-  activé.
+  activé. Sans adresse publique paramétrée ni UPnP, ces Nœuds ne publient
+  aucune adresse directe dans l'annuaire
+  ([`network.traversee-nat`](../01-network-dht/traversee-nat.md#annonce)) :
+  ils ne se joignent que par leurs adresses d'amorçage et via relais
+  publics.
 - **Connecteur** : **binaire Rust natif**, indépendant du Nœud (peut
   tourner sur une machine distincte). Le moteur (cryptographie, système de
   fichiers, DHT) est entièrement en Rust. **TypeScript ne concerne que
@@ -324,7 +328,9 @@ synchronisation courantes :
   (24 mots), ou reprise d'une identité existante par ses 24 mots, recherche des
   Nœuds du réseau local
   ([`network.bootstrap`](../01-network-dht/bootstrap.md#reseau-local)).
-  Tous sont listés, y compris ceux à configurer (identité temporaire).
+  Seuls les Nœuds à configurer (identité temporaire) s'y annoncent depuis
+  le 2026-11-30 ; un Nœud déjà configuré se désigne par son adresse ou son
+  identifiant.
   Ceux qui n'acceptent pas de nouveaux utilisateurs portent le badge
   « Fermé au rattachement automatique » (ajout du 2026-11-28) :
   `ProbeReply.accepting_users` est vrai si le rattachement automatique est
