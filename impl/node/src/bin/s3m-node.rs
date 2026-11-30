@@ -93,6 +93,31 @@ fn init(dir: &Path, identity: bool) -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
+/// Fichier de configuration désigné en argument : un dossier vaut son
+/// `node.json` ; dossier sans configuration : message qui indique `init`.
+fn config_arg(arg: &str) -> Result<PathBuf, String> {
+    let p = PathBuf::from(arg);
+    if p.is_dir() {
+        let f = p.join("node.json");
+        if f.is_file() {
+            return Ok(f);
+        }
+        return Err(format!(
+            "{} est un dossier sans node.json : créez d'abord le Nœud avec « s3m-node{net} init {} »",
+            p.display(),
+            p.display(),
+            net = match s3m_protocol::network::current() {
+                s3m_protocol::network::Network::Mainnet => String::new(),
+                n => format!(" --net {n}"),
+            }
+        ));
+    }
+    if !p.exists() {
+        return Err(format!("{} introuvable", p.display()));
+    }
+    Ok(p)
+}
+
 /// Configuration sous le réseau courant (dossiers `<réseau>/`).
 fn load_config(path: &Path) -> Result<Config, s3m_node::daemon::DaemonError> {
     Ok(Config::load(path)?.for_network(s3m_protocol::network::current()))
@@ -349,9 +374,15 @@ async fn main() {
                 Err(e) => Err(e.into()),
             }
         }
-        [cmd, config] if cmd == "blacklist-clear" => blacklist_clear(Path::new(config)),
+        [cmd, config] if cmd == "blacklist-clear" => match config_arg(config) {
+            Ok(p) => blacklist_clear(&p),
+            Err(e) => Err(e.into()),
+        },
         [cmd, root] if cmd == "essais-reconcilier" => reconcile(Path::new(root)),
-        [config] => run(Path::new(config)).await,
+        [config] => match config_arg(config) {
+            Ok(p) => run(&p).await,
+            Err(e) => Err(e.into()),
+        },
         _ => Err(
             "usage : s3m-node [--net mainnet|testnet] init <répertoire> [--identite] | geoip-update <répertoire de données> | blacklist-clear <config.json> | essais-reconcilier <racine> | <config.json>".into(),
         ),
