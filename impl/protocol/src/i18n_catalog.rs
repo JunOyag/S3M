@@ -633,6 +633,7 @@ pub static EXACT: &[(&str, &str)] = &[
     ("Langue", "label.language"),
     ("Langue de l'affichage", "label.display_language"),
     ("Latence (ms)", "label.latency_ms"),
+    ("Le Nœud a redémarré avec son identité définitive : administrez-le désormais depuis le tableau de bord de S3m avec le code 2FA.", "msg.node_restarted_with_its_permanent_identity"),
     ("Le Nœud cherche des partenaires tout seul ; laissez-le connecté.", "label.node_finds_partners"),
     ("Le Nœud devra être déverrouillé à chaque démarrage. Continuer ?", "label.the_node_will_need_to_be_unlocked"),
     ("Le Nœud qui stocke vos fichiers.", "label.the_node_that_stores_your_files"),

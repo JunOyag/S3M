@@ -3710,7 +3710,7 @@ fn state_dir(c: &Config) -> Result<(), DaemonError> {
     Ok(())
 }
 
-const ASSETS: &[Asset] = &[
+pub const ASSETS: &[Asset] = &[
     // Décodeur de QR code jsQR 1.4.0 (Apache-2.0, github.com/cozmo/jsQR).
     (
         "jsqr.js",

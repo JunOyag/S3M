@@ -260,7 +260,8 @@ struct SetupState {
     notify: Option<oneshot::Sender<PathBuf>>,
 }
 
-const ASSETS: &[Asset] = &[
+/// Fichiers de la page : `index.html` charge `app.js` et `i18n.js` (traduction).
+pub const ASSETS: &[Asset] = &[
     (
         "logo.png",
         "image/png",
@@ -275,6 +276,10 @@ const ASSETS: &[Asset] = &[
         "app.js",
         "text/javascript; charset=utf-8",
         include_bytes!("../dashboard/app.js"),
+    ),    (
+        "i18n.js",
+        "text/javascript; charset=utf-8",
+        include_bytes!("../dashboard/i18n.js"),
     ),
 ];
 

@@ -288,6 +288,7 @@ entries:
       - daemon::saved_state_roundtrips_users_partners_and_addresses
       - daemon::connector_watches_its_node_keeps_a_rescue_grant_and_serves_its_dashboard
       - lan::a_configured_node_is_not_announced_on_the_lan
+      - assets::every_page_serves_the_scripts_of_its_index_including_the_translation
     notes: >-
       Livrés (2026-11-20) : exécutables s3m-node et
       s3m-connector (init + config JSON, phrase de récupération BIP-39),
