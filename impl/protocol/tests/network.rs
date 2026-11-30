@@ -49,7 +49,7 @@ fn each_network_has_its_trusted_bootstrap_list() {
     );
     assert_eq!(
         bootstrap(Network::Testnet),
-        &["/ip4/82.236.27.159/tcp/20885/p2p/12D3KooWR7WEoLMhreDWAf4KSnZuY2BYYYNeSH69Xpb4vLBAHH8d"]
+        &["/ip4/82.236.27.159/tcp/20885/p2p/12D3KooWCtudj9sVgBHZg3hgxh3qvAnEKojWLurU87ELeMBANL4Q"]
     );
     let extra = "/ip4/203.0.113.1/tcp/4001/p2p/12D3KooWR7WEoLMhreDWAf4KSnZuY2BYYYNeSH69Xpb4vLBAHH8d".to_string();
     let all = bootstrap_with(Network::Testnet, &[extra.clone(), bootstrap(Network::Testnet)[0].to_string()]);

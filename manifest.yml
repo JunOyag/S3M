@@ -140,6 +140,7 @@ pages:
       - network::nodes_of_different_networks_cannot_talk
       - network::data_of_the_other_network_is_refused
       - network::data_and_volumes_live_in_a_folder_per_network
+      - network::trusted_bootstrap_addresses_are_valid_multiaddrs_with_a_peer_id
       - network::the_net_option_selects_the_network_and_defaults_to_mainnet
       - network::the_trusted_list_of_the_network_is_added_to_the_configuration
       - network::data_live_in_a_folder_per_network_and_the_other_network_is_refused

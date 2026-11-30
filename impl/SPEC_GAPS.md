@@ -796,6 +796,11 @@ sur chaque réseau avec les nouveaux formats ?
 présente pas le `PeerId` attendu, connexion refusée) ; contournable par une
 adresse `bootstrap` dans la configuration.
 
+**Résolution partielle** (utilisateur, 2026-11-30) : testnet —
+`12D3KooWCtudj9sVgBHZg3hgxh3qvAnEKojWLurU87ELeMBANL4Q` (Nœud relancé sur
+testnet), inscrit dans `boot_testnet.rs`. Mainnet : `PeerId` encore à fournir
+(l'ancien `12D3KooWR7WE…` date d'avant le marquage des réseaux).
+
 ## network.reseaux — Protocoles libp2p standard sur QUIC
 
 **Constat** (2026-11-30) : sur QUIC (sans Noise), les protocoles libp2p

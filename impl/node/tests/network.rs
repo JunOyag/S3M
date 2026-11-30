@@ -102,3 +102,15 @@ fn data_and_volumes_live_in_a_folder_per_network() {
     let m = c.for_network(Network::Mainnet);
     assert_eq!(m.data_dir, std::path::Path::new("data").join("mainnet"));
 }
+
+/// Listes d'amorçage en dur : multiaddrs valides terminées par un `PeerId`
+/// (une adresse invalide empêcherait le Nœud de démarrer).
+#[test]
+fn trusted_bootstrap_addresses_are_valid_multiaddrs_with_a_peer_id() {
+    for n in Network::ALL {
+        for a in s3m_protocol::network::bootstrap(n) {
+            let m: Multiaddr = a.parse().unwrap_or_else(|e| panic!("{n} : {a} : {e}"));
+            assert!(matches!(m.iter().last(), Some(Protocol::P2p(_))), "{n} : {a}");
+        }
+    }
+}
