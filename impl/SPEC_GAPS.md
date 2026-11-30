@@ -767,6 +767,10 @@ du canal d'administration, lié au réseau (un Nœud temporaire de l'autre
 réseau est écarté). Pour un Nœud configuré, la liste d'amorçage de confiance
 inscrite dans le code (`network.reseaux`) donne l'accès à l'annuaire ; une
 adresse saisie reste possible. Test : `lan_setup::a_new_connector_finds_a_temporary_node_of_its_own_network_only`.
+Précision (utilisateur, 2026-11-30) : la recherche des Nœuds temporaires est
+**permanente**, y compris pour un Connecteur configuré et en marche (toutes
+les 2 min, avec « Ouvrir son assistant » dans son tableau de bord), en plus
+de l'annuaire joint par la liste de confiance du réseau sélectionné.
 
 ## network.reseaux — Réseaux mainnet et testnet hermétiques
 
