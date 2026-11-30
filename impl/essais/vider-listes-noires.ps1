@@ -17,6 +17,9 @@
 param(
     [string]$Racine = "D:\nodes",
     [switch]$Redemarrer,
+    # Réseau des Nœuds d'essai (network.reseaux) : testnet par défaut.
+    [ValidateSet("mainnet", "testnet")]
+    [string]$Net = "testnet",
     [string]$Exe = (Join-Path $PSScriptRoot "..\dist\windows\s3m-node.exe")
 )
 $ErrorActionPreference = "Stop"
@@ -46,7 +49,7 @@ foreach ($d in $dirs) {
         $ignores++
         continue
     }
-    $out = & $Exe blacklist-clear (Join-Path $d.FullName "node.json") 2>&1
+    $out = & $Exe --net $Net blacklist-clear (Join-Path $d.FullName "node.json") 2>&1
     if ($LASTEXITCODE -ne 0) {
         Write-Host "$($d.Name) : échec — $out"
         continue
@@ -57,5 +60,5 @@ foreach ($d in $dirs) {
 Write-Host "$vides Nœud(s) traité(s), $ignores laissé(s) en marche."
 
 if ($Redemarrer) {
-    & (Join-Path $PSScriptRoot "lancer-noeuds.ps1") -Racine $Racine -Exe $Exe
+    & (Join-Path $PSScriptRoot "lancer-noeuds.ps1") -Racine $Racine -Exe $Exe -Net $Net
 }

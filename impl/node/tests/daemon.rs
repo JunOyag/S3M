@@ -34,6 +34,7 @@ fn config(dir: &std::path::Path) -> Config {
         dht_listen: None,
         blocks_listen: None,
         bootstrap: vec![],
+        trusted_bootstrap: false,
         api_port: 0,
         dispersal: Default::default(),
         upkeep: Default::default(),
@@ -323,7 +324,8 @@ async fn critical_actions_need_the_node_2fa_or_wait_72_hours() {
     let dir = temp_dir("node2fa");
     let (sh, _url) = start(config(&dir)).await.unwrap();
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
-    let st = status(&sh, now);
+    let st = status(&sh, now);
+
     s3m_protocol::i18n::assert_no_french(&st);
     assert!(st["bandeau"]["texte"].as_str().unwrap().contains("2FA"));
     // Le formulaire d'une action critique porte le champ « code 2FA ».
@@ -368,7 +370,8 @@ async fn storage_balance_follows_attach_and_manual_offer_settings() {
         s.partner_policy.offer_auto = false;
         s.partner_policy.offer_bytes = 10 * G;
     }
-    let st = status(&sh, now);
+    let st = status(&sh, now);
+
     s3m_protocol::i18n::assert_no_french(&st);
     let b = &st["équilibre du stockage"];
     assert_eq!(b["espace des utilisateurs"], "0.0 Gio / 0.0 Gio", "{b}");
@@ -381,7 +384,8 @@ async fn storage_balance_follows_attach_and_manual_offer_settings() {
     };
     assert!(!banners(&st).iter().any(|t| t.contains("espace offert")));
     sh.service.lock().unwrap().partner_policy.offer_bytes = 90 * G;
-    let st = status(&sh, now);
+    let st = status(&sh, now);
+
     s3m_protocol::i18n::assert_no_french(&st);
     assert!(banners(&st).iter().any(|t| t.contains("espace offert")), "bandeau d'alerte");
     assert!(banners(&st).iter().any(|t| t.contains("2FA")), "le bandeau 2FA reste");

@@ -14,6 +14,10 @@
 //! s3m-node <config.json>       démarre le Nœud (premier lancement : identité
 //!                              temporaire et assistant, deploiement.appairage-admin)
 //! ```
+//!
+//! Option `--net <mainnet|testnet>`, à toute place (`network.reseaux`) :
+//! réseau du processus, mainnet par défaut. Les données sont rangées dans
+//! `<data_dir>/<réseau>/` et `<volume>/<réseau>/`.
 
 use std::path::{Path, PathBuf};
 
@@ -39,6 +43,7 @@ fn init(dir: &Path, identity: bool) -> Result<(), Box<dyn std::error::Error>> {
         dht_listen: None,
         blocks_listen: None,
         bootstrap: vec![],
+        trusted_bootstrap: true,
         api_port: 8765,
         dispersal: Default::default(),
         upkeep: Default::default(),
@@ -88,11 +93,37 @@ fn init(dir: &Path, identity: bool) -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
+/// Configuration sous le réseau courant (dossiers `<réseau>/`).
+fn load_config(path: &Path) -> Result<Config, s3m_node::daemon::DaemonError> {
+    Ok(Config::load(path)?.for_network(s3m_protocol::network::current()))
+}
+
+/// Retire `--net <réseau>` (ou `--net=<réseau>`) des arguments et fixe le
+/// réseau du processus ; mainnet sans option.
+fn take_network(args: &mut Vec<String>) -> Result<(), String> {
+    let mut net = s3m_protocol::network::Network::Mainnet;
+    let mut i = 0;
+    while i < args.len() {
+        if let Some(v) = args[i].strip_prefix("--net=") {
+            net = v.parse()?;
+            args.remove(i);
+        } else if args[i] == "--net" {
+            let v = args.get(i + 1).ok_or("--net : réseau attendu (mainnet ou testnet)")?;
+            net = v.parse()?;
+            args.drain(i..i + 2);
+        } else {
+            i += 1;
+        }
+    }
+    s3m_protocol::network::set_current(net);
+    Ok(())
+}
+
 /// Variable posée sur le processus relancé par « Redémarrer le Nœud ».
 const RESTARTED_ENV: &str = "S3M_NODE_RESTARTED";
 
 async fn run(path: &Path) -> Result<(), Box<dyn std::error::Error>> {
-    let mut c = Config::load(path)?;
+    let mut c = load_config(path)?;
     let switch = Switch::new();
     std::fs::create_dir_all(&c.data_dir)?;
     // Relancé : l'ancien processus libère ses ports en quittant.
@@ -168,13 +199,15 @@ async fn run(path: &Path) -> Result<(), Box<dyn std::error::Error>> {
 /// processus.
 fn relaunch(config: &Path) -> Result<(), Box<dyn std::error::Error>> {
     // Phrase sous phrase de passe : transmise au nouveau processus.
-    let words = Config::load(config).ok().and_then(|c| {
+    let words = load_config(config).ok().and_then(|c| {
         (s3m_protocol::vault::storage(&c.seed_file) == s3m_protocol::vault::Storage::Passphrase)
             .then(|| s3m_protocol::vault::read(&c.seed_file).ok())
             .flatten()
     });
     let mut child = std::process::Command::new(std::env::current_exe()?)
         .arg(config)
+        .arg("--net")
+        .arg(s3m_protocol::network::current().name())
         .env(RESTARTED_ENV, "1")
         .stdin(if words.is_some() { std::process::Stdio::piped() } else { std::process::Stdio::null() })
         .spawn()?;
@@ -194,7 +227,7 @@ fn relaunch(config: &Path) -> Result<(), Box<dyn std::error::Error>> {
 /// Vide la liste noire d'un Nœud arrêté (un Nœud en marche réécrirait son
 /// état par-dessus).
 fn blacklist_clear(config: &Path) -> Result<(), Box<dyn std::error::Error>> {
-    let c = Config::load(config)?;
+    let c = load_config(config)?;
     let path = c.data_dir.join("dispersal.json");
     if !path.exists() {
         println!("Liste noire vide (aucun état de dispersion).");
@@ -226,7 +259,7 @@ fn reconcile(root: &Path) -> Result<(), Box<dyn std::error::Error>> {
         if !cfg.exists() {
             continue;
         }
-        let config = Config::load(&cfg)?;
+        let config = load_config(&cfg)?;
         let Ok(phrase) = s3m_protocol::vault::read(&config.seed_file) else {
             continue;
         };
@@ -294,7 +327,12 @@ fn reconcile(root: &Path) -> Result<(), Box<dyn std::error::Error>> {
 
 #[tokio::main]
 async fn main() {
-    let args: Vec<String> = std::env::args().skip(1).collect();
+    let mut args: Vec<String> = std::env::args().skip(1).collect();
+    if let Err(e) = take_network(&mut args) {
+        eprintln!("erreur : {e}");
+        std::process::exit(2);
+    }
+    println!("Réseau : {}", s3m_protocol::network::current());
     let result: Result<(), Box<dyn std::error::Error>> = match args.as_slice() {
         [cmd, dir] if cmd == "init" => init(Path::new(dir), false),
         [cmd, dir, flag] if cmd == "init" && flag == "--identite" => init(Path::new(dir), true),
@@ -315,7 +353,7 @@ async fn main() {
         [cmd, root] if cmd == "essais-reconcilier" => reconcile(Path::new(root)),
         [config] => run(Path::new(config)).await,
         _ => Err(
-            "usage : s3m-node init <répertoire> [--identite] | geoip-update <répertoire de données> | blacklist-clear <config.json> | essais-reconcilier <racine> | <config.json>".into(),
+            "usage : s3m-node [--net mainnet|testnet] init <répertoire> [--identite] | geoip-update <répertoire de données> | blacklist-clear <config.json> | essais-reconcilier <racine> | <config.json>".into(),
         ),
     };
     if let Err(e) = result {

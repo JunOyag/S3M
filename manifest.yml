@@ -122,6 +122,28 @@ pages:
       - daemon::only_configured_or_upnp_public_addresses_are_published
       - partnering::lan_addresses_are_never_announced_and_preferred_on_the_same_lan
 
+  - id: network.reseaux
+    kind: narrative
+    path: 01-network-dht/reseaux.md
+    title: "Réseaux mainnet et testnet"
+    section: "§2"
+    refs: [crypto.identity-derivation, crypto.symmetric-suite, network.dht-directory, network.DhtEnvelope, network.bootstrap, network.traversee-nat, protocols.echange-blocs, deploiement.appairage-admin, deploiement.packaging]
+    verified_by:
+      - network::tag_prefixes_only_s3m_strings
+      - network::the_same_seed_gives_different_identities_on_each_network
+      - network::kdf_outputs_differ_between_networks
+      - network::mainnet_is_the_default
+      - network::a_block_sealed_on_one_network_cannot_be_opened_on_the_other
+      - network::a_signature_from_the_other_network_is_rejected
+      - network::protocols_and_noise_prologue_are_specific_to_each_network
+      - network::each_network_has_its_trusted_bootstrap_list
+      - network::nodes_of_different_networks_cannot_talk
+      - network::data_of_the_other_network_is_refused
+      - network::data_and_volumes_live_in_a_folder_per_network
+      - network::the_net_option_selects_the_network_and_defaults_to_mainnet
+      - network::the_trusted_list_of_the_network_is_added_to_the_configuration
+      - network::data_live_in_a_folder_per_network_and_the_other_network_is_refused
+
   - id: network.bootstrap
     kind: narrative
     path: 01-network-dht/bootstrap.md

@@ -36,7 +36,7 @@ pub struct Marker {
 }
 
 fn marker_message(node_id: &[u8; 32], volume_id: u32) -> Vec<u8> {
-    let mut m = canonical_encode(&[MARKER_LABEL.as_bytes()]);
+    let mut m = canonical_encode(&[s3m_protocol::network::tag(MARKER_LABEL).as_bytes()]);
     m.extend_from_slice(node_id);
     m.extend_from_slice(&volume_id.to_be_bytes());
     m

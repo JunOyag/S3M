@@ -12,6 +12,25 @@ use libp2p::multiaddr::Protocol;
 use libp2p::request_response::{self, OutboundRequestId, ProtocolSupport};
 use libp2p::swarm::SwarmEvent;
 use libp2p::{identity, noise, tcp, yamux, Multiaddr, PeerId, StreamProtocol, Swarm};
+use s3m_protocol::network::{self as s3m_net, Network};
+
+/// Mise à niveau Noise liée au réseau (prologue `s3m/<réseau>/noise/v1`,
+/// `network.reseaux`) : un pair de l'autre réseau fait échouer la poignée
+/// de main.
+pub fn noise_upgrade(
+    n: Network,
+) -> impl Fn(&identity::Keypair) -> Result<noise::Config, noise::Error> + Clone {
+    let prologue = s3m_net::noise_prologue(n);
+    move |k: &identity::Keypair| noise::Config::new(k).map(|c| c.with_prologue(prologue.clone()))
+}
+
+/// Identify du réseau `n` : sans lui, le Nœud ferme la connexion.
+pub fn identify_behaviour(key: &identity::Keypair, n: Network) -> libp2p::identify::Behaviour {
+    libp2p::identify::Behaviour::new(libp2p::identify::Config::new(
+        s3m_net::identify_protocol(n).into(),
+        key.public(),
+    ))
+}
 use s3m_core::k_attach::derive_k_attach_as_user;
 use s3m_core::CoreError;
 use s3m_protocol::exchange::*;
@@ -155,29 +174,23 @@ impl BlockClient {
     pub fn start_with(keypair: identity::Keypair) -> Result<Self, ExchangeError> {
         let net = |e: &dyn std::fmt::Display| ExchangeError::Network(e.to_string());
         let peer_id = keypair.public().to_peer_id();
+        let n = s3m_net::current();
         let swarm = libp2p::SwarmBuilder::with_existing_identity(keypair)
             .with_tokio()
-            .with_tcp(
-                tcp::Config::default(),
-                noise::Config::new,
-                yamux::Config::default,
-            )
+            .with_tcp(tcp::Config::default(), noise_upgrade(n), yamux::Config::default)
             .map_err(|e| net(&e))?
             .with_quic()
-            .with_relay_client(noise::Config::new, yamux::Config::default)
+            .with_relay_client(noise_upgrade(n), yamux::Config::default)
             .map_err(|e| net(&e))?
             .with_behaviour(|key, relay_client| Behaviour {
                 rr: request_response::Behaviour::<FrameCodec>::new(
-                    [(StreamProtocol::new(PROTOCOL), ProtocolSupport::Outbound)],
+                    [(StreamProtocol::new(s3m_net::blocks_protocol(n)), ProtocolSupport::Outbound)],
                     request_response::Config::default()
                         .with_request_timeout(Duration::from_secs(30)),
                 ),
                 relay_client,
                 dcutr: libp2p::dcutr::Behaviour::new(key.public().to_peer_id()),
-                identify: libp2p::identify::Behaviour::new(libp2p::identify::Config::new(
-                    "/s3m/id/1.0.0".into(),
-                    key.public(),
-                )),
+                identify: identify_behaviour(key, n),
             })
             .map_err(|e| net(&e))?
             .with_swarm_config(|c| c.with_idle_connection_timeout(Duration::from_secs(60)))

@@ -79,10 +79,18 @@ fn open(target: &str) {
         .spawn();
 }
 
+/// Valeur de démarrage automatique, une par réseau (`S3m`, `S3m testnet`).
+fn run_value() -> String {
+    match s3m_protocol::network::current() {
+        s3m_protocol::network::Network::Mainnet => RUN_VALUE.to_string(),
+        n => format!("{RUN_VALUE} {n}"),
+    }
+}
+
 fn autostart_enabled() -> bool {
     winreg::RegKey::predef(winreg::enums::HKEY_CURRENT_USER)
         .open_subkey(RUN_KEY)
-        .and_then(|k| k.get_value::<String, _>(RUN_VALUE))
+        .and_then(|k| k.get_value::<String, _>(run_value()))
         .is_ok()
 }
 
@@ -91,10 +99,13 @@ fn set_autostart(on: bool) {
     if let Ok((key, _)) = hkcu.create_subkey(RUN_KEY) {
         if on {
             if let Ok(exe) = std::env::current_exe() {
-                let _ = key.set_value(RUN_VALUE, &format!("\"{}\"", exe.display()));
+                let _ = key.set_value(
+                    run_value(),
+                    &format!("\"{}\" --net {}", exe.display(), s3m_protocol::network::current()),
+                );
             }
         } else {
-            let _ = key.delete_value(RUN_VALUE);
+            let _ = key.delete_value(run_value());
         }
     }
 }
@@ -109,7 +120,11 @@ const REMOVE_ENV: &str = "S3M_REMOVE_IDENTITY";
 /// ensuite quitter.
 fn restart_with(var: &str, dir: &Path) {
     if let Ok(exe) = std::env::current_exe() {
-        let _ = std::process::Command::new(exe).env(var, dir).spawn();
+        let _ = std::process::Command::new(exe)
+            .arg("--net")
+            .arg(s3m_protocol::network::current().name())
+            .env(var, dir)
+            .spawn();
     }
 }
 
@@ -311,6 +326,8 @@ fn start_connector(
         let r = match Config::load(&path) {
             Err(e) => Err(e.to_string()),
             Ok(c) => {
+                // Liste d'amorçage de confiance du réseau (`network.reseaux`).
+                let c = c.with_trusted_bootstrap(s3m_protocol::network::current());
                 // Coffre local : phrase en clair rangée dans celui du système.
                 s3m_protocol::vault::auto_protect(&c.seed_file);
                 daemon::start(c, Arc::new(clock)).await.map_err(|e| e.to_string())
@@ -501,6 +518,12 @@ fn remove_identity(app: &Path, dir: &Path) {
 }
 
 fn main() {
+    // Réseau (`network.reseaux`) : `--net <mainnet|testnet>`, mainnet par défaut.
+    let mut args: Vec<String> = std::env::args().skip(1).collect();
+    if let Err(e) = daemon::take_network(&mut args) {
+        notify(&format!("S3m : {e}"));
+        return;
+    }
     let dir = app_dir();
     let _ = std::fs::create_dir_all(dir.join("logs"));
     *LOG.lock().unwrap() = std::fs::OpenOptions::new()

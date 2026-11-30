@@ -23,12 +23,15 @@ use crate::daemon::{
 use crate::lan::{node_id_of, scan, FoundNode};
 use crate::local_http::{self, ActionFn, Asset, StatusFn};
 
-/// Répertoire de l'application : `%APPDATA%\S3m` (sinon `./S3m`).
+/// Répertoire de l'application : `%APPDATA%\S3m\<réseau>` (sinon
+/// `./S3m/<réseau>`) — identités, configuration et journaux propres au réseau
+/// (`network.reseaux#stockage`).
 pub fn app_dir() -> PathBuf {
     std::env::var_os("APPDATA")
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from("."))
         .join("S3m")
+        .join(s3m_protocol::network::current().name())
 }
 
 /// Fichier de configuration du Connecteur.

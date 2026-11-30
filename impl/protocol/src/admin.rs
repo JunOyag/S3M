@@ -10,8 +10,7 @@ use serde_json::Value;
 use sha2::Sha256;
 use spake2::{Ed25519Group, Identity, Password, Spake2};
 
-/// Protocole libp2p du canal.
-pub const PROTOCOL: &str = "/s3m/admin/1";
+// Protocole libp2p du canal : `crate::network::admin_protocol`.
 /// Version annoncée par `hello`.
 pub const VERSION: u32 = 1;
 /// Identité SPAKE2 de l'appairage.
@@ -96,7 +95,7 @@ pub fn normalize_code(code: &str) -> String {
 pub fn pake_start(code: &str) -> (Spake2<Ed25519Group>, Vec<u8>) {
     Spake2::<Ed25519Group>::start_symmetric(
         &Password::new(normalize_code(code).as_bytes()),
-        &Identity::new(PAIRING_IDENTITY),
+        &Identity::new(&s3m_core::network::tag_bytes(PAIRING_IDENTITY)),
     )
 }
 

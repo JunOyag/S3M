@@ -75,12 +75,21 @@ async fn start_protected(c: Config) -> Result<(std::sync::Arc<Shared>, String), 
 
 #[tokio::main]
 async fn main() {
-    let args: Vec<String> = std::env::args().skip(1).collect();
+    let mut args: Vec<String> = std::env::args().skip(1).collect();
+    // Réseau (`network.reseaux`) : `--net <mainnet|testnet>`, mainnet par défaut.
+    let net = match s3m_connector::daemon::take_network(&mut args) {
+        Ok(n) => n,
+        Err(e) => {
+            eprintln!("erreur : {e}");
+            std::process::exit(2);
+        }
+    };
+    println!("Réseau : {net}");
     let result: Result<(), Box<dyn std::error::Error>> = match args.as_slice() {
         [cmd, dir] if cmd == "init" => init(Path::new(dir)),
         [config] => match Config::load(Path::new(config)) {
             Err(e) => Err(e.into()),
-            Ok(c) => match start_protected(c).await {
+            Ok(c) => match start_protected(c.for_network(net).with_trusted_bootstrap(net)).await {
                 Err(e) => Err(e.into()),
                 Ok((_shared, url)) => {
                     println!("Connecteur démarré.");
@@ -90,7 +99,7 @@ async fn main() {
                 }
             },
         },
-        _ => Err("usage : s3m-connector init <répertoire> | s3m-connector <config.json>".into()),
+        _ => Err("usage : s3m-connector [--net mainnet|testnet] init <répertoire> | s3m-connector [--net mainnet|testnet] <config.json>".into()),
     };
     if let Err(e) = result {
         eprintln!("erreur : {e}");

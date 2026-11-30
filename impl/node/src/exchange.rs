@@ -17,7 +17,7 @@ use futures::{AsyncReadExt, AsyncWriteExt, StreamExt};
 use libp2p::multiaddr::Protocol;
 use libp2p::request_response::{self, OutboundRequestId, ProtocolSupport};
 use libp2p::swarm::SwarmEvent;
-use libp2p::{identity, noise, tcp, yamux, Multiaddr, PeerId, StreamProtocol, Swarm};
+use libp2p::{identity, tcp, yamux, Multiaddr, PeerId, StreamProtocol, Swarm};
 use s3m_core::k_attach::derive_k_attach_as_node;
 use s3m_core::symmetric_suite::hash_sha256;
 use s3m_protocol::dht::verify_migration_pointer;
@@ -1870,25 +1870,28 @@ pub(crate) enum Cmd {
     Request(Box<(Multiaddr, Request, Reply)>),
 }
 
-type Behaviour = request_response::Behaviour<FrameCodec>;
+#[derive(libp2p::swarm::NetworkBehaviour)]
+struct Behaviour {
+    rr: request_response::Behaviour<FrameCodec>,
+    identify: libp2p::identify::Behaviour,
+}
 
 /// Construit un swarm d'échange de blocs (partagé avec le Connecteur par
-/// copie de ce motif : identité fournie, TCP + Noise + Yamux).
+/// copie de ce motif : identité fournie, TCP + Noise + Yamux, prologue et
+/// protocoles du réseau courant, `network.reseaux`).
 fn build_swarm(keypair: identity::Keypair) -> Result<Swarm<Behaviour>, ExchangeError> {
     let net = |e: &dyn std::fmt::Display| ExchangeError::Network(e.to_string());
+    let n = s3m_protocol::network::current();
     Ok(libp2p::SwarmBuilder::with_existing_identity(keypair)
         .with_tokio()
-        .with_tcp(
-            tcp::Config::default(),
-            noise::Config::new,
-            yamux::Config::default,
-        )
+        .with_tcp(tcp::Config::default(), crate::net::noise_upgrade(n), yamux::Config::default)
         .map_err(|e| net(&e))?
-        .with_behaviour(|_| {
-            request_response::Behaviour::new(
-                [(StreamProtocol::new(PROTOCOL), ProtocolSupport::Full)],
+        .with_behaviour(|key| Behaviour {
+            rr: request_response::Behaviour::new(
+                [(StreamProtocol::new(s3m_protocol::network::blocks_protocol(n)), ProtocolSupport::Full)],
                 request_response::Config::default().with_request_timeout(Duration::from_secs(30)),
-            )
+            ),
+            identify: crate::net::identify_behaviour(key, n),
         })
         .map_err(|e| net(&e))?
         .with_swarm_config(|c| c.with_idle_connection_timeout(Duration::from_secs(60)))
@@ -1990,7 +1993,7 @@ pub(crate) trait RrHost {
 
 impl RrHost for Swarm<Behaviour> {
     fn rr(&mut self) -> &mut request_response::Behaviour<FrameCodec> {
-        self.behaviour_mut()
+        &mut self.behaviour_mut().rr
     }
     fn connected(&self, peer: &PeerId) -> bool {
         self.is_connected(peer)
@@ -2179,7 +2182,7 @@ async fn run(
                 SwarmEvent::OutgoingConnectionError { peer_id: Some(p), error, .. } => {
                     el.on_dial_error(p, error.to_string());
                 }
-                SwarmEvent::Behaviour(ev) => el.on_event(&mut swarm, ev),
+                SwarmEvent::Behaviour(BehaviourEvent::Rr(ev)) => el.on_event(&mut swarm, ev),
                 _ => {}
             }
         }

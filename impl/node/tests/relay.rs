@@ -21,6 +21,7 @@ async fn node(
 ) -> NodeNet {
     let clock: Arc<dyn Fn() -> u64 + Send + Sync> = Arc::new(|| NOW);
     start(NetConfig {
+        network: s3m_protocol::network::Network::Mainnet,
         node_seed: [seed; 32],
         listen: if listen {
             vec!["/ip4/127.0.0.1/tcp/0".parse().unwrap()]

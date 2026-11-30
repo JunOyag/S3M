@@ -19,7 +19,8 @@ STUN/TURN dédié n'est requis.
 
 La DHT ([`network.dht-directory`](dht-directory.md)) et l'échange de blocs
 ([`protocols.echange-blocs`](../04-protocols/echange-blocs.md)) partagent
-une seule pile libp2p (même identité `pub_node`, mêmes ports) : TCP et
+une seule pile libp2p (même identité `pub_node`, mêmes ports ; prologue
+Noise et protocoles propres au réseau, [`network.reseaux`](reseaux.md#couches)) : TCP et
 **QUIC** (UDP, même numéro de port), Noise, Yamux.
 
 ## Quatre mécanismes, du moins au plus coûteux
