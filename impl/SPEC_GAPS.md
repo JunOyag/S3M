@@ -760,6 +760,14 @@ retirer du Connecteur la recherche mDNS de Nœuds configurés, devenue inutile ?
 **Impact si non résolu** : contournable — saisie de l'adresse du Nœud dans
 l'assistant.
 
+**Résolution** (utilisateur, 2026-11-30) : le Connecteur neuf doit détecter
+un Nœud temporaire du même réseau. La recherche mDNS du Connecteur est
+donc gardée : elle trouve les Nœuds à configurer, confirmés par le `hello`
+du canal d'administration, lié au réseau (un Nœud temporaire de l'autre
+réseau est écarté). Pour un Nœud configuré, la liste d'amorçage de confiance
+inscrite dans le code (`network.reseaux`) donne l'accès à l'annuaire ; une
+adresse saisie reste possible. Test : `lan_setup::a_new_connector_finds_a_temporary_node_of_its_own_network_only`.
+
 ## network.reseaux — Réseaux mainnet et testnet hermétiques
 
 **Arbitrage** (utilisateur, 2026-11-30) : deux réseaux, `mainnet` (défaut)

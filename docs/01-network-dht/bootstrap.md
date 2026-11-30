@@ -30,6 +30,15 @@ Il ne répond pas au `Probe` mais au `hello` du canal d'administration
 le liste comme « à configurer ». L'annonce ne révèle que la présence d'un
 Nœud S3m à configurer et son adresse locale.
 
+**Connecteur neuf** (arbitrage du 2026-11-30) : l'assistant détecte ainsi
+tout Nœud temporaire du réseau local appartenant au **même réseau S3m**
+(mainnet ou testnet). Le `hello` passe par le canal d'administration, lié au
+réseau ([`network.reseaux`](reseaux.md#couches)), si bien qu'un Nœud
+temporaire de l'autre réseau n'est jamais listé. Pour un Nœud déjà
+configuré, l'assistant passe par l'annuaire, joint grâce à la liste de
+confiance du réseau ([`network.reseaux`](reseaux.md#amorcage)), ou par une
+adresse saisie.
+
 Dès que l'identité est fixée, le Nœud cesse toute annonce et toute écoute
 mDNS (`mdns: false` est enregistré dans `node.json`) : un Nœud configuré
 n'est trouvé que par l'annuaire DHT, à partir de son identifiant, et ses

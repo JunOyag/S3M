@@ -143,6 +143,7 @@ pages:
       - network::the_net_option_selects_the_network_and_defaults_to_mainnet
       - network::the_trusted_list_of_the_network_is_added_to_the_configuration
       - network::data_live_in_a_folder_per_network_and_the_other_network_is_refused
+      - lan_setup::a_new_connector_finds_a_temporary_node_of_its_own_network_only
 
   - id: network.bootstrap
     kind: narrative
@@ -157,6 +158,7 @@ pages:
       - bootstrap::migration_pointer_is_followed_one_hop_only
       - bootstrap::local_cache_roundtrips_and_rejects_corruption
       - partition::local_entries_are_replaced_by_newer_ones_after_bootstrap
+      - lan_setup::a_new_connector_finds_a_temporary_node_of_its_own_network_only
 
   # ------------------------------------------------------ schemas: network.*
   - id: network.DhtEnvelope
