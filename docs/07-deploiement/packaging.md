@@ -667,7 +667,23 @@ navigateur et suivi par l'Explorateur.
 - **Contrôles** : les tests du Nœud et du Connecteur vérifient qu'aucun
   texte français ne reste dans l'état converti (`assert_no_french`).
   `python impl/connector/dashboard/i18n/coverage.py` liste les textes du
-  code Rust qui n'ont pas encore d'entrée au catalogue.
+  code Rust qui n'ont pas encore d'entrée au catalogue. `keys_coverage.py`
+  liste les titres de section ou de colonne et les infobulles sans
+  traduction (ajout du 2026-11-30).
+- **Unités et nombres** (ajout du 2026-11-30) : les tailles s'affichent avec
+  l'unité de la langue (`o`, `Ko`… en français ; `B`, `KB`… en anglais ;
+  `바이트`, `KB`… en coréen) et les nombres avec le séparateur décimal de la
+  langue. Les tailles des moteurs (« 1,5 Gio ») sont converties au décodage.
+  Les durées utilisent `unit.second(s)`, `unit.minute(s)`, `unit.hour(s)`,
+  `unit.day(s)`, au singulier ou au pluriel.
+- **Modèles courts** : un modèle à plusieurs paramètres et à moins de
+  12 caractères fixes (« {0} sur {1} ») n'accepte que des paramètres de
+  40 caractères au plus, sans quoi il avalerait une phrase entière. La
+  règle est la même côté moteur et côté tableau de bord.
+- **Infobulles de plusieurs lignes** : traduites ligne par ligne.
+- **Police** : une pile de polices Unicode (Segoe UI, Noto Sans, Noto Sans
+  KR, Malgun Gothic, puis Cascadia Mono, Consolas pour les chemins). En
+  coréen, la barre oblique inverse `\` s'affiche donc bien, et non `₩`.
 - **Génération et contrôle** : `python impl/connector/dashboard/i18n/build.py`
   produit `i18n.js` pour les deux tableaux de bord, et refuse une clé en
   double. `node impl/connector/dashboard/i18n/test.js` vérifie les

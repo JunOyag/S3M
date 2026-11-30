@@ -606,7 +606,7 @@ pub fn access_form(c: &AccessChoice, dir: &Path) -> Value {
         choices.push(json!([
             "lecteur",
             if cfg!(windows) {
-                "Périphérique (lettre de lecteur, WinFsp)"
+                "Périphérique"
             } else {
                 "Périphérique (point de montage)"
             }
