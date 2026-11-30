@@ -308,9 +308,8 @@ pub fn check_network(data_dir: &Path, n: s3m_protocol::network::Network) -> Resu
     match std::fs::read_to_string(&marker) {
         Ok(s) if s.trim() == n.name() => Ok(()),
         Ok(s) => Err(DaemonError::Config(format!(
-            "données du réseau {} : lancez le Nœud avec --net {}",
-            s.trim(),
-            s.trim()
+            "données du réseau {net} : lancez le Nœud avec --net {net}",
+            net = s.trim()
         ))),
         Err(_) => {
             std::fs::create_dir_all(data_dir)?;

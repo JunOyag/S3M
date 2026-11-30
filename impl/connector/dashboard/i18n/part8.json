@@ -358,5 +358,6 @@
 ["label.storage_database_missing", "base du stockage absente", "storage database missing", "저장소 데이터베이스 없음"],
 ["label.wiping_its_s3m_data", ", en effaçant ses données S3m", ", wiping its S3m data", ", S3m 데이터 지우기"],
 ["label.addition_path_and_capacity_required", "ajout : chemin et capacité requis", "addition: path and capacity required", "추가: 경로와 용량이 필요합니다"],
-["label.update_entry_without_prior_write_of_its", "update_entry sans écriture préalable de son premier bloc", "update_entry without prior write of its first block", "첫 블록을 먼저 쓰지 않은 update_entry"]
+["label.update_entry_without_prior_write_of_its", "update_entry sans écriture préalable de son premier bloc", "update_entry without prior write of its first block", "첫 블록을 먼저 쓰지 않은 update_entry"],
+["label.nodes_to_configure_on_the_local_network", "Nœuds à configurer sur le réseau local", "Nodes to configure on the local network", "로컬 네트워크에서 설정할 노드"]
 ]

@@ -30,14 +30,23 @@ Il ne répond pas au `Probe` mais au `hello` du canal d'administration
 le liste comme « à configurer ». L'annonce ne révèle que la présence d'un
 Nœud S3m à configurer et son adresse locale.
 
-**Connecteur neuf** (arbitrage du 2026-11-30) : l'assistant détecte ainsi
-tout Nœud temporaire du réseau local appartenant au **même réseau S3m**
-(mainnet ou testnet). Le `hello` passe par le canal d'administration, lié au
-réseau ([`network.reseaux`](reseaux.md#couches)), si bien qu'un Nœud
-temporaire de l'autre réseau n'est jamais listé. Pour un Nœud déjà
-configuré, l'assistant passe par l'annuaire, joint grâce à la liste de
-confiance du réseau ([`network.reseaux`](reseaux.md#amorcage)), ou par une
-adresse saisie.
+**Recherche permanente** (arbitrage du 2026-11-30) : un Connecteur cherche
+**toujours** les Nœuds temporaires du réseau local appartenant au **même
+réseau S3m** (mainnet ou testnet), en plus de l'annuaire. Le `hello` passe
+par le canal d'administration, lié au réseau
+([`network.reseaux`](reseaux.md#couches)), si bien qu'un Nœud temporaire de
+l'autre réseau n'est jamais listé.
+
+- Assistant de premier lancement : recherche à l'ouverture puis toutes les
+  30 s ; les Nœuds à configurer sont listés avec « Ouvrir son assistant »
+  (code d'appairage).
+- Connecteur configuré, en marche : recherche toutes les 2 min ; le tableau
+  de bord (page « Mon Nœud », section « Nœuds à configurer sur le réseau
+  local ») propose de même « Ouvrir son assistant ».
+- Annuaire : il est joint par la liste de confiance du réseau sélectionné
+  ([`network.reseaux`](reseaux.md#amorcage)), les Nœuds connus des autres
+  identités du poste (`dht_peers.json`) et une adresse saisie. Un Nœud à
+  configurer n'en fait pas partie et ne sert jamais de point d'entrée.
 
 Dès que l'identité est fixée, le Nœud cesse toute annonce et toute écoute
 mDNS (`mdns: false` est enregistré dans `node.json`) : un Nœud configuré

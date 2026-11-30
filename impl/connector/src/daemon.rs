@@ -692,8 +692,10 @@ pub type RemountTx = std::sync::mpsc::Sender<(String, std::sync::mpsc::Sender<Re
 /// Contexte partagé par le dashboard et la surveillance.
 pub struct Shared {
     pub config: Config,
-    /// Dernière recherche du Nœud sur le réseau local (adresse changée).
-    pub last_lan_search: Mutex<Option<u64>>,
+    /// Nœuds sous identité temporaire du même réseau S3m trouvés sur le
+    /// réseau local (`network.bootstrap#reseau-local`), recherchés en
+    /// permanence.
+    pub lan_to_configure: Mutex<Vec<crate::lan::FoundNode>>,
     /// « Changer de Nœud » demandé (l'application redémarre sur l'assistant).
     pub change_node: std::sync::atomic::AtomicBool,
     /// Accès aux fichiers changé : l'identité redémarre seule (S3m).
@@ -949,7 +951,7 @@ pub fn status(sh: &Shared) -> Value {
           "actions": ["sync_now", "release_old_versions"],
           "configurer": { "accès aux fichiers": "Fichiers", "libération d'espace": "Fichiers" } },
         { "id": "noeud", "titre": "Mon Nœud",
-          "sections": ["remplacement de mon nœud annoncé", "nœud rattaché", "clé d'annonce du nœud", "espace", "rattachement automatique"], "actions": ["admin_node", "change_node"],
+          "sections": ["remplacement de mon nœud annoncé", "nœud rattaché", "clé d'annonce du nœud", "espace", "rattachement automatique", "nœuds à configurer sur le réseau local"], "actions": ["admin_node", "change_node"],
           "configurer": { "nœud rattaché": "Mon Nœud" } },
         { "id": "explorateur", "titre": "Mes fichiers", "cadre": "explorer.html", "sections": [], "actions": [] },
         { "id": "contacts", "titre": "Contacts", "sections": ["contacts", "mon identifiant"],
@@ -1645,6 +1647,7 @@ fn status_base(sh: &Shared) -> Value {
                   "valeurs": { "toujours libérer l'espace": sh.always_free.load(std::sync::atomic::Ordering::Relaxed) },
                   "aide": { "toujours libérer l'espace": "Ne garde aucun contenu de fichier sur cet appareil une fois reçu par votre Nœud et dispersé chez ses partenaires : un voleur de l'ordinateur ne trouve rien quand S3m n'est pas lancé. Chaque ouverture retélécharge le fichier ; hors connexion, seuls les éléments « gardés sur cet appareil » restent lisibles." } }],
         "écriture d'urgence": emergency_status(sh, now),
+        "nœuds à configurer sur le réseau local": lan_to_configure_status(sh),
         "actions": [
             { "nom": "sync_now", "libellé": "Synchroniser maintenant", "champs": [] },
             { "nom": "admin_node", "titre": "Administrer mon Nœud à distance",
@@ -3452,8 +3455,66 @@ pub fn node_candidates(pub_node: &[u8; 32], envelope: &[u8]) -> Vec<Multiaddr> {
     out
 }
 
-/// Période minimale entre deux recherches du Nœud sur le réseau local.
+/// Période des recherches de Nœuds à configurer sur le réseau local.
 pub const LAN_SEARCH_PERIOD_S: u64 = 120;
+
+/// Recherche permanente des Nœuds temporaires du même réseau S3m sur le
+/// réseau local (`network.bootstrap#reseau-local`), toutes les
+/// [`LAN_SEARCH_PERIOD_S`] : le tableau de bord propose de les configurer.
+fn spawn_lan_search(sh: Arc<Shared>) {
+    spawn_tracked(&sh.clone(), async move {
+        loop {
+            if let Ok(found) = crate::lan::scan(Duration::from_secs(4)).await {
+                *sh.lan_to_configure.lock().unwrap() =
+                    found.into_iter().filter(|n| n.to_configure).collect();
+            }
+            tokio::time::sleep(Duration::from_secs(LAN_SEARCH_PERIOD_S)).await;
+        }
+    });
+}
+
+/// Nœuds à configurer trouvés sur le réseau local (section du tableau de
+/// bord) : appairage par le code affiché sur le Nœud.
+fn lan_to_configure_status(sh: &Shared) -> Value {
+    let found = sh.lan_to_configure.lock().unwrap().clone();
+    if found.is_empty() {
+        return json!("aucun");
+    }
+    Value::Array(
+        found
+            .iter()
+            .map(|n| {
+                json!({
+                    "nœud": format!("{}…", &hex::encode(n.node_id)[..16]),
+                    "adresse": n.addr,
+                    "état": "à configurer (code d'appairage)",
+                    "_actions": [{ "nom": "configure_node", "libellé": "Ouvrir son assistant",
+                                   "champs": ["code d'appairage"],
+                                   "valeurs": { "adresse": n.addr } }],
+                })
+            })
+            .collect(),
+    )
+}
+
+/// Configure un Nœud temporaire du réseau local : appairage par son code,
+/// puis ouverture de son assistant (`deploiement.appairage-admin`). Appelée
+/// depuis un fil bloquant (API locale).
+pub fn configure_node(sh: &Shared, v: &Value) -> Result<Value, String> {
+    let addr = v.get("adresse").and_then(|x| x.as_str()).unwrap_or_default().trim().to_string();
+    let code = v.get("code d'appairage").and_then(|x| x.as_str()).unwrap_or_default().to_string();
+    let known = sh.lan_to_configure.lock().unwrap().iter().any(|n| n.addr == addr);
+    if !known {
+        return Err("numéro hors de la liste".into());
+    }
+    let addr: Multiaddr = addr.parse().map_err(|e| format!("adresse : {e}"))?;
+    tokio::runtime::Handle::current().block_on(async move {
+        let client = crate::admin_client::AdminClient::start()?;
+        let session = client.pair(&addr, &code).await?;
+        let url = crate::remote::serve_remote(session).await?;
+        Ok(json!({ "ok": true, "message": "Nœud appairé : son assistant s'ouvre", "ouvrir": url }))
+    })
+}
 const LEARNED_ADDR_FILE: &str = "node.addr";
 
 /// Adresse du Nœud apprise sur le réseau local, si elle désigne le même
@@ -3533,54 +3594,6 @@ pub async fn watch_once(sh: &Shared) {
                 if matches!(probe, Err(ExchangeError::Network(_))) {
                     sh.session.set_node_addr(current);
                 }
-            }
-        }
-    }
-    // Toujours injoignable : le Nœud a peut-être changé d'adresse sur le
-    // réseau local (box, DHCP) — recherche mDNS par son identité, au plus
-    // toutes les 2 minutes (`network.bootstrap` § Découverte sur le réseau local).
-    if matches!(probe, Err(ExchangeError::Network(_))) {
-        let due = {
-            let mut last = sh.last_lan_search.lock().unwrap();
-            let due = last.is_none_or(|t| now.saturating_sub(t) >= LAN_SEARCH_PERIOD_S);
-            if due {
-                *last = Some(now);
-            }
-            due
-        };
-        if due {
-            let current = sh.session.node_addr();
-            let found = crate::lan::scan(Duration::from_secs(4))
-                .await
-                .unwrap_or_default();
-            // Autres Nœuds du réseau local : points d'entrée de l'annuaire.
-            if let Some(dht) = sh.dht.get() {
-                let addrs = found
-                    .iter()
-                    .filter(|n| !n.to_configure)
-                    .filter_map(|n| n.addr.parse().ok())
-                    .collect();
-                let _ = dht.add_peers(addrs).await;
-            }
-            for n in found
-                .iter()
-                .filter(|n| n.node_id == sh.pub_node && !n.to_configure)
-            {
-                let Ok(a) = n.addr.parse::<Multiaddr>() else {
-                    continue;
-                };
-                if a == current {
-                    continue;
-                }
-                sh.session.set_node_addr(a.clone());
-                probe = sh.session.probe().await;
-                if !matches!(probe, Err(ExchangeError::Network(_))) {
-                    if let Err(e) = save_learned_node_addr(&sh.config.data_dir, &a) {
-                        eprintln!("adresse du Nœud : {e}");
-                    }
-                    break;
-                }
-                sh.session.set_node_addr(current.clone());
             }
         }
     }
@@ -3766,9 +3779,8 @@ pub fn check_network(data_dir: &Path, n: s3m_protocol::network::Network) -> Resu
     match std::fs::read_to_string(&marker) {
         Ok(s) if s.trim() == n.name() => Ok(()),
         Ok(s) => Err(DaemonError::Config(format!(
-            "données du réseau {} : lancez le Connecteur avec --net {}",
-            s.trim(),
-            s.trim()
+            "données du réseau {net} : lancez le Connecteur avec --net {net}",
+            net = s.trim()
         ))),
         Err(_) => {
             std::fs::create_dir_all(data_dir).map_err(|e| DaemonError::Config(e.to_string()))?;
@@ -3889,7 +3901,7 @@ pub async fn start(
         tasks: Mutex::new(Vec::new()),
         stoppers: Mutex::new(Vec::new()),
         node_entry_read_at: Mutex::new(0),
-        last_lan_search: Mutex::new(None),
+        lan_to_configure: Mutex::new(Vec::new()),
         change_node: Default::default(),
         restart_identity: Default::default(),
         free_after_s: Arc::new(config.free_after_days.saturating_mul(86_400).into()),
@@ -3967,6 +3979,7 @@ pub async fn start(
                     Ok(json!({ "ok": true, "message": "Synchronisation reprise" }))
                 }
                 "admin_node" => admin_node(&sh.config.node.addr, &sh.config.data_dir, &v),
+                "configure_node" => configure_node(&sh, &v),
                 "send_node_message"
                 | "mark_message_read"
                 | "mark_all_read"
@@ -4007,6 +4020,7 @@ pub async fn start(
     if !config.dht_bootstrap.is_empty() {
         spawn_user_entry(shared.clone(), priv_user, pub_node, salt.clone());
     }
+    spawn_lan_search(shared.clone());
     if shared.drive.is_some() {
         adopt_known_root(&shared).await;
         ensure_keys(&shared);

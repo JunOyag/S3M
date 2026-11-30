@@ -278,6 +278,9 @@ const ASSETS: &[Asset] = &[
     ),
 ];
 
+/// Période de la recherche continue pendant l'assistant.
+const SETUP_RESCAN_S: u64 = 30;
+
 fn rescan(state: Arc<Mutex<SetupState>>) {
     state.lock().unwrap().scanning = true;
     tokio::spawn(async move {
@@ -310,7 +313,8 @@ fn lookup(
         let (lan, lan_ids): (Vec<String>, Vec<[u8; 32]>) = {
             let s = state.lock().unwrap();
             (
-                s.found.iter().map(|n| n.addr.clone()).collect(),
+                // Un Nœud à configurer ne fait pas partie de l'annuaire.
+                s.found.iter().filter(|n| !n.to_configure).map(|n| n.addr.clone()).collect(),
                 s.found.iter().map(|n| n.node_id).collect(),
             )
         };
@@ -378,6 +382,22 @@ pub async fn serve_setup(dir: PathBuf) -> Result<(String, oneshot::Receiver<Path
         ..Default::default()
     }));
     rescan(state.clone());
+    // Recherche continue des Nœuds du réseau local tant que l'assistant est
+    // ouvert (`network.bootstrap#reseau-local`).
+    {
+        let state = state.clone();
+        tokio::spawn(async move {
+            loop {
+                tokio::time::sleep(Duration::from_secs(SETUP_RESCAN_S)).await;
+                if state.lock().unwrap().done.is_some() {
+                    return;
+                }
+                if !state.lock().unwrap().scanning {
+                    rescan(state.clone());
+                }
+            }
+        });
+    }
     let st_fn: StatusFn = {
         let (state, p, dir) = (state.clone(), prepared.clone(), dir.clone());
         Arc::new(move || {

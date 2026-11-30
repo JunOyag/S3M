@@ -326,5 +326,7 @@
 ["table.page_rows", "page {page} / {pages} · {n} lignes", "page {page} / {pages} · {n} rows", "{page} / {pages} 페이지 · {n}행"],
 ["table.row", "{n} ligne", "{n} row", "{n}행"],
 ["table.rows", "{n} lignes", "{n} rows", "{n}행"],
-["msg.s3m_connector_pseudo", "Connecteur S3m — {pseudo}", "S3m Connector — {pseudo}", "S3m 커넥터 — {pseudo}"]
+["msg.s3m_connector_pseudo", "Connecteur S3m — {pseudo}", "S3m Connector — {pseudo}", "S3m 커넥터 — {pseudo}"],
+["network.data_of_other_network_node", "données du réseau {net} : lancez le Nœud avec --net {net}", "data of the {net} network: start the Node with --net {net}", "{net} 네트워크의 데이터입니다: --net {net}(으)로 노드를 시작하세요"],
+["network.data_of_other_network_connector", "données du réseau {net} : lancez le Connecteur avec --net {net}", "data of the {net} network: start the Connector with --net {net}", "{net} 네트워크의 데이터입니다: --net {net}(으)로 커넥터를 시작하세요"]
 ]
