@@ -37,7 +37,6 @@ async fn node(
         relays: vec![],
         force_relay,
         external: vec![],
-        mdns: false,
         records_file: None,
         assume_listen_public: listen,
     })

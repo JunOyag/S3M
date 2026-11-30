@@ -225,12 +225,10 @@ requêtes servies tantôt par l'un, tantôt par l'autre, entrées Node qui se
 remplacent, challenges PoS perdus chez les partenaires (liste noire pour
 fraude), incidents chez les Utilisateurs.
 
-- **Au démarrage**, avant de rejoindre le réseau, le Nœud écoute 3 s les
-  annonces mDNS du réseau local ([`network.bootstrap`](../01-network-dht/bootstrap.md#reseau-local)),
-  sous une identité réseau éphémère. Si sa propre identité y est déjà
-  annoncée, il **ne démarre pas sa pile réseau** et son tableau de bord
-  affiche l'alerte et la marche à suivre. Le second lancé s'arrête donc
-  toujours, le premier continue.
+- **Au démarrage** : plus de contrôle sur le réseau local depuis le
+  2026-11-30 (un Nœud configuré ne s'annonce plus par mDNS,
+  [`network.bootstrap`](../01-network-dht/bootstrap.md#reseau-local)) ;
+  seule la relecture de l'annuaire ci-dessous détecte un double.
 - **En marche**, s'il relit dans l'annuaire, deux fois de suite, une entrée
   Node sous sa clé qu'il n'a pas publiée et dont les adresses diffèrent des
   siennes, il l'**avertit** dans son tableau de bord sans s'arrêter : une

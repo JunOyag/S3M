@@ -481,7 +481,13 @@ entries:
       - bootstrap::unknown_user_without_cache_is_an_explicit_error
       - bootstrap::migration_pointer_is_only_proposed_never_followed
       - bootstrap::local_cache_roundtrips_and_rejects_corruption
+      - partition::local_entries_are_replaced_by_newer_ones_after_bootstrap
     notes: >-
+      2026-11-30 (node) : adresses d'amorçage réservées à l'entrée dans le
+      réseau (Kademlia de proche en proche, adresses publiques seules dans la
+      table de routage) ; entrées rechargées du disque relues et remplacées
+      par les plus récentes à la première requête d'amorçage réussie ; plus
+      de mDNS pour un Nœud configuré.
       impl/connector/src/bootstrap.rs : resolve() — chemin à froid (seed ->
       user_dht_key -> entrée User vérifiée -> K_self -> attachement le plus
       récent -> entrée Node), chemin rapide par LocalCache (l'entrée DHT plus
@@ -1314,7 +1320,14 @@ entries:
       - nat::announced_addresses_put_direct_tcp_first_then_quic_then_relays
       - nat::connector_reaches_a_node_behind_nat_through_its_relay
       - entries::node_entry_is_accepted_with_proof_on_tagged_pub_node
+      - daemon::only_configured_or_upnp_public_addresses_are_published
+      - partnering::lan_addresses_are_never_announced_and_preferred_on_the_same_lan
     notes: >-
+      2026-11-30 : publication restreinte — adresse/port publics paramétrés,
+      sinon box ouverte par UPnP, sinon aucune adresse directe ; relais
+      d'adresse publique seulement ; jamais d'adresse de réseau local, ni
+      observée par un pair (AutoNAT), ni d'amorçage ; entrée Node publiée
+      même sans adresse.
       Livré le 2026-11-20. node : pile libp2p unique (net.rs) portant DHT,
       échange de blocs, TCP+QUIC, Identify, AutoNAT, UPnP (désactivable),
       service de relais aux limites prudentes, client de relais (2
@@ -1340,7 +1353,10 @@ entries:
       - admin::recovery_input_accepts_the_words_only
       - appairage::a_temporary_node_is_configured_remotely_with_its_pairing_code
       - appairage::a_configured_node_is_administered_with_the_totp_code_only
+      - daemon::fixing_the_identity_enables_upnp_and_disables_mdns
     notes: >-
+      2026-11-30 : configuration initiale sans UPnP, avec mDNS ; identité
+      fixée dans l'assistant -> upnp: true, mdns: false enregistrés.
       Livré le 2026-11-20. core : code de récupération S3M1 (retiré le 2026-11-22 : phrase seule) (base32, contrôle
       SHA-256, rôle), étiquette KDF admin-totp. protocol : messages
       /s3m/admin/1, SPAKE2 et confirmations liées aux PeerId. node : identité

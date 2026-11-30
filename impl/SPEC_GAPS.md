@@ -714,3 +714,49 @@ quota, quelle que soit la taille réelle de ses fichiers.
 effacement physique après 24 h et seulement quand tout le stripe est
 libéré ; rattrapage manuel par `ListBlocks`. Spécifié dans
 `docs/04-protocols/echange-blocs.md` § Libération des blocs.
+
+## network.traversee-nat / network.bootstrap — Adresses publiées, mDNS et amorçage du Nœud
+
+**Constat** (2026-11-30) : les adresses directes et via relais d'un Nœud
+reprenaient l'IP de son Nœud d'amorçage (adresse observée par un pair du
+même réseau local, relais d'adresse privée) ; les adresses de réseau local
+étaient publiées dans l'annuaire (ajout du 2026-11-22) ; tout Nœud
+configuré s'annonçait par mDNS.
+
+**Résolution** (utilisateur, 2026-11-30) :
+1. Configuration initiale d'un Nœud à configurer : UPnP désactivé, mDNS
+   activé ; dès l'identité fixée dans l'assistant : UPnP activé, mDNS
+   désactivé, `node.json` sauvegardé. `s3m-node init --identite` et les
+   Nœuds existants gardent leur configuration.
+2. Seul un Nœud à configurer s'annonce sur le réseau local ; il ne publie
+   rien. Plus de détection de jumeau par mDNS (relecture de l'annuaire
+   seule).
+3. Publication : adresse/port publics paramétrés, sinon adresse publique de
+   la box et port ouverts par UPnP, sinon aucune adresse directe ; relais
+   d'adresse publique gardés ; jamais d'adresse de réseau local, sans
+   exception (essais compris).
+4. Adresses d'amorçage : uniquement pour rejoindre le réseau (Kademlia de
+   proche en proche, entrées locales remplacées par les plus récentes de
+   l'annuaire), jamais comme adresses du Nœud.
+
+Spécifié dans `network.traversee-nat` § Annonce des adresses,
+`network.bootstrap` § Découverte sur le réseau local et § Amorçage d'un
+Nœud, `deploiement.appairage-admin` § Identité temporaire.
+
+## network.bootstrap (connector) — Point d'entrée d'un Connecteur neuf
+
+**Constat** (2026-11-30) : conséquence du point 2 ci-dessus. L'assistant de
+premier lancement du Connecteur prenait comme points d'entrée de l'annuaire
+les Nœuds configurés du réseau local ; ils ne s'annoncent plus. Sur un poste
+neuf (aucune autre identité, donc aucun `dht_peers.json`), seule une adresse
+saisie à la main permet de joindre l'annuaire. La recherche d'un Nœud par
+son identité sur le réseau local (`find_node`, fichier `node.addr`) ne
+trouve plus rien.
+
+**Question** : faut-il une liste d'amorçage par défaut livrée avec le
+Connecteur (Nœuds publics connus), ou l'adresse saisie suffit-elle ? Faut-il
+retirer du Connecteur la recherche mDNS de Nœuds configurés, devenue inutile ?
+
+**Impact si non résolu** : contournable — saisie de l'adresse du Nœud dans
+l'assistant.
+

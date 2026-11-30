@@ -280,6 +280,11 @@ pub(crate) struct DhtLoop {
     pending_get: PendingGets,
     pending_put: PendingPuts,
     pending_closest: PendingClosest,
+    /// Rafraîchissement de l'annuaire local attendu à la prochaine requête
+    /// d'amorçage réussie (`network.bootstrap#amorcage-noeud`).
+    refresh_pending: bool,
+    /// Relectures en cours des entrées locales.
+    refreshing: std::collections::HashSet<kad::QueryId>,
 }
 
 impl DhtLoop {
@@ -290,6 +295,59 @@ impl DhtLoop {
             pending_get: Default::default(),
             pending_put: Default::default(),
             pending_closest: Default::default(),
+            refresh_pending: false,
+            refreshing: Default::default(),
+        }
+    }
+
+    /// Demande, à la première requête d'amorçage réussie, la relecture sur
+    /// le réseau de chaque entrée détenue localement (rechargée du disque) :
+    /// la version la plus récente remplace la copie locale.
+    pub(crate) fn refresh_after_bootstrap(&mut self) {
+        self.refresh_pending = true;
+    }
+
+    fn start_refresh(&mut self, kad: &mut kad::Behaviour<MemoryStore>) {
+        self.refresh_pending = false;
+        let keys: Vec<RecordKey> = kad.store_mut().records().map(|r| r.key.clone()).collect();
+        for k in keys {
+            let id = kad.get_record(k);
+            self.refreshing.insert(id);
+        }
+    }
+
+    /// Résultat d'une relecture : une entrée distante remplace la copie
+    /// locale seulement si elle est valide et plus récente (`seq`
+    /// strictement croissant, horodatage jamais antérieur).
+    fn on_refresh(
+        &mut self,
+        kad: &mut kad::Behaviour<MemoryStore>,
+        id: kad::QueryId,
+        result: &QueryResult,
+        last: bool,
+    ) {
+        if let QueryResult::GetRecord(Ok(GetRecordOk::FoundRecord(found))) = result {
+            if found.peer.is_some() {
+                let now = (self.clock)();
+                let store = kad.store_mut();
+                let local = store.get(&found.record.key).map(|r| r.value.clone());
+                if local.as_deref() != Some(&found.record.value[..]) {
+                    if let Ok(exp) = accept(
+                        found.record.key.as_ref(),
+                        &found.record.value,
+                        local.as_deref(),
+                        &self.vdf,
+                        now,
+                    ) {
+                        let mut r = Record::new(found.record.key.clone(), found.record.value.clone());
+                        r.expires = Some(expiry_instant(exp, now));
+                        let _ = store.put(r);
+                    }
+                }
+            }
+        }
+        if last {
+            self.refreshing.remove(&id);
         }
     }
 
@@ -346,6 +404,23 @@ impl DhtLoop {
 
     /// Événement Kademlia.
     pub(crate) fn on_event(&mut self, kad: &mut kad::Behaviour<MemoryStore>, ev: kad::Event) {
+        if let kad::Event::OutboundQueryProgressed {
+            id, result, step, ..
+        } = &ev
+        {
+            if self.refreshing.contains(id) {
+                self.on_refresh(kad, *id, result, step.last);
+                return;
+            }
+            if self.refresh_pending
+                && step.last
+                && matches!(result, QueryResult::Bootstrap(Ok(_)))
+                && kad.kbuckets().any(|b| b.num_entries() > 0)
+            {
+                self.start_refresh(kad);
+                return;
+            }
+        }
         let (vdf, clock) = (&self.vdf, &self.clock);
         match ev {
             kad::Event::OutboundQueryProgressed {

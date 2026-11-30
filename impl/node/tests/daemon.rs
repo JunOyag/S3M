@@ -387,3 +387,56 @@ async fn storage_balance_follows_attach_and_manual_offer_settings() {
     assert!(banners(&st).iter().any(|t| t.contains("2FA")), "le bandeau 2FA reste");
     assert!(st["équilibre du stockage"].get("espace vide inexploité").is_none());
 }
+
+/// Identité fixée par l'assistant (`deploiement.appairage-admin#temporaire`) :
+/// UPnP activé, mDNS coupé, enregistrés dans `node.json`.
+#[test]
+fn fixing_the_identity_enables_upnp_and_disables_mdns() {
+    let dir = temp_dir("identity-fixed");
+    let path = dir.join("node.json");
+    let mut init = config(&dir);
+    init.upnp = false;
+    init.mdns = true;
+    std::fs::write(&path, serde_json::to_string_pretty(&init).unwrap()).unwrap();
+    let mut c = Config::load(&path).unwrap();
+    s3m_node::setup::on_identity_fixed(&mut c).unwrap();
+    assert!(c.upnp && !c.mdns);
+    let saved = Config::load(&path).unwrap();
+    assert!(saved.upnp && !saved.mdns);
+}
+
+/// Adresse directe publiée (`network.traversee-nat#annonce`) : adresse et
+/// port publics paramétrés, sinon box ouverte par UPnP, sinon rien ; jamais
+/// une adresse de réseau local ni une adresse observée par un pair.
+#[test]
+fn only_configured_or_upnp_public_addresses_are_published() {
+    use s3m_node::net::NatState;
+    let mut c = config(&temp_dir("announce"));
+    c.listen = "/ip4/192.168.1.20/tcp/4001".into();
+    let observed = NatState {
+        external: vec!["/ip4/203.0.113.50/tcp/51000".into()],
+        lan: vec!["/ip4/192.168.1.20/tcp/4001".into()],
+        ..Default::default()
+    };
+    // Ni public_ip, ni UPnP : aucune adresse (ni l'écoute, ni l'observée).
+    assert_eq!(announced_direct(&c, &observed), None);
+    // Box ouverte par UPnP.
+    let upnp = NatState {
+        published: vec!["/ip4/203.0.113.9/tcp/24001".into()],
+        ..Default::default()
+    };
+    assert_eq!(announced_direct(&c, &upnp), Some(("203.0.113.9".into(), 24001)));
+    // Adresse paramétrée : prioritaire, port d'écoute à défaut de port public.
+    c.public_ip = Some("198.51.100.4".into());
+    assert_eq!(announced_direct(&c, &upnp), Some(("198.51.100.4".into(), 4001)));
+    c.public_port = Some(14001);
+    assert_eq!(announced_addr(&c), Some(("198.51.100.4".into(), 14001)));
+    assert_eq!(declared_external(&c).len(), 2);
+    // Adresse paramétrée de réseau local : jamais publiée (UPnP à défaut).
+    for ip in ["192.168.1.20", "10.0.0.1", "127.0.0.1", "100.64.1.1", "fe80::1"] {
+        c.public_ip = Some(ip.into());
+        assert!(declared_external(&c).is_empty(), "{ip}");
+        assert_eq!(announced_direct(&c, &observed), None, "{ip}");
+        assert_eq!(announced_direct(&c, &upnp), Some(("203.0.113.9".into(), 24001)), "{ip}");
+    }
+}

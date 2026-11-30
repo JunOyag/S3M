@@ -51,7 +51,10 @@ fn init(dir: &Path, identity: bool) -> Result<(), Box<dyn std::error::Error>> {
         history_days: 30,
         alerts: Default::default(),
         journal_days: 90,
-        upnp: true,
+        // Configuration initiale (`deploiement.appairage-admin#temporaire`) :
+        // pas d'UPnP, annonce mDNS ; basculées dès l'identité fixée par
+        // l'assistant. `--identite` (essais) garde ces réglages.
+        upnp: false,
         relay_server: true,
         relay_limits: Default::default(),
         relays: vec![],
@@ -89,7 +92,7 @@ fn init(dir: &Path, identity: bool) -> Result<(), Box<dyn std::error::Error>> {
 const RESTARTED_ENV: &str = "S3M_NODE_RESTARTED";
 
 async fn run(path: &Path) -> Result<(), Box<dyn std::error::Error>> {
-    let c = Config::load(path)?;
+    let mut c = Config::load(path)?;
     let switch = Switch::new();
     std::fs::create_dir_all(&c.data_dir)?;
     // Relancé : l'ancien processus libère ses ports en quittant.
@@ -111,7 +114,7 @@ async fn run(path: &Path) -> Result<(), Box<dyn std::error::Error>> {
     // Nœud attend d'être déverrouillé (ici ou à distance).
     use s3m_protocol::vault::{self, Storage};
     if vault::storage(&c.seed_file) == Storage::Missing {
-        s3m_node::setup::run(&c, &switch).await?;
+        s3m_node::setup::run(&mut c, &switch).await?;
     }
     if vault::auto_protect(&c.seed_file) == Storage::Passphrase {
         // Relancé par « Redémarrer » : phrase transmise par le parent.
