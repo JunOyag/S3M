@@ -482,6 +482,7 @@ entries:
       - bootstrap::migration_pointer_is_only_proposed_never_followed
       - bootstrap::local_cache_roundtrips_and_rejects_corruption
       - partition::local_entries_are_replaced_by_newer_ones_after_bootstrap
+      - lan_setup::a_new_connector_finds_a_temporary_node_of_its_own_network_only
     notes: >-
       2026-11-30 (node) : adresses d'amorçage réservées à l'entrée dans le
       réseau (Kademlia de proche en proche, adresses publiques seules dans la
@@ -1328,6 +1329,7 @@ entries:
       - network::the_net_option_selects_the_network_and_defaults_to_mainnet
       - network::the_trusted_list_of_the_network_is_added_to_the_configuration
       - network::data_live_in_a_folder_per_network_and_the_other_network_is_refused
+      - lan_setup::a_new_connector_finds_a_temporary_node_of_its_own_network_only
     notes: >-
       Livré le 2026-11-30. core : module network (réseau du processus,
       surcharge par thread pour les tests), indice de réseau dans le chemin
