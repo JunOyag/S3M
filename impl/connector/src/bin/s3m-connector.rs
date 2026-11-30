@@ -5,7 +5,7 @@
 //! s3m-connector <config.json>       démarre le Connecteur
 //! ```
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use s3m_connector::daemon::*;
 
@@ -67,6 +67,31 @@ fn init(dir: &Path) -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
+/// Fichier de configuration désigné en argument : un dossier vaut son
+/// `connector.json` ; dossier sans configuration : message qui indique `init`.
+fn config_arg(arg: &str) -> Result<PathBuf, String> {
+    let p = PathBuf::from(arg);
+    if p.is_dir() {
+        let f = p.join("connector.json");
+        if f.is_file() {
+            return Ok(f);
+        }
+        return Err(format!(
+            "{} est un dossier sans connector.json : créez d'abord le Connecteur avec « s3m-connector{net} init {} »",
+            p.display(),
+            p.display(),
+            net = match s3m_protocol::network::current() {
+                s3m_protocol::network::Network::Mainnet => String::new(),
+                n => format!(" --net {n}"),
+            }
+        ));
+    }
+    if !p.exists() {
+        return Err(format!("{} introuvable", p.display()));
+    }
+    Ok(p)
+}
+
 /// Coffre local : phrase en clair rangée dans celui du système, puis démarrage.
 async fn start_protected(c: Config) -> Result<(std::sync::Arc<Shared>, String), DaemonError> {
     s3m_protocol::vault::auto_protect(&c.seed_file);
@@ -87,7 +112,7 @@ async fn main() {
     println!("Réseau : {net}");
     let result: Result<(), Box<dyn std::error::Error>> = match args.as_slice() {
         [cmd, dir] if cmd == "init" => init(Path::new(dir)),
-        [config] => match Config::load(Path::new(config)) {
+        [config] => match config_arg(config).map_err(DaemonError::Config).and_then(|p| Config::load(&p)) {
             Err(e) => Err(e.into()),
             Ok(c) => match start_protected(c.for_network(net).with_trusted_bootstrap(net)).await {
                 Err(e) => Err(e.into()),
