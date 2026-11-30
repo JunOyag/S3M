@@ -12,6 +12,11 @@
 //! (`network.bootstrap#reseau-local`, canal d'administration). Aucune
 //! adresse de réseau local n'est publiée ni ajoutée à la table de routage
 //! (`network.traversee-nat#annonce`).
+//!
+//! Réseau (`network.reseaux`) : prologue Noise et protocoles propres au
+//! réseau ; une connexion sans Identify du même réseau sous
+//! [`IDENTIFY_DEADLINE`] est fermée, un pair de l'autre réseau est refusé
+//! pour la durée de la session.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
@@ -27,19 +32,37 @@ use libp2p::{
     autonat, dcutr, identify, identity, kad, noise, relay, tcp, yamux, Multiaddr, PeerId,
     StreamProtocol, Swarm,
 };
-use s3m_protocol::exchange::PROTOCOL;
+use s3m_protocol::network::{self as s3m_net, Network};
 use serde::{Deserialize, Serialize};
 use tokio::sync::mpsc;
 
 use crate::dht_directory::{
-    Command as DhtCommand, DhtLoop, DhtNode, SharedVdfVerifier, KAD_PROTOCOL,
+    Command as DhtCommand, DhtLoop, DhtNode, SharedVdfVerifier,
 };
 use crate::exchange::{
     BlockServer, Cmd as BlockCmd, ExchangeLoop, FrameCodec, NodeService, RrHost,
 };
 
-/// Protocole Identify du réseau.
-pub const IDENTIFY_PROTOCOL: &str = "/s3m/id/1.0.0";
+/// Délai laissé à un pair pour présenter l'Identify du même réseau.
+pub const IDENTIFY_DEADLINE: Duration = Duration::from_secs(10);
+
+/// Mise à niveau Noise liée au réseau (prologue `s3m/<réseau>/noise/v1`) :
+/// deux réseaux différents font échouer la poignée de main.
+pub fn noise_upgrade(
+    n: Network,
+) -> impl Fn(&identity::Keypair) -> Result<noise::Config, noise::Error> + Clone {
+    let prologue = s3m_net::noise_prologue(n);
+    move |k: &identity::Keypair| noise::Config::new(k).map(|c| c.with_prologue(prologue.clone()))
+}
+
+/// Comportement Identify du réseau `n` (version de protocole
+/// `/s3m/<réseau>/id/1.0.0`).
+pub fn identify_behaviour(key: &identity::Keypair, n: Network) -> identify::Behaviour {
+    identify::Behaviour::new(
+        identify::Config::new(s3m_net::identify_protocol(n).into(), key.public())
+            .with_agent_version(format!("s3m-node/{}", env!("CARGO_PKG_VERSION"))),
+    )
+}
 const RELAY_HOP: &str = "/libp2p/circuit/relay/0.2.0/hop";
 /// Réservations de relais visées quand le Nœud est derrière un NAT.
 pub const TARGET_RELAYS: usize = 2;
@@ -64,6 +87,8 @@ impl Default for RelayLimits {
 
 /// Paramètres réseau.
 pub struct NetConfig {
+    /// Réseau (`network.reseaux`) : prologue Noise et protocoles.
+    pub network: Network,
     pub node_seed: [u8; 32],
     /// Adresses d'écoute TCP ; l'équivalent QUIC (même port) est ajouté.
     pub listen: Vec<Multiaddr>,
@@ -299,20 +324,17 @@ pub async fn start(cfg: NetConfig) -> Result<NodeNet, String> {
     let peer_id = keypair.public().to_peer_id();
     let limits = cfg.relay_limits;
     let (upnp_on, relay_on) = (cfg.upnp, cfg.relay_server);
+    let n = cfg.network;
     let mut swarm = libp2p::SwarmBuilder::with_existing_identity(keypair)
         .with_tokio()
-        .with_tcp(
-            tcp::Config::default(),
-            noise::Config::new,
-            yamux::Config::default,
-        )
+        .with_tcp(tcp::Config::default(), noise_upgrade(n), yamux::Config::default)
         .map_err(|e| net(&e))?
         .with_quic()
-        .with_relay_client(noise::Config::new, yamux::Config::default)
+        .with_relay_client(noise_upgrade(n), yamux::Config::default)
         .map_err(|e| net(&e))?
         .with_behaviour(|key, relay_client| {
             let id = key.public().to_peer_id();
-            let mut kcfg = kad::Config::new(StreamProtocol::new(KAD_PROTOCOL));
+            let mut kcfg = kad::Config::new(StreamProtocol::new(s3m_net::kad_protocol(n)));
             kcfg.set_record_filtering(kad::StoreInserts::FilterBoth);
             kcfg.set_publication_interval(None);
             kcfg.set_record_ttl(None);
@@ -327,14 +349,11 @@ pub async fn start(cfg: NetConfig) -> Result<NodeNet, String> {
             NodeBehaviour {
                 kad,
                 rr: request_response::Behaviour::new(
-                    [(StreamProtocol::new(PROTOCOL), ProtocolSupport::Full)],
+                    [(StreamProtocol::new(s3m_net::blocks_protocol(n)), ProtocolSupport::Full)],
                     request_response::Config::default()
                         .with_request_timeout(Duration::from_secs(30)),
                 ),
-                identify: identify::Behaviour::new(
-                    identify::Config::new(IDENTIFY_PROTOCOL.into(), key.public())
-                        .with_agent_version(format!("s3m-node/{}", env!("CARGO_PKG_VERSION"))),
-                ),
+                identify: identify_behaviour(key, n),
                 autonat: autonat::Behaviour::new(id, autonat::Config::default()),
                 relay_server: Toggle::from(relay_on.then(|| relay::Behaviour::new(id, relay_cfg))),
                 relay_client,
@@ -423,6 +442,7 @@ pub async fn start(cfg: NetConfig) -> Result<NodeNet, String> {
         assume_listen_public: cfg.assume_listen_public,
         upnp_addrs: urx,
         records,
+        network: n,
         declared: cfg.external.iter().any(|a| cfg.assume_listen_public || is_public(a)),
     };
     tokio::spawn(run(swarm, drx, brx, dl, el, nat.clone(), opts));
@@ -441,6 +461,7 @@ struct RunOpts {
     upnp_addrs: mpsc::Receiver<Multiaddr>,
     /// Fichier des entrées de l'annuaire, sauvegardé toutes les minutes.
     records: Option<(std::path::PathBuf, Arc<dyn Fn() -> u64 + Send + Sync>)>,
+    network: Network,
     /// Adresse publique paramétrée : prioritaire, l'adresse UPnP n'est
     /// alors pas publiée.
     declared: bool,
@@ -461,8 +482,14 @@ async fn run(
         assume_listen_public,
         upnp_addrs: mut urx,
         records,
+        network,
         declared,
     } = opts;
+    // Pairs identifiés sur ce réseau, en attente d'Identify, refusés.
+    let mut identified: HashSet<PeerId> = HashSet::new();
+    let mut awaiting: HashMap<PeerId, std::time::Instant> = HashMap::new();
+    let mut refused: HashSet<PeerId> = HashSet::new();
+    let mut ident_tick = tokio::time::interval(Duration::from_secs(2));
     let mut save_tick = tokio::time::interval(Duration::from_secs(60));
     let me = *swarm.local_peer_id();
     // Pairs capables de relayer, avec leurs adresses (Identify).
@@ -496,6 +523,18 @@ async fn run(
             _ = save_tick.tick(), if records.is_some() => {
                 if let Some((path, clock)) = &records {
                     crate::dht_directory::save_records(swarm.behaviour_mut().kad.store_mut(), path, clock());
+                }
+            }
+            _ = ident_tick.tick() => {
+                // Aucun Identify du même réseau dans le délai : fermée.
+                let late: Vec<PeerId> = awaiting
+                    .iter()
+                    .filter(|(_, at)| at.elapsed() >= IDENTIFY_DEADLINE)
+                    .map(|(p, _)| *p)
+                    .collect();
+                for p in late {
+                    awaiting.remove(&p);
+                    let _ = swarm.disconnect_peer_id(p);
                 }
             }
             _ = tick.tick() => {
@@ -532,6 +571,13 @@ async fn run(
             },
             event = swarm.select_next_some() => match event {
                 SwarmEvent::ConnectionEstablished { peer_id, endpoint, .. } => {
+                    if refused.contains(&peer_id) {
+                        let _ = swarm.disconnect_peer_id(peer_id);
+                        continue;
+                    }
+                    if !identified.contains(&peer_id) {
+                        awaiting.entry(peer_id).or_insert_with(std::time::Instant::now);
+                    }
                     el.on_connected(&mut swarm, peer_id, endpoint.get_remote_address());
                     if let Some(c) = relays_pending.remove(&peer_id) {
                         let _ = swarm.listen_on(c.with(Protocol::P2pCircuit));
@@ -595,10 +641,22 @@ async fn run(
                     NodeBehaviourEvent::Kad(e) => dl.on_event(&mut swarm.behaviour_mut().kad, e),
                     NodeBehaviourEvent::Rr(e) => el.on_event(&mut swarm, e),
                     NodeBehaviourEvent::Identify(identify::Event::Received { peer_id, info, .. }) => {
+                        // Réseau du pair (`network.reseaux`) : l'autre réseau
+                        // est refusé aussitôt.
+                        if info.protocol_version != s3m_net::identify_protocol(network) {
+                            awaiting.remove(&peer_id);
+                            if s3m_net::is_foreign_identify(&info.protocol_version, network) {
+                                refused.insert(peer_id);
+                            }
+                            let _ = swarm.disconnect_peer_id(peer_id);
+                            continue;
+                        }
+                        awaiting.remove(&peer_id);
+                        identified.insert(peer_id);
                         // Table de routage : adresses publiques seulement
                         // (découverte de proche en proche sans adresse de
                         // réseau local).
-                        if info.protocols.iter().any(|p| p.as_ref() == KAD_PROTOCOL) {
+                        if info.protocols.iter().any(|p| p.as_ref() == s3m_net::kad_protocol(network)) {
                             for a in info
                                 .listen_addrs
                                 .iter()

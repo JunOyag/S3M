@@ -24,7 +24,9 @@ la spec décrivait *ce qui* circule — voir
   ([`network.dht-directory`](../01-network-dht/dht-directory.md#roles-reseau-et-identite-libp2p)) :
   TCP + Noise + Yamux. Le `PeerId` d'un Nœud est dérivé de `pub_node`, celui
   du Connecteur est éphémère.
-- Protocole **requête/réponse** `/s3m/blocks/1` : une requête
+- Protocole **requête/réponse** `/s3m/blocks/1`, nommé
+  `/s3m/<réseau>/blocks/1` sur le réseau `<réseau>`
+  ([`network.reseaux`](../01-network-dht/reseaux.md#couches)) : une requête
   [`network.BlockRequest`](../02-schemas/network/BlockRequest.md) et une
   réponse [`network.BlockResponse`](../02-schemas/network/BlockResponse.md)
   par flux, chacune préfixée de sa longueur (`u32be`).

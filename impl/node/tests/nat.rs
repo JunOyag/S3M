@@ -22,6 +22,7 @@ async fn node(
 ) -> NodeNet {
     let clock: Arc<dyn Fn() -> u64 + Send + Sync> = Arc::new(|| NOW);
     start(NetConfig {
+        network: s3m_protocol::network::Network::Mainnet,
         node_seed: [seed; 32],
         // N (0x73) n'écoute nulle part : comme derrière un NAT, il n'est
         // joignable que par son relais.

@@ -92,6 +92,9 @@ L(x) = longueur de x sur 4 octets big-endian, suivie de x
 - Le **secret** est toujours l'IKM, seul ; les entrées publiques
   (`pub_user`, index de bloc, versions…) vont dans `info`, **jamais** dans
   l'IKM.
+- **Réseau** (ajout du 2026-11-30, [`network.reseaux`](../01-network-dht/reseaux.md#couches)) :
+  toute chaîne `s3m/…` de cette page devient `s3m/<réseau>/…` (préfixe KDF
+  `"s3m/<réseau>/kdf/v1"`, données associées, étiquettes de hachage).
 - Le préfixe `"s3m/kdf/v1"` est écrit brut (sans longueur), une
   seule fois, en tête de chaque `info` : il sépare les dérivations de ce
   protocole de tout autre usage de HKDF sur les mêmes secrets.

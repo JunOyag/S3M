@@ -12,10 +12,10 @@ use hmac::{Hmac, Mac};
 use libp2p::request_response::{self, ProtocolSupport};
 use libp2p::swarm::behaviour::toggle::Toggle;
 use libp2p::swarm::{NetworkBehaviour, SwarmEvent};
-use libp2p::{identity, mdns, noise, tcp, yamux, Multiaddr, PeerId, StreamProtocol};
+use libp2p::{identity, mdns, tcp, yamux, Multiaddr, PeerId, StreamProtocol};
 use s3m_protocol::admin::{
     confirm_mac, pake_finish, pake_start, AdminRequest, AdminResponse, Side, MODE_LOCKED, MODE_NODE, MODE_SETUP,
-    PROTOCOL, VERSION,
+    VERSION,
 };
 use sha1::Sha1;
 
@@ -378,18 +378,16 @@ pub async fn serve(
 ) -> Result<AdminServer, String> {
     let listen: Multiaddr = listen.parse().map_err(|e| format!("admin_listen : {e}"))?;
     let me = key.public().to_peer_id();
+    // Prologue Noise et protocole du réseau (`network.reseaux`).
+    let n = s3m_protocol::network::current();
     let mut swarm = libp2p::SwarmBuilder::with_existing_identity(key)
         .with_tokio()
-        .with_tcp(
-            tcp::Config::default(),
-            noise::Config::new,
-            yamux::Config::default,
-        )
+        .with_tcp(tcp::Config::default(), crate::net::noise_upgrade(n), yamux::Config::default)
         .map_err(|e| e.to_string())?
         .with_behaviour(|k| {
             Ok(AdminBehaviour {
                 rr: request_response::json::Behaviour::new(
-                    [(StreamProtocol::new(PROTOCOL), ProtocolSupport::Inbound)],
+                    [(StreamProtocol::new(s3m_protocol::network::admin_protocol(n)), ProtocolSupport::Inbound)],
                     request_response::Config::default(),
                 ),
                 mdns: Toggle::from(

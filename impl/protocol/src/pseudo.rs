@@ -10,7 +10,7 @@ const ALPHABET: &[u8; 32] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
 
 /// Empreinte courte d'une clé publique : 60 bits en base32, `XXXX-XXXX-XXXX`.
 pub fn fingerprint(key: &[u8]) -> String {
-    let mut m = canonical_encode(&[LABEL.as_bytes()]);
+    let mut m = canonical_encode(&[s3m_core::network::tag(LABEL).as_bytes()]);
     m.extend_from_slice(key);
     let h = hash_sha256(&m);
     let bits = u64::from_be_bytes(h[..8].try_into().expect("8 o")) >> 4;

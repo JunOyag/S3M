@@ -72,7 +72,7 @@ pub fn derive_k_block(
 }
 
 fn child_aad(child_salt: &[u8]) -> Vec<u8> {
-    crate::symmetric_suite::canonical_encode(&[CHILD_KEY_AAD, child_salt])
+    crate::symmetric_suite::canonical_encode(&[&crate::network::tag_bytes(CHILD_KEY_AAD), child_salt])
 }
 
 /// Chiffre la clé d'élément d'un enfant sous celle de son répertoire :

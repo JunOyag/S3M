@@ -461,6 +461,21 @@ fn default_watch() -> u64 {
 }
 
 impl Config {
+    /// Dossier de données propre au réseau (`network.reseaux#stockage`) :
+    /// `<data_dir>/<réseau>/` (exécutable `s3m-connector`).
+    pub fn for_network(mut self, n: s3m_protocol::network::Network) -> Self {
+        self.data_dir = self.data_dir.join(n.name());
+        self
+    }
+
+    /// Liste d'amorçage de confiance du réseau (inscrite dans le code,
+    /// `network.reseaux#amorcage`) ajoutée à `dht_bootstrap`. Appliquée par
+    /// les exécutables.
+    pub fn with_trusted_bootstrap(mut self, n: s3m_protocol::network::Network) -> Self {
+        self.dht_bootstrap = s3m_protocol::network::bootstrap_with(n, &self.dht_bootstrap);
+        self
+    }
+
     pub fn load(path: &Path) -> Result<Self, DaemonError> {
         let s = std::fs::read_to_string(path)?;
         let mut c: Config =
@@ -1581,6 +1596,8 @@ fn status_base(sh: &Shared) -> Value {
     let names = sh.names.lock().unwrap().clone();
     json!({
         "titre": "Connecteur S3m",
+        // Réseau du Connecteur (`network.reseaux#executables`).
+        "Réseau": s3m_protocol::network::current().name(),
         "nœud rattaché": {
             "nom": names.node_display(&sh.pub_node),
             "nom publié par l'opérateur": names.node_name,
@@ -3720,11 +3737,53 @@ const ASSETS: &[Asset] = &[
 ];
 
 /// Démarre le Connecteur ; rend le contexte et l'URL du dashboard.
+/// Retire `--net <réseau>` (ou `--net=<réseau>`) des arguments et fixe le
+/// réseau du processus (`network.reseaux#executables`) ; mainnet sans option.
+pub fn take_network(args: &mut Vec<String>) -> Result<s3m_protocol::network::Network, String> {
+    let mut net = s3m_protocol::network::Network::Mainnet;
+    let mut i = 0;
+    while i < args.len() {
+        if let Some(v) = args[i].strip_prefix("--net=") {
+            net = v.parse()?;
+            args.remove(i);
+        } else if args[i] == "--net" {
+            let v = args.get(i + 1).ok_or("--net : réseau attendu (mainnet ou testnet)")?;
+            net = v.parse()?;
+            args.drain(i..i + 2);
+        } else {
+            i += 1;
+        }
+    }
+    s3m_protocol::network::set_current(net);
+    Ok(net)
+}
+
+/// Réseau des données (`network.reseaux#stockage`) : fichier `network` du
+/// dossier de données, écrit au premier démarrage ; des données d'un autre
+/// réseau font refuser le démarrage.
+pub fn check_network(data_dir: &Path, n: s3m_protocol::network::Network) -> Result<(), DaemonError> {
+    let marker = data_dir.join("network");
+    match std::fs::read_to_string(&marker) {
+        Ok(s) if s.trim() == n.name() => Ok(()),
+        Ok(s) => Err(DaemonError::Config(format!(
+            "données du réseau {} : lancez le Connecteur avec --net {}",
+            s.trim(),
+            s.trim()
+        ))),
+        Err(_) => {
+            std::fs::create_dir_all(data_dir).map_err(|e| DaemonError::Config(e.to_string()))?;
+            std::fs::write(&marker, n.name()).map_err(|e| DaemonError::Config(e.to_string()))?;
+            Ok(())
+        }
+    }
+}
+
 pub async fn start(
     config: Config,
     clock: Arc<dyn Fn() -> u64 + Send + Sync>,
 ) -> Result<(Arc<Shared>, String), DaemonError> {
     state_dir(&config)?;
+    check_network(&config.data_dir, s3m_protocol::network::current())?;
     let mnemonic = s3m_protocol::vault::read(&config.seed_file).map_err(|e| DaemonError::Config(e.to_string()))?;
     let (priv_user, pub_user) = user_keys(&mnemonic, config.identity_index)?;
     // Après une rotation : version courante et anciennes clés du trousseau.
@@ -3747,7 +3806,7 @@ pub async fn start(
     // ses appareils (alerte de nouvel appareil) sans pouvoir les relier à
     // ceux vus par un autre Nœud.
     let device = device_key(&config.data_dir)?;
-    let mut seed = b"s3m/appareil-libp2p".to_vec();
+    let mut seed = s3m_protocol::network::tag_bytes(b"s3m/appareil-libp2p");
     seed.extend_from_slice(&device);
     seed.extend_from_slice(&pub_node);
     let keypair = libp2p::identity::Keypair::ed25519_from_bytes(s3m_core::symmetric_suite::hash_sha256(&seed))
@@ -3755,7 +3814,7 @@ pub async fn start(
     let client = BlockClient::start_with(keypair)?;
     let session = NodeSession::new(client, addr, &priv_user, &pub_user, &pub_node, &salt)?;
     let device_id: [u8; 16] = {
-        let mut s = b"s3m/appareil-id".to_vec();
+        let mut s = s3m_protocol::network::tag_bytes(b"s3m/appareil-id");
         s.extend_from_slice(&device);
         s3m_core::symmetric_suite::hash_sha256(&s)[..16].try_into().unwrap()
     };

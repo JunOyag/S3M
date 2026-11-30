@@ -19,6 +19,7 @@ fn pk(s: &[u8; 32]) -> [u8; 32] {
 async fn a_configured_node_is_not_announced_on_the_lan() {
     let seed = [0x5A; 32];
     let _node = start(NetConfig {
+        network: s3m_protocol::network::Network::Mainnet,
         node_seed: seed,
         listen: vec!["/ip4/0.0.0.0/tcp/0".parse().unwrap()],
         bootstrap: vec![],

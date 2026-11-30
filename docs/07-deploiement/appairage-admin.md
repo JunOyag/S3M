@@ -58,7 +58,8 @@ Nœud ([`crypto.key-hierarchy`](../03-crypto/key-hierarchy.md)).
 
 ## Canal d'administration {: #canal }
 
-libp2p (TCP, Noise, Yamux), protocole `/s3m/admin/1`, requête/réponse en
+libp2p (TCP, Noise, Yamux), protocole `/s3m/admin/1` (`/s3m/<réseau>/admin/1`,
+prologue Noise du réseau : [`network.reseaux`](../01-network-dht/reseaux.md#couches)), requête/réponse en
 JSON UTF-8 (1 Mio au plus). Le Nœud l'écoute sur `admin_listen`
 (par défaut `/ip4/0.0.0.0/tcp/4003`), avec son identité temporaire puis
 définitive. Messages (une clé par message) :

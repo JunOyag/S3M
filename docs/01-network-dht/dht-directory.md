@@ -60,7 +60,9 @@ l'expiration de sa durée de vie.
 
 La séparation de contexte est **uniforme** (arbitrage du 2026-11-19, point
 ❓3 de la V3) : aucune signature d'une clé ne peut être confondue avec une
-signature d'un autre type par la même clé.
+signature d'un autre type par la même clé. Chaque libellé est en outre
+préfixé par le réseau, `s3m/<réseau>/sig/…` (ajout du 2026-11-30, [`network.reseaux`](reseaux.md#couches)) ;
+le protocole Kademlia devient `/s3m/<réseau>/kad/1.0.0`.
 
 | Signé | Clé de vérification | Libellé de signature |
 |---|---|---|

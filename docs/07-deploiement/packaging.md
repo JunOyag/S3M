@@ -279,6 +279,8 @@ différée, indicateur des synchronisations en attente et action
 
 - **Nœud** : image conteneurisée officielle Docker (et binaire autonome),
   NAS/serveurs domestiques/Raspberry Pi.
+  Tous les exécutables prennent `--net <mainnet|testnet>` (mainnet par
+  défaut, [`network.reseaux`](../01-network-dht/reseaux.md#executables)).
   Pour des essais, `s3m-node init <répertoire> --identite` crée un Nœud
   avec une identité neuve, sans assistant ; les scripts `impl/essais/`
   (`creer-noeuds.ps1`, `lancer-noeuds.ps1`, `arreter-noeuds.ps1`) créent,

@@ -12,9 +12,9 @@ use libp2p::multiaddr::Protocol;
 use libp2p::request_response::{self, OutboundRequestId, ProtocolSupport};
 use libp2p::swarm::dial_opts::DialOpts;
 use libp2p::swarm::SwarmEvent;
-use libp2p::{identity, noise, tcp, yamux, Multiaddr, PeerId, StreamProtocol, Swarm};
+use libp2p::{identity, tcp, yamux, Multiaddr, PeerId, StreamProtocol, Swarm};
 use s3m_protocol::admin::{
-    confirm_mac, pake_finish, pake_start, AdminRequest, AdminResponse, Side, PROTOCOL,
+    confirm_mac, pake_finish, pake_start, AdminRequest, AdminResponse, Side,
 };
 use serde_json::Value;
 use tokio::sync::{mpsc, oneshot};
@@ -40,17 +40,19 @@ impl AdminClient {
     pub fn start() -> Result<Self, String> {
         let key = identity::Keypair::generate_ed25519();
         let peer_id = key.public().to_peer_id();
+        // Prologue Noise et protocole du réseau (`network.reseaux`).
+        let n = s3m_protocol::network::current();
         let swarm = libp2p::SwarmBuilder::with_existing_identity(key)
             .with_tokio()
             .with_tcp(
                 tcp::Config::default(),
-                noise::Config::new,
+                crate::exchange::noise_upgrade(n),
                 yamux::Config::default,
             )
             .map_err(|e| e.to_string())?
             .with_behaviour(|_| {
                 Rr::new(
-                    [(StreamProtocol::new(PROTOCOL), ProtocolSupport::Outbound)],
+                    [(StreamProtocol::new(s3m_protocol::network::admin_protocol(n)), ProtocolSupport::Outbound)],
                     request_response::Config::default()
                         .with_request_timeout(Duration::from_secs(20)),
                 )

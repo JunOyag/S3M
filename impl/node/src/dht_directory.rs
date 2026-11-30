@@ -20,14 +20,14 @@ use libp2p::kad::store::{MemoryStore, RecordStore};
 use libp2p::kad::{self, GetRecordOk, QueryResult, Quorum, Record, RecordKey};
 use libp2p::multiaddr::Protocol;
 use libp2p::swarm::{NetworkBehaviour, SwarmEvent};
-use libp2p::{identity, noise, tcp, yamux, Multiaddr, PeerId, StreamProtocol, Swarm};
+use libp2p::{identity, tcp, yamux, Multiaddr, PeerId, StreamProtocol, Swarm};
 use s3m_core::vdf::VdfProof;
 use s3m_core::CoreError;
 use s3m_protocol::dht::{accept_record, DhtError};
 use tokio::sync::{mpsc, oneshot};
 
-/// Protocole Kademlia propre au réseau S3m.
-pub const KAD_PROTOCOL: &str = "/s3m/kad/1.0.0";
+// Protocole Kademlia : `s3m_protocol::network::kad_protocol` (propre au
+// réseau, `network.reseaux`).
 
 /// Vérificateur VDF partagé entre tâches (`chiavdf` en production).
 pub type SharedVdfVerifier =
@@ -76,6 +76,8 @@ pub enum DhtNodeError {
 #[derive(NetworkBehaviour)]
 struct Behaviour {
     kad: kad::Behaviour<MemoryStore>,
+    /// Identify du réseau : sans lui, la pile du Nœud ferme la connexion.
+    identify: libp2p::identify::Behaviour,
 }
 
 pub(crate) enum Command {
@@ -102,23 +104,24 @@ impl DhtNode {
             identity::ed25519::SecretKey::try_from_bytes(config.node_seed).map_err(|e| net(&e))?;
         let keypair = identity::Keypair::from(identity::ed25519::Keypair::from(secret));
         let peer_id = keypair.public().to_peer_id();
+        let n = s3m_protocol::network::current();
         let mut swarm = libp2p::SwarmBuilder::with_existing_identity(keypair)
             .with_tokio()
-            .with_tcp(
-                tcp::Config::default(),
-                noise::Config::new,
-                yamux::Config::default,
-            )
+            .with_tcp(tcp::Config::default(), crate::net::noise_upgrade(n), yamux::Config::default)
             .map_err(|e| net(&e))?
             .with_behaviour(|key| {
                 let id = key.public().to_peer_id();
-                let mut cfg = kad::Config::new(StreamProtocol::new(KAD_PROTOCOL));
+                let mut cfg =
+                    kad::Config::new(StreamProtocol::new(s3m_protocol::network::kad_protocol(n)));
                 cfg.set_record_filtering(kad::StoreInserts::FilterBoth);
                 cfg.set_publication_interval(None);
                 cfg.set_record_ttl(None);
                 let mut kad = kad::Behaviour::with_config(id, MemoryStore::new(id), cfg);
                 kad.set_mode(Some(kad::Mode::Server));
-                Behaviour { kad }
+                Behaviour {
+                    kad,
+                    identify: crate::net::identify_behaviour(key, n),
+                }
             })
             .map_err(|e| net(&e))?
             .with_swarm_config(|c| c.with_idle_connection_timeout(Duration::from_secs(60)))

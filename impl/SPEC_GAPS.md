@@ -760,3 +760,40 @@ retirer du Connecteur la recherche mDNS de Nœuds configurés, devenue inutile ?
 **Impact si non résolu** : contournable — saisie de l'adresse du Nœud dans
 l'assistant.
 
+## network.reseaux — Réseaux mainnet et testnet hermétiques
+
+**Arbitrage** (utilisateur, 2026-11-30) : deux réseaux, `mainnet` (défaut)
+et `testnet`, choisis par `--net`. Identité distincte par réseau (indice
+dans le chemin de dérivation) ; **les deux réseaux marqués explicitement**
+(toute chaîne `s3m/…` devient `s3m/<réseau>/…`) — toutes les identités,
+entrées et données antérieures deviennent invalides ; transport isolé par
+prologue Noise et protocoles préfixés, QUIC gardé. Listes d'amorçage en dur
+(`boot_mainnet.rs`, `boot_testnet.rs`). Spécifié dans `network.reseaux`.
+
+## network.reseaux — PeerId du Nœud d'amorçage testnet
+
+**Constat** (2026-11-30) : les deux adresses d'amorçage fournies portent le
+même `PeerId` (`12D3KooWR7WE…`). Avec une identité distincte par réseau, un
+même Nœud a deux `PeerId` différents ; et le chemin de dérivation changeant,
+le `PeerId` mainnet changera lui aussi.
+
+**Question** : quels `PeerId` inscrire, une fois le Nœud d'amorçage relancé
+sur chaque réseau avec les nouveaux formats ?
+
+**Impact si non résolu** : bloquant pour l'amorçage automatique (le pair ne
+présente pas le `PeerId` attendu, connexion refusée) ; contournable par une
+adresse `bootstrap` dans la configuration.
+
+## network.reseaux — Protocoles libp2p standard sur QUIC
+
+**Constat** (2026-11-30) : sur QUIC (sans Noise), les protocoles libp2p
+standard (relais circuit v2, AutoNAT, DCUtR) ont des noms fixes, non
+préfixables par le réseau. Règle retenue : fermeture des connexions sans
+Identify du même réseau (10 s), aucune requête relais/AutoNAT servie avant.
+
+**Question** : la fenêtre avant Identify suffit-elle, ou faut-il un filtrage
+en amont (comportement libp2p dédié qui refuse les flux standard des pairs
+non identifiés) ? À trancher à l'implémentation de la partie node.
+
+**Impact si non résolu** : contournable — fenêtre courte, aucune donnée S3m
+échangée (protocoles S3m préfixés).

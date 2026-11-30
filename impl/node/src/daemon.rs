@@ -80,6 +80,11 @@ pub struct Config {
     pub blocks_listen: Option<String>,
     #[serde(default)]
     pub bootstrap: Vec<String>,
+    /// Liste d'amorçage de confiance du réseau, inscrite dans le code
+    /// (`network.reseaux#amorcage`), ajoutée à `bootstrap`. Désactivable
+    /// (essais isolés, tests).
+    #[serde(default = "default_true")]
+    pub trusted_bootstrap: bool,
     #[serde(default = "default_api_port")]
     pub api_port: u16,
     /// Paramètres de dispersion (k, coef, délai de padding, délai de grâce).
@@ -195,6 +200,16 @@ impl Config {
         out
     }
 
+    /// Dossiers propres au réseau (`network.reseaux#stockage`) : données dans
+    /// `<data_dir>/<réseau>/`, volumes dans `<mount_path>/<réseau>/`.
+    pub fn for_network(mut self, n: s3m_protocol::network::Network) -> Self {
+        self.data_dir = self.data_dir.join(n.name());
+        for v in &mut self.volumes {
+            v.mount_path = v.mount_path.join(n.name());
+        }
+        self
+    }
+
     pub fn load(path: &Path) -> Result<Self, DaemonError> {
         let s = std::fs::read_to_string(path)?;
         let mut c: Config =
@@ -283,6 +298,26 @@ pub fn announced_addr(c: &Config) -> Option<(String, u16)> {
         .unwrap_or(0);
     let port = c.public_port.unwrap_or(listen_port);
     (port != 0).then_some((ip, port))
+}
+
+/// Réseau des données (`network.reseaux#stockage`) : fichier `network` du
+/// dossier de données, écrit au premier démarrage ; des données d'un autre
+/// réseau font refuser le démarrage.
+pub fn check_network(data_dir: &Path, n: s3m_protocol::network::Network) -> Result<(), DaemonError> {
+    let marker = data_dir.join("network");
+    match std::fs::read_to_string(&marker) {
+        Ok(s) if s.trim() == n.name() => Ok(()),
+        Ok(s) => Err(DaemonError::Config(format!(
+            "données du réseau {} : lancez le Nœud avec --net {}",
+            s.trim(),
+            s.trim()
+        ))),
+        Err(_) => {
+            std::fs::create_dir_all(data_dir)?;
+            std::fs::write(&marker, n.name())?;
+            Ok(())
+        }
+    }
 }
 
 /// Nouvelle phrase de récupération de 24 mots.
@@ -1545,6 +1580,8 @@ fn status_base(sh: &Shared, now: u64) -> Value {
         },
         "carte": true,
         "identité": {
+            // Réseau du Nœud (`network.reseaux#executables`).
+            "Réseau": s3m_protocol::network::current().name(),
             "node_id": hx(&s.node_id()),
             "nom": s3m_protocol::pseudo::display(&[s.name.as_deref()], &s.node_id()),
             "empreinte": s3m_protocol::pseudo::fingerprint(&s.node_id()),
@@ -3122,6 +3159,7 @@ pub async fn start_with(
     let seed = node_seed_from_mnemonic(&mnemonic, config.identity_index)?;
     let recovery_pub = node_recovery_pub(&mnemonic, config.identity_index)?;
     std::fs::create_dir_all(&config.data_dir)?;
+    check_network(&config.data_dir, s3m_protocol::network::current())?;
     let volumes = config
         .volumes
         .iter()
@@ -3193,11 +3231,18 @@ pub async fn start_with(
     // Identité dupliquée : plus de contrôle mDNS (un Nœud configuré ne
     // s'annonce pas), relecture de l'annuaire seule
     // (`securite.incidents-compromissions#identite-dupliquee`).
+    // Réseau courant (`network.reseaux`) : liste d'amorçage de confiance
+    // inscrite dans le code, puis adresses de la configuration.
+    let network = s3m_protocol::network::current();
     let node_net = crate::net::start(NetConfig {
+        network,
         node_seed: seed,
         listen,
-        bootstrap: config
-            .bootstrap
+        bootstrap: if config.trusted_bootstrap {
+            s3m_protocol::network::bootstrap_with(network, &config.bootstrap)
+        } else {
+            config.bootstrap.clone()
+        }
             .iter()
             .map(|b| parse(b))
             .collect::<Result<_, _>>()?,

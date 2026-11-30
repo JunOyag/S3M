@@ -25,6 +25,7 @@ async fn node(
     service: NodeService,
 ) -> NodeNet {
     start(NetConfig {
+        network: s3m_protocol::network::Network::Mainnet,
         node_seed: [seed; 32],
         listen: if listen {
             vec!["/ip4/127.0.0.1/tcp/0".parse().unwrap()]
