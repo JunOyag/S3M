@@ -47,6 +47,11 @@ pub const ASSETS: &[Asset] = &[
         "text/javascript; charset=utf-8",
         include_bytes!("../dashboard/i18n.js"),
     ),
+    (
+        "bip39.js",
+        "text/javascript; charset=utf-8",
+        include_bytes!("../dashboard/bip39.js"),
+    ),
 ];
 
 fn decorate(mut v: Value, addr: &str) -> Value {

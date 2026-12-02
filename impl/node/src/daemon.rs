@@ -751,6 +751,11 @@ pub const ASSETS: &[Asset] = &[
         include_bytes!("../dashboard/i18n.js"),
     ),
     (
+        "bip39.js",
+        "text/javascript; charset=utf-8",
+        include_bytes!("../dashboard/bip39.js"),
+    ),
+    (
         "map.html",
         "text/html; charset=utf-8",
         include_bytes!("../dashboard/map.html"),
@@ -849,6 +854,10 @@ pub struct Shared {
     pub admin_reveal_until: Mutex<Option<u64>>,
     /// 2FA de l'opérateur et actions critiques différées (`crate::node2fa`).
     pub node2fa: Mutex<crate::node2fa::State>,
+    /// Phrase secrète du Nœud, gardée en mémoire pour la preuve de la
+    /// phrase avant le 2FA (`securite.incidents-compromissions#preuve-phrase`).
+    pub phrase: String,
+    pub phrase_proof: Mutex<s3m_protocol::phrase_proof::State>,
     pub admin: Mutex<Option<crate::admin::AdminServer>>,
     /// Brouillon et suivi de la gestion des volumes.
     pub volumes_ui: Mutex<VolumesUi>,
@@ -893,13 +902,6 @@ pub fn status(sh: &Shared, now: u64) -> Value {
     volumes_status(sh, &mut v);
     v["administration à distance"] = admin_status(sh);
     v["phrase secrète du Nœud"] = vault_status(sh);
-    if let Some(a) = v.get_mut("actions").and_then(|a| a.as_array_mut()) {
-        a.push(
-            json!({ "nom": "show_totp", "titre": "Double authentification (2FA)",
-            "libellé": "Afficher le QR code 2FA (2 min)", "champs": [] }),
-        );
-        a.push(json!({ "nom": "regenerate_totp", "libellé": "Régénérer le 2FA (téléphone perdu)", "champs": [] }));
-    }
     v["configuration"] = json!({
         "fichier": sh.config.source.as_ref().map(|p| p.display().to_string()),
         "en attente de redémarrage": if pending.is_empty() { json!("rien") } else { json!(pending) },
@@ -986,7 +988,7 @@ pub fn status(sh: &Shared, now: u64) -> Value {
           "sections": ["traversée de NAT", "annuaire (entrée Node)", "republication DHT"], "actions": [],
           "configurer": { "traversée de NAT": "Relais", "annuaire (entrée Node)": "Réseau" } },
         { "id": "distance", "titre": "Administration à distance",
-          "sections": ["2FA du nœud", "opérations critiques en attente", "administration à distance", "phrase secrète du Nœud"], "actions": ["show_totp", "regenerate_totp"],
+          "sections": ["2FA du nœud", "opérations critiques en attente", "administration à distance", "phrase secrète du Nœud"], "actions": [],
           "configurer": { "administration à distance": "Administration à distance" } },
         { "id": "configuration", "titre": "Configuration", "sections": [],
           "actions": ["set_config", "set_node_name", "set_attach_policy", "set_emergency_policy", "geoip_update", "test_alerts"], "onglets": true },
@@ -2386,7 +2388,10 @@ fn node2fa_status(sh: &Shared, v: &mut Value) {
         content["clé 2FA"] = json!(s3m_core::identity_derivation::base32_encode(&secret));
     }
     let forms = if enabled {
-        json!([{ "nom": "disable_node_2fa", "titre": "Désactiver le 2FA", "libellé": "Désactiver", "style": "danger", "champs": [] }])
+        json!([
+            { "nom": "regenerate_totp", "libellé": "Régénérer le 2FA (téléphone perdu)", "style": "secondary", "champs": [] },
+            { "nom": "disable_node_2fa", "titre": "Désactiver le 2FA", "libellé": "Désactiver", "style": "danger", "champs": [] }
+        ])
     } else {
         json!([
             { "nom": "show_totp", "libellé": "1. Afficher le QR code (2 min)", "style": "secondary", "champs": [] },
@@ -2416,6 +2421,35 @@ fn node2fa_status(sh: &Shared, v: &mut Value) {
     }
     let critical = |n: &str| is_critical(sh, n);
     crate::node2fa::add_code_fields(v, &critical, enabled);
+    let positions = {
+        let mut r = [0u8; 8];
+        let _ = getrandom::getrandom(&mut r);
+        let mut st = sh.phrase_proof.lock().unwrap();
+        let had = st.positions.len() == s3m_protocol::phrase_proof::ASKED;
+        let p = st.challenge(&r, s3m_protocol::phrase_proof::word_count(&sh.phrase));
+        if !had {
+            crate::node2fa::save_proof(&sh.config.data_dir, &st);
+        }
+        p
+    };
+    crate::node2fa::add_proof_fields(v, &positions, s3m_protocol::phrase_proof::word_count(&sh.phrase));
+}
+
+/// Preuve de la phrase avant d'afficher ou de régénérer le 2FA ; les
+/// champs des mots sont retirés des valeurs.
+fn check_phrase_proof(sh: &Shared, v: &mut Value) -> Result<(), String> {
+    let r = {
+        let mut st = sh.phrase_proof.lock().unwrap();
+        let r = st.verify(&sh.phrase, &|p| s3m_protocol::phrase_proof::answer_of(v, p), unix_now());
+        crate::node2fa::save_proof(&sh.config.data_dir, &st);
+        r
+    };
+    s3m_protocol::phrase_proof::strip_answers(v);
+    if let Err(e) = &r {
+        note(sh, "preuve de la phrase refusée (2FA du Nœud)");
+        return Err(e.to_string());
+    }
+    Ok(())
 }
 
 /// Actions du dashboard Nœud ; les actions critiques passent par le 2FA.
@@ -2445,10 +2479,13 @@ pub fn act(sh: &Shared, name: &str, v: Value) -> Result<Value, String> {
         note(sh, format!("action différée annulée : {label}"));
         return Ok(json!({ "ok": true, "message": format!("Annulée : {label}") }));
     }
+    let mut v = v;
+    if crate::node2fa::PROOF_ACTIONS.contains(&name) {
+        check_phrase_proof(sh, &mut v)?;
+    }
     if let Some(r) = twofa_gate(sh, name, &v) {
         return r;
     }
-    let mut v = v;
     if let Some(o) = v.as_object_mut() {
         o.remove("code 2FA");
     }
@@ -2488,7 +2525,7 @@ fn act_inner(sh: &Shared, name: &str, v: Value) -> Result<Value, String> {
             .unwrap_or(0);
         *sh.admin_reveal_until.lock().unwrap() = Some(now + 120);
         return Ok(json!({ "ok": true, "message": if name == "show_totp" {
-            "QR code 2FA affiché pendant 2 minutes (section « administration à distance »)"
+            "QR code 2FA affiché pendant 2 minutes (section « 2FA du nœud »)"
         } else {
             "Nouveau 2FA : scannez le nouveau QR code ; l'ancien et les sessions à distance ne valent plus"
         } }));
@@ -3335,6 +3372,8 @@ pub async fn start_with(
         admin_serial: std::sync::atomic::AtomicU32::new(config.admin_totp_serial),
         admin_reveal_until: Mutex::new(None),
         node2fa: Mutex::new(crate::node2fa::load(&config.data_dir)),
+        phrase: mnemonic.clone(),
+        phrase_proof: Mutex::new(crate::node2fa::load_proof(&config.data_dir)),
         admin: Mutex::new(None),
         volumes_ui: Mutex::new(VolumesUi::default()),
         unblacklist: Mutex::new(Vec::new()),

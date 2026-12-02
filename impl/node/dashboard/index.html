@@ -71,6 +71,17 @@
   dialog.panel form { margin: 12px 0; }
   ol.words { display: grid; grid-template-columns: repeat(4, max-content); gap: 4px 28px; margin: 4px 0; padding-left: 2.2em; font-family: ui-monospace, Consolas, monospace; }
   ol.words li { padding-left: 4px; }
+  .proof-grid { display: grid; grid-template-columns: repeat(4, max-content); gap: 6px 18px; margin: 6px 0 10px; font-family: var(--mono); }
+  .proof-cell { display: flex; align-items: center; gap: 6px; }
+  .proof-cell .num { color: var(--muted, #888); width: 2em; text-align: right; flex: none; }
+  .proof-cell .word, .proof-cell input { box-sizing: border-box; width: 8.5em; height: 28px; margin: 0; }
+  .proof-cell .word { display: inline-flex; align-items: center; justify-content: center; border: 1px dashed var(--line); border-radius: 4px; color: var(--muted, #888); letter-spacing: 2px; }
+  .proof-cell input { min-width: 0; padding: 2px 6px; font-family: var(--mono); }
+  .proof-cell .bip39-wrap { display: block; }
+  .bip39-wrap { position: relative; display: inline-block; }
+  .bip39-list { position: absolute; z-index: 50; left: 0; top: 100%; max-height: 14em; overflow-y: auto; min-width: 9em; background: var(--bg, #fff); border: 1px solid var(--border, #ccc); border-radius: 4px; box-shadow: 0 4px 12px rgba(0,0,0,.15); font-family: var(--mono); }
+  .bip39-list div { padding: 2px 8px; cursor: pointer; }
+  .bip39-list div.on, .bip39-list div:hover { background: var(--accent, #2a6df4); color: #fff; }
   iframe.frame { width: 100%; height: calc(100vh - 170px); min-height: 420px; border: 1px solid var(--line); border-radius: 8px; background: var(--card); }
   .frame-link { font-size: 12px; color: var(--accent); justify-self: end; }
   body.with-menu { display: grid; grid-template-columns: 230px minmax(0, 1fr); grid-template-rows: auto 1fr; min-height: 100vh; }
@@ -198,6 +209,8 @@ td.short{white-space:nowrap}
   button.copy-btn.done { color: #2e9d5b; border-color: #2e9d5b; }
   dialog.confirm { width: min(460px, 92vw); }
   dialog.confirm p { margin: 8px 0 16px; white-space: pre-line; }
+  dialog.panel.proof { width: min(760px, 96vw); }
+  dialog.proof .confirm-btns { margin-top: 12px; }
   .confirm-btns { display: flex; gap: 8px; justify-content: flex-end; }
   .alert-banner { border: 1px solid var(--bad); border-left: 6px solid var(--bad); background: color-mix(in srgb, var(--bad) 12%, var(--card)); border-radius: 8px; padding: 12px 16px; margin-bottom: 12px; }
   .alert-banner strong { color: var(--bad); font-size: 15px; display: block; }
@@ -217,6 +230,7 @@ td.short{white-space:nowrap}
 <header><h1 id="title-wrap"><img src="logo.png" alt="" width="28" height="28" style="vertical-align:middle;margin-right:8px"><span id="title">S3m</span></h1><span id="live">connexion…</span></header>
 <main id="main"></main>
 <script src="i18n.js"></script>
+<script src="bip39.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

@@ -98,8 +98,27 @@ async fn a_compromised_phrase_is_replaced_without_losing_files() {
         put(&s, "/d/x.txt", "contenu X");
         put(&s, "/d/y.txt", "contenu Y");
         sync_drive(&s).unwrap().unwrap();
-        // 2FA activé : la rotation est immédiate avec un code.
-        security_action(&s, "prepare_2fa", &json!({})).unwrap();
+        // 2FA activé : la rotation est immédiate avec un code. L'activation
+        // demande d'abord 4 mots de la phrase, dans sa grille
+        // (`securite.incidents-compromissions#preuve-phrase`).
+        assert!(security_action(&s, "prepare_2fa", &json!({})).is_err(), "sans les mots : refusé");
+        assert!(s.twofa_setup.lock().unwrap().is_none());
+        let st = status(&s);
+        let form = st["sécurité renforcée (2FA)"]["_formulaires"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|f| f["nom"] == "prepare_2fa")
+            .unwrap()
+            .clone();
+        let pos: Vec<u8> = serde_json::from_value(form["preuve_phrase"].clone()).unwrap();
+        assert_eq!((pos.len(), form["preuve_phrase_mots"].as_u64()), (4, Some(12)));
+        let words: Vec<&str> = MNEMONIC.split_whitespace().collect();
+        let mut proof = json!({});
+        for p in &pos {
+            proof[format!("mot {p}")] = json!(&words[usize::from(*p) - 1][..4]);
+        }
+        security_action(&s, "prepare_2fa", &proof).unwrap();
         let secret = s.twofa_setup.lock().unwrap().clone().unwrap().0;
         let code = |step: u64| format!("{:06}", s3m_node::admin::hotp(&secret, step, 6));
         security_action(&s, "confirm_2fa", &json!({ "code": code(1_000_000 / 30) })).unwrap();
@@ -111,6 +130,11 @@ async fn a_compromised_phrase_is_replaced_without_losing_files() {
     .await;
     stop(sh).await;
     assert_eq!(words.split_whitespace().count(), 24);
+    // L'ancienne phrase, compromise, n'est pas gardée sur l'appareil.
+    assert!(
+        std::fs::read_dir(&dir).unwrap().flatten().all(|e| !e.file_name().to_string_lossy().contains("revoquee")),
+        "aucune copie de l'ancienne phrase"
+    );
     let (_, new_user) = user_keys(&words, 0).unwrap();
     {
         let s = service.lock().unwrap();
