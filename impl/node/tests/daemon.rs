@@ -324,13 +324,14 @@ async fn critical_actions_need_the_node_2fa_or_wait_72_hours() {
     let dir = temp_dir("node2fa");
     let (sh, _url) = start(config(&dir)).await.unwrap();
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
-    let st = status(&sh, now);
+    let st = status(&sh, now);
+
     s3m_protocol::i18n::assert_no_french(&st);
     assert!(st["bandeau"]["texte"].as_str().unwrap().contains("2FA"));
     // Le formulaire d'une action critique porte le champ « code 2FA ».
     assert!(st.to_string().contains("code 2FA"));
     // Sans code : différée, puis annulée.
-    let r = act(&sh, "regenerate_totp", serde_json::json!({})).unwrap();
+    let r = act(&sh, "regenerate_totp", with_proof(&sh, now, serde_json::json!({}))).unwrap();
     assert!(r["message"].as_str().unwrap().contains("72 h"), "{r}");
     assert_eq!(sh.admin_serial.load(SeqCst), 0, "rien d'exécuté");
     let id = sh.node2fa.lock().unwrap().pending[0].id;
@@ -341,9 +342,9 @@ async fn critical_actions_need_the_node_2fa_or_wait_72_hours() {
     let code = |t: u64| format!("{:06}", s3m_node::admin::hotp(&secret, t / 30, 6));
     act(&sh, "enable_node_2fa", serde_json::json!({ "code": code(now - 30) })).unwrap();
     assert!(status(&sh, now).get("bandeau").is_none(), "bandeau retiré");
-    assert!(act(&sh, "regenerate_totp", serde_json::json!({ "code 2FA": "000000" })).is_err());
+    assert!(act(&sh, "regenerate_totp", with_proof(&sh, now, serde_json::json!({ "code 2FA": "000000" }))).is_err());
     // Différée puis exécutée à échéance : nouvelle série, 2FA à réactiver.
-    act(&sh, "regenerate_totp", serde_json::json!({})).unwrap();
+    act(&sh, "regenerate_totp", with_proof(&sh, now, serde_json::json!({}))).unwrap();
     run_due_node_ops(&sh, now + 71 * 3600);
     assert_eq!(sh.admin_serial.load(SeqCst), 0);
     run_due_node_ops(&sh, now + 73 * 3600);
@@ -351,6 +352,44 @@ async fn critical_actions_need_the_node_2fa_or_wait_72_hours() {
     assert!(status(&sh, now).get("bandeau").is_some(), "2FA à réactiver");
     // État conservé sur disque.
     assert_eq!(s3m_node::node2fa::load(&dir.join("data")).enabled_serial, Some(0));
+}
+
+/// Mots demandés par la preuve de la phrase, ajoutés à `v`.
+fn with_proof(sh: &s3m_node::daemon::Shared, now: u64, mut v: serde_json::Value) -> serde_json::Value {
+    let _ = status(sh, now);
+    let words: Vec<&str> = MNEMONIC.split_whitespace().collect();
+    for p in sh.phrase_proof.lock().unwrap().positions.clone() {
+        v[format!("mot {p}")] = words[usize::from(p) - 1].into();
+    }
+    v
+}
+
+/// Preuve de la phrase (`securite.incidents-compromissions#preuve-phrase`) :
+/// le QR code 2FA ne s'affiche qu'avec 4 mots justes de la phrase du Nœud,
+/// demandés en grille ; 5 échecs bloquent 15 min, même après redémarrage.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_2fa_qr_code_needs_four_words_of_the_node_phrase() {
+    let dir = temp_dir("preuve");
+    let (sh, _url) = start(config(&dir)).await.unwrap();
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
+    let st = status(&sh, now);
+    s3m_protocol::i18n::assert_no_french(&st);
+    let pos = sh.phrase_proof.lock().unwrap().positions.clone();
+    assert_eq!(pos.len(), 4);
+    assert!(st.to_string().contains("\"preuve_phrase\""), "grille demandée dans le formulaire");
+    assert!(act(&sh, "show_totp", serde_json::json!({})).is_err(), "sans les mots : refusé");
+    assert!(sh.admin_reveal_until.lock().unwrap().is_none());
+    // Juste : QR code affiché.
+    act(&sh, "show_totp", with_proof(&sh, now, serde_json::json!({}))).unwrap();
+    assert!(sh.admin_reveal_until.lock().unwrap().is_some());
+    // 5 échecs (le premier ci-dessus compte déjà… puis remis à zéro par la réussite).
+    for _ in 0..5 {
+        let _ = status(&sh, now);
+        assert!(act(&sh, "show_totp", serde_json::json!({ "mot 1": "zoo" })).is_err());
+    }
+    let locked = s3m_node::node2fa::load_proof(&dir.join("data"));
+    assert!(locked.locked_until > now, "blocage gardé sur le disque");
+    assert!(act(&sh, "show_totp", with_proof(&sh, now, serde_json::json!({}))).is_err(), "bloqué même avec les bons mots");
 }
 
 /// Équilibre du stockage (`node.PartnerAccount#dimensionnement`) :
@@ -369,7 +408,8 @@ async fn storage_balance_follows_attach_and_manual_offer_settings() {
         s.partner_policy.offer_auto = false;
         s.partner_policy.offer_bytes = 10 * G;
     }
-    let st = status(&sh, now);
+    let st = status(&sh, now);
+
     s3m_protocol::i18n::assert_no_french(&st);
     let b = &st["équilibre du stockage"];
     assert_eq!(b["espace des utilisateurs"], "0.0 Gio / 0.0 Gio", "{b}");
@@ -382,7 +422,8 @@ async fn storage_balance_follows_attach_and_manual_offer_settings() {
     };
     assert!(!banners(&st).iter().any(|t| t.contains("espace offert")));
     sh.service.lock().unwrap().partner_policy.offer_bytes = 90 * G;
-    let st = status(&sh, now);
+    let st = status(&sh, now);
+
     s3m_protocol::i18n::assert_no_french(&st);
     assert!(banners(&st).iter().any(|t| t.contains("espace offert")), "bandeau d'alerte");
     assert!(banners(&st).iter().any(|t| t.contains("2FA")), "le bandeau 2FA reste");

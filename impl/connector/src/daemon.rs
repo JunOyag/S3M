@@ -113,6 +113,12 @@ pub struct Config {
     /// (chemins du lecteur), jamais libérés.
     #[serde(default)]
     pub keep_offline: Vec<String>,
+    /// Cache des blocs (`deploiement.packaging#cache-local`) : emplacement
+    /// (défaut `data\workspace\cache`) et taille maximale.
+    #[serde(default)]
+    pub cache_dir: Option<PathBuf>,
+    #[serde(default = "default_cache_max")]
+    pub cache_max_bytes: u64,
     /// Fichier d'où la configuration a été lue (modifications depuis le
     /// dashboard).
     #[serde(skip)]
@@ -456,6 +462,9 @@ fn default_api_port() -> u16 {
 fn default_q_max() -> u64 {
     DEFAULT_Q_MAX_BYTES
 }
+fn default_cache_max() -> u64 {
+    crate::block_cache::DEFAULT_MAX_BYTES
+}
 fn default_watch() -> u64 {
     DEFAULT_WATCH_INTERVAL_S
 }
@@ -481,7 +490,7 @@ impl Config {
         let mut c: Config =
             serde_json::from_str(&s).map_err(|e| DaemonError::Config(e.to_string()))?;
         let base = path.parent().unwrap_or(Path::new("."));
-        for p in [&mut c.seed_file, &mut c.data_dir] {
+        for p in [&mut c.seed_file, &mut c.data_dir].into_iter().chain(c.cache_dir.as_mut()) {
             if p.is_relative() {
                 *p = base.join(&*p);
             }
@@ -743,6 +752,11 @@ pub struct Shared {
     /// `(secret, codes de secours)` ; état lu chez le Nœud `(actif,
     /// opérations différées)`.
     pub twofa_setup: Mutex<Option<(Vec<u8>, Vec<String>)>>,
+    /// Stockage local (`deploiement.packaging#stockage-local`).
+    pub local_storage: Mutex<crate::local_storage::State>,
+    /// Preuve de la phrase avant l'activation du 2FA
+    /// (`securite.incidents-compromissions#preuve-phrase`).
+    pub phrase_proof: Mutex<s3m_protocol::phrase_proof::State>,
     pub security: Mutex<Option<(bool, Vec<s3m_protocol::exchange::PendingOp>)>>,
     /// Dernière connexion de chaque appareil vue par le Nœud (`PeerId` →).
     pub device_seen: Mutex<std::collections::HashMap<Vec<u8>, s3m_protocol::exchange::DeviceSeen>>,
@@ -852,13 +866,16 @@ pub fn status(sh: &Shared) -> Value {
         let mut access = crate::setup::access_form(&current_access(sh), &identity_dir(sh));
         access["titre"] = json!("Configuration — Fichiers");
         let extra = v.as_object_mut().and_then(|o| o.remove("_réglages de l'accès"));
+        let storage = crate::local_storage::forms(sh);
         if let Some(a) = v.get_mut("actions").and_then(|a| a.as_array_mut()) {
             a.push(access);
             if let Some(Value::Array(x)) = extra {
                 a.extend(x);
             }
+            a.extend(storage);
         }
     }
+    v["stockage local"] = crate::local_storage::status(sh);
     v["santé"] = health_status(sh);
     contacts_status(sh, &mut v);
     if sh.drive.is_some() {
@@ -975,8 +992,8 @@ pub fn status(sh: &Shared) -> Value {
           "onglets de sections": [{ "titre": "État de santé", "sections": ["santé"] },
                                   { "titre": "Avancé", "sections": ["journal"] }],
           "configurer": { "journal": "Journal" } },
-        { "id": "parametres", "titre": "Paramètres", "sections": ["configuration"],
-          "actions": ["set_pseudo", "set_node_label", "set_access", "set_always_free", "set_auto_free", "set_log_retention"], "onglets": true }
+        { "id": "parametres", "titre": "Paramètres", "sections": ["configuration", "stockage local"],
+          "actions": ["set_pseudo", "set_node_label", "set_access", "set_always_free", "set_auto_free", "set_log_retention", "set_cache", "clear_cache"], "onglets": true }
     ]);
     simple_pages(sh, &mut v, new_phrase.is_some(), setup.is_some());
     v
@@ -1082,13 +1099,13 @@ fn simple_pages(sh: &Shared, v: &mut Value, new_phrase: bool, setup: bool) {
             "sections": ["alerte du nœud", "messages du nœud", "écrire à mon nœud"],
             "actions": ["mark_all_read"] }));
     }
-    pages.push(json!({ "id": "parametres", "titre": "Paramètres", "sections": ["configuration"],
-          "actions": ["set_pseudo", "set_node_label", "set_access", "set_always_free", "set_auto_free", "set_log_retention"], "onglets": true }));
+    pages.push(json!({ "id": "parametres", "titre": "Paramètres", "sections": ["configuration", "stockage local"],
+          "actions": ["set_pseudo", "set_node_label", "set_access", "set_always_free", "set_auto_free", "set_log_retention", "set_cache", "clear_cache"], "onglets": true }));
     v["pages simples"] = json!(pages);
 }
 
 /// Taille lisible (Kio, Mio, Gio, Tio).
-fn human_bytes(n: u64) -> String {
+pub(crate) fn human_bytes(n: u64) -> String {
     let units = ["o", "Kio", "Mio", "Gio", "Tio"];
     let mut x = n as f64;
     let mut i = 0;
@@ -2893,6 +2910,35 @@ fn security_status(sh: &Shared, v: &mut Value) {
             "_note": "Si vous n'avez pas demandé une de ces opérations, quelqu'un utilise votre phrase de récupération : annulez-la, activez le 2FA, puis changez d'identité.",
         });
     }
+    let words = s3m_protocol::phrase_proof::word_count(&sh.mnemonic);
+    let positions = {
+        let mut r = [0u8; 8];
+        let _ = getrandom::getrandom(&mut r);
+        let mut st = sh.phrase_proof.lock().unwrap();
+        let had = st.positions.len() == s3m_protocol::phrase_proof::ASKED;
+        let p = st.challenge(&r, words);
+        if !had {
+            save_proof(&sh.config.data_dir, &st);
+        }
+        p
+    };
+    s3m_protocol::phrase_proof::add_to_forms(v, &["prepare_2fa"], &positions, words);
+}
+
+const PROOF_FILE: &str = "preuve-phrase.json";
+
+fn load_proof(dir: &std::path::Path) -> s3m_protocol::phrase_proof::State {
+    std::fs::read(dir.join(PROOF_FILE))
+        .ok()
+        .and_then(|b| serde_json::from_slice(&b).ok())
+        .unwrap_or_default()
+}
+
+fn save_proof(dir: &std::path::Path, st: &s3m_protocol::phrase_proof::State) {
+    let tmp = dir.join(format!("{PROOF_FILE}.tmp"));
+    if std::fs::write(&tmp, serde_json::to_vec_pretty(st).expect("sérialisable")).is_ok() {
+        let _ = std::fs::rename(tmp, dir.join(PROOF_FILE));
+    }
 }
 
 /// Actions du 2FA.
@@ -2906,6 +2952,13 @@ pub fn security_action(sh: &Shared, name: &str, v: &Value) -> Result<Value, Stri
     };
     match name {
         "prepare_2fa" => {
+            let r = {
+                let mut st = sh.phrase_proof.lock().unwrap();
+                let r = st.verify(&sh.mnemonic, &|p| s3m_protocol::phrase_proof::answer_of(v, p), (sh.clock)());
+                save_proof(&sh.config.data_dir, &st);
+                r
+            };
+            r.map_err(|e| e.to_string())?;
             let mut secret = vec![0u8; 20];
             getrandom::getrandom(&mut secret).map_err(|e| e.to_string())?;
             let alphabet = b"ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
@@ -3014,18 +3067,9 @@ fn apply_rotation(sh: &Shared, new_words: &str, salt: &[u8; 16], kc: Option<&cra
             crate::keychain::Keychain::wrap(&cur_keys, &new_master, cur_version + 1)?
         }
     };
-    let now = (sh.clock)();
     let seed = &sh.config.seed_file;
-    // Ancienne phrase gardée (même rangement), puis remplacée.
-    if let Ok(old) = s3m_protocol::vault::read(seed) {
-        let backup = seed.with_extension(format!("seed.revoquee-{now}"));
-        let kept = s3m_protocol::vault::storage(seed) == s3m_protocol::vault::Storage::System
-            && s3m_protocol::vault::protect_system(&backup, old.trim()).is_ok();
-        if !kept {
-            let _ = std::fs::write(&backup, &old);
-            s3m_protocol::vault::restrict(&backup);
-        }
-    }
+    // Ancienne phrase remplacée, pas conservée (compromise : le trousseau
+    // garde les anciennes clés, `securite.incidents-compromissions#rotation-user`).
     s3m_protocol::vault::write(seed, new_words).map_err(|e| e.to_string())?;
     let text = std::fs::read_to_string(&path).map_err(|e| e.to_string())?;
     let mut raw: Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
@@ -3708,6 +3752,7 @@ pub async fn watch_once(sh: &Shared) {
         }
     }
     channel_tick(sh, now, ok).await;
+    crate::local_storage::tick(sh, ok, now).await;
     if ok {
         unsent_tick(sh).await;
         // Mode lecteur : éléments gardés hors connexion, nouveautés copiées.
@@ -3815,6 +3860,11 @@ pub const ASSETS: &[Asset] = &[
         "text/javascript; charset=utf-8",
         include_bytes!("../dashboard/i18n.js"),
     ),
+    (
+        "bip39.js",
+        "text/javascript; charset=utf-8",
+        include_bytes!("../dashboard/bip39.js"),
+    ),
 ];
 
 /// Démarre le Connecteur ; rend le contexte et l'URL du dashboard.
@@ -3914,17 +3964,22 @@ pub async fn start(
     let drive = match config.mount_point.is_some() || config.access.as_deref() == Some("dossier") {
         false => None,
         true => Some(Arc::new(Mutex::new(
-            Drive::open(
-                Arc::new(NodeIo {
-                    session: session.clone(),
-                    runtime: tokio::runtime::Handle::current(),
-                    rescue: Some(rescue.clone()),
-                    unsent: Some(unsent.clone()),
-                }),
-                master,
-                config.data_dir.join("workspace"),
-                clock.clone(),
-            )
+            crate::block_cache::BlockCache::open(&crate::local_storage::cache_dir(&config), config.cache_max_bytes)
+                .map_err(crate::drive::DriveError::from)
+                .and_then(|cache| {
+                    Drive::open_with_cache(
+                        Arc::new(NodeIo {
+                            session: session.clone(),
+                            runtime: tokio::runtime::Handle::current(),
+                            rescue: Some(rescue.clone()),
+                            unsent: Some(unsent.clone()),
+                        }),
+                        master,
+                        config.data_dir.join("workspace"),
+                        clock.clone(),
+                        Arc::new(cache),
+                    )
+                })
             .map(|mut d| {
                 // Historique gardé par défaut, aligné ensuite sur le Nœud
                 // (`protocols.historique-versions`).
@@ -3948,6 +4003,8 @@ pub async fn start(
         history: Mutex::new(None),
         unsent: Some(unsent),
         twofa_setup: Mutex::new(None),
+        local_storage: Mutex::new(Default::default()),
+        phrase_proof: Mutex::new(load_proof(&config.data_dir)),
         security: Mutex::new(None),
         device_seen: Mutex::new(std::collections::HashMap::new()),
         migration_offer: Mutex::new((crate::bootstrap::Migration::None, 0)),
@@ -4015,6 +4072,9 @@ pub async fn start(
                 return r;
             }
             if let Some(r) = crate::share_ops::action(&sh, name, &v) {
+                return r;
+            }
+            if let Some(r) = crate::local_storage::action(&sh, name, &v) {
                 return r;
             }
             match name {
@@ -4235,8 +4295,8 @@ pub fn access_mode(c: &Config) -> &'static str {
 }
 
 /// Emplacement du dossier synchronisé.
-/// Par défaut `%USERPROFILE%\S3m`, ou `%USERPROFILE%\S3m <n>` pour une
-/// identité ajoutée (`…\identites\<n>\connector.json`) : Windows refuse
+/// Par défaut `%USERPROFILE%\S3m` pour l'identité n° 1, ou
+/// `%USERPROFILE%\S3m <n>` pour les autres (`…\identites\<n>\connector.json`) : Windows refuse
 /// un dossier synchronisé dans un autre (`deploiement.packaging#plusieurs-identites`).
 pub fn folder_path(c: &Config) -> PathBuf {
     c.folder.clone().unwrap_or_else(|| {
@@ -4244,6 +4304,7 @@ pub fn folder_path(c: &Config) -> PathBuf {
             .source
             .as_deref()
             .and_then(identity_number)
+            .filter(|n| *n > 1)
             .map(|n| format!("S3m {n}"))
             .unwrap_or_else(|| "S3m".into());
         std::env::var_os("USERPROFILE")
@@ -4253,8 +4314,9 @@ pub fn folder_path(c: &Config) -> PathBuf {
     })
 }
 
-/// Numéro d'une identité ajoutée d'après le chemin de sa configuration
-/// (`…\identites\<n>\connector.json`) ; `None` pour l'identité d'origine.
+/// Numéro d'une identité d'après le chemin de sa configuration
+/// (`…\identites\<n>\connector.json`) ; `None` pour une identité d'origine
+/// encore à la racine (pas encore rangée).
 pub fn identity_number(config_file: &Path) -> Option<u32> {
     let dir = config_file.parent()?;
     (dir.parent()?.file_name()? == "identites")
@@ -4632,7 +4694,7 @@ pub fn drive_free(sh: &Shared, v: &Value) -> Result<Value, String> {
 
 /// Écrit une clé de `connector.json`.
 #[cfg_attr(not(all(windows, feature = "folder")), allow(dead_code))]
-fn write_config_key(sh: &Shared, key: &str, value: Value) -> Result<(), String> {
+pub(crate) fn write_config_key(sh: &Shared, key: &str, value: Value) -> Result<(), String> {
     let path = sh
         .config
         .source

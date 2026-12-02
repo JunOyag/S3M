@@ -289,7 +289,18 @@ entries:
       - daemon::connector_watches_its_node_keeps_a_rescue_grant_and_serves_its_dashboard
       - lan::local_node_is_found_by_mdns_and_confirmed_by_probe
       - assets::every_page_serves_the_scripts_of_its_index_including_the_translation
+      - block_cache::reads_keep_only_raw_encrypted_blocks_and_decrypt_just_the_range
+      - block_cache::the_cache_is_bounded_and_never_evicts_kept_or_directory_blocks
+      - block_cache::a_new_cache_path_takes_the_protected_blocks_and_leaves_other_files_alone
+      - block_cache::the_old_decrypted_cache_is_wiped_and_directory_blocks_are_taken_over
+      - local_storage::old_configurations_are_deleted_unless_they_hold_unsent_changes
+      - identities::the_origin_identity_is_moved_into_identites_1
     notes: >-
+      2026-12-02 : cache de blocs bruts du Connecteur (chiffrés, plage lue
+      seule déchiffrée, chemin et taille maximale réglables, éviction LRU,
+      blocs gardés et répertoires protégés), section « Stockage local »,
+      anciennes configurations effacées après rattachement, identité
+      d'origine rangée dans identites\1, saisie BIP-39 complétée.
       Livrés (2026-11-20) : exécutables s3m-node et
       s3m-connector (init + config JSON, phrase de récupération BIP-39),
       stockage disque du Nœud, état persistant, API locale HTTP/WebSocket
@@ -1019,6 +1030,13 @@ entries:
       - incidents::node_rotation_publishes_a_pointer_signed_by_the_old_recovery_key
       - dht::migration_pointer_rules
       - bootstrap::migration_pointer_is_only_proposed_never_followed
+      - phrase_proof::four_right_words_prove_the_phrase_and_consume_the_question
+      - phrase_proof::four_letters_suffice_and_case_is_ignored
+      - phrase_proof::one_wrong_word_fails_without_saying_which_and_redraws
+      - phrase_proof::five_failures_lock_for_15_minutes_and_the_lock_survives_serialization
+      - phrase_proof::form_gets_one_field_per_word_and_the_positions
+      - phrase_proof::a_12_word_phrase_is_asked_among_its_12_words
+      - daemon::the_2fa_qr_code_needs_four_words_of_the_node_phrase
     notes: >-
       connector : impl/connector/src/incidents.rs, rotation User (index
       suivant ou nouvelle mnémonique, nouvelle master_key, re-wrap plat de la
@@ -1027,7 +1045,10 @@ entries:
       de la même seed, migration_pointer signé par l'ancienne clé de secours
       (vérification, séquence et suivi d'un seul saut déjà couverts par
       network.dht-directory et network.bootstrap). Purge des absents à 6 mois
-      : protocols.volatilite-reparation.
+      : protocols.volatilite-reparation. 2026-12-02 : preuve de la phrase
+      avant le 2FA (4 mots, grille, 5 échecs → 15 min ; partie commune
+      impl/protocol/src/phrase_proof.rs, Nœud et Connecteur), ancienne
+      phrase plus conservée après une rotation.
   securite.integrite-autoreparation:
     kind: narrative
     status: done

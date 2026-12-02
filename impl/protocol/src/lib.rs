@@ -41,6 +41,7 @@ pub mod local_api;
 pub mod local_fs;
 pub mod message;
 pub mod network;
+pub mod phrase_proof;
 pub mod pseudo;
 pub mod share;
 pub mod snapshot;

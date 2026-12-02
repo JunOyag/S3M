@@ -585,6 +585,12 @@ fn main() {
     if let Some(d) = &removing {
         remove_identity(&dir, d);
     }
+    // Identité d'origine rangée dans `identites` comme les autres.
+    match s3m_connector::identities::arrange(&dir) {
+        Ok(Some(to)) => log(&format!("identité d'origine rangée dans {}", to.display())),
+        Ok(None) => {}
+        Err(e) => log(&format!("rangement de l'identité d'origine reporté au prochain démarrage : {e}")),
+    }
     let rt = tokio::runtime::Runtime::new().expect("runtime tokio");
 
     let event_loop = EventLoopBuilder::<UserEvent>::with_user_event().build();

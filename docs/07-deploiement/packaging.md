@@ -460,10 +460,15 @@ Ajout du 2026-11-22 (étape 2 de l'usage de plusieurs identités, après les
 [pseudos](pseudos.md)). `S3m.exe` fait tourner en même temps plusieurs
 identités Utilisateur, chacune comme un Connecteur complet et indépendant.
 
-- **Rangement** : l'identité d'origine reste dans `%APPDATA%\S3m` ; chaque
-  identité ajoutée a son dossier `%APPDATA%\S3m\identites\<n>` (n = 2, 3…)
-  avec sa configuration, sa phrase de récupération, ses données et sa clé
-  d'appareil. Rien ne relie deux identités vues de l'extérieur.
+- **Rangement** : chaque identité a son dossier
+  `%APPDATA%\S3m\identites\<n>` (n = 1, 2…) avec sa configuration, sa
+  phrase de récupération, ses données et sa clé d'appareil ; le dossier de
+  l'application ne garde que les journaux (`logs`), le verrou (`s3m.lock`)
+  et `setup.url`. Rien ne relie deux identités vues de l'extérieur.
+  Depuis le 2026-12-02, l'identité d'origine y est rangée comme les
+  autres (`identites\1`) : au démarrage, S3m y déplace les fichiers
+  d'identité restés à la racine (rien n'est déplacé si l'un d'eux est
+  verrouillé ; nouvel essai au démarrage suivant).
 - **Ajout** : menu « Ajouter une identité… » : assistant de premier
   lancement dans ce dossier (nouvelle phrase de 24 mots, ou phrase
   existante). Une identité n'est jamais dérivée d'une autre phrase.
@@ -477,15 +482,13 @@ identités Utilisateur, chacune comme un Connecteur complet et indépendant.
   synchroniser, suspendre, changer de Nœud, archiver l'identité).
 - **Archivage** (« Archiver cette identité », sans confirmation ; l'identité
   d'origine seulement s'il en reste une autre) : S3m redémarre sans elle ; son dossier est
-  renommé `<n>.retiree-<horodatage>` (pour l'origine, ses fichiers vont
-  dans `identites\1.retiree-<horodatage>`, le dossier de l'application
-  gardant journaux et identités), jamais effacé d'office (voir ci-dessous), et
+  renommé `<n>.retiree-<horodatage>`, jamais effacé d'office (voir ci-dessous), et
   son dossier synchronisé déconnecté. Le nom du sous-menu suit le pseudo
   de l'identité.
 - **Identités archivées** (menu de l'icône, grisé s'il n'y en a pas) : une
   entrée par identité archivée, `pseudo — archivée le JJ/MM/AAAA`, avec
   *Réactiver* (relancée aussitôt sous le premier numéro libre, à partir
-  de 2) et *Supprimer définitivement* (fenêtre de confirmation, « Non » par
+  de 1) et *Supprimer définitivement* (fenêtre de confirmation, « Non » par
   défaut, rappelant que seule la phrase de récupération notée permet
   ensuite de retrouver les données et que, sans appareil connecté, les
   entrées de l'identité dans l'annuaire expirent au bout de 6 mois ; son
@@ -516,6 +519,49 @@ permanence.
   montage). En mode dossier synchronisé, les noms des fichiers restent
   visibles dans l'Explorateur Windows, sans leur contenu. Le mode lecteur
   n'en laisse rien voir.
+
+### Cache local du Connecteur {: #cache-local }
+
+Ajout du 2026-12-02. Le Connecteur garde les **blocs bruts** reçus du Nœud
+(chiffrés, tels qu'émis, nommés par leur hash) dans un cache par identité,
+et non plus des fichiers déchiffrés : rien de lisible n'est écrit sur le
+disque par une lecture. Un bloc est déchiffré à chaque lecture, et seuls
+les blocs de la plage demandée le sont (la chaîne des blocs d'un fichier
+ouvert est gardée en mémoire) : lire le début d'un gros fichier ne le
+charge pas en entier. L'ancien cache de fichiers déchiffrés est effacé à
+la mise à jour ; les blocs de répertoire déjà gardés (`workspace\dirs`)
+sont repris dans le cache. Le cache ne touche jamais qu'à ses propres
+fichiers (nommés par un hash) : le dossier choisi peut contenir autre
+chose.
+
+- **Réglages** (Paramètres, par identité) : chemin du cache (défaut
+  `data\workspace\cache` de l'identité) et taille maximale (défaut
+  2 Gio). Un nouveau chemin reçoit les blocs gardés ; le reste du cache
+  est vidé. Une taille réduite s'applique aussitôt.
+- **Éviction** : au-delà de la taille maximale, les blocs les moins
+  récemment lus sont retirés en premier. Ne sont jamais retirés : les
+  blocs des éléments « gardés hors connexion » et les blocs de répertoire
+  de l'arborescence courante (relus hors ligne par l'[écriture
+  d'urgence](../04-protocols/espace-secours.md)). Si ces blocs dépassent
+  à eux seuls la taille maximale, un avertissement le signale ; rien
+  n'est retiré.
+- « Libérer l'espace » et « toujours libérer l'espace » retirent du cache
+  les blocs de contenu concernés, comme avant.
+
+### Stockage local {: #stockage-local }
+
+Ajout du 2026-12-02. Section « Stockage local » des Paramètres du
+Connecteur : place occupée sur l'appareil par identité et par catégorie
+(cache, modifications pas encore envoyées, écriture d'urgence, anciennes
+configurations, identités archivées), avec « Vider le cache » (blocs
+gardés exceptés) et, pour chaque identité archivée, « Supprimer
+définitivement » (même confirmation que dans le menu de l'icône).
+
+L'ancienne configuration mise de côté par un changement de Nœud
+(`data.<horodatage>`, `connector.<horodatage>.json`) est effacée dès que
+le nouveau rattachement réussit, sauf si elle contient des modifications
+pas encore envoyées : elle est alors gardée et signalée dans cette
+section.
 
 ### Coffre local des phrases secrètes {: #coffre-local }
 
@@ -587,8 +633,11 @@ Ajout du 2026-11-28, même principe que le 2FA des utilisateurs
 ([`securite.incidents-compromissions#2fa`](../05-securite/incidents-compromissions.md#2fa)).
 
 - **Activation** : section « 2FA du nœud » (accueil en mode simple, page
-  Administration à distance en mode expert). « Afficher le QR code » montre
-  le secret TOTP de l'administration à distance pendant 2 min, puis un code
+  Administration à distance en mode expert). « Afficher le QR code » demande
+  d'abord 4 mots de la phrase secrète du Nœud
+  ([preuve de la phrase](../05-securite/incidents-compromissions.md#preuve-phrase),
+  aussi avant « régénérer le 2FA »), puis montre
+  le secret TOTP de l'administration à distance pendant 2 min ; un code
   à 6 chiffres le confirme. L'état est gardé dans
   `data/operations-noeud.json`. Régénérer le 2FA change de série : il est à
   réactiver.
