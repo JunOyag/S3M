@@ -328,5 +328,16 @@
 ["table.rows", "{n} lignes", "{n} rows", "{n}행"],
 ["msg.s3m_connector_pseudo", "Connecteur S3m — {pseudo}", "S3m Connector — {pseudo}", "S3m 커넥터 — {pseudo}"],
 ["network.data_of_other_network_node", "données du réseau {net} : lancez le Nœud avec --net {net}", "data of the {net} network: start the Node with --net {net}", "{net} 네트워크의 데이터입니다: --net {net}(으)로 노드를 시작하세요"],
-["network.data_of_other_network_connector", "données du réseau {net} : lancez le Connecteur avec --net {net}", "data of the {net} network: start the Connector with --net {net}", "{net} 네트워크의 데이터입니다: --net {net}(으)로 커넥터를 시작하세요"]
+["network.data_of_other_network_connector", "données du réseau {net} : lancez le Connecteur avec --net {net}", "data of the {net} network: start the Connector with --net {net}", "{net} 네트워크의 데이터입니다: --net {net}(으)로 커넥터를 시작하세요"],
+["label.proof_word", "Mot n° {n}", "Word no. {n}", "{n}번째 단어"],
+["msg.cache_set", "Cache des blocs : {path}, {size} au plus", "Block cache: {path}, at most {size}", "블록 캐시: {path}, 최대 {size}"],
+["msg.cache_emptied", "Cache vidé : {size} libérés", "Cache emptied: {size} freed", "캐시를 비웠습니다: {size} 확보"],
+["msg.cache_over", "Les éléments gardés hors connexion et les dossiers occupent {used} dans le cache, plus que sa taille maximale ({max}) : rien n'est retiré. Augmentez la taille maximale ou gardez moins d'éléments.", "Items kept offline and folders take {used} in the cache, more than its maximum size ({max}): nothing is removed. Increase the maximum size or keep fewer items.", "오프라인 보관 항목과 폴더가 캐시에서 {used}를 차지해 최대 크기({max})보다 큽니다. 아무것도 제거되지 않습니다. 최대 크기를 늘리거나 보관 항목을 줄이세요."],
+["msg.old_configs_deleted", "anciennes configurations effacées : {n} ({size})", "old configurations deleted: {n} ({size})", "이전 구성 삭제: {n}개({size})"],
+["msg.old_configs_kept", "anciennes configurations gardées (modifications pas encore envoyées) : {n}", "old configurations kept (changes not yet sent): {n}", "이전 구성 보관(아직 보내지 않은 변경 사항): {n}개"],
+["msg.cache_path_error", "emplacement du cache : {error}", "cache location: {error}", "캐시 위치: {error}"],
+["msg.proof_locked", "trop d'essais : nouvel essai possible dans {n} min", "too many attempts: try again in {n} min", "시도 횟수 초과: {n}분 후 다시 시도하세요"],
+["msg.proof_wrong", "mots incorrects : {n} essai(s) restant(s)", "incorrect words: {n} attempt(s) left", "단어가 틀렸습니다: 남은 시도 {n}회"],
+["msg.origin_identity_moved", "identité d'origine rangée dans {path}", "original identity moved to {path}", "원래 신원을 {path}(으)로 옮겼습니다"],
+["msg.origin_identity_move_later", "rangement de l'identité d'origine reporté au prochain démarrage : {error}", "moving the original identity postponed to the next start: {error}", "원래 신원 이동을 다음 시작으로 미룹니다: {error}"]
 ]

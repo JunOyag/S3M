@@ -809,6 +809,118 @@ function wordGrid(text) {
   return g;
 }
 
+// Saisie d'un mot BIP-39 (`securite.incidents-compromissions#preuve-phrase`) :
+// à partir de la 2e lettre, liste des mots possibles ; 4 lettres désignent un
+// seul mot, complété aussitôt. `multi` : phrase entière (le mot en cours de
+// frappe est complété). `next` : champ à atteindre une fois le mot complété.
+function bip39Complete(input, multi, next) {
+  if (typeof BIP39_WORDS === "undefined") return input;
+  const wrap = el("span", undefined, "bip39-wrap");
+  const list = el("div", undefined, "bip39-list");
+  list.hidden = true;
+  let items = [];
+  let on = -1;
+  input.autocomplete = "off";
+  input.spellcheck = false;
+  input.setAttribute("autocapitalize", "off");
+  // Mot en cours : [début, fin, texte] (phrase : autour du curseur).
+  const current = () => {
+    const v = input.value;
+    if (!multi) return [0, v.length, v.trim().toLowerCase()];
+    const pos = input.selectionStart === null ? v.length : input.selectionStart;
+    let a = pos;
+    while (a > 0 && !/\s/.test(v[a - 1])) a--;
+    let b = pos;
+    while (b < v.length && !/\s/.test(v[b])) b++;
+    return [a, b, v.slice(a, b).toLowerCase()];
+  };
+  const close = () => { list.hidden = true; on = -1; };
+  const pick = (w) => {
+    const [a, b] = current();
+    const v = input.value;
+    if (multi) {
+      const rest = v.slice(b).replace(/^\s*/, "");
+      input.value = v.slice(0, a) + w + " " + rest;
+      const caret = a + w.length + 1;
+      input.setSelectionRange(caret, caret);
+    } else {
+      input.value = w;
+    }
+    close();
+    check();
+    if (!multi && next) next.focus();
+  };
+  const check = () => {
+    if (multi) return;
+    const v = input.value.trim().toLowerCase();
+    input.classList.toggle("bad", v !== "" && !BIP39_WORDS.includes(v));
+  };
+  const show = () => {
+    const [, , t] = current();
+    if (t.length < 2) return close();
+    items = BIP39_WORDS.filter((w) => w.startsWith(t));
+    if (t.length >= 4 && items.length === 1 && items[0] !== t) return pick(items[0]);
+    if (!items.length || (items.length === 1 && items[0] === t)) return close();
+    list.textContent = "";
+    items.forEach((w, j) => {
+      const d = el("div", w);
+      d.addEventListener("mousedown", (ev) => { ev.preventDefault(); pick(w); });
+      if (j === on) d.className = "on";
+      list.appendChild(d);
+    });
+    list.hidden = false;
+  };
+  input.addEventListener("input", () => { on = -1; show(); check(); });
+  input.addEventListener("blur", () => { close(); check(); });
+  input.addEventListener("keydown", (ev) => {
+    if (list.hidden) return;
+    if (ev.key === "ArrowDown" || ev.key === "ArrowUp") {
+      ev.preventDefault();
+      on = (on + (ev.key === "ArrowDown" ? 1 : items.length - 1)) % items.length;
+      show();
+      const x = list.children[on];
+      if (x) x.scrollIntoView({ block: "nearest" });
+    } else if ((ev.key === "Enter" || ev.key === "Tab") && items.length) {
+      ev.preventDefault();
+      pick(items[on >= 0 ? on : 0]);
+    } else if (ev.key === "Escape") {
+      close();
+    }
+  });
+  wrap.append(input, list);
+  return wrap;
+}
+
+// Preuve de la phrase : grille de la phrase (4 colonnes, 6 × 4 pour 24 mots),
+// seules les cases demandées sont ouvertes. Rend { grille, champs }.
+function proofGrid(positions, count) {
+  const g = el("div", undefined, "proof-grid");
+  const fields = {};
+  const inputs = [];
+  for (let n = 1; n <= count; n++) {
+    const open = positions.includes(n);
+    const cell = el("div", undefined, "proof-cell" + (open ? "" : " closed"));
+    cell.appendChild(el("span", n + ".", "num"));
+    if (open) {
+      const i = el("input");
+      i.name = "mot " + n;
+      i.title = T("label.proof_word", { n: n });
+      inputs.push(i);
+      fields[i.name] = i;
+      cell.appendChild(i);
+    } else {
+      cell.appendChild(el("span", "•••", "word"));
+    }
+    g.appendChild(cell);
+  }
+  // Complétion, puis passage à la case ouverte suivante.
+  inputs.forEach((i, j) => {
+    const cell = i.parentNode;
+    cell.appendChild(bip39Complete(i, false, inputs[j + 1]));
+  });
+  return { grid: g, fields };
+}
+
 // QR code : SVG fourni par le moteur, affiché comme image (jamais inséré).
 // Objet imbriqué : sous-tableau.
 // Barre de progression : `{ "_barre": pourcentage, "texte": détail }`.
@@ -915,11 +1027,53 @@ function askConfirm(text, okLabel, title) {
   });
 }
 
+// Preuve de la phrase dans une fenêtre : grille des mots, seules les cases
+// demandées ouvertes. Rend { "mot N": saisie } ou null (annulé).
+function askProof(a) {
+  return new Promise((resolve) => {
+    const { d, close } = modal(a["libellé"] || "Preuve de la phrase");
+    d.classList.add("proof");
+    const f = el("form");
+    f.appendChild(el("p", T("label.proof_help"), "form-text"));
+    const proof = proofGrid(a["preuve_phrase"], Number(a["preuve_phrase_mots"]) || 24);
+    f.appendChild(proof.grid);
+    const row = el("div", undefined, "confirm-btns");
+    const no = el("button", "Annuler", "secondary");
+    no.type = "button";
+    const yes = el("button", "Valider");
+    yes.type = "submit";
+    row.append(no, yes);
+    f.appendChild(row);
+    d.appendChild(f);
+    let done = false;
+    const end = (v) => {
+      if (done) return;
+      done = true;
+      close();
+      resolve(v);
+    };
+    const fields = Object.values(proof.fields);
+    no.addEventListener("click", () => end(null));
+    d.addEventListener("close", () => end(null));
+    f.addEventListener("submit", (ev) => {
+      ev.preventDefault();
+      const empty = fields.find((i) => !i.value.trim());
+      if (empty) return empty.focus();
+      const v = {};
+      Object.entries(proof.fields).forEach(([n, i]) => (v[n] = i.value.trim()));
+      end(v);
+    });
+    d.showModal();
+    if (fields[0]) fields[0].focus();
+  });
+}
+
 function rowActions(list) {
   const td = el("td", undefined, "row-actions");
   for (const a of list || []) {
     // `champs` : zones de saisie dans la ligne, envoyées avec `valeurs`.
-    const inputs = (a["panneau"] ? [] : a["champs"] || []).map((name) => {
+    const proofNames = Array.isArray(a["preuve_phrase"]) ? a["preuve_phrase"].map((n) => "mot " + n) : [];
+    const inputs = (a["panneau"] ? [] : a["champs"] || []).filter((n) => !proofNames.includes(n)).map((name) => {
       const i = el("input", undefined, "row-input");
       i.name = name;
       i.autocomplete = "off";
@@ -938,6 +1092,11 @@ function rowActions(list) {
       if (a["confirmer"] && !(await askConfirm(a["confirmer"]))) return;
       const v = Object.assign({}, a["valeurs"] || {});
       inputs.forEach((i) => (v[i.name] = i.value));
+      if (proofNames.length) {
+        const words = await askProof(a);
+        if (!words) return;
+        Object.assign(v, words);
+      }
       runAction(a["nom"], v, b, a["libellé"]);
     });
     td.appendChild(b);
@@ -1243,7 +1402,10 @@ function actionForm(a, done) {
     box.appendChild(b);
     return box;
   }
-  const f = el("form", undefined, (a["champs"] || []).length > 3 ? "form grid" : "form");
+  // Mots de la preuve de la phrase : dans leur grille, pas en champs.
+  const proofNames = Array.isArray(a["preuve_phrase"]) ? a["preuve_phrase"].map((n) => "mot " + n) : [];
+  const plainFields = (a["champs"] || []).filter((n) => !proofNames.includes(n));
+  const f = el("form", undefined, plainFields.length > 3 ? "form grid" : "form");
   const values = a["valeurs"] || {};
   const types = a["types"] || {};
   const help = a["aide"] || {};
@@ -1258,7 +1420,8 @@ function actionForm(a, done) {
   // `texte` : explication (une ligne ou une liste) sous le titre.
   (Array.isArray(a["texte"]) ? a["texte"] : a["texte"] ? [a["texte"]] : []).forEach((t) =>
     f.appendChild(el("p", t, "form-text")));
-  const inputs = (a["champs"] || []).map((name) => {
+  // `preuve_phrase` : mots de la phrase demandés dans une fenêtre, à l'envoi.
+  const inputs = plainFields.map((name) => {
     const l = el("label");
     labelsOf[name] = l;
     const type = types[name];
@@ -1271,7 +1434,9 @@ function actionForm(a, done) {
       i.rows = 5;
       if (values[name] !== undefined && values[name] !== null) i.value = String(values[name]);
       l.classList.add("wide");
-      l.append(el("span", text), i);
+      // Phrase de 24 mots : chaque mot complété d'après la liste BIP-39.
+      const phrase = /^phrase (de récupération|d'annonce)$/.test(name);
+      l.append(el("span", text), phrase ? bip39Complete(i, true) : i);
       if (tip) l.firstChild.appendChild(el("span", " ⓘ", "tip"));
     } else if (type === "choix") {
       (options[name] || []).forEach(([v, t]) => {
@@ -1361,7 +1526,9 @@ function actionForm(a, done) {
         i.setAttribute("list", list.id);
         l.appendChild(list);
       }
-      l.append(el("span", text), i);
+      // Phrase saisie sur une ligne : mots complétés d'après la liste BIP-39.
+      const phrase = /^phrase (de récupération|d'annonce)$/.test(name);
+      l.append(el("span", text), phrase ? bip39Complete(i, true) : i);
       if (tip) l.firstChild.appendChild(el("span", " ⓘ", "tip"));
     }
     if (tip) l.title = tip;
@@ -1386,7 +1553,7 @@ function actionForm(a, done) {
   f.appendChild(b);
   f.addEventListener("submit", async (ev) => {
     ev.preventDefault();
-    const body = Object.assign({}, a["fixes"] || {}, a["valeurs"] && !(a["champs"] || []).length ? a["valeurs"] : {});
+    const body = Object.assign({}, a["fixes"] || {}, a["valeurs"] && !plainFields.length ? a["valeurs"] : {});
     inputs
       .filter((i) => !(labelsOf[i.name] && labelsOf[i.name].hidden))
       .forEach((i) => {
@@ -1419,6 +1586,12 @@ function actionForm(a, done) {
     }
     // `confirmer` : fenêtre de confirmation avant l'envoi.
     if (a["confirmer"] && !(await askConfirm(a["confirmer"]))) return;
+    // `preuve_phrase` : mots demandés dans la grille, dans une fenêtre.
+    if (proofNames.length) {
+      const words = await askProof(a);
+      if (!words) return;
+      Object.assign(body, words);
+    }
     const send = () =>
       runAction(a["nom"], body, b, a["libellé"]).then((ok) => {
         if (!ok) return;

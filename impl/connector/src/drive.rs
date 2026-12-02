@@ -4,8 +4,9 @@
 //!
 //! Indépendant du système (WinFsp, FUSE) : opérations par chemin (`/a/b`).
 //! - Lecture : modifications locales d'abord, sinon système de fichiers
-//!   distant (`access::Volume`, récupération paresseuse) avec cache local
-//!   par `first_block_hash`.
+//!   distant (`access::Volume`, récupération paresseuse) ; blocs bruts
+//!   (chiffrés) gardés dans le cache local (`crate::block_cache`), seuls les
+//!   blocs de la plage lue sont déchiffrés.
 //! - Écriture : copie locale reconstituée, modifiée par plages d'octets ;
 //!   les modifications (fichier, répertoire, déplacement, suppression) sont
 //!   journalisées sur disque.
@@ -13,7 +14,7 @@
 //!   seuls répertoires ancêtres, envoi des blocs au Nœud, puis validation de
 //!   la nouvelle racine (`CommitRoot`) ; un refus = conflit, rien n'est perdu.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs::OpenOptions;
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::PathBuf;
@@ -21,7 +22,8 @@ use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
-use crate::access::{AccessError, Root, Volume, DIRECTORY_MIME};
+use crate::access::{AccessError, FileChain, Root, Volume, DIRECTORY_MIME};
+use crate::block_cache::{BlockCache, Kind};
 use crate::fs::{write_directory, write_file, BlockHash, Entry, Sealing};
 use crate::integrity::BlockSource;
 
@@ -41,21 +43,24 @@ pub trait BlockIo: Send + Sync {
     fn note_root(&self, _root: &Root) {}
 }
 
-/// `cache` : répertoire où garder les blocs lus (blocs de répertoire,
-/// relus hors ligne pour réémettre l'arborescence — écriture d'urgence).
-struct Source<'a>(&'a dyn BlockIo, Option<PathBuf>);
+/// Blocs lus au Nœud, gardés dans le cache local (`Kind::Dir` : blocs de
+/// répertoire, relus hors ligne pour réémettre l'arborescence — écriture
+/// d'urgence).
+struct Source<'a>(&'a dyn BlockIo, Option<(&'a BlockCache, Kind)>);
 
 impl BlockSource for Source<'_> {
     fn fetch_from_node(&self, hash: &BlockHash) -> Option<Vec<u8>> {
-        let Some(dir) = &self.1 else {
+        let Some((cache, kind)) = self.1 else {
             return self.0.get(hash);
         };
-        let path = dir.join(hex::encode(hash));
-        if let Ok(b) = std::fs::read(&path) {
+        if let Some(b) = cache.get(hash) {
             return Some(b);
         }
         let b = self.0.get(hash)?;
-        let _ = std::fs::write(&path, &b);
+        // Seul un bloc conforme à son hash est gardé.
+        if s3m_core::symmetric_suite::hash_sha256(&b) == *hash {
+            cache.put(hash, &b, kind);
+        }
         Some(b)
     }
     fn reconstruct(&self, _: &BlockHash) -> Option<Vec<u8>> {
@@ -370,7 +375,14 @@ pub struct Drive {
     /// Version de la clé maîtresse des nouvelles écritures
     /// (`crypto.master-key-chain`).
     version: u16,
+    /// Cache local des blocs bruts (`deploiement.packaging#cache-local`).
+    cache: Arc<BlockCache>,
+    /// Chaînes des fichiers déjà ouverts (par `first_block_hash`).
+    chains: HashMap<BlockHash, FileChain>,
 }
+
+/// Chaînes gardées en mémoire au plus.
+const CHAINS_MAX: usize = 256;
 
 fn random<const N: usize>() -> [u8; N] {
     let mut b = [0u8; N];
@@ -380,15 +392,43 @@ fn random<const N: usize>() -> [u8; N] {
 
 impl Drive {
     /// Ouvre le lecteur : `workspace` contient le journal, les copies
-    /// locales et le cache de lecture.
+    /// locales et, par défaut, le cache des blocs (`workspace\cache`, 2 Gio).
     pub fn open(
         io: Arc<dyn BlockIo>,
         master_key: [u8; 32],
         workspace: PathBuf,
         clock: Arc<dyn Fn() -> u64 + Send + Sync>,
     ) -> Result<Self, DriveError> {
+        let cache = Arc::new(BlockCache::open(&workspace.join("cache"), crate::block_cache::DEFAULT_MAX_BYTES)?);
+        Self::open_with_cache(io, master_key, workspace, clock, cache)
+    }
+
+    /// Comme [`Drive::open`], avec un cache de blocs choisi (chemin et
+    /// taille réglés dans les Paramètres).
+    pub fn open_with_cache(
+        io: Arc<dyn BlockIo>,
+        master_key: [u8; 32],
+        workspace: PathBuf,
+        clock: Arc<dyn Fn() -> u64 + Send + Sync>,
+        cache: Arc<BlockCache>,
+    ) -> Result<Self, DriveError> {
         std::fs::create_dir_all(workspace.join("files"))?;
-        std::fs::create_dir_all(workspace.join("cache"))?;
+        // Ancien cache de fichiers déchiffrés : effacé ; anciens blocs de
+        // répertoire (`dirs`) repris dans le cache des blocs.
+        crate::block_cache::purge_legacy(&workspace.join("cache"));
+        let dirs = workspace.join("dirs");
+        if let Ok(rd) = std::fs::read_dir(&dirs) {
+            for e in rd.flatten() {
+                let name = e.file_name();
+                let hash = name.to_str().and_then(|n| hex::decode(n).ok()).and_then(|b| <BlockHash>::try_from(b).ok());
+                if let (Some(h), Ok(b)) = (hash, std::fs::read(e.path())) {
+                    if s3m_core::symmetric_suite::hash_sha256(&b) == h {
+                        cache.put(&h, &b, Kind::Dir);
+                    }
+                }
+            }
+            let _ = std::fs::remove_dir_all(&dirs);
+        }
         let journal: Journal = match std::fs::read(workspace.join("journal.json")) {
             Ok(b) => serde_json::from_slice(&b).map_err(std::io::Error::other)?,
             Err(_) => Journal {
@@ -418,6 +458,8 @@ impl Drive {
             conflict: None,
             retention_s: 0,
             version: KEY_VERSION,
+            cache,
+            chains: HashMap::new(),
         })
     }
 
@@ -627,10 +669,7 @@ impl Drive {
         if e.mime_type == DIRECTORY_MIME {
             return Err(DriveError::IsADirectory);
         }
-        let data = self.remote_content(&e)?;
-        let start = (offset as usize).min(data.len());
-        let end = start.saturating_add(len).min(data.len());
-        Ok(data[start..end].to_vec())
+        self.remote_range(&e, offset, len)
     }
 
     /// Racine courante (`fs_root_hash`).
@@ -788,10 +827,9 @@ impl Drive {
         root: Root,
         f: impl FnOnce(&Volume<'_>) -> Result<T, AccessError>,
     ) -> Result<T, DriveError> {
-        let dirs = self.workspace.join("dirs");
-        let _ = std::fs::create_dir_all(&dirs);
         let io = self.io.clone();
-        self.with_source(Source(io.as_ref(), Some(dirs)), root, f)
+        let cache = self.cache.clone();
+        self.with_source(Source(io.as_ref(), Some((&cache, Kind::Dir))), root, f)
     }
 
     fn with_source<T>(
@@ -990,29 +1028,88 @@ impl Drive {
         Ok(out.into_iter().collect())
     }
 
-    fn cache_path(&self, e: &Entry) -> PathBuf {
-        self.workspace
-            .join("cache")
-            .join(hex::encode(e.first_block_hash))
-    }
-
-    /// Contenu complet d'un fichier distant (cache local par hash).
-    fn remote_content(&mut self, e: &Entry) -> Result<Vec<u8>, DriveError> {
-        let cache = self.cache_path(e);
-        if let Ok(b) = std::fs::read(&cache) {
-            return Ok(b);
-        }
-        let root = Root {
+    /// Racine d'accès à un fichier isolé.
+    fn file_root(e: &Entry) -> Root {
+        Root {
             fs_root_hash: NO_ROOT,
             encryption_salt: e.encryption_salt,
             key_version: e.key_version,
-        };
+        }
+    }
+
+    /// Chaîne d'un fichier distant (blocs reçus gardés dans le cache).
+    fn remote_chain(&mut self, e: &Entry) -> Result<FileChain, DriveError> {
+        if let Some(c) = self.chains.get(&e.first_block_hash) {
+            return Ok(c.clone());
+        }
         let entry = e.clone();
         let io = self.io.clone();
-        let data = self.with_source(Source(io.as_ref(), None), root, move |v| {
+        let cache = self.cache.clone();
+        let c = self.with_source(Source(io.as_ref(), Some((&cache, Kind::Content))), Self::file_root(e), move |v| {
+            v.file_chain(&entry)
+        })?;
+        self.remember_chain(e.first_block_hash, c.clone());
+        Ok(c)
+    }
+
+    fn remember_chain(&mut self, first: BlockHash, c: FileChain) {
+        if self.chains.len() >= CHAINS_MAX {
+            self.chains.clear();
+        }
+        self.chains.insert(first, c);
+    }
+
+    /// Plage d'un fichier distant : seuls les blocs couverts sont lus (cache,
+    /// sinon Nœud) et déchiffrés.
+    fn remote_range(&mut self, e: &Entry, offset: u64, len: usize) -> Result<Vec<u8>, DriveError> {
+        if e.size_bytes == 0 || len == 0 || offset >= e.size_bytes {
+            return Ok(Vec::new());
+        }
+        let chain = self.remote_chain(e)?;
+        let size = e.size_bytes;
+        let io = self.io.clone();
+        let cache = self.cache.clone();
+        self.with_source(Source(io.as_ref(), Some((&cache, Kind::Content))), Self::file_root(e), move |v| {
+            v.read_range(&chain, size, offset, len)
+        })
+    }
+
+    /// Blocs d'un fichier présents dans le cache, et si toute la chaîne y est.
+    fn local_blocks(&mut self, e: &Entry) -> (Vec<BlockHash>, bool) {
+        if let Some(c) = self.chains.get(&e.first_block_hash) {
+            let present: Vec<BlockHash> = c.blocks.iter().filter(|h| self.cache.contains(h)).copied().collect();
+            let complete = present.len() == c.blocks.len();
+            return (present, complete);
+        }
+        let mut versions = vec![e.key_version];
+        versions.extend(self.keys.keys().copied().filter(|v| *v != e.key_version));
+        let cache = self.cache.clone();
+        for v in versions {
+            let Some(k) = self.keys.get(&v).and_then(|m| s3m_core::k_block::derive_k_elem(m, &e.encryption_salt).ok()) else {
+                continue;
+            };
+            let (blocks, complete) = crate::fs::file_chain_prefix(&e.first_block_hash, &k, &|h| cache.peek(h));
+            if complete {
+                self.remember_chain(e.first_block_hash, FileChain { k_elem: k, blocks: blocks.clone() });
+            }
+            if !blocks.is_empty() {
+                return (blocks, complete);
+            }
+        }
+        (Vec::new(), false)
+    }
+
+    /// Contenu complet d'un fichier distant (blocs gardés dans le cache).
+    fn remote_content(&mut self, e: &Entry) -> Result<Vec<u8>, DriveError> {
+        if e.size_bytes == 0 {
+            return Ok(Vec::new());
+        }
+        let entry = e.clone();
+        let io = self.io.clone();
+        let cache = self.cache.clone();
+        let data = self.with_source(Source(io.as_ref(), Some((&cache, Kind::Content))), Self::file_root(e), move |v| {
             v.read_entry(&entry)
         })?;
-        let _ = std::fs::write(&cache, &data);
         Ok(data)
     }
 
@@ -1061,7 +1158,7 @@ impl Drive {
             return Ok(());
         }
         let e = self.file_entry(&norm(path))?;
-        self.remote_content(&e).map(|_| ())
+        self.remote_chain(&e).map(|_| ())
     }
 
     /// Retire la copie locale d'un fichier déjà envoyé (il reste visible et
@@ -1072,13 +1169,86 @@ impl Drive {
             return 0;
         }
         let Ok(e) = self.file_entry(&p) else { return 0 };
-        let c = self.cache_path(&e);
-        let n = std::fs::metadata(&c).map(|m| m.len()).unwrap_or(0);
-        if n > 0 && std::fs::remove_file(&c).is_ok() {
-            n
-        } else {
-            0
+        let (blocks, _) = self.local_blocks(&e);
+        self.cache.remove(&blocks)
+    }
+
+    /// Épingle les blocs des éléments gardés hors connexion (jamais retirés
+    /// par l'éviction du cache).
+    pub fn pin_offline(&mut self, keep: &[String]) {
+        let mut set = HashSet::new();
+        for k in keep {
+            for f in self.files_under(k) {
+                if let Ok(e) = self.file_entry(&f) {
+                    set.extend(self.local_blocks(&e).0);
+                }
+            }
         }
+        self.cache.set_pinned(set);
+    }
+
+    /// Cache des blocs de ce lecteur.
+    pub fn block_cache(&self) -> Arc<BlockCache> {
+        self.cache.clone()
+    }
+
+    /// « Vider le cache » : blocs de contenu retirés (épinglés exceptés),
+    /// blocs de répertoire hors de l'arborescence courante élagués. Rend
+    /// les octets libérés.
+    pub fn clear_cache(&mut self) -> u64 {
+        let freed = self.cache.clear();
+        self.chains.clear();
+        freed + self.prune_dir_blocks()
+    }
+
+    /// Blocs de répertoire hors de l'arborescence courante retirés du cache
+    /// (rien si une partie de l'arborescence est illisible).
+    pub fn prune_dir_blocks(&mut self) -> u64 {
+        if self.root.fs_root_hash == NO_ROOT {
+            return 0;
+        }
+        let e = Entry {
+            first_block_hash: self.root.fs_root_hash,
+            encryption_salt: self.root.encryption_salt,
+            key_version: self.root.key_version,
+            mime_type: DIRECTORY_MIME.into(),
+            ..Default::default()
+        };
+        let mut keep = HashSet::new();
+        if self.dir_blocks(&e, &mut keep).is_none() {
+            return 0;
+        }
+        self.cache.prune_dirs(&keep)
+    }
+
+    /// Blocs des répertoires sous `e` (lus dans le cache, sinon au Nœud).
+    fn dir_blocks(&mut self, e: &Entry, out: &mut HashSet<BlockHash>) -> Option<()> {
+        let io = self.io.clone();
+        let cache = self.cache.clone();
+        let get = |h: &BlockHash| {
+            cache.peek(h).or_else(|| {
+                let b = io.get(h)?;
+                (s3m_core::symmetric_suite::hash_sha256(&b) == *h).then(|| cache.put(h, &b, Kind::Dir));
+                Some(b)
+            })
+        };
+        let mut versions = vec![e.key_version];
+        versions.extend(self.keys.keys().copied().filter(|v| *v != e.key_version));
+        let (k, chain) = versions.iter().find_map(|v| {
+            let mut x = e.clone();
+            x.key_version = *v;
+            let k = self.k_elem_of(&x)?;
+            let c = crate::fs::chain_hashes(&e.first_block_hash, &k, true, &get).ok()?;
+            Some((k, c))
+        })?;
+        out.extend(chain);
+        let children = crate::fs::read_directory_elem(&e.first_block_hash, &k, &get).ok()?;
+        for c in children {
+            if c.mime_type == DIRECTORY_MIME && c.first_block_hash != NO_ROOT {
+                self.dir_blocks(&c, out)?;
+            }
+        }
+        Some(())
     }
 
     /// Le contenu de `path` est-il sur cet appareil (lisible sans le Nœud) ?
@@ -1090,7 +1260,7 @@ impl Drive {
             _ => {}
         }
         match self.file_entry(&p) {
-            Ok(e) => e.size_bytes == 0 || self.cache_path(&e).exists(),
+            Ok(e) => e.size_bytes == 0 || self.local_blocks(&e).1,
             Err(DriveError::IsADirectory) => true,
             Err(_) => false,
         }
@@ -1110,10 +1280,7 @@ impl Drive {
             return Ok(buf);
         }
         let e = self.file_entry(&p)?;
-        let data = self.remote_content(&e)?;
-        let start = (offset as usize).min(data.len());
-        let end = start.saturating_add(len).min(data.len());
-        Ok(data[start..end].to_vec())
+        self.remote_range(&e, offset, len)
     }
 
     /// Copie locale modifiable de `path` (reconstituée si distante).

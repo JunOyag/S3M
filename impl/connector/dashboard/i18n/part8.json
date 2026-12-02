@@ -133,7 +133,7 @@
 ["label.node_twofa_enabled", "2FA du Nœud activé", "Node 2FA enabled", "노드 2단계 인증 활성화됨"],
 ["label.unknown_operation", "opération inconnue", "unknown operation", "알 수 없는 작업"],
 ["label.operation_already_executed_or_cancelled", "opération déjà exécutée ou annulée", "operation already executed or cancelled", "이미 실행되었거나 취소된 작업"],
-["label.twofa_qr_code_shown_for_2_minutes", "QR code 2FA affiché pendant 2 minutes (section « administration à distance »)", "2FA QR code shown for 2 minutes (“remote administration” section)", "2단계 인증 QR 코드를 2분 동안 표시(“원격 관리” 섹션)"],
+["label.twofa_qr_code_shown_for_2_minutes", "QR code 2FA affiché pendant 2 minutes (section « 2FA du nœud »)", "2FA QR code shown for 2 minutes (“Node 2FA” section)", "2단계 인증 QR 코드를 2분 동안 표시(“노드 2단계 인증” 섹션)"],
 ["label.new_twofa_scan_the_new_qr_code_2", "Nouveau 2FA : scannez le nouveau QR code ; l'ancien et les sessions à distance ne valent plus", "New 2FA: scan the new QR code; the old one and remote sessions are no longer valid", "새 2단계 인증: 새 QR 코드를 스캔하세요. 이전 코드와 원격 세션은 더 이상 유효하지 않습니다"],
 ["label.restart_requested_from_the_dashboard", "redémarrage demandé depuis le tableau de bord", "restart requested from the dashboard", "대시보드에서 재시작 요청"],
 ["label.this_node_s_alerts_reach_you", "Les alertes de ce Nœud vous parviennent.", "This Node's alerts reach you.", "이 노드의 경고가 전달됩니다."],

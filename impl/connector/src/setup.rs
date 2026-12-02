@@ -136,6 +136,7 @@ pub struct AccessChoice {
 /// Dossier synchronisé proposé pour l'identité rangée dans `dir`.
 pub fn default_folder(dir: &Path) -> PathBuf {
     let name = crate::daemon::identity_number(&config_path(dir))
+        .filter(|n| *n > 1)
         .map(|n| format!("S3m {n}"))
         .unwrap_or_else(|| "S3m".into());
     s3m_protocol::local_fs::home().join(name)
@@ -235,6 +236,8 @@ pub fn write_config(
         free_after_days: 0,
         always_free: false,
         keep_offline: vec![],
+        cache_dir: None,
+        cache_max_bytes: crate::block_cache::DEFAULT_MAX_BYTES,
         source: None,
     };
     let path = config_path(dir);
@@ -286,6 +289,11 @@ pub const ASSETS: &[Asset] = &[
         "i18n.js",
         "text/javascript; charset=utf-8",
         include_bytes!("../dashboard/i18n.js"),
+    ),
+    (
+        "bip39.js",
+        "text/javascript; charset=utf-8",
+        include_bytes!("../dashboard/bip39.js"),
     ),
 ];
 
