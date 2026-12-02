@@ -37,41 +37,77 @@ fn started(dir: &Path) -> bool {
         || s3m_protocol::vault::storage(&dir.join("user.seed")) != s3m_protocol::vault::Storage::Missing
 }
 
-/// Identités à lancer : l'identité d'origine (`app`, configurée ou non),
-/// puis les identités ajoutées configurées, par numéro croissant.
+/// Identités à lancer, par numéro croissant : `identites\<n>` créées
+/// (configurées, ou phrase présente). Premier lancement : `identites\1`,
+/// pour l'assistant. Une identité d'origine restée à la racine (rangement
+/// pas encore fait, voir [`arrange`]) garde le numéro 1.
 pub fn list(app: &Path) -> Vec<(u32, PathBuf)> {
-    let mut added: Vec<(u32, PathBuf)> = std::fs::read_dir(identities_dir(app))
+    let root = started(app);
+    let mut out: Vec<(u32, PathBuf)> = std::fs::read_dir(identities_dir(app))
         .into_iter()
         .flatten()
         .flatten()
         .filter_map(|e| {
             let n: u32 = e.file_name().to_str()?.parse().ok()?;
             let p = e.path();
-            (n >= 2 && started(&p)).then_some((n, p))
+            (n >= 1 && !(root && n == 1) && started(&p)).then_some((n, p))
         })
         .collect();
-    added.sort();
-    // L'identité d'origine est lancée si elle est configurée, si elle garde
-    // sa phrase (changement de Nœud : configuration mise de côté, assistant
-    // à rouvrir) ou s'il n'y a aucune autre identité (premier lancement) ;
-    // retirée, son dossier ne garde ni l'une ni l'autre.
-    let mut out = Vec::new();
-    if started(app) || added.is_empty() {
+    if root {
         out.push((1, app.to_path_buf()));
+    } else if out.is_empty() {
+        out.push((1, identities_dir(app).join("1")));
     }
-    out.extend(added);
+    out.sort();
     out
+}
+
+/// Rangement au démarrage (`deploiement.packaging#plusieurs-identites`) :
+/// l'identité d'origine restée à la racine est déplacée dans `identites\1`
+/// (ou le premier numéro libre) ; au premier lancement, `identites\1` est
+/// créé pour l'assistant. Un fichier verrouillé annule le déplacement (les
+/// fichiers déjà déplacés reviennent) : nouvel essai au démarrage suivant.
+/// Rend le dossier de destination si un déplacement a eu lieu.
+pub fn arrange(app: &Path) -> Result<Option<PathBuf>, String> {
+    if !started(app) {
+        if list(app).iter().all(|(_, d)| !started(d)) {
+            std::fs::create_dir_all(identities_dir(app).join("1")).map_err(|e| e.to_string())?;
+        }
+        return Ok(None);
+    }
+    let base = identities_dir(app);
+    let to = (1u32..)
+        .map(|n| base.join(n.to_string()))
+        .find(|p| !started(p) && std::fs::read_dir(p).map(|mut r| r.next().is_none()).unwrap_or(true))
+        .expect("numéro libre");
+    std::fs::create_dir_all(&to).map_err(|e| e.to_string())?;
+    let mut moved: Vec<std::ffi::OsString> = Vec::new();
+    for e in std::fs::read_dir(app).map_err(|e| e.to_string())?.flatten() {
+        let name = e.file_name();
+        if APP_FILES.iter().any(|f| name == *f) {
+            continue;
+        }
+        if let Err(err) = std::fs::rename(e.path(), to.join(&name)) {
+            for n in moved.iter().rev() {
+                let _ = std::fs::rename(to.join(n), app.join(n));
+            }
+            return Err(format!("{} : {err}", name.to_string_lossy()));
+        }
+        moved.push(name);
+    }
+    Ok(Some(to))
 }
 
 /// Fichiers propres à l'application dans son dossier, qui restent quand
 /// l'identité d'origine est retirée.
 const APP_FILES: &[&str] = &["logs", "s3m.lock", "identites", "setup.url"];
 
-/// Dossier d'une nouvelle identité : premier numéro (à partir de 2) libre,
-/// ou dont l'assistant n'a pas été terminé. Le dossier est créé.
+/// Dossier d'une nouvelle identité : premier numéro libre (à partir de 1 ;
+/// 2 si l'identité d'origine est encore à la racine), ou dont l'assistant
+/// n'a pas été terminé. Le dossier est créé.
 pub fn next_dir(app: &Path) -> std::io::Result<(u32, PathBuf)> {
     let base = identities_dir(app);
-    for n in 2u32.. {
+    for n in first_free(app).. {
         let p = base.join(n.to_string());
         if !started(&p) {
             std::fs::create_dir_all(&p)?;
@@ -81,11 +117,24 @@ pub fn next_dir(app: &Path) -> std::io::Result<(u32, PathBuf)> {
     unreachable!()
 }
 
+/// Premier numéro attribuable : 1, sauf si l'identité d'origine est encore
+/// à la racine.
+fn first_free(app: &Path) -> u32 {
+    if started(app) {
+        2
+    } else {
+        1
+    }
+}
+
 /// Retrait d'une identité : son dossier est renommé
-/// `<n>.retiree-<horodatage>`, jamais effacé ; l'identité d'origine ne se
+/// `<n>.retiree-<horodatage>`, jamais effacé ; l'identité n° 1 ne se
 /// retire que s'il en reste une autre.
 pub fn set_aside(app: &Path, dir: &Path, stamp: u64) -> Result<PathBuf, String> {
     let base = identities_dir(app);
+    if dir == base.join("1") && !list(app).iter().any(|(n, _)| *n > 1) {
+        return Err("c'est la seule identité : elle ne peut pas être retirée".into());
+    }
     if dir == app {
         // Identité d'origine : seulement s'il en reste une autre ; ses
         // fichiers vont dans `identites\1.retiree-<horodatage>`.
@@ -196,14 +245,14 @@ fn check_archived(app: &Path, dir: &Path) -> Result<(), String> {
 }
 
 /// Restaure une identité archivée sous le premier numéro libre (à partir
-/// de 2) : `(numéro, dossier)`.
+/// de 1) : `(numéro, dossier)`.
 pub fn restore(app: &Path, dir: &Path) -> Result<(u32, PathBuf), String> {
     check_archived(app, dir)?;
     if !config_path(dir).exists() {
         return Err("cette identité n'avait pas de configuration : rien à restaurer".into());
     }
     let base = identities_dir(app);
-    for n in 2u32.. {
+    for n in first_free(app).. {
         let to = base.join(n.to_string());
         if config_path(&to).exists() {
             continue;

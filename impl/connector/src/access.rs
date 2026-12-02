@@ -176,6 +176,56 @@ impl<'a> Volume<'a> {
     }
 }
 
+/// Chaîne d'un fichier : clé d'élément qui l'ouvre et hashes de ses blocs.
+#[derive(Debug, Clone)]
+pub struct FileChain {
+    pub k_elem: [u8; 32],
+    pub blocks: Vec<BlockHash>,
+}
+
+impl Volume<'_> {
+    /// Chaîne d'un fichier (blocs récupérés au passage) ; clé de sa version
+    /// d'abord, puis les autres clés connues.
+    pub fn file_chain(&self, e: &Entry) -> Result<FileChain, AccessError> {
+        let mut versions = vec![e.key_version];
+        versions.extend(self.master_keys.keys().copied().filter(|v| *v != e.key_version));
+        let mut last = None;
+        for v in versions {
+            let Ok(master) = self.key(v) else { continue };
+            let k_elem = s3m_core::k_block::derive_k_elem(master, &e.encryption_salt).map_err(FsError::from)?;
+            match crate::fs::chain_hashes(&e.first_block_hash, &k_elem, false, &|h| self.get(h)) {
+                Ok(blocks) => return Ok(FileChain { k_elem, blocks }),
+                Err(err) if aead_failed(&err) => last = Some(err),
+                Err(err) => return Err(err.into()),
+            }
+        }
+        Err(last.map(AccessError::from).unwrap_or(AccessError::UnknownKeyVersion(e.key_version)))
+    }
+
+    /// `len` octets à partir de `offset` d'un fichier de `size` octets : seuls
+    /// les blocs couverts sont lus et déchiffrés.
+    pub fn read_range(&self, c: &FileChain, size: u64, offset: u64, len: usize) -> Result<Vec<u8>, AccessError> {
+        let per = s3m_protocol::layout::FILE_BLOCK_DATA_BYTES as u64;
+        let end = offset.saturating_add(len as u64).min(size);
+        if offset >= end {
+            return Ok(Vec::new());
+        }
+        let (first, last) = (offset / per, (end - 1) / per);
+        let mut out = Vec::with_capacity((end - offset) as usize);
+        for i in first..=last {
+            let h = c.blocks.get(i as usize).ok_or(FsError::Format("size_bytes supérieur au contenu"))?;
+            let data = crate::fs::read_file_block(h, i as u32, &c.k_elem, &|h| self.get(h))?;
+            let base = i * per;
+            let from = offset.saturating_sub(base) as usize;
+            let to = ((end - base) as usize).min(data.len());
+            if from < to {
+                out.extend_from_slice(&data[from..to]);
+            }
+        }
+        Ok(out)
+    }
+}
+
 /// Échec d'authentification du chiffrement : clé (version) inadaptée.
 fn aead_failed(e: &FsError) -> bool {
     matches!(e, FsError::Core(s3m_core::CoreError::AeadFailure))
