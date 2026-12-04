@@ -35,6 +35,18 @@ const INDEX_TTL_S: u64 = 300;
 const CACHE_BLOCKS: usize = 256;
 
 type Located = (StripeDesc, Arc<Vec<PartnerDesc>>);
+
+/// Catalogue de dispersion entièrement parcouru (`securite.audit-dispersion`).
+#[derive(Debug, Clone)]
+pub struct Catalog {
+    pub user_id: [u8; 32],
+    pub node_id: [u8; 32],
+    pub partners: Arc<Vec<PartnerDesc>>,
+    /// Stripes des blocs de l'Utilisateur (feuilles de l'arbre).
+    pub data_stripes: Vec<StripeDesc>,
+    /// Stripes des nœuds d'index (niveaux intermédiaires).
+    pub index_stripes: Vec<StripeDesc>,
+}
 /// Index relu : `(instant, bloc → stripe)`.
 type Index = Option<(u64, Arc<HashMap<BlockHash, Located>>)>;
 
@@ -152,32 +164,50 @@ impl Rescue {
                 }
             }
         }
+        let c = self.catalog(sh).await?;
+        let mut map = HashMap::new();
+        for s in &c.data_stripes {
+            for b in s
+                .blocks
+                .iter()
+                .filter(|b| (b.index as usize) < s.k as usize && !b.is_padding)
+            {
+                map.insert(b.hash, (s.clone(), c.partners.clone()));
+            }
+        }
+        let map = Arc::new(map);
+        *self.index.lock().unwrap() = Some((t, map.clone()));
+        Ok(map)
+    }
+
+    /// Catalogue de dispersion publié par le Nœud, arbre d'index entièrement
+    /// parcouru (nœuds intermédiaires lus chez les partenaires).
+    pub async fn catalog(&self, sh: &Shared) -> Result<Catalog, String> {
         let (kdc, manifest) = self.manifest(sh).await?;
         let table = Arc::new(manifest.partners.clone());
-        let mut map = HashMap::new();
+        let mut out = Catalog {
+            user_id: manifest.user_id,
+            node_id: manifest.node_id,
+            partners: table.clone(),
+            data_stripes: Vec::new(),
+            index_stripes: Vec::new(),
+        };
         let mut level = vec![manifest.root];
         while let Some(node) = level.pop() {
             for s in node.entries {
                 if node.is_leaf {
-                    for b in s
-                        .blocks
-                        .iter()
-                        .filter(|b| (b.index as usize) < s.k as usize && !b.is_padding)
-                    {
-                        map.insert(b.hash, (s.clone(), table.clone()));
-                    }
+                    out.data_stripes.push(s);
                 } else {
                     let data = self.data(sh, &s, &table).await?;
                     let salt = s.encryption_salt.ok_or("stripe d'index sans sel")?;
                     let clear = open_index_node(&kdc, &salt, &CURRENT_HEADER, &data[0])
                         .map_err(|e| e.to_string())?;
                     level.push(decode_index_node(&clear).map_err(|e| e.to_string())?);
+                    out.index_stripes.push(s);
                 }
             }
         }
-        let map = Arc::new(map);
-        *self.index.lock().unwrap() = Some((t, map.clone()));
-        Ok(map)
+        Ok(out)
     }
 
     /// Catalogue de dispersion publié par le Nœud (racine seule).
@@ -251,7 +281,7 @@ impl Rescue {
     }
 
     /// Adresse d'un partenaire : son entrée DHT Node, sinon le catalogue.
-    async fn addr(&self, sh: &Shared, p: &PartnerDesc) -> Option<Multiaddr> {
+    pub(crate) async fn addr(&self, sh: &Shared, p: &PartnerDesc) -> Option<Multiaddr> {
         if let Some(a) = self.addrs.lock().unwrap().get(&p.node_id) {
             return Some(a.clone());
         }

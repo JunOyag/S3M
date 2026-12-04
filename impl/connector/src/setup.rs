@@ -238,6 +238,7 @@ pub fn write_config(
         keep_offline: vec![],
         cache_dir: None,
         cache_max_bytes: crate::block_cache::DEFAULT_MAX_BYTES,
+        audit: Default::default(),
         source: None,
     };
     let path = config_path(dir);

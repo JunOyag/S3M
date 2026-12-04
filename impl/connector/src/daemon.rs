@@ -119,6 +119,9 @@ pub struct Config {
     pub cache_dir: Option<PathBuf>,
     #[serde(default = "default_cache_max")]
     pub cache_max_bytes: u64,
+    /// Audit de la dispersion (`securite.audit-dispersion`) : réglages.
+    #[serde(default)]
+    pub audit: crate::audit::Settings,
     /// Fichier d'où la configuration a été lue (modifications depuis le
     /// dashboard).
     #[serde(skip)]
@@ -754,6 +757,8 @@ pub struct Shared {
     pub twofa_setup: Mutex<Option<(Vec<u8>, Vec<String>)>>,
     /// Stockage local (`deploiement.packaging#stockage-local`).
     pub local_storage: Mutex<crate::local_storage::State>,
+    /// Audit de la dispersion (`securite.audit-dispersion`).
+    pub audit: Mutex<crate::audit::State>,
     /// Preuve de la phrase avant l'activation du 2FA
     /// (`securite.incidents-compromissions#preuve-phrase`).
     pub phrase_proof: Mutex<s3m_protocol::phrase_proof::State>,
@@ -876,9 +881,22 @@ pub fn status(sh: &Shared) -> Value {
                 a.extend(x);
             }
             a.extend(storage);
+            a.push(crate::audit::form(sh));
         }
     }
     v["stockage local"] = crate::local_storage::status(sh);
+    v["audit de la dispersion"] = crate::audit::status(sh);
+    // Audit non fiable : prioritaire sur les autres bandeaux.
+    if let Some(findings) = crate::audit::alert(sh) {
+        let mut detail = findings;
+        detail.push("Vos fichiers ne sont peut-être pas protégés comme prévu. Changez de Nœud (écran « Mon Nœud », « Changer de Nœud ») ; vos fichiers restent lisibles sur cet appareil et chez votre Nœud actuel.".into());
+        v["bandeau"] = json!({
+            "texte": "Votre Nœud ne disperse pas correctement vos fichiers",
+            "détail": detail,
+            "page": "noeud", "page simple": "compte",
+            "bouton": "Voir l'audit de la dispersion",
+        });
+    }
     v["santé"] = health_status(sh);
     contacts_status(sh, &mut v);
     if sh.drive.is_some() {
@@ -976,7 +994,7 @@ pub fn status(sh: &Shared) -> Value {
           "actions": ["sync_now", "release_old_versions"],
           "configurer": { "accès aux fichiers": "Fichiers", "libération d'espace": "Fichiers" } },
         { "id": "noeud", "titre": "Mon Nœud",
-          "sections": ["remplacement de mon nœud annoncé", "nœud rattaché", "clé d'annonce du nœud", "espace", "rattachement automatique", "nœuds à configurer sur le réseau local", "nœuds proposés"], "actions": ["admin_node", "change_node"],
+          "sections": ["remplacement de mon nœud annoncé", "nœud rattaché", "audit de la dispersion", "clé d'annonce du nœud", "espace", "rattachement automatique", "nœuds à configurer sur le réseau local", "nœuds proposés"], "actions": ["admin_node", "change_node"],
           "configurer": { "nœud rattaché": "Mon Nœud" } },
         { "id": "explorateur", "titre": "Mes fichiers", "cadre": "explorer.html", "sections": [], "actions": [] },
         { "id": "contacts", "titre": "Contacts", "sections": ["contacts", "mon identifiant"],
@@ -996,7 +1014,7 @@ pub fn status(sh: &Shared) -> Value {
                                   { "titre": "Avancé", "sections": ["journal"] }],
           "configurer": { "journal": "Journal" } },
         { "id": "parametres", "titre": "Paramètres", "sections": ["configuration", "stockage local"],
-          "actions": ["set_pseudo", "set_node_label", "set_access", "set_always_free", "set_auto_free", "set_log_retention", "set_cache", "clear_cache"], "onglets": true }
+          "actions": ["set_pseudo", "set_node_label", "set_access", "set_always_free", "set_auto_free", "set_log_retention", "set_cache", "clear_cache", "set_audit"], "onglets": true }
     ]);
     simple_pages(sh, &mut v, new_phrase.is_some(), setup.is_some());
     v
@@ -1093,7 +1111,7 @@ fn simple_pages(sh: &Shared, v: &mut Value, new_phrase: bool, setup: bool) {
                 "sections": ["partages donnés", "partages reçus", "contacts", "mon identifiant"],
                 "actions": [] }),
         json!({ "id": "compte", "titre": "Mon compte",
-                "sections": ["opérations de sécurité en attente", "2FA à réactiver", "utilisateur", "mes appareils", "sécurité renforcée (2FA)", "espace", "accès aux fichiers", "historique des versions"],
+                "sections": ["opérations de sécurité en attente", "2FA à réactiver", "utilisateur", "mes appareils", "sécurité renforcée (2FA)", "espace", "audit de la dispersion", "accès aux fichiers", "historique des versions"],
                 "actions": ["change_node", "rotate_identity"],
                 "configurer": { "utilisateur": "Identité", "accès aux fichiers": "Fichiers" } }),
     ];
@@ -1103,7 +1121,7 @@ fn simple_pages(sh: &Shared, v: &mut Value, new_phrase: bool, setup: bool) {
             "actions": ["mark_all_read"] }));
     }
     pages.push(json!({ "id": "parametres", "titre": "Paramètres", "sections": ["configuration", "stockage local"],
-          "actions": ["set_pseudo", "set_node_label", "set_access", "set_always_free", "set_auto_free", "set_log_retention", "set_cache", "clear_cache"], "onglets": true }));
+          "actions": ["set_pseudo", "set_node_label", "set_access", "set_always_free", "set_auto_free", "set_log_retention", "set_cache", "clear_cache", "set_audit"], "onglets": true }));
     v["pages simples"] = json!(pages);
 }
 
@@ -2044,6 +2062,8 @@ pub struct TrayView {
     pub files_missing: bool,
     /// 2FA non activé (connu une fois le Nœud joint).
     pub twofa_missing: Option<bool>,
+    /// Audit de la dispersion non fiable (`securite.audit-dispersion`).
+    pub audit_alert: bool,
 }
 
 /// Page « Contacts » : liste, panneau d'édition, ajout.
@@ -2442,6 +2462,7 @@ pub fn tray_view(sh: &Shared) -> TrayView {
             .unwrap()
             .as_ref()
             .map(|s| !s.0 && sh.twofa_setup.lock().unwrap().is_none()),
+        audit_alert: crate::audit::alert(sh).is_some(),
     }
 }
 
@@ -4046,6 +4067,7 @@ pub async fn start(
         unsent: Some(unsent),
         twofa_setup: Mutex::new(None),
         local_storage: Mutex::new(Default::default()),
+        audit: Mutex::new(crate::audit::load(&config.data_dir, config.audit)),
         phrase_proof: Mutex::new(load_proof(&config.data_dir)),
         security: Mutex::new(None),
         device_seen: Mutex::new(std::collections::HashMap::new()),
@@ -4118,6 +4140,9 @@ pub async fn start(
                 return r;
             }
             if let Some(r) = crate::local_storage::action(&sh, name, &v) {
+                return r;
+            }
+            if let Some(r) = crate::audit::action(&sh, name, &v) {
                 return r;
             }
             match name {
@@ -4236,6 +4261,15 @@ pub async fn start(
                 _ = tokio::time::sleep(Duration::from_secs(sh.config.watch_interval_s.max(1))) => {}
                 _ = sh.wake.notified() => {}
             }
+        }
+    });
+    // Audit de la dispersion : contrôles arrivés à échéance, vus chaque minute.
+    let sh = shared.clone();
+    spawn_tracked(&shared, async move {
+        let started = (sh.clock)();
+        loop {
+            tokio::time::sleep(Duration::from_secs(60)).await;
+            crate::audit::tick(&sh, started).await;
         }
     });
     // Sonde légère : le Nœud qui s'arrête ou revient est vu en quelques

@@ -523,6 +523,33 @@ impl NodeService {
 
     /// Traite une requête. `from` / `local` : octets des `PeerId` de la
     /// connexion ; `from_node` : `pub_node` du demandeur s'il est un Nœud.
+    /// Fragment lu sous autorisation de secours (`FetchFragment` du chemin
+    /// de secours, `Challenge` de l'audit) : identifiant contrôlé avant tout
+    /// accès disque, débit borné, propriétaire couvert par l'autorisation.
+    fn rescue_fragment(
+        &mut self,
+        cred: Option<&Credential>,
+        from: &[u8],
+        from_node: Option<&Id>,
+        local: &[u8],
+        hash: &[u8],
+        now: u64,
+    ) -> Result<Vec<u8>, Refusal> {
+        let grant = authorize_rescue(cred, from, from_node, local, now)?;
+        if !self.limiter.allow(&grant.grant_pub, now) {
+            return Err(Refusal::RateLimited);
+        }
+        let (owner, data) = self
+            .store
+            .get(Space::Fragment, &id32(hash)?)
+            .ok_or(self.missing())?;
+        let successors = &self.successors;
+        if !covers(&grant, &owner, &|o| successors.get(o).copied()) {
+            return Err(Refusal::Unauthorized);
+        }
+        Ok(data)
+    }
+
     pub fn handle(
         &mut self,
         from: &[u8],
@@ -999,9 +1026,14 @@ impl NodeService {
                 })
             }
             Body::Challenge { hash, nonce } => {
-                let p = self.partner(from_node, now)?;
-                let f = self.owned_fragment(&hash, &p)?;
                 let nonce: [u8; 32] = nonce.try_into().map_err(|_| Refusal::Malformed)?;
+                let f = if cred.is_none() {
+                    let p = self.partner(from_node, now)?;
+                    self.owned_fragment(&hash, &p)?
+                } else {
+                    // Audit du Connecteur (`securite.audit-dispersion`).
+                    self.rescue_fragment(cred, from, from_node.as_ref(), local, &hash, now)?
+                };
                 Ok(Response::ChallengeResponse(
                     challenge_response(&f, &nonce).to_vec(),
                 ))
@@ -1011,19 +1043,7 @@ impl NodeService {
                     let p = self.partner(from_node, now)?;
                     return Ok(Response::BlockData(self.owned_fragment(&hash, &p)?));
                 }
-                // Secours : identifiant contrôlé avant tout accès disque.
-                let grant = authorize_rescue(cred, from, from_node.as_ref(), local, now)?;
-                if !self.limiter.allow(&grant.grant_pub, now) {
-                    return Err(Refusal::RateLimited);
-                }
-                let (owner, data) = self
-                    .store
-                    .get(Space::Fragment, &id32(&hash)?)
-                    .ok_or(self.missing())?;
-                let successors = &self.successors;
-                if !covers(&grant, &owner, &|o| successors.get(o).copied()) {
-                    return Err(Refusal::Unauthorized);
-                }
+                let data = self.rescue_fragment(cred, from, from_node.as_ref(), local, &hash, now)?;
                 Ok(Response::BlockData(data))
             }
             Body::Tombstone {

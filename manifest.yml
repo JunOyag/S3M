@@ -1234,6 +1234,22 @@ pages:
       - self_repair::scrubbing_detects_corruption_and_flags_failing_volumes
       - upkeep::fraud_absence_and_local_corruption_are_repaired_automatically
 
+  - id: securite.audit-dispersion
+    kind: narrative
+    path: 05-securite/audit-dispersion.md
+    title: "Audit de la Dispersion par le Connecteur"
+    section: "§5.5"
+    refs: [securite.pos-challenges, protocols.echange-blocs, protocols.integrite-lecture, crypto.k-dispersal, dispersal.DispersalManifest, protocols.historique-versions, protocols.migration-noeud, network.vdf-identity]
+    verified_by:
+      - exchange::connector_audit_challenges_a_partner_under_its_rescue_grant
+      - audit::connector_recomputes_a_fragment_and_challenges_the_listed_partner
+      - audit::malformed_stripes_are_counted
+      - audit::coverage_counts_blocks_old_enough_and_still_present
+      - audit::version_in_force_at_a_given_time
+      - audit::verdict_levels
+      - audit::samples_are_distinct_parity_fragments
+      - audit::durations_are_read_and_written_in_the_dashboard_form
+
   # ----------------------------------------------------- procédures de secours
   - id: secours.reference-consolidee
     kind: narrative
