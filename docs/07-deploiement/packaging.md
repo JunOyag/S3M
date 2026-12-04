@@ -442,6 +442,12 @@ marche à suivre (« Toujours conserver sur cet appareil »). Un fichier à
 moitié envoyé est retiré. L'import continue pendant la visite d'une autre
 page du dashboard (rappel « Import en cours » en tête, un clic pour
 revenir) ; fermer l'onglet demande confirmation.
+La synchronisation envoie d'abord le contenu des fichiers, un fichier à la
+fois, sans bloquer l'espace pendant l'envoi : l'Explorateur et le lecteur
+restent utilisables. Seuls la construction des répertoires et le changement
+de racine bloquent l'espace, brièvement. Un fichier modifié pendant son
+envoi est renvoyé ; ce qui avait été envoyé pour lui est libéré chez le
+Nœud après la synchronisation.
 
 ### Contacts {: #contacts }
 

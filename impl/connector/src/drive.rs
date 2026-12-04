@@ -379,10 +379,48 @@ pub struct Drive {
     cache: Arc<BlockCache>,
     /// Chaînes des fichiers déjà ouverts (par `first_block_hash`).
     chains: HashMap<BlockHash, FileChain>,
+    /// Contenus envoyés d'avance, par empreinte du contenu clair.
+    presealed: HashMap<[u8; 32], Presealed>,
+    /// Modifications déjà traitées d'avance : chemin → (copie locale,
+    /// modifié le).
+    preseal_seen: HashMap<String, (String, u64)>,
 }
 
 /// Chaînes gardées en mémoire au plus.
 const CHAINS_MAX: usize = 256;
+
+/// Contenu chiffré et envoyé d'avance ([`Drive::preseal_next`]).
+#[derive(Debug, Clone)]
+struct Presealed {
+    first: BlockHash,
+    salt: [u8; 16],
+    version: u16,
+    blocks: Vec<BlockHash>,
+    /// Repris par la synchronisation en cours (jamais deux fois : deux
+    /// entrées ne partagent pas de blocs, sinon la libération de l'une
+    /// emporterait l'autre).
+    used: bool,
+}
+
+/// Fichier chiffré sous le verrou de l'espace, à envoyer au Nœud hors du
+/// verrou ([`PresealJob::upload`]) puis à rendre ([`Drive::preseal_done`]).
+pub struct PresealJob {
+    path: String,
+    mark: (String, u64),
+    digest: [u8; 32],
+    salt: [u8; 16],
+    version: u16,
+    chain: crate::fs::Chain,
+}
+
+impl PresealJob {
+    pub fn upload(&self, io: &dyn BlockIo) -> Result<(), DriveError> {
+        for (h, frame) in &self.chain.blocks {
+            io.put(h, frame.clone()).map_err(DriveError::Node)?;
+        }
+        Ok(())
+    }
+}
 
 fn random<const N: usize>() -> [u8; N] {
     let mut b = [0u8; N];
@@ -460,6 +498,8 @@ impl Drive {
             version: KEY_VERSION,
             cache,
             chains: HashMap::new(),
+            presealed: HashMap::new(),
+            preseal_seen: HashMap::new(),
         })
     }
 
@@ -1466,6 +1506,72 @@ impl Drive {
         self.changed()
     }
 
+    /// Accès aux blocs du Nœud (envoi d'avance hors du verrou).
+    pub fn io(&self) -> Arc<dyn BlockIo> {
+        self.io.clone()
+    }
+
+    /// Prochain fichier modifié à envoyer d'avance : chiffré ici, envoyé
+    /// hors du verrou de l'espace ([`PresealJob::upload`]), repris par
+    /// [`Drive::sync`] si son contenu n'a pas changé d'ici là. `None` :
+    /// plus rien à préparer (ou dépôt d'urgence à valider tel quel).
+    pub fn preseal_next(&mut self) -> Result<Option<PresealJob>, DriveError> {
+        if self.current_emergency().is_some() {
+            return Ok(None);
+        }
+        let todo: Vec<(String, (String, u64))> = self
+            .journal
+            .changes
+            .iter()
+            .filter_map(|(p, c)| match c {
+                Change::File { cache, modified_at, .. } => Some((p.clone(), (cache.clone(), *modified_at))),
+                _ => None,
+            })
+            .filter(|(p, mark)| self.preseal_seen.get(p) != Some(mark))
+            .collect();
+        for (path, mark) in todo {
+            let data = match std::fs::read(self.workspace.join("files").join(&mark.0)) {
+                Ok(d) => d,
+                Err(_) => continue,
+            };
+            let digest = s3m_core::symmetric_suite::hash_sha256(&data);
+            if self.presealed.get(&digest).is_some_and(|x| x.version == self.version) {
+                self.preseal_seen.insert(path, mark);
+                continue;
+            }
+            let salt = (self.salt)();
+            let master = self.keys[&self.version];
+            let chain = {
+                let mut sealing = Sealing {
+                    master_key: &master,
+                    encryption_salt: &salt,
+                    nonce: &mut *self.nonce,
+                };
+                write_file(&data, &mut sealing)?
+            };
+            return Ok(Some(PresealJob { path, mark, digest, salt, version: self.version, chain }));
+        }
+        Ok(None)
+    }
+
+    /// Fichier envoyé d'avance : repris par la prochaine synchronisation.
+    pub fn preseal_done(&mut self, job: PresealJob) {
+        if job.version != self.version {
+            return;
+        }
+        self.preseal_seen.insert(job.path, job.mark);
+        self.presealed.insert(
+            job.digest,
+            Presealed {
+                first: job.chain.first,
+                salt: job.salt,
+                version: job.version,
+                blocks: job.chain.blocks.iter().map(|(h, _)| *h).collect(),
+                used: false,
+            },
+        );
+    }
+
     fn upload(&self, chain: &crate::fs::Chain) -> Result<(), DriveError> {
         for (h, frame) in &chain.blocks {
             self.io.put(h, frame.clone()).map_err(DriveError::Node)?;
@@ -1509,24 +1615,40 @@ impl Drive {
                     modified_at,
                 }) => {
                     let data = std::fs::read(self.workspace.join("files").join(cache))?;
-                    let salt = (self.salt)();
-                    let master = self.keys[&self.version];
-                    let chain = {
-                        let mut sealing = Sealing {
-                            master_key: &master,
-                            encryption_salt: &salt,
-                            nonce: &mut *self.nonce,
-                        };
-                        write_file(&data, &mut sealing)?
+                    let digest = s3m_core::symmetric_suite::hash_sha256(&data);
+                    let version = self.version;
+                    let ready = self
+                        .presealed
+                        .get_mut(&digest)
+                        .filter(|x| x.version == version && !x.used);
+                    let (first, salt) = match ready {
+                        // Déjà chiffré et envoyé hors du verrou.
+                        Some(x) => {
+                            x.used = true;
+                            (x.first, x.salt)
+                        }
+                        None => {
+                            let salt = (self.salt)();
+                            let master = self.keys[&self.version];
+                            let chain = {
+                                let mut sealing = Sealing {
+                                    master_key: &master,
+                                    encryption_salt: &salt,
+                                    nonce: &mut *self.nonce,
+                                };
+                                write_file(&data, &mut sealing)?
+                            };
+                            self.upload(&chain)?;
+                            (chain.first, salt)
+                        }
                     };
-                    self.upload(&chain)?;
                     entries.insert(
                         name.clone(),
                         Entry {
                             name: name.clone(),
                             size_bytes: data.len() as u64,
                             mime_type: FILE_MIME.into(),
-                            first_block_hash: chain.first,
+                            first_block_hash: first,
                             encryption_salt: salt,
                             key_version: self.version,
                             permissions: 0o644,
@@ -1604,6 +1726,29 @@ impl Drive {
         // Blocs que la nouvelle racine remplacera, libérés après validation.
         let release = self.release_set();
         let r = self.sync_inner(n);
+        if r.is_ok() {
+            // Contenus envoyés d'avance puis remplacés ou supprimés avant
+            // la synchronisation : jamais référencés, libérés aussitôt.
+            let unused: Vec<BlockHash> = self
+                .presealed
+                .drain()
+                .filter(|(_, x)| !x.used)
+                .flat_map(|(_, x)| x.blocks)
+                .collect();
+            self.preseal_seen.clear();
+            if !unused.is_empty() {
+                self.journal.to_release.extend(unused.iter().map(hex::encode));
+                self.journal.to_release.sort();
+                self.journal.to_release.dedup();
+                if release.is_empty() {
+                    self.persist()?;
+                }
+            }
+        } else {
+            for x in self.presealed.values_mut() {
+                x.used = false;
+            }
+        }
         if r.is_ok() && !release.is_empty() {
             if self.retention_s > 0 {
                 // Gardés pour l'historique (`protocols.historique-versions`).
@@ -1882,7 +2027,10 @@ impl Drive {
             blocks: Default::default(),
         });
         let orig = std::mem::replace(&mut self.io, collector.clone());
+        // Tous les blocs vont dans le dépôt : rien de repris d'avance.
+        let pre = std::mem::take(&mut self.presealed);
         let built = self.build_dir("/");
+        self.presealed = pre;
         self.io = orig;
         let (first, salt) = built?;
         let blocks = std::mem::take(&mut *collector.blocks.lock().unwrap());
