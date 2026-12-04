@@ -307,7 +307,7 @@ async fn nodes_discover_score_and_partner_then_retire_weak_partners() {
 
     let mut sb = NodeService::new(B);
     sb.vdf = Some(permissive());
-    let sb = Arc::new(Mutex::new(sb));
+    let sb = Arc::new(s3m_node::service_lock::ServiceLock::new(sb));
     let server_b = BlockServer::start(B, listen.clone(), sb.clone(), clock.clone())
         .await
         .unwrap();
@@ -315,7 +315,7 @@ async fn nodes_discover_score_and_partner_then_retire_weak_partners() {
         Some(libp2p::multiaddr::Protocol::Tcp(p)) => p,
         _ => panic!(),
     };
-    let sa = Arc::new(Mutex::new(NodeService::new(A)));
+    let sa = Arc::new(s3m_node::service_lock::ServiceLock::new(NodeService::new(A)));
     let server_a = BlockServer::start(A, listen, sa.clone(), clock.clone())
         .await
         .unwrap();

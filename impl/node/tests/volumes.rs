@@ -3,7 +3,7 @@
 //! brouillon, réponse à `OwnershipQuery`.
 
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use s3m_core::symmetric_suite::hash_sha256;
 use s3m_node::chunk_store::{Id, Space};
@@ -220,7 +220,7 @@ async fn importing_a_volume_keeps_only_verified_blocks() {
         .unwrap()
         .add_volume(vol(2, &disk, 1 << 40))
         .unwrap();
-    let service = Arc::new(Mutex::new(svc));
+    let service = Arc::new(s3m_node::service_lock::ServiceLock::new(svc));
     // Registre de dispersion : blocs 1 et 2 de l'Utilisateur (le 3 est inconnu).
     let mut state = DispersalState::default();
     state.users.insert(

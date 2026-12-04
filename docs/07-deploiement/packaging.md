@@ -136,6 +136,15 @@ défaut) : réglage « conservation du journal » de la configuration du Nœud,
 formulaire de l'onglet Journal du Connecteur (`logs/conservation-jours`,
 commun à toutes les identités du poste).
 
+**Lenteurs du Nœud** (ajout du 2026-12-04) : les requêtes des Connecteurs
+et des partenaires sont servies hors de la boucle réseau du Nœud, qui
+reste joignable pendant qu'une tâche travaille sur son état. Le journal
+du Nœud signale toute tâche qui garde cet état au moins 1 s (« verrou du
+Nœud gardé … s », avec l'endroit du code) et toute requête servie en 2 s
+ou plus (« requête lente », avec son type et l'attente du verrou) : de
+quoi trouver la cause d'un « Timeout » ou d'un « Nœud injoignable » côté
+Connecteur.
+
 ### Clé d'alerte du Nœud {: #cle-alerte }
 
 Une demande de remplacement de la clé d'alerte

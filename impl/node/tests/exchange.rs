@@ -1,6 +1,6 @@
 //! `protocols.echange-blocs` (partie node) : service et transport.
 
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use s3m_core::k_attach::derive_k_attach_as_user;
 use s3m_core::symmetric_suite::hash_sha256;
@@ -465,7 +465,7 @@ async fn two_nodes_exchange_fragments_over_libp2p() {
     let partner = BlockServer::start(
         PARTNER,
         listen.clone(),
-        Arc::new(Mutex::new(ps)),
+        Arc::new(s3m_node::service_lock::ServiceLock::new(ps)),
         clock.clone(),
     )
     .await
@@ -473,7 +473,7 @@ async fn two_nodes_exchange_fragments_over_libp2p() {
     let node = BlockServer::start(
         NODE,
         listen,
-        Arc::new(Mutex::new(NodeService::new(NODE))),
+        Arc::new(s3m_node::service_lock::ServiceLock::new(NodeService::new(NODE))),
         clock,
     )
     .await

@@ -1,7 +1,7 @@
 //! `deploiement.packaging` (partie connector) : exécutable relié à un vrai
 //! Nœud sur TCP local.
 
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use s3m_connector::daemon::*;
 use s3m_node::exchange::{BlockServer, NodeService, UserAccount};
@@ -64,7 +64,7 @@ async fn connector_watches_its_node_keeps_a_rescue_grant_and_serves_its_dashboar
     let node = BlockServer::start(
         NODE,
         "/ip4/127.0.0.1/tcp/0".parse().unwrap(),
-        Arc::new(Mutex::new(ns)),
+        Arc::new(s3m_node::service_lock::ServiceLock::new(ns)),
         clock.clone(),
     )
     .await

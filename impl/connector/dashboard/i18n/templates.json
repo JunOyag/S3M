@@ -339,5 +339,7 @@
 ["msg.proof_locked", "trop d'essais : nouvel essai possible dans {n} min", "too many attempts: try again in {n} min", "시도 횟수 초과: {n}분 후 다시 시도하세요"],
 ["msg.proof_wrong", "mots incorrects : {n} essai(s) restant(s)", "incorrect words: {n} attempt(s) left", "단어가 틀렸습니다: 남은 시도 {n}회"],
 ["msg.origin_identity_moved", "identité d'origine rangée dans {path}", "original identity moved to {path}", "원래 신원을 {path}(으)로 옮겼습니다"],
-["msg.origin_identity_move_later", "rangement de l'identité d'origine reporté au prochain démarrage : {error}", "moving the original identity postponed to the next start: {error}", "원래 신원 이동을 다음 시작으로 미룹니다: {error}"]
+["msg.origin_identity_move_later", "rangement de l'identité d'origine reporté au prochain démarrage : {error}", "moving the original identity postponed to the next start: {error}", "원래 신원 이동을 다음 시작으로 미룹니다: {error}"],
+["node.lock_held_long", "verrou du Nœud gardé {secs} s ({place})", "Node lock held for {secs} s ({place})", "노드 잠금을 {secs}초 동안 유지함({place})"],
+["node.slow_request", "requête lente ({kind}) : {secs} s, dont {wait} s d'attente du verrou", "slow request ({kind}): {secs} s, including {wait} s waiting for the lock", "느린 요청({kind}): {secs}초, 그중 잠금 대기 {wait}초"]
 ]

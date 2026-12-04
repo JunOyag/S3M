@@ -2,7 +2,7 @@
 //! un Nœud configuré qui s'annonce (`mdns`, par défaut) est trouvé et
 //! confirmé par un `Probe`.
 
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::Duration;
 
 use s3m_connector::lan::scan;
@@ -25,7 +25,7 @@ async fn local_node_is_found_by_mdns_and_confirmed_by_probe() {
         bootstrap: vec![],
         vdf: Arc::new(|_, _| Ok(true)),
         clock: Arc::new(|| 1),
-        service: Arc::new(Mutex::new(NodeService::new(seed))),
+        service: Arc::new(s3m_node::service_lock::ServiceLock::new(NodeService::new(seed))),
         upnp: false,
         relay_server: false,
         relay_limits: RelayLimits::default(),

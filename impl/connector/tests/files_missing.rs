@@ -1,7 +1,7 @@
 //! Nœud recréé sans restauration : la racine du Connecteur n'est pas
 //! transmise et l'Utilisateur est invité à créer une nouvelle identité.
 
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use s3m_connector::daemon::*;
 use s3m_node::exchange::{BlockServer, NodeService, UserAccount};
@@ -46,7 +46,7 @@ async fn a_root_unknown_to_the_node_is_not_committed() {
         },
     );
     let clock: Arc<dyn Fn() -> u64 + Send + Sync> = Arc::new(|| 1_000_000);
-    let service = Arc::new(Mutex::new(ns));
+    let service = Arc::new(s3m_node::service_lock::ServiceLock::new(ns));
     let node = BlockServer::start(
         NODE,
         "/ip4/127.0.0.1/tcp/0".parse().unwrap(),

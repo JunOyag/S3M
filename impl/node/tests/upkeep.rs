@@ -46,7 +46,7 @@ async fn fraud_absence_and_local_corruption_are_repaired_automatically() {
     let clock: Arc<dyn Fn() -> u64 + Send + Sync> = Arc::new(|| 1_000);
     let listen: libp2p::Multiaddr = "/ip4/127.0.0.1/tcp/0".parse().unwrap();
 
-    let mut partners: HashMap<[u8; 32], Arc<Mutex<NodeService>>> = HashMap::new();
+    let mut partners: HashMap<[u8; 32], Arc<s3m_node::service_lock::ServiceLock<NodeService>>> = HashMap::new();
     let mut servers: HashMap<[u8; 32], BlockServer> = HashMap::new();
     let mut addrs = HashMap::new();
     let mut service = NodeService::new(NODE);
@@ -64,7 +64,7 @@ async fn fraud_absence_and_local_corruption_are_repaired_automatically() {
                 ..Default::default()
             },
         );
-        let ps = Arc::new(Mutex::new(ps));
+        let ps = Arc::new(s3m_node::service_lock::ServiceLock::new(ps));
         let s = BlockServer::start(seed, listen.clone(), ps.clone(), clock.clone())
             .await
             .unwrap();
@@ -82,7 +82,7 @@ async fn fraud_absence_and_local_corruption_are_repaired_automatically() {
             root: [0; 32],
         },
     );
-    let service = Arc::new(Mutex::new(service));
+    let service = Arc::new(s3m_node::service_lock::ServiceLock::new(service));
     let originals = [block(1), block(2)];
     for b in &originals {
         let mut s = service.lock().unwrap();
@@ -253,7 +253,7 @@ async fn unplaced_fragments_are_completed_at_the_next_cycle() {
                 ..Default::default()
             },
         );
-        let ps = Arc::new(Mutex::new(ps));
+        let ps = Arc::new(s3m_node::service_lock::ServiceLock::new(ps));
         let s = BlockServer::start(seed, listen.clone(), ps, clock.clone())
             .await
             .unwrap();
@@ -274,7 +274,7 @@ async fn unplaced_fragments_are_completed_at_the_next_cycle() {
             root: [0; 32],
         },
     );
-    let service = Arc::new(Mutex::new(service));
+    let service = Arc::new(s3m_node::service_lock::ServiceLock::new(service));
     for b in [block(1), block(2)] {
         let mut s = service.lock().unwrap();
         let h = hash_sha256(&b);
@@ -348,7 +348,7 @@ async fn filler_fills_the_quota_is_checked_and_released_on_demand() {
         let seed = [0x70 + i; 32];
         let mut ps = NodeService::new(seed);
         ps.partners.insert(pk(&NODE), PartnerState::default());
-        let ps = Arc::new(Mutex::new(ps));
+        let ps = Arc::new(s3m_node::service_lock::ServiceLock::new(ps));
         let s = BlockServer::start(seed, listen.clone(), ps.clone(), clock.clone())
             .await
             .unwrap();
@@ -357,7 +357,7 @@ async fn filler_fills_the_quota_is_checked_and_released_on_demand() {
         hosts.push((pk(&seed), ps));
         servers.push(s);
     }
-    let service = Arc::new(Mutex::new(service));
+    let service = Arc::new(s3m_node::service_lock::ServiceLock::new(service));
     let dht = DhtNode::start(DhtConfig {
         node_seed: NODE,
         listen: listen.clone(),
@@ -430,7 +430,7 @@ fn retired_partners_can_be_rehabilitated() {
     let p = pk(&[0x55; 32]);
     let mut service = NodeService::new(NODE);
     service.partners.insert(p, PartnerState { failures: 9, suspended_until: 99, ..Default::default() });
-    let service = Mutex::new(service);
+    let service = s3m_node::service_lock::ServiceLock::new(service);
     let mut state = DispersalState::default();
     let name = hex::encode(p);
     state.partnering.peers.insert(name.clone(), s3m_node::partnering::Peer { status: "retrait".into(), ..Default::default() });
@@ -467,7 +467,7 @@ async fn orphan_fragments_are_reconciled_and_full_partners_are_not_failures() {
             ps.store.put(Space::Fragment, &pk(&NODE), &oh, &orphan).unwrap();
             ps.partners.get_mut(&pk(&NODE)).unwrap().ledger.hosted_by_partner = 1;
         }
-        let ps = Arc::new(Mutex::new(ps));
+        let ps = Arc::new(s3m_node::service_lock::ServiceLock::new(ps));
         let s = BlockServer::start(seed, listen.clone(), ps.clone(), clock.clone()).await.unwrap();
         addrs.insert(pk(&seed), s.listen_addr().await.unwrap().to_string());
         service.partners.insert(pk(&seed), PartnerState::default());
@@ -475,7 +475,7 @@ async fn orphan_fragments_are_reconciled_and_full_partners_are_not_failures() {
         servers.push(s);
     }
     service.users.insert(pk(&USER), UserAccount { salt: vec![7; 16], quota_bytes: 1 << 30, used_bytes: 0, root: [0; 32] });
-    let service = Arc::new(Mutex::new(service));
+    let service = Arc::new(s3m_node::service_lock::ServiceLock::new(service));
     for b in [block(1), block(2)] {
         let mut s = service.lock().unwrap();
         let h = hash_sha256(&b);

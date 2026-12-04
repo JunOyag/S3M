@@ -1,7 +1,7 @@
 //! Traversée de NAT côté Connecteur (`network.traversee-nat`) : joindre un
 //! Nœud qui n'écoute nulle part, par sa seule adresse via relais.
 
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::Duration;
 
 use s3m_connector::exchange::{BlockClient, ExchangeError, NodeSession};
@@ -35,7 +35,7 @@ async fn node(
         bootstrap: relays.clone(),
         vdf: Arc::new(|_, _| Ok(true)),
         clock: Arc::new(|| 1_000_000),
-        service: Arc::new(Mutex::new(service)),
+        service: Arc::new(s3m_node::service_lock::ServiceLock::new(service)),
         upnp: false,
         relay_server: true,
         relay_limits: RelayLimits::default(),

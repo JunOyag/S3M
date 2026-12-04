@@ -3,7 +3,7 @@
 //! local est retrouvé par son annonce mDNS (`network.bootstrap` § Découverte
 //! sur le réseau local) ; l'adresse est retenue pour le réseau S3m courant.
 
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use libp2p::Multiaddr;
 use s3m_connector::daemon::*;
@@ -50,7 +50,7 @@ async fn connector_finds_its_node_again_after_an_address_change() {
         bootstrap: vec![],
         vdf: Arc::new(|_, _| Ok(true)),
         clock: Arc::new(|| 1),
-        service: Arc::new(Mutex::new(ns)),
+        service: Arc::new(s3m_node::service_lock::ServiceLock::new(ns)),
         upnp: false,
         relay_server: false,
         relay_limits: RelayLimits::default(),
