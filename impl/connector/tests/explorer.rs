@@ -139,12 +139,24 @@ async fn explorer_creates_uploads_reads_moves_and_deletes() {
         json!({ "de": "/Photos", "vers": "/Photos/2026/x" })
     )
     .is_err());
-    // « Partagés avec moi » : lecture seule.
+    // « .shared » : lecture seule, et nom réservé à la racine (création,
+    // import, renommage refusés).
     assert!(act(
         "explorer_mkdir",
-        json!({ "chemin": "/Partagés avec moi/x" })
+        json!({ "chemin": "/.shared/x" })
     )
     .is_err());
+    for (name, v) in [
+        ("explorer_mkdir", json!({ "chemin": "/.shared" })),
+        ("explorer_write", json!({ "chemin": "/.shared", "offset": 0, "données": "00", "fin": true })),
+        ("explorer_move", json!({ "de": "/Photos", "vers": "/.shared" })),
+    ] {
+        let e = act(name, v).unwrap_err();
+        assert!(e.contains("réservé"), "{name} : {e}");
+    }
+    // Ailleurs qu'à la racine, le nom est libre.
+    act("explorer_mkdir", json!({ "chemin": "/Photos/.shared" })).unwrap();
+    act("explorer_delete", json!({ "chemin": "/Photos/.shared" })).unwrap();
     // Suppression d'un dossier non vide, contenu compris.
     // Synchronisation : blocs envoyés et comptés chez le Nœud.
     let sync = |sh: &Arc<Shared>| {

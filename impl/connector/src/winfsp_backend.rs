@@ -52,6 +52,8 @@ fn ntstatus(e: DriveError) -> FspError {
         DriveError::IsADirectory => STATUS_FILE_IS_A_DIRECTORY,
         DriveError::NotEmpty => STATUS_DIRECTORY_NOT_EMPTY,
         DriveError::ReadOnly => STATUS_ACCESS_DENIED,
+        // « .shared » existe déjà à la racine : nom déjà pris pour Windows.
+        DriveError::Reserved => STATUS_OBJECT_NAME_COLLISION,
         _ => STATUS_IO_DEVICE_ERROR,
     })
 }

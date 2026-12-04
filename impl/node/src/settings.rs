@@ -373,7 +373,7 @@ pub const FIELDS: &[Field] = &[
         "alerts.webhook",
         Kind::Text,
         true,
-        "Reçoit {\"nœud\", \"alerte\", \"détail\"} en JSON (supervision, messagerie d'équipe) ; vide : aucun.",
+        "Reçoit {\"node\", \"alert\", \"detail\"} en JSON (supervision, messagerie d'équipe) ; vide : aucun.",
     ),
     f(
         "Alertes",

@@ -34,7 +34,7 @@ fn save(sh: &Shared, store: &ShareStore) {
     let _ = store.save(&sh.config.data_dir);
 }
 
-/// Monte « Partagés avec moi » dans le lecteur : blocs lus chez le Nœud
+/// Monte « .shared » dans le lecteur : blocs lus chez le Nœud
 /// du propriétaire avec son autorisation.
 pub fn install_tree(sh: &Arc<Shared>) {
     let Some(drive) = sh.drive.clone() else {
@@ -434,10 +434,10 @@ fn reveal(title: &str, text: &str, recipient: bool) -> Value {
     json!({ "titre": title,
         "texte": if recipient { vec![
             "Transmettez cette invitation au destinataire par le moyen de votre choix (courriel, messagerie) : lui seul peut l'ouvrir.",
-            "Dans S3m, il l'ajoute depuis la page Partages, « Ajouter un partage reçu » ; le partage apparaît dans son dossier « Partagés avec moi »."
+            "Dans S3m, il l'ajoute depuis la page Partages, « Ajouter un partage reçu » ; le partage apparaît dans son dossier « .shared »."
         ] } else { vec![
             "Qui détient ce lien peut lire le partage : transmettez-le avec précaution.",
-            "Le destinataire l'ajoute dans S3m, page Partages, « Ajouter un partage reçu » ; le partage apparaît dans son dossier « Partagés avec moi »."
+            "Le destinataire l'ajoute dans S3m, page Partages, « Ajouter un partage reçu » ; le partage apparaît dans son dossier « .shared »."
         ] },
         "à copier": text,
         "fermer": "Fermer" })
@@ -585,7 +585,7 @@ pub fn action(sh: &Arc<Shared>, name: &str, v: &Value) -> Option<Result<Value, S
             save(sh, &store);
             spawn_tick(sh);
             Ok(
-                json!({ "ok": true, "message": "Partage ajouté : il apparaît dans « Partagés avec moi » dès sa lecture dans l'annuaire" }),
+                json!({ "ok": true, "message": "Partage ajouté : il apparaît dans « .shared » dès sa lecture dans l'annuaire" }),
             )
         })(),
         "remove_received" => {

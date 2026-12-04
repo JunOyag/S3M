@@ -32,8 +32,11 @@ fn writable(p: &str) -> Result<(), String> {
     if p == "/" {
         return Err("la racine ne peut pas être modifiée".into());
     }
-    if p == SHARED_DIR || p.starts_with(&format!("{SHARED_DIR}/")) {
-        return Err("« Partagés avec moi » est en lecture seule".into());
+    if p == SHARED_DIR {
+        return Err("« .shared » est réservé aux partages reçus : choisissez un autre nom".into());
+    }
+    if p.starts_with(&format!("{SHARED_DIR}/")) {
+        return Err("« .shared » est en lecture seule".into());
     }
     Ok(())
 }

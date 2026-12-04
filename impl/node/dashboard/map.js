@@ -14,6 +14,9 @@ const token = (() => {
 })();
 history.replaceState(null, "", location.pathname);
 
+// Traduction (i18n.js) : texte français → langue choisie.
+const tr = window.s3mT || ((s) => s);
+
 const KINDS = [
   { key: "partenaire", label: "Nœuds partenaires", css: "--partenaire" },
   { key: "candidat", label: "Nœuds non partenaires", css: "--candidat" },
@@ -152,23 +155,30 @@ function renderToggles() {
   const un = Object.entries(data.non_localises || {}).filter(([, n]) => n > 0);
   const u = document.getElementById("unlocated");
   u.replaceChildren();
-  if (!data.geoip) u.append(el("div", "Base de géolocalisation absente : écran Réseau, « Mettre à jour la base de géolocalisation »"));
-  if (un.length) u.append(el("div", "Non localisés : " + un.map(([k, n]) => `${k} ${n}`).join(", ")));
-  document.getElementById("foot").textContent = [data.attribution, world.length ? "Fond : Natural Earth" : ""].filter(Boolean).join(" · ");
+  if (!data.geoip) u.append(el("div", tr("Base de géolocalisation absente : écran Réseau, « Mettre à jour la base de géolocalisation »")));
+  const kindLabel = (k) => tr((KINDS.find((x) => x.key === k) || { label: k }).label);
+  if (un.length) u.append(el("div", tr("Non localisés :") + " " + un.map(([k, n]) => `${kindLabel(k)} ${n}`).join(", ")));
+  document.getElementById("foot").textContent = [data.attribution, world.length ? tr("Fond : Natural Earth") : ""].filter(Boolean).join(" · ");
 }
 
 function showDetail(c) {
   const body = document.getElementById("detail-body");
   body.replaceChildren();
-  body.append(el("h2", `${c.kind.label} — ${c.points.length}`));
+  body.append(el("h2", `${tr(c.kind.label)} — ${c.points.length}`));
   const ul = el("ul");
   for (const p of c.points.slice(0, 200)) {
     const li = el("li");
     li.append(el("strong", p.label));
-    if (p.detail) li.append(el("div", datesIn(p.detail)));
+    // Détail : « lieu — description » ; la description est traduite seule.
+    if (p.detail) {
+      const at = p.detail.indexOf(" — ");
+      const place = at < 0 ? "" : p.detail.slice(0, at);
+      const what = at < 0 ? p.detail : p.detail.slice(at + 3);
+      li.append(el("div", (place ? place + " — " : "") + tr(datesIn(what))));
+    }
     ul.appendChild(li);
   }
-  if (c.points.length > 200) ul.appendChild(el("li", `… ${c.points.length - 200} de plus`));
+  if (c.points.length > 200) ul.appendChild(el("li", tr(`… ${c.points.length - 200} de plus`)));
   body.append(ul);
   document.getElementById("detail").style.display = "block";
 }
@@ -221,7 +231,7 @@ addEventListener("resize", () => {
 async function load() {
   const r = await fetch("/api/map", { headers: { Authorization: "Bearer " + token } });
   if (!r.ok) {
-    document.getElementById("unlocated").replaceChildren(el("div", "accès refusé : rouvrez la carte depuis le dashboard", "error"));
+    document.getElementById("unlocated").replaceChildren(el("div", tr("accès refusé : rouvrez la carte depuis le dashboard"), "error"));
     return;
   }
   data = await r.json();
@@ -244,6 +254,6 @@ async function load() {
 function datesIn(s) {
   return String(s).replace(/(^|\bdepuis |\ble |\bà )(\d{10})(?=$|[\s,.;:)])(?!\s*(?:o|octets|Ko|Mo|Go|To|blocs?|fragments?)\b)/g, (m, pre, t) => {
     const n = Number(t);
-    return n > 1.4e9 && n < 4.2e9 ? pre + new Date(n * 1000).toLocaleString() : m;
+    return n > 1.4e9 && n < 4.2e9 ? pre + new Date(n * 1000).toLocaleString(window.s3mLang) : m;
   });
 }

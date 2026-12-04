@@ -160,7 +160,7 @@ fn detect_mass_corruption(service: &crate::service_lock::ServiceLock<NodeService
     up.last_scrub = 0;
     up.log(
         now,
-        format!("{n} blocs altérés en moins de {} min : maintenance, relecture complète et reconstruction", MASS_WINDOW_S / 60),
+        format!("{n} blocks corrupted in less than {} min: maintenance, full reread and rebuild", MASS_WINDOW_S / 60),
     );
 }
 
@@ -188,8 +188,9 @@ pub fn filler_data(priv_node: &[u8; 32], index: u64) -> Vec<u8> {
 const MAX_EVENTS: usize = 50;
 
 impl UpkeepState {
+    /// Événement daté, toujours en anglais (`s3m_protocol::i18n::english`).
     fn log(&mut self, now: u64, msg: String) {
-        self.events.push(format!("{now} {msg}"));
+        self.events.push(format!("{now} {}", s3m_protocol::i18n::english(&msg)));
         let n = self.events.len();
         if n > MAX_EVENTS {
             self.events.drain(..n - MAX_EVENTS);
@@ -419,7 +420,7 @@ async fn reconcile(
         if freed > 0 {
             up.log(
                 now,
-                format!("réconciliation avec {}… : {freed} fragment(s) orphelin(s) libéré(s)", &key[..12.min(key.len())]),
+                format!("reconciliation with {}...: {freed} orphan fragment(s) freed", &key[..12.min(key.len())]),
             );
         }
     }
@@ -601,7 +602,7 @@ fn rupture(service: &crate::service_lock::ServiceLock<NodeService>, up: &mut Upk
     up.last_seen.remove(&hx(partner));
     up.log(
         now,
-        format!("fraude : {} en liste noire", &hx(partner)[..16]),
+        format!("fraud: {} blacklisted", &hx(partner)[..16]),
     );
 }
 
@@ -684,7 +685,7 @@ pub async fn run_upkeep(
                 up.log(
                     now,
                     format!(
-                        "fragment perdu chez {}… (en maintenance) : replacé",
+                        "fragment lost at {}... (in maintenance): replaced",
                         &partner[..16.min(partner.len())]
                     ),
                 );
@@ -702,7 +703,7 @@ pub async fn run_upkeep(
                 up.log(
                     now,
                     format!(
-                        "fragment perdu chez {}… (stripe {}…) : replacé",
+                        "fragment lost at {}... (stripe {}...): replaced",
                         &partner[..16.min(partner.len())],
                         &state.users[user].stripes[*si].id[..12]
                     ),
@@ -843,7 +844,7 @@ pub async fn run_upkeep(
                 up.log(
                     now,
                     format!(
-                        "réparation impossible : copie locale du stripe {}… illisible",
+                        "repair impossible: local copy of stripe {}... unreadable",
                         &d.stripes[si].id[..12]
                     ),
                 );
@@ -868,7 +869,7 @@ pub async fn run_upkeep(
                 up.log(
                     now,
                     format!(
-                        "réparation : {n}/{} fragment(s) replacé(s), stripe {}…",
+                        "repair: {n}/{} fragment(s) replaced, stripe {}...",
                         indices.len(),
                         &rec.id[..12]
                     ),
@@ -887,7 +888,7 @@ pub async fn run_upkeep(
             up.log(
                 now,
                 format!(
-                    "réparation incomplète : {incomplete} stripe(s) de {}… sans assez de partenaires disponibles ({} partenaire(s) utilisable(s))",
+                    "incomplete repair: {incomplete} stripe(s) of {}... without enough available partners ({} usable partner(s))",
                     &user[..12.min(user.len())],
                     partners.len()
                 ),
@@ -950,13 +951,13 @@ pub async fn run_upkeep(
                         report.local_repaired += 1;
                         up.log(
                             now,
-                            format!("bloc local {}… reconstruit depuis la parité", &h[..12]),
+                            format!("local block {}... rebuilt from parity", &h[..12]),
                         );
                     } else {
                         failed += 1;
                         up.log(
                             now,
-                            format!("bloc local {}… altéré, reconstruction impossible", &h[..12]),
+                            format!("local block {}... corrupted, rebuild impossible", &h[..12]),
                         );
                     }
                 }
@@ -984,7 +985,7 @@ fn detect_loss(service: &crate::service_lock::ServiceLock<NodeService>, up: &mut
         Ok(l) => l,
         Err(e) => {
             drop(s);
-            up.log(now, format!("conteneurs disparus, oubli impossible : {e}"));
+            up.log(now, format!("containers missing, cannot forget them: {e}"));
             return;
         }
     };
@@ -1028,7 +1029,7 @@ fn detect_loss(service: &crate::service_lock::ServiceLock<NodeService>, up: &mut
     up.log(
         now,
         format!(
-            "{} conteneur(s) disparu(s) du disque ({users} blocs d'Utilisateurs, {frags} fragments de partenaires, {emergency} dépôts d'urgence) : maintenance, reconstruction depuis le réseau",
+            "{} container(s) missing from disk ({users} user blocks, {frags} partner fragments, {emergency} emergency deposits): maintenance, rebuild from the network",
             missing.len()
         ),
     );
@@ -1059,10 +1060,10 @@ fn end_pass(
     };
     m.ended_at = Some(now);
     let text = if m.irrecoverable == 0 {
-        format!("maintenance terminée : {} bloc(s) reconstruit(s)", m.repaired)
+        format!("maintenance finished: {} block(s) rebuilt", m.repaired)
     } else {
         format!(
-            "maintenance terminée : {} bloc(s) reconstruit(s), {} irrécupérable(s)",
+            "maintenance finished: {} block(s) rebuilt, {} unrecoverable",
             m.repaired, m.irrecoverable
         )
     };
