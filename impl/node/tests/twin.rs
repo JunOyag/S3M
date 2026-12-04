@@ -3,7 +3,7 @@
 //! d'un second Nœud de même identité ; avertissement sur relecture de
 //! l'annuaire.
 
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::Duration;
 
 use s3m_node::exchange::NodeService;
@@ -83,12 +83,13 @@ async fn running_node_with_the_same_identity_is_detected_on_the_lan() {
     let seed = [0x44; 32];
     let clock: Arc<dyn Fn() -> u64 + Send + Sync> = Arc::new(|| 1_000);
     let _first = start(NetConfig {
+        network: s3m_protocol::network::Network::Mainnet,
         node_seed: seed,
         listen: vec!["/ip4/0.0.0.0/tcp/0".parse().unwrap()],
         bootstrap: vec![],
         vdf: Arc::new(|_, _| Ok(true)),
         clock,
-        service: Arc::new(Mutex::new(NodeService::new(seed))),
+        service: Arc::new(s3m_node::service_lock::ServiceLock::new(NodeService::new(seed))),
         upnp: false,
         relay_server: false,
         relay_limits: RelayLimits::default(),

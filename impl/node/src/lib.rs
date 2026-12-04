@@ -33,6 +33,7 @@ pub mod recovery;
 pub mod restore;
 pub mod rir;
 pub mod self_repair;
+pub mod service_lock;
 pub mod settings;
 pub mod setup;
 pub mod unlock;

@@ -109,7 +109,7 @@ fn emergency_capacity_defaults_to_20_gib() {
 
 // --------------------------------------- bout en bout (TCP local)
 
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use s3m_connector::emergency::{
     deposit_block, fetch_block, node_of_peer, peer_of_node, release_blocks, Candidate,
@@ -137,7 +137,7 @@ async fn deposit_fetch_and_release_against_a_real_partner() {
     let server = BlockServer::start(
         PARTNER,
         "/ip4/127.0.0.1/tcp/0".parse().unwrap(),
-        Arc::new(Mutex::new(ps)),
+        Arc::new(s3m_node::service_lock::ServiceLock::new(ps)),
         clock,
     )
     .await

@@ -1,7 +1,7 @@
 //! Rattachement automatique (`protocols.partenariat-automatique`) : un
 //! Connecteur jamais rattaché se rattache seul à un vrai Nœud qui l'autorise.
 
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use s3m_connector::daemon::*;
 use s3m_core::vdf::VdfProof;
@@ -43,7 +43,7 @@ async fn unattached_connector_attaches_itself_with_the_node_policy_quota() {
         budget_bytes: 20 << 30,
         ..Default::default()
     };
-    let ns = Arc::new(Mutex::new(ns));
+    let ns = Arc::new(s3m_node::service_lock::ServiceLock::new(ns));
     let clock: Arc<dyn Fn() -> u64 + Send + Sync> = Arc::new(|| 1_000_000);
     let node = BlockServer::start(
         NODE,
@@ -76,6 +76,8 @@ async fn unattached_connector_attaches_itself_with_the_node_policy_quota() {
         free_after_days: 0,
         always_free: false,
         keep_offline: vec![],
+        cache_dir: None,
+        cache_max_bytes: s3m_connector::block_cache::DEFAULT_MAX_BYTES,
         source: None,
     };
     let (shared, _) = start(config, clock).await.unwrap();

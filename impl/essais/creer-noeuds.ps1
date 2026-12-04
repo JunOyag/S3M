@@ -8,8 +8,7 @@
     écoute (blocs et annuaire)   PremierPort + i        (4101, 4102, …)
     administration à distance    PremierPort + i + 1000 (5101, 5102, …)
     tableau de bord local        PremierPort + i + 4700 (8801, 8802, …)
-  L'ouverture de port UPnP est désactivée (30 demandes à la box seraient
-  inutiles) ; les Nœuds se trouvent par l'annonce sur le réseau local.
+  L'ouverture de port UPnP est activée ; les Nœuds se trouvent par le bootstrap.
   Le rattachement automatique des utilisateurs est activé (désactivable par
   -SansRattachementAuto) : quota par utilisateur et nombre d'utilisateurs
   réglables ; le budget total vaut quota × utilisateurs.
@@ -25,11 +24,11 @@ param(
     [string]$Racine = "D:\nodes",
     [int]$Nombre = 30,
     [int]$PremierPort = 4101,
-    [int]$CapaciteGo = 2,
+    [int]$CapaciteGo = 100,
     # Partenaires minimum par stripe (0 = valeur normale, 6).
-    [int]$MinPartenaires = 0,
+    [int]$MinPartenaires = 6,
     # Rattachement automatique : quota par utilisateur (Mo) et utilisateurs au plus.
-    [int]$QuotaMo = 256,
+    [int]$QuotaMo = 1024,
     [int]$UtilisateursMax = 4,
     [switch]$SansRattachementAuto,
     # Réapplique la configuration aux Nœuds déjà créés.
@@ -80,14 +79,15 @@ for ($i = 0; $i -lt $Nombre; $i++) {
     $c.listen = "/ip4/0.0.0.0/tcp/$port"
     $c.admin_listen = "/ip4/0.0.0.0/tcp/$($port + 1000)"
     $c.api_port = $port + 4700
-    $c.upnp = $false
-    $c.mdns = $true
+    $c.upnp = $true
+    $c.mdns = $false
     $c.volumes[0].max_capacity_bytes = [int64]$CapaciteGo * 1GB
     $c.dispersal.min_confirmations = $MinPartenaires
     $c.attach.enabled = -not $SansRattachementAuto
     $c.attach.quota_bytes = [int64]$QuotaMo * 1MB
     $c.attach.max_users = $UtilisateursMax
     $c.attach.budget_bytes = [int64]$QuotaMo * 1MB * $UtilisateursMax
+    $c.partner_policy.trust_initial_blocks = 4096  # 256 Mio
     [System.IO.File]::WriteAllText($cfg, ($c | ConvertTo-Json -Depth 32), $utf8)
     $etat = if ($existe) { "reconfiguré" } else { "créé" }
     $auto = if ($SansRattachementAuto) { "sans rattachement automatique" } else { "rattachement automatique : $UtilisateursMax × $QuotaMo Mo" }

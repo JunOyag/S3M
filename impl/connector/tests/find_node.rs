@@ -48,6 +48,8 @@ fn entry_points_come_from_the_lan_and_the_other_identities() {
         .iter()
         .map(|m| m.to_string())
         .collect();
-    assert_eq!(got, vec![b.to_string(), a.to_string()]);
+    // Liste de confiance du réseau (mainnet par défaut) entre les deux.
+    let trusted = s3m_protocol::network::bootstrap(s3m_protocol::network::Network::Mainnet)[0];
+    assert_eq!(got, vec![b.to_string(), trusted.to_string(), a.to_string()]);
     let _ = std::fs::remove_dir_all(&dir);
 }

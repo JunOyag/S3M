@@ -146,6 +146,8 @@ phases:
       - { id: protocols.partage,                    component: core+protocol+node+connector, depends_on: [crypto.k-block, network.ShareEntry, network.dht-directory, protocols.echange-blocs, protocols.acces-applicatif] }
       - { id: protocols.gestion-volumes,            component: node, depends_on: [protocols.stockage-physique, protocols.echange-blocs, securite.integrite-autoreparation, deploiement.packaging] }
       - { id: deploiement.appairage-admin,          component: node+connector, depends_on: [deploiement.packaging, network.bootstrap, crypto.identity-derivation, crypto.symmetric-suite] }
+      - { id: network.reseaux,                      component: core+protocol+node+connector, depends_on: [crypto.identity-derivation, crypto.symmetric-suite, network.dht-directory, network.bootstrap, network.traversee-nat, protocols.echange-blocs, deploiement.appairage-admin, deploiement.packaging] }
+      - { id: network.decouverte-noeuds,            component: protocol+node+connector, depends_on: [network.reseaux, network.bootstrap, network.traversee-nat, network.dht-directory, protocols.echange-blocs, deploiement.appairage-admin, deploiement.packaging] }
       - { id: network.BlockRequest,                 component: protocol }
       - { id: network.BlockResponse,                component: protocol }
       - { id: network.RescueGrant,                  component: protocol }

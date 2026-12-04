@@ -20,8 +20,8 @@ Au premier lancement, le dashboard propose **nouvelle identité** ou
 **identité existante**, sous identité temporaire, et affiche le code
 d'appairage ([`deploiement.appairage-admin`](appairage-admin.md)) ; il passe
 ensuite au dashboard ci-dessous sans changer d'adresse ni de jeton. La
-section « administration à distance » affiche à la demande le QR code 2FA et
-permet de le régénérer.
+section « 2FA du nœud » affiche à la demande le QR code 2FA et, une fois le
+2FA activé, permet de le régénérer.
 
 **Ports du Nœud** : `listen` (par défaut `/ip4/0.0.0.0/tcp/4001`) porte toute
 la pile réseau — DHT, échange de blocs, traversée de NAT — en TCP, et QUIC
@@ -70,6 +70,14 @@ Ajout du 2026-11-20 ([`protocols.partenariat-automatique`](../04-protocols/parte
   l'ouverture de port est refusée, ou adresse vue par un pair distant) et marquée « réseau local » ;
   adresses inconnues, ou privées sans adresse publique connue, comptées
   « non localisées ».
+
+Pendant un cycle de recherche de partenaires ou de contrôles (ajout du
+2026-12-04), la liste des partenaires, la carte, les contrôles, le snapshot
+et le journal affichent le dernier état lu avant le cycle. Ils ne se vident
+pas et n'affichent pas « en ligne : ? » ; ils se mettent à jour à la fin du
+cycle. Le cycle en cours y est signalé : « cycle en cours depuis » (heure de
+début) et, pour la dispersion, les groupes de blocs déjà dispersés pendant
+le cycle.
 
 ### Configuration depuis le dashboard {: #configuration }
 
@@ -122,6 +130,14 @@ tableaux sont écrites en clair. L'espace offert aux partenaires se règle en
 Mio. Les cases à cocher sont des interrupteurs ; le logo a un fond blanc
 (thème foncé). Une saisie en cours garde le focus malgré le rafraîchissement
 périodique ; les formulaires de même nom sont réunis dans un seul onglet.
+Le rafraîchissement est chirurgical (ajout du 2026-12-04) : seuls les blocs
+(bandeau, cartes, section, formulaires) dont les données changent sont
+reconstruits, sur place. Les autres ne sont pas touchés : la position de
+défilement, les sections repliées et l'onglet ouvert restent tels quels. Un
+bloc en cours d'utilisation (champ en saisie, liste déroulante ouverte) est
+mis à jour quand on en sort. Un panneau ouvert reste ouvert : son contenu
+n'est pas redessiné pendant une saisie, et s'il disparaît un instant (cycle du
+Nœud), il n'est fermé qu'après 30 s d'absence.
 Une durée qui n'est pas un nombre entier de l'unité du champ (« 2s » pour
 un champ en jours) est refusée avec un message, jamais arrondie. Les
 messages de retour restent 15 s à l'écran et se ferment d'un clic.
@@ -135,6 +151,15 @@ S3m — et purgé chaque jour au-delà de sa conservation (90 jours par
 défaut) : réglage « conservation du journal » de la configuration du Nœud,
 formulaire de l'onglet Journal du Connecteur (`logs/conservation-jours`,
 commun à toutes les identités du poste).
+
+**Lenteurs du Nœud** (ajout du 2026-12-04) : les requêtes des Connecteurs
+et des partenaires sont servies hors de la boucle réseau du Nœud, qui
+reste joignable pendant qu'une tâche travaille sur son état. Le journal
+du Nœud signale toute tâche qui garde cet état au moins 1 s (« verrou du
+Nœud gardé … s », avec l'endroit du code) et toute requête servie en 2 s
+ou plus (« requête lente », avec son type et l'attente du verrou) : de
+quoi trouver la cause d'un « Timeout » ou d'un « Nœud injoignable » côté
+Connecteur.
 
 ### Clé d'alerte du Nœud {: #cle-alerte }
 
@@ -279,12 +304,18 @@ différée, indicateur des synchronisations en attente et action
 
 - **Nœud** : image conteneurisée officielle Docker (et binaire autonome),
   NAS/serveurs domestiques/Raspberry Pi.
+  Tous les exécutables prennent `--net <mainnet|testnet>` (mainnet par
+  défaut, [`network.reseaux`](../01-network-dht/reseaux.md#executables)).
   Pour des essais, `s3m-node init <répertoire> --identite` crée un Nœud
   avec une identité neuve, sans assistant ; les scripts `impl/essais/`
   (`creer-noeuds.ps1`, `lancer-noeuds.ps1`, `arreter-noeuds.ps1`) créent,
   lancent et arrêtent des dizaines de Nœuds sur une même machine, chacun
   avec ses ports, sans UPnP, rattachement automatique des utilisateurs
-  activé.
+  activé. Sans adresse publique paramétrée ni UPnP, ces Nœuds ne publient
+  aucune adresse directe dans l'annuaire
+  ([`network.traversee-nat`](../01-network-dht/traversee-nat.md#annonce)) :
+  ils ne se joignent que par leurs adresses d'amorçage et via relais
+  publics.
 - **Connecteur** : **binaire Rust natif**, indépendant du Nœud (peut
   tourner sur une machine distincte). Le moteur (cryptographie, système de
   fichiers, DHT) est entièrement en Rust. **TypeScript ne concerne que
@@ -324,7 +355,9 @@ synchronisation courantes :
   (24 mots), ou reprise d'une identité existante par ses 24 mots, recherche des
   Nœuds du réseau local
   ([`network.bootstrap`](../01-network-dht/bootstrap.md#reseau-local)).
-  Tous sont listés, y compris ceux à configurer (identité temporaire).
+  Les Nœuds proposés (réseau local, même box, Nœuds proches) suivent
+  [`network.decouverte-noeuds`](../01-network-dht/decouverte-noeuds.md) ;
+  un Nœud peut aussi se désigner par son adresse ou son identifiant.
   Ceux qui n'acceptent pas de nouveaux utilisateurs portent le badge
   « Fermé au rattachement automatique » (ajout du 2026-11-28) :
   `ProbeReply.accepting_users` est vrai si le rattachement automatique est
@@ -416,6 +449,22 @@ par un clic droit sur la ligne (ajout du 2026-11-24) ; en mode dossier, il
 propose aussi « Libérer l'espace » (fichier ou dossier non gardé : contenu
 déjà envoyé au Nœud retiré du disque, comme « Libérer de l'espace »).
 
+**Import de fichiers et d'arborescences** (ajout du 2026-12-04) : pendant
+un import, chaque fichier est seulement noté ; une seule synchronisation
+part à la fin (pas une par fichier). Un fichier que le navigateur ne peut
+pas lire (souvent « en ligne uniquement » dans OneDrive ou Google Drive)
+est ignoré et l'import continue ; la fin de l'import les liste avec la
+marche à suivre (« Toujours conserver sur cet appareil »). Un fichier à
+moitié envoyé est retiré. L'import continue pendant la visite d'une autre
+page du dashboard (rappel « Import en cours » en tête, un clic pour
+revenir) ; fermer l'onglet demande confirmation.
+La synchronisation envoie d'abord le contenu des fichiers, un fichier à la
+fois, sans bloquer l'espace pendant l'envoi : l'Explorateur et le lecteur
+restent utilisables. Seuls la construction des répertoires et le changement
+de racine bloquent l'espace, brièvement. Un fichier modifié pendant son
+envoi est renvoyé ; ce qui avait été envoyé pour lui est libéré chez le
+Nœud après la synchronisation.
+
 ### Contacts {: #contacts }
 
 Ajout du 2026-11-23 : page « Contacts » du dashboard Connecteur. Un contact
@@ -452,10 +501,15 @@ Ajout du 2026-11-22 (étape 2 de l'usage de plusieurs identités, après les
 [pseudos](pseudos.md)). `S3m.exe` fait tourner en même temps plusieurs
 identités Utilisateur, chacune comme un Connecteur complet et indépendant.
 
-- **Rangement** : l'identité d'origine reste dans `%APPDATA%\S3m` ; chaque
-  identité ajoutée a son dossier `%APPDATA%\S3m\identites\<n>` (n = 2, 3…)
-  avec sa configuration, sa phrase de récupération, ses données et sa clé
-  d'appareil. Rien ne relie deux identités vues de l'extérieur.
+- **Rangement** : chaque identité a son dossier
+  `%APPDATA%\S3m\identites\<n>` (n = 1, 2…) avec sa configuration, sa
+  phrase de récupération, ses données et sa clé d'appareil ; le dossier de
+  l'application ne garde que les journaux (`logs`), le verrou (`s3m.lock`)
+  et `setup.url`. Rien ne relie deux identités vues de l'extérieur.
+  Depuis le 2026-12-02, l'identité d'origine y est rangée comme les
+  autres (`identites\1`) : au démarrage, S3m y déplace les fichiers
+  d'identité restés à la racine (rien n'est déplacé si l'un d'eux est
+  verrouillé ; nouvel essai au démarrage suivant).
 - **Ajout** : menu « Ajouter une identité… » : assistant de premier
   lancement dans ce dossier (nouvelle phrase de 24 mots, ou phrase
   existante). Une identité n'est jamais dérivée d'une autre phrase.
@@ -469,15 +523,13 @@ identités Utilisateur, chacune comme un Connecteur complet et indépendant.
   synchroniser, suspendre, changer de Nœud, archiver l'identité).
 - **Archivage** (« Archiver cette identité », sans confirmation ; l'identité
   d'origine seulement s'il en reste une autre) : S3m redémarre sans elle ; son dossier est
-  renommé `<n>.retiree-<horodatage>` (pour l'origine, ses fichiers vont
-  dans `identites\1.retiree-<horodatage>`, le dossier de l'application
-  gardant journaux et identités), jamais effacé d'office (voir ci-dessous), et
+  renommé `<n>.retiree-<horodatage>`, jamais effacé d'office (voir ci-dessous), et
   son dossier synchronisé déconnecté. Le nom du sous-menu suit le pseudo
   de l'identité.
 - **Identités archivées** (menu de l'icône, grisé s'il n'y en a pas) : une
   entrée par identité archivée, `pseudo — archivée le JJ/MM/AAAA`, avec
   *Réactiver* (relancée aussitôt sous le premier numéro libre, à partir
-  de 2) et *Supprimer définitivement* (fenêtre de confirmation, « Non » par
+  de 1) et *Supprimer définitivement* (fenêtre de confirmation, « Non » par
   défaut, rappelant que seule la phrase de récupération notée permet
   ensuite de retrouver les données et que, sans appareil connecté, les
   entrées de l'identité dans l'annuaire expirent au bout de 6 mois ; son
@@ -508,6 +560,49 @@ permanence.
   montage). En mode dossier synchronisé, les noms des fichiers restent
   visibles dans l'Explorateur Windows, sans leur contenu. Le mode lecteur
   n'en laisse rien voir.
+
+### Cache local du Connecteur {: #cache-local }
+
+Ajout du 2026-12-02. Le Connecteur garde les **blocs bruts** reçus du Nœud
+(chiffrés, tels qu'émis, nommés par leur hash) dans un cache par identité,
+et non plus des fichiers déchiffrés : rien de lisible n'est écrit sur le
+disque par une lecture. Un bloc est déchiffré à chaque lecture, et seuls
+les blocs de la plage demandée le sont (la chaîne des blocs d'un fichier
+ouvert est gardée en mémoire) : lire le début d'un gros fichier ne le
+charge pas en entier. L'ancien cache de fichiers déchiffrés est effacé à
+la mise à jour ; les blocs de répertoire déjà gardés (`workspace\dirs`)
+sont repris dans le cache. Le cache ne touche jamais qu'à ses propres
+fichiers (nommés par un hash) : le dossier choisi peut contenir autre
+chose.
+
+- **Réglages** (Paramètres, par identité) : chemin du cache (défaut
+  `data\workspace\cache` de l'identité) et taille maximale (défaut
+  2 Gio). Un nouveau chemin reçoit les blocs gardés ; le reste du cache
+  est vidé. Une taille réduite s'applique aussitôt.
+- **Éviction** : au-delà de la taille maximale, les blocs les moins
+  récemment lus sont retirés en premier. Ne sont jamais retirés : les
+  blocs des éléments « gardés hors connexion » et les blocs de répertoire
+  de l'arborescence courante (relus hors ligne par l'[écriture
+  d'urgence](../04-protocols/espace-secours.md)). Si ces blocs dépassent
+  à eux seuls la taille maximale, un avertissement le signale ; rien
+  n'est retiré.
+- « Libérer l'espace » et « toujours libérer l'espace » retirent du cache
+  les blocs de contenu concernés, comme avant.
+
+### Stockage local {: #stockage-local }
+
+Ajout du 2026-12-02. Section « Stockage local » des Paramètres du
+Connecteur : place occupée sur l'appareil par identité et par catégorie
+(cache, modifications pas encore envoyées, écriture d'urgence, anciennes
+configurations, identités archivées), avec « Vider le cache » (blocs
+gardés exceptés) et, pour chaque identité archivée, « Supprimer
+définitivement » (même confirmation que dans le menu de l'icône).
+
+L'ancienne configuration mise de côté par un changement de Nœud
+(`data.<horodatage>`, `connector.<horodatage>.json`) est effacée dès que
+le nouveau rattachement réussit, sauf si elle contient des modifications
+pas encore envoyées : elle est alors gardée et signalée dans cette
+section.
 
 ### Coffre local des phrases secrètes {: #coffre-local }
 
@@ -579,11 +674,16 @@ Ajout du 2026-11-28, même principe que le 2FA des utilisateurs
 ([`securite.incidents-compromissions#2fa`](../05-securite/incidents-compromissions.md#2fa)).
 
 - **Activation** : section « 2FA du nœud » (accueil en mode simple, page
-  Administration à distance en mode expert). « Afficher le QR code » montre
-  le secret TOTP de l'administration à distance pendant 2 min, puis un code
+  Administration à distance en mode expert). « Afficher le QR code » demande
+  d'abord 4 mots de la phrase secrète du Nœud
+  ([preuve de la phrase](../05-securite/incidents-compromissions.md#preuve-phrase),
+  aussi avant « régénérer le 2FA »), puis montre
+  le secret TOTP de l'administration à distance pendant 2 min ; un code
   à 6 chiffres le confirme. L'état est gardé dans
-  `data/operations-noeud.json`. Régénérer le 2FA change de série : il est à
-  réactiver.
+  `data/operations-noeud.json`. Une fois activé, la même section propose
+  « Régénérer le 2FA » (téléphone perdu) et « Désactiver » ; régénérer
+  change de série : le 2FA est à réactiver. Ces actions n'apparaissent
+  nulle part ailleurs (pas de panneau Actions).
 - **Bandeau rouge** tant que le 2FA n'est pas activé, avec les risques
   expliqués simplement.
 - **Actions critiques** : remplacer la clé d'annonce, envoyer une alerte de

@@ -4,6 +4,7 @@
 //! Un module = un id `component: connector` de `impl/layers.yml`.
 
 pub mod access;
+pub mod block_cache;
 pub mod admin_client;
 pub mod bootstrap;
 pub mod channel;
@@ -12,6 +13,7 @@ pub mod cloud_folder;
 pub mod contacts;
 pub mod daemon;
 pub mod dht_directory;
+pub mod discovery;
 pub mod drive;
 pub mod emergency;
 pub mod exchange;
@@ -24,6 +26,7 @@ pub mod incidents;
 pub mod keychain;
 pub mod integrity;
 pub mod lan;
+pub mod local_storage;
 pub mod local_http;
 pub mod migration;
 pub mod publish;

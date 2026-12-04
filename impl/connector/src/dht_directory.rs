@@ -19,14 +19,13 @@ use libp2p::kad::store::{MemoryStore, RecordStore};
 use libp2p::kad::{self, GetRecordOk, QueryResult, Quorum, Record, RecordKey};
 use libp2p::multiaddr::Protocol;
 use libp2p::swarm::{NetworkBehaviour, SwarmEvent};
-use libp2p::{identity, noise, tcp, yamux, Multiaddr, PeerId, StreamProtocol, Swarm};
+use libp2p::{identity, tcp, yamux, Multiaddr, PeerId, StreamProtocol, Swarm};
 use s3m_core::vdf::VdfProof;
 use s3m_core::CoreError;
 use s3m_protocol::dht::{accept_record, DhtError};
 use tokio::sync::{mpsc, oneshot};
 
-/// Protocole Kademlia du réseau (identique au Nœud).
-pub const KAD_PROTOCOL: &str = "/s3m/kad/1.0.0";
+// Protocole Kademlia : `s3m_protocol::network::kad_protocol` (`network.reseaux`).
 
 /// Vérificateur VDF partagé (`chiavdf` en production).
 pub type SharedVdfVerifier =
@@ -74,6 +73,8 @@ pub enum DhtClientError {
 #[derive(NetworkBehaviour)]
 struct Behaviour {
     kad: kad::Behaviour<MemoryStore>,
+    /// Identify du réseau : sans lui, le Nœud ferme la connexion.
+    identify: libp2p::identify::Behaviour,
 }
 
 enum Command {
@@ -85,6 +86,10 @@ enum Command {
     Get(Vec<u8>, oneshot::Sender<Option<Vec<u8>>>),
     Listeners(oneshot::Sender<usize>),
     Closest(Vec<u8>, oneshot::Sender<Vec<PeerId>>),
+    /// Seuls les pairs les plus proches (distance XOR), dans l'ordre.
+    Nearest(Vec<u8>, oneshot::Sender<Vec<PeerId>>),
+    /// Fournisseurs déclarés d'une clé (index par IP publique).
+    Providers(Vec<u8>, oneshot::Sender<Vec<PeerId>>),
     AddPeers(Vec<Multiaddr>),
     Known(oneshot::Sender<Vec<Multiaddr>>),
 }
@@ -97,6 +102,8 @@ type PendingPuts = HashMap<kad::QueryId, oneshot::Sender<Result<(), DhtClientErr
 pub struct DhtClient {
     peer_id: PeerId,
     tx: mpsc::Sender<Command>,
+    /// Adresse IP publique du Connecteur vue par les pairs (Identify).
+    observed: std::sync::Arc<std::sync::Mutex<Option<std::net::IpAddr>>>,
 }
 
 impl DhtClient {
@@ -112,23 +119,28 @@ impl DhtClient {
         let secret = identity::ed25519::SecretKey::try_from_bytes(seed).map_err(|e| net(&e))?;
         let keypair = identity::Keypair::from(identity::ed25519::Keypair::from(secret));
         let peer_id = keypair.public().to_peer_id();
+        let n = s3m_protocol::network::current();
         let mut swarm = libp2p::SwarmBuilder::with_existing_identity(keypair)
             .with_tokio()
             .with_tcp(
                 tcp::Config::default(),
-                noise::Config::new,
+                crate::exchange::noise_upgrade(n),
                 yamux::Config::default,
             )
             .map_err(|e| net(&e))?
             .with_behaviour(|key| {
                 let id = key.public().to_peer_id();
-                let mut cfg = kad::Config::new(StreamProtocol::new(KAD_PROTOCOL));
+                let mut cfg =
+                    kad::Config::new(StreamProtocol::new(s3m_protocol::network::kad_protocol(n)));
                 cfg.set_record_filtering(kad::StoreInserts::FilterBoth);
                 cfg.set_publication_interval(None);
                 cfg.set_record_ttl(None);
                 let mut kad = kad::Behaviour::with_config(id, MemoryStore::new(id), cfg);
                 kad.set_mode(Some(kad::Mode::Client));
-                Behaviour { kad }
+                Behaviour {
+                    kad,
+                    identify: crate::exchange::identify_behaviour(key, n),
+                }
             })
             .map_err(|e| net(&e))?
             .with_swarm_config(|c| c.with_idle_connection_timeout(Duration::from_secs(60)))
@@ -140,8 +152,9 @@ impl DhtClient {
         }
         let _ = swarm.behaviour_mut().kad.bootstrap();
         let (tx, rx) = mpsc::channel(64);
-        tokio::spawn(run(swarm, rx, config.vdf, config.clock));
-        Ok(Self { peer_id, tx })
+        let observed = std::sync::Arc::new(std::sync::Mutex::new(None));
+        tokio::spawn(run(observed.clone(), swarm, rx, config.vdf, config.clock));
+        Ok(Self { peer_id, tx, observed })
     }
 
     /// `PeerId` éphémère de la session.
@@ -200,6 +213,34 @@ impl DhtClient {
         rx.await.map_err(|_| DhtClientError::Stopped)
     }
 
+    /// Les pairs (Nœuds) les plus proches de `key` au sens XOR, au plus 20,
+    /// du plus proche au plus lointain (`network.decouverte-noeuds#proches`).
+    pub async fn nearest(&self, key: Vec<u8>) -> Result<Vec<PeerId>, DhtClientError> {
+        let (tx, rx) = oneshot::channel();
+        self.tx
+            .send(Command::Nearest(key, tx))
+            .await
+            .map_err(|_| DhtClientError::Stopped)?;
+        rx.await.map_err(|_| DhtClientError::Stopped)
+    }
+
+    /// Nœuds déclarés fournisseurs de `key` (`network.decouverte-noeuds#meme-ip`) :
+    /// déclarations non signées, à vérifier par l'entrée Node.
+    pub async fn providers(&self, key: Vec<u8>) -> Result<Vec<PeerId>, DhtClientError> {
+        let (tx, rx) = oneshot::channel();
+        self.tx
+            .send(Command::Providers(key, tx))
+            .await
+            .map_err(|_| DhtClientError::Stopped)?;
+        rx.await.map_err(|_| DhtClientError::Stopped)
+    }
+
+    /// Adresse IP publique de ce Connecteur vue par un pair (Identify), si
+    /// elle est publique.
+    pub fn observed_ip(&self) -> Option<std::net::IpAddr> {
+        *self.observed.lock().unwrap()
+    }
+
     /// Lit sur le réseau la première enveloppe valide publiée sous `key`.
     pub async fn get(&self, key: Vec<u8>) -> Result<Option<Vec<u8>>, DhtClientError> {
         let (tx, rx) = oneshot::channel();
@@ -212,6 +253,7 @@ impl DhtClient {
 }
 
 async fn run(
+    observed: std::sync::Arc<std::sync::Mutex<Option<std::net::IpAddr>>>,
     mut swarm: Swarm<Behaviour>,
     mut rx: mpsc::Receiver<Command>,
     vdf: SharedVdfVerifier,
@@ -220,6 +262,9 @@ async fn run(
     let mut gets: PendingGets = HashMap::new();
     let mut puts: PendingPuts = HashMap::new();
     let mut closest: HashMap<kad::QueryId, oneshot::Sender<Vec<PeerId>>> = HashMap::new();
+    let mut nearest: HashMap<kad::QueryId, oneshot::Sender<Vec<PeerId>>> = HashMap::new();
+    let mut providers: HashMap<kad::QueryId, (Vec<PeerId>, oneshot::Sender<Vec<PeerId>>)> =
+        HashMap::new();
     let check = |key: &[u8], env: &[u8], prev: Option<&[u8]>, now| {
         accept_record(key, env, prev, now, &|id, p| vdf(id, p))
     };
@@ -278,9 +323,56 @@ async fn run(
                     let id = swarm.behaviour_mut().kad.get_closest_peers(key);
                     closest.insert(id, reply);
                 }
+                Some(Command::Nearest(key, reply)) => {
+                    let id = swarm.behaviour_mut().kad.get_closest_peers(key);
+                    nearest.insert(id, reply);
+                }
+                Some(Command::Providers(key, reply)) => {
+                    let id = swarm.behaviour_mut().kad.get_providers(RecordKey::new(&key));
+                    providers.insert(id, (Vec::new(), reply));
+                }
             },
             event = swarm.select_next_some() => {
+                // Adresse IP publique vue par un pair (`network.decouverte-noeuds`).
+                if let SwarmEvent::Behaviour(BehaviourEvent::Identify(libp2p::identify::Event::Received { info, .. })) = &event {
+                    if let Some(ip) = info.observed_addr.iter().find_map(|p| match p {
+                        Protocol::Ip4(v) => Some(std::net::IpAddr::V4(v)),
+                        Protocol::Ip6(v) => Some(std::net::IpAddr::V6(v)),
+                        _ => None,
+                    }) {
+                        if crate::discovery::is_public_ip(&ip) {
+                            *observed.lock().unwrap() = Some(ip);
+                        }
+                    }
+                    continue;
+                }
                 let SwarmEvent::Behaviour(BehaviourEvent::Kad(kad::Event::OutboundQueryProgressed { id, result, step, .. })) = event else { continue };
+                if let Some(reply) = nearest.remove(&id) {
+                    let peers: Vec<PeerId> = match &result {
+                        QueryResult::GetClosestPeers(Ok(ok)) => ok.peers.iter().map(|p| p.peer_id).collect(),
+                        QueryResult::GetClosestPeers(Err(kad::GetClosestPeersError::Timeout { peers, .. })) => {
+                            peers.iter().map(|p| p.peer_id).collect()
+                        }
+                        _ => Vec::new(),
+                    };
+                    let _ = reply.send(peers.into_iter().take(20).collect());
+                    continue;
+                }
+                if let QueryResult::GetProviders(r) = &result {
+                    if let Some((found, _)) = providers.get_mut(&id) {
+                        if let Ok(kad::GetProvidersOk::FoundProviders { providers: p, .. }) = r {
+                            found.extend(p.iter().copied());
+                        }
+                    }
+                    if step.last {
+                        if let Some((mut found, reply)) = providers.remove(&id) {
+                            found.sort();
+                            found.dedup();
+                            let _ = reply.send(found);
+                        }
+                    }
+                    continue;
+                }
                 match result {
                     QueryResult::GetRecord(Ok(GetRecordOk::FoundRecord(found))) => {
                         let valid = gets.get(&id).is_some_and(|(key, _)| check(key, &found.record.value, None, clock()).is_ok());

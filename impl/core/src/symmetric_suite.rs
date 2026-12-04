@@ -158,7 +158,8 @@ pub fn kdf(
     let mut components: Vec<&[u8]> = Vec::with_capacity(public_inputs.len() + 1);
     components.push(label.as_bytes());
     components.extend_from_slice(public_inputs);
-    let mut info = labels::KDF_PREFIX.as_bytes().to_vec();
+    // Préfixe lié au réseau (`network.reseaux`) : `s3m/<réseau>/kdf/v1`.
+    let mut info = crate::network::tag(labels::KDF_PREFIX).into_bytes();
     info.extend_from_slice(&canonical_encode(&components));
     let okm = hkdf_sha256(secret, salt, &info, HASH_LEN)?;
     let mut out = [0u8; HASH_LEN];

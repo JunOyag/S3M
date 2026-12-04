@@ -1,7 +1,7 @@
 //! Copie locale des blocs jusqu'à leur dispersion
 //! (`protocols.dispersion-transactionnelle#copie-locale`).
 
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use s3m_connector::daemon::*;
 use s3m_node::exchange::{BlockServer, NodeService, UserAccount};
@@ -34,7 +34,7 @@ async fn a_block_lost_before_dispersal_is_sent_again() {
             root: [0; 32],
         },
     );
-    let service = Arc::new(Mutex::new(ns));
+    let service = Arc::new(s3m_node::service_lock::ServiceLock::new(ns));
     let clock: Arc<dyn Fn() -> u64 + Send + Sync> = Arc::new(|| 1_000_000);
     let node = BlockServer::start(
         NODE,
@@ -67,6 +67,8 @@ async fn a_block_lost_before_dispersal_is_sent_again() {
         free_after_days: 0,
         always_free: false,
         keep_offline: vec![],
+        cache_dir: None,
+        cache_max_bytes: s3m_connector::block_cache::DEFAULT_MAX_BYTES,
         source: None,
     };
     let (sh, _) = start(config, clock).await.unwrap();
@@ -96,7 +98,9 @@ async fn a_block_lost_before_dispersal_is_sent_again() {
     };
     assert!(!held.is_empty());
     unsent_tick(&sh).await;
-    assert_eq!(unsent.resent.load(std::sync::atomic::Ordering::Relaxed) as usize, held.len());
+    // Au moins une fois chacun : la surveillance, réveillée par la
+    // synchronisation, peut renvoyer les mêmes blocs en même temps.
+    assert!(unsent.resent.load(std::sync::atomic::Ordering::Relaxed) as usize >= held.len());
     {
         let s = service.lock().unwrap();
         for h in &held {

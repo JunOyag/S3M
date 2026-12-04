@@ -119,6 +119,48 @@ pages:
       - nat::announced_addresses_put_direct_tcp_first_then_quic_then_relays
       - nat::connector_reaches_a_node_behind_nat_through_its_relay
       - entries::node_entry_is_accepted_with_proof_on_tagged_pub_node
+      - daemon::only_configured_or_upnp_public_addresses_are_published
+      - partnering::lan_addresses_are_never_announced_and_preferred_on_the_same_lan
+
+  - id: network.reseaux
+    kind: narrative
+    path: 01-network-dht/reseaux.md
+    title: "Réseaux mainnet et testnet"
+    section: "§2"
+    refs: [crypto.identity-derivation, crypto.symmetric-suite, network.dht-directory, network.DhtEnvelope, network.bootstrap, network.traversee-nat, protocols.echange-blocs, deploiement.appairage-admin, deploiement.packaging]
+    verified_by:
+      - network::tag_prefixes_only_s3m_strings
+      - network::the_same_seed_gives_different_identities_on_each_network
+      - network::kdf_outputs_differ_between_networks
+      - network::mainnet_is_the_default
+      - network::a_block_sealed_on_one_network_cannot_be_opened_on_the_other
+      - network::a_signature_from_the_other_network_is_rejected
+      - network::protocols_and_noise_prologue_are_specific_to_each_network
+      - network::each_network_has_its_trusted_bootstrap_list
+      - network::nodes_of_different_networks_cannot_talk
+      - network::data_of_the_other_network_is_refused
+      - network::data_and_volumes_live_in_a_folder_per_network
+      - network::trusted_bootstrap_addresses_are_valid_multiaddrs_with_a_peer_id
+      - network::the_net_option_selects_the_network_and_defaults_to_mainnet
+      - network::the_trusted_list_of_the_network_is_added_to_the_configuration
+      - network::data_live_in_a_folder_per_network_and_the_other_network_is_refused
+      - lan_setup::a_new_connector_finds_a_temporary_node_of_its_own_network_only
+
+  - id: network.decouverte-noeuds
+    kind: narrative
+    path: 01-network-dht/decouverte-noeuds.md
+    title: "Découverte de Nœuds par le Connecteur"
+    section: "§2"
+    refs: [network.reseaux, network.bootstrap, network.traversee-nat, network.dht-directory, network.NodeEntry, protocols.echange-blocs, deploiement.appairage-admin, deploiement.packaging, securite.incidents-compromissions]
+    verified_by:
+      - network::the_public_ip_index_key_is_bound_to_the_network_and_the_address
+      - discovery::an_entry_publishes_an_ip_only_as_a_direct_address
+      - discovery::a_connector_finds_the_nodes_of_its_ip_and_the_nearest_ones
+      - lan::local_node_is_found_by_mdns_and_confirmed_by_probe
+      - node_moved::connector_finds_its_node_again_after_an_address_change
+      - twin::only_announcements_of_our_own_identity_count
+      - twin::running_node_with_the_same_identity_is_detected_on_the_lan
+      - daemon::fixing_the_identity_enables_upnp_and_keeps_mdns
 
   - id: network.bootstrap
     kind: narrative
@@ -132,6 +174,8 @@ pages:
       - bootstrap::unknown_user_without_cache_is_an_explicit_error
       - bootstrap::migration_pointer_is_followed_one_hop_only
       - bootstrap::local_cache_roundtrips_and_rejects_corruption
+      - partition::local_entries_are_replaced_by_newer_ones_after_bootstrap
+      - lan_setup::a_new_connector_finds_a_temporary_node_of_its_own_network_only
 
   # ------------------------------------------------------ schemas: network.*
   - id: network.DhtEnvelope
@@ -874,6 +918,7 @@ pages:
     section: "§3.7, §3.12"
     refs: [network.dht-directory, network.BlockRequest, network.BlockResponse, network.RescueGrant, crypto.k-attach, crypto.symmetric-suite, securite.pos-challenges, protocols.tombstones, protocols.dispersion-transactionnelle, protocols.migration-noeud, securite.incidents-compromissions]
     verified_by:
+      - service_lock::a_held_lock_neither_freezes_the_network_nor_goes_unreported
       - exchange::release_and_list_blocks_roundtrip_and_are_bounded
       - release::released_blocks_refund_quota_and_are_erased_after_the_grace_period
       - drive::released_blocks_are_never_needed_by_the_new_root
@@ -1158,6 +1203,13 @@ pages:
       - incidents::node_rotation_publishes_a_pointer_signed_by_the_old_recovery_key
       - dht::migration_pointer_rules
       - bootstrap::migration_pointer_is_followed_one_hop_only
+      - phrase_proof::four_right_words_prove_the_phrase_and_consume_the_question
+      - phrase_proof::four_letters_suffice_and_case_is_ignored
+      - phrase_proof::one_wrong_word_fails_without_saying_which_and_redraws
+      - phrase_proof::five_failures_lock_for_15_minutes_and_the_lock_survives_serialization
+      - phrase_proof::form_gets_one_field_per_word_and_the_positions
+      - phrase_proof::a_12_word_phrase_is_asked_among_its_12_words
+      - daemon::the_2fa_qr_code_needs_four_words_of_the_node_phrase
 
   - id: securite.blacklist-fraude
     kind: narrative
@@ -1272,6 +1324,7 @@ pages:
       - admin::recovery_input_accepts_the_words_only
       - appairage::a_temporary_node_is_configured_remotely_with_its_pairing_code
       - appairage::a_configured_node_is_administered_with_the_totp_code_only
+      - daemon::fixing_the_identity_enables_upnp_and_keeps_mdns
 
   # ------------------------------------------------------------ agilité crypto
   - id: agilite.kem-vs-nike

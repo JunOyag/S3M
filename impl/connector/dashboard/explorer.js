@@ -37,6 +37,16 @@ let cwd = "/";
 let folderMode = false;
 let readOnly = false;
 let busy = 0;
+// Import en cours : lu par le tableau de bord (cadre gardé pendant la visite
+// d'une autre page) ; fermer l'onglet demande confirmation.
+let importing = 0;
+window.s3mImporting = () => importing > 0;
+window.addEventListener("beforeunload", (ev) => {
+  if (importing > 0) {
+    ev.preventDefault();
+    ev.returnValue = "";
+  }
+});
 let contacts = [];
 let entries = [];
 // Sélection : chemins choisis et ancre du shift+clic.
@@ -1221,16 +1231,24 @@ async function downloadMany() {
 
 // ------------------------------------------------------------ envoi
 
+// Échec : `e.wrote` dit si une partie du fichier a déjà été écrite.
 async function upload(file, dir) {
   const path = join(dir, file.name);
   let off = 0;
-  do {
-    const slice = new Uint8Array(await file.slice(off, off + CHUNK).arrayBuffer());
-    const last = off + slice.length >= file.size;
-    status(T("explorer.uploading_pct", { name: file.name, p: file.size ? Math.round((100 * off) / file.size) : 0 }));
-    await call("explorer_write", { chemin: path, offset: off, "données": toHex(slice), fin: last });
-    off += slice.length;
-  } while (off < file.size);
+  let wrote = false;
+  try {
+    do {
+      const slice = new Uint8Array(await file.slice(off, off + CHUNK).arrayBuffer());
+      const last = off + slice.length >= file.size;
+      status(T("explorer.uploading_pct", { name: file.name, p: file.size ? Math.round((100 * off) / file.size) : 0 }));
+      await call("explorer_write", { chemin: path, offset: off, "données": toHex(slice), fin: last, import: true });
+      wrote = true;
+      off += slice.length;
+    } while (off < file.size);
+  } catch (e) {
+    e.wrote = wrote;
+    throw e;
+  }
 }
 
 // Dossiers intermédiaires créés au besoin (envoi d'une arborescence).
@@ -1238,7 +1256,7 @@ async function ensureDir(path, made) {
   if (path === "/" || made.has(path)) return;
   await ensureDir(parent(path), made);
   try {
-    await call("explorer_mkdir", { chemin: path });
+    await call("explorer_mkdir", { chemin: path, import: true });
   } catch (_) {
     // Déjà présent.
   }
@@ -1246,22 +1264,48 @@ async function ensureDir(path, made) {
 }
 
 // `items` : [{ file, rel }] où `rel` est le chemin relatif (« a/b/c.txt »).
+// Fichier illisible par le navigateur (DOMException : souvent un fichier
+// « en ligne uniquement » d'OneDrive ou de Google Drive) : ignoré, l'import
+// continue. Erreur du Connecteur (quota, Nœud…) : import arrêté. Un fichier
+// à moitié écrit est retiré.
 async function sendAll(items, dir) {
   if (!items.length) return;
   busy++;
+  importing++;
   const made = new Set();
+  const unreadable = [];
   let done = 0;
   try {
     for (const { file, rel } of items) {
       const sub = rel.includes("/") ? join(dir, rel.slice(0, rel.lastIndexOf("/"))) : dir;
       await ensureDir(sub, made);
-      await upload(file, sub);
-      done++;
+      try {
+        await upload(file, sub);
+        done++;
+      } catch (e) {
+        if (e.wrote) {
+          try {
+            await call("explorer_delete", { chemin: join(sub, file.name) });
+          } catch (_) {
+            // Déjà absent.
+          }
+        }
+        if (!(e instanceof DOMException)) throw e;
+        unreadable.push(rel);
+      }
     }
-    status(T("explorer.imported_n", { n: done }));
+    if (unreadable.length) {
+      const names = unreadable.slice(0, 3).join(", ") + (unreadable.length > 3 ? ", …" : "");
+      status(T("explorer.import_unreadable", { n: done, k: unreadable.length, names }), true);
+    } else {
+      status(T("explorer.imported_n", { n: done }));
+    }
   } catch (e) {
     status(T("explorer.import_stopped", { n: done, e: e.message }), true);
   } finally {
+    // Une seule synchronisation pour tout l'import.
+    if (done) call("sync_now").catch(() => {});
+    importing--;
     busy--;
     load(cwd);
   }

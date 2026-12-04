@@ -124,8 +124,11 @@ impl EntryKind {
 }
 
 /// Message signé : `L(label) ‖ payload` (L = longueur u32 big-endian).
+///
+/// Le libellé est lié au réseau courant (`network.reseaux`) :
+/// `s3m/<réseau>/sig/…`.
 pub fn signed_message(label: &str, payload: &[u8]) -> Vec<u8> {
-    let mut m = canonical_encode(&[label.as_bytes()]);
+    let mut m = canonical_encode(&[s3m_core::network::tag(label).as_bytes()]);
     m.extend_from_slice(payload);
     m
 }
@@ -158,7 +161,7 @@ pub fn verify_signature(
 
 /// AAD d'un blob DHT : `L(libellé) ‖ u16be(schema_version)`.
 pub fn blob_aad(label: &str) -> Vec<u8> {
-    let mut aad = canonical_encode(&[label.as_bytes()]);
+    let mut aad = canonical_encode(&[s3m_core::network::tag(label).as_bytes()]);
     aad.extend_from_slice(&SCHEMA_VERSION.to_be_bytes());
     aad
 }

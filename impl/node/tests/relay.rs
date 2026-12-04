@@ -21,6 +21,7 @@ async fn node(
 ) -> NodeNet {
     let clock: Arc<dyn Fn() -> u64 + Send + Sync> = Arc::new(|| NOW);
     start(NetConfig {
+        network: s3m_protocol::network::Network::Mainnet,
         node_seed: [seed; 32],
         listen: if listen {
             vec!["/ip4/127.0.0.1/tcp/0".parse().unwrap()]
@@ -30,16 +31,16 @@ async fn node(
         bootstrap,
         vdf: Arc::new(|_, _| Ok(true)),
         clock,
-        service: Arc::new(Mutex::new(NodeService::new([seed; 32]))),
+        service: Arc::new(s3m_node::service_lock::ServiceLock::new(NodeService::new([seed; 32]))),
         upnp: false,
         relay_server: true,
         relay_limits: limits,
         relays: vec![],
         force_relay,
         external: vec![],
-        mdns: false,
         records_file: None,
         assume_listen_public: listen,
+        mdns: false,
     })
     .await
     .unwrap()

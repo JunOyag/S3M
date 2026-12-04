@@ -39,6 +39,16 @@ L'assistant propose deux choix :
 Le passage à l'identité définitive ferme toutes les sessions temporaires ;
 l'identité temporaire est oubliée.
 
+**Configuration réseau initiale** (arbitrage du 2026-11-30, révisé le même
+jour) : un Nœud créé pour l'assistant démarre avec l'ouverture de port UPnP
+**désactivée** (rien n'est à ouvrir sur la box tant qu'il ne publie rien) et
+l'annonce mDNS **activée**. À la confirmation de l'identité (nouvelle ou
+existante, localement ou à distance), le Nœud enregistre `upnp: true` dans
+`node.json` avant de démarrer ; l'annonce mDNS reste activée (réglage
+`mdns`, [`network.bootstrap`](../01-network-dht/bootstrap.md#reseau-local)).
+Un Nœud créé directement avec une identité (`s3m-node init --identite`,
+essais) garde sa configuration.
+
 Un Connecteur sans configuration (assistant de premier lancement,
 [`deploiement.packaging`](packaging.md#barre-des-taches)) a lui aussi une
 identité temporaire ; pour administrer un Nœud il utilise toujours une paire
@@ -47,7 +57,8 @@ Nœud ([`crypto.key-hierarchy`](../03-crypto/key-hierarchy.md)).
 
 ## Canal d'administration {: #canal }
 
-libp2p (TCP, Noise, Yamux), protocole `/s3m/admin/1`, requête/réponse en
+libp2p (TCP, Noise, Yamux), protocole `/s3m/admin/1` (`/s3m/<réseau>/admin/1`,
+prologue Noise du réseau : [`network.reseaux`](../01-network-dht/reseaux.md#couches)), requête/réponse en
 JSON UTF-8 (1 Mio au plus). Le Nœud l'écoute sur `admin_listen`
 (par défaut `/ip4/0.0.0.0/tcp/4003`), avec son identité temporaire puis
 définitive. Messages (une clé par message) :

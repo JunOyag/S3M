@@ -221,7 +221,7 @@ impl Net<'_> {
 /// Utilisateurs `(id, sel)` restaurés, `None` si aucune sauvegarde n'est
 /// publiée pour cette seed.
 pub async fn restore_snapshot(
-    service: &Mutex<NodeService>,
+    service: &crate::service_lock::ServiceLock<NodeService>,
     state: &mut DispersalState,
     net: &Net<'_>,
     now: u64,
@@ -327,7 +327,7 @@ pub async fn restore_snapshot(
 }
 
 /// Fragments confiés à chaque partenaire, recomptés depuis des stripes.
-fn count_hosted(service: &Mutex<NodeService>, recs: &[StripeRec]) {
+fn count_hosted(service: &crate::service_lock::ServiceLock<NodeService>, recs: &[StripeRec]) {
     let mut s = service.lock().unwrap();
     for rec in recs {
         for (_, _, p) in &rec.parity {
@@ -346,7 +346,7 @@ fn count_hosted(service: &Mutex<NodeService>, recs: &[StripeRec]) {
 /// `service.users`) depuis la parité. Les blocs reçus entre-temps restent en
 /// attente de dispersion. Rend `(stripes, blocs)`.
 pub async fn restore_user(
-    service: &Mutex<NodeService>,
+    service: &crate::service_lock::ServiceLock<NodeService>,
     state: &mut DispersalState,
     net: &Net<'_>,
     user: Id,
@@ -376,7 +376,7 @@ pub async fn restore_user(
 /// cet Utilisateur sous `K_attach(ce Nœud, Utilisateur, sel)` — preuve
 /// qu'il était rattaché à ce Nœud.
 pub async fn was_attached(
-    service: &Mutex<NodeService>,
+    service: &crate::service_lock::ServiceLock<NodeService>,
     dht: &DhtNode,
     user: &Id,
     salt: &[u8],
@@ -396,7 +396,7 @@ pub async fn was_attached(
 /// Restaure le Nœud depuis le réseau en une fois (sauvegarde puis chaque
 /// Utilisateur).
 pub async fn recover(
-    service: &Mutex<NodeService>,
+    service: &crate::service_lock::ServiceLock<NodeService>,
     state: &mut DispersalState,
     server: &BlockServer,
     dht: &DhtNode,
@@ -553,7 +553,7 @@ fn wall() -> u64 {
 }
 
 async fn recover_user(
-    service: &Mutex<NodeService>,
+    service: &crate::service_lock::ServiceLock<NodeService>,
     f: &Fetcher<'_>,
     priv_node: &[u8; 32],
     user: Id,

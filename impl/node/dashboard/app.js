@@ -655,12 +655,18 @@ function refreshPanel(status) {
   if (!livePanel || !livePanel.d.open) return (livePanel = null);
   const p = findPanel(status, livePanel.key);
   if (!p) {
+    // Absent un instant (cycle du Nœud…) : gardé ; fermé après 30 s.
+    livePanel.missing = livePanel.missing || Date.now();
+    if (Date.now() - livePanel.missing < 30000) return;
     livePanel.close();
     livePanel = null;
     return;
   }
+  livePanel.missing = 0;
   const json = JSON.stringify([p["contenu"], p["message"]]);
   if (json === livePanel.json) return;
+  // Saisie ou liste déroulante ouverte dans le panneau : plus tard.
+  if (busy(livePanel.body, true)) return;
   livePanel.json = json;
   const body = panelBody(p);
   livePanel.body.replaceWith(body);
@@ -809,6 +815,118 @@ function wordGrid(text) {
   return g;
 }
 
+// Saisie d'un mot BIP-39 (`securite.incidents-compromissions#preuve-phrase`) :
+// à partir de la 2e lettre, liste des mots possibles ; 4 lettres désignent un
+// seul mot, complété aussitôt. `multi` : phrase entière (le mot en cours de
+// frappe est complété). `next` : champ à atteindre une fois le mot complété.
+function bip39Complete(input, multi, next) {
+  if (typeof BIP39_WORDS === "undefined") return input;
+  const wrap = el("span", undefined, "bip39-wrap");
+  const list = el("div", undefined, "bip39-list");
+  list.hidden = true;
+  let items = [];
+  let on = -1;
+  input.autocomplete = "off";
+  input.spellcheck = false;
+  input.setAttribute("autocapitalize", "off");
+  // Mot en cours : [début, fin, texte] (phrase : autour du curseur).
+  const current = () => {
+    const v = input.value;
+    if (!multi) return [0, v.length, v.trim().toLowerCase()];
+    const pos = input.selectionStart === null ? v.length : input.selectionStart;
+    let a = pos;
+    while (a > 0 && !/\s/.test(v[a - 1])) a--;
+    let b = pos;
+    while (b < v.length && !/\s/.test(v[b])) b++;
+    return [a, b, v.slice(a, b).toLowerCase()];
+  };
+  const close = () => { list.hidden = true; on = -1; };
+  const pick = (w) => {
+    const [a, b] = current();
+    const v = input.value;
+    if (multi) {
+      const rest = v.slice(b).replace(/^\s*/, "");
+      input.value = v.slice(0, a) + w + " " + rest;
+      const caret = a + w.length + 1;
+      input.setSelectionRange(caret, caret);
+    } else {
+      input.value = w;
+    }
+    close();
+    check();
+    if (!multi && next) next.focus();
+  };
+  const check = () => {
+    if (multi) return;
+    const v = input.value.trim().toLowerCase();
+    input.classList.toggle("bad", v !== "" && !BIP39_WORDS.includes(v));
+  };
+  const show = () => {
+    const [, , t] = current();
+    if (t.length < 2) return close();
+    items = BIP39_WORDS.filter((w) => w.startsWith(t));
+    if (t.length >= 4 && items.length === 1 && items[0] !== t) return pick(items[0]);
+    if (!items.length || (items.length === 1 && items[0] === t)) return close();
+    list.textContent = "";
+    items.forEach((w, j) => {
+      const d = el("div", w);
+      d.addEventListener("mousedown", (ev) => { ev.preventDefault(); pick(w); });
+      if (j === on) d.className = "on";
+      list.appendChild(d);
+    });
+    list.hidden = false;
+  };
+  input.addEventListener("input", () => { on = -1; show(); check(); });
+  input.addEventListener("blur", () => { close(); check(); });
+  input.addEventListener("keydown", (ev) => {
+    if (list.hidden) return;
+    if (ev.key === "ArrowDown" || ev.key === "ArrowUp") {
+      ev.preventDefault();
+      on = (on + (ev.key === "ArrowDown" ? 1 : items.length - 1)) % items.length;
+      show();
+      const x = list.children[on];
+      if (x) x.scrollIntoView({ block: "nearest" });
+    } else if ((ev.key === "Enter" || ev.key === "Tab") && items.length) {
+      ev.preventDefault();
+      pick(items[on >= 0 ? on : 0]);
+    } else if (ev.key === "Escape") {
+      close();
+    }
+  });
+  wrap.append(input, list);
+  return wrap;
+}
+
+// Preuve de la phrase : grille de la phrase (4 colonnes, 6 × 4 pour 24 mots),
+// seules les cases demandées sont ouvertes. Rend { grille, champs }.
+function proofGrid(positions, count) {
+  const g = el("div", undefined, "proof-grid");
+  const fields = {};
+  const inputs = [];
+  for (let n = 1; n <= count; n++) {
+    const open = positions.includes(n);
+    const cell = el("div", undefined, "proof-cell" + (open ? "" : " closed"));
+    cell.appendChild(el("span", n + ".", "num"));
+    if (open) {
+      const i = el("input");
+      i.name = "mot " + n;
+      i.title = T("label.proof_word", { n: n });
+      inputs.push(i);
+      fields[i.name] = i;
+      cell.appendChild(i);
+    } else {
+      cell.appendChild(el("span", "•••", "word"));
+    }
+    g.appendChild(cell);
+  }
+  // Complétion, puis passage à la case ouverte suivante.
+  inputs.forEach((i, j) => {
+    const cell = i.parentNode;
+    cell.appendChild(bip39Complete(i, false, inputs[j + 1]));
+  });
+  return { grid: g, fields };
+}
+
 // QR code : SVG fourni par le moteur, affiché comme image (jamais inséré).
 // Objet imbriqué : sous-tableau.
 // Barre de progression : `{ "_barre": pourcentage, "texte": détail }`.
@@ -915,11 +1033,53 @@ function askConfirm(text, okLabel, title) {
   });
 }
 
+// Preuve de la phrase dans une fenêtre : grille des mots, seules les cases
+// demandées ouvertes. Rend { "mot N": saisie } ou null (annulé).
+function askProof(a) {
+  return new Promise((resolve) => {
+    const { d, close } = modal(a["libellé"] || "Preuve de la phrase");
+    d.classList.add("proof");
+    const f = el("form");
+    f.appendChild(el("p", T("label.proof_help"), "form-text"));
+    const proof = proofGrid(a["preuve_phrase"], Number(a["preuve_phrase_mots"]) || 24);
+    f.appendChild(proof.grid);
+    const row = el("div", undefined, "confirm-btns");
+    const no = el("button", "Annuler", "secondary");
+    no.type = "button";
+    const yes = el("button", "Valider");
+    yes.type = "submit";
+    row.append(no, yes);
+    f.appendChild(row);
+    d.appendChild(f);
+    let done = false;
+    const end = (v) => {
+      if (done) return;
+      done = true;
+      close();
+      resolve(v);
+    };
+    const fields = Object.values(proof.fields);
+    no.addEventListener("click", () => end(null));
+    d.addEventListener("close", () => end(null));
+    f.addEventListener("submit", (ev) => {
+      ev.preventDefault();
+      const empty = fields.find((i) => !i.value.trim());
+      if (empty) return empty.focus();
+      const v = {};
+      Object.entries(proof.fields).forEach(([n, i]) => (v[n] = i.value.trim()));
+      end(v);
+    });
+    d.showModal();
+    if (fields[0]) fields[0].focus();
+  });
+}
+
 function rowActions(list) {
   const td = el("td", undefined, "row-actions");
   for (const a of list || []) {
     // `champs` : zones de saisie dans la ligne, envoyées avec `valeurs`.
-    const inputs = (a["panneau"] ? [] : a["champs"] || []).map((name) => {
+    const proofNames = Array.isArray(a["preuve_phrase"]) ? a["preuve_phrase"].map((n) => "mot " + n) : [];
+    const inputs = (a["panneau"] ? [] : a["champs"] || []).filter((n) => !proofNames.includes(n)).map((name) => {
       const i = el("input", undefined, "row-input");
       i.name = name;
       i.autocomplete = "off";
@@ -938,6 +1098,11 @@ function rowActions(list) {
       if (a["confirmer"] && !(await askConfirm(a["confirmer"]))) return;
       const v = Object.assign({}, a["valeurs"] || {});
       inputs.forEach((i) => (v[i.name] = i.value));
+      if (proofNames.length) {
+        const words = await askProof(a);
+        if (!words) return;
+        Object.assign(v, words);
+      }
       runAction(a["nom"], v, b, a["libellé"]);
     });
     td.appendChild(b);
@@ -952,6 +1117,15 @@ const PAGE_SIZES = [10, 50, 100];
 const tableState = {};
 const HIDDEN_COLS = new Set(["_actions", "_ouvrir", "_gras", "_explorer"]);
 // `_explorer` : dossier ouvert dans l'Explorateur au clic sur la ligne.
+// Import en cours dans ce cadre (Explorateur) ?
+function frameImporting(f) {
+  try {
+    return !!(f && f.contentWindow && f.contentWindow.s3mImporting && f.contentWindow.s3mImporting());
+  } catch (_) {
+    return false;
+  }
+}
+
 function openExplorer(path) {
   try {
     sessionStorage.setItem("s3m-explorer", path);
@@ -959,7 +1133,9 @@ function openExplorer(path) {
     /* sans effet */
   }
   const f = document.getElementById("frame");
-  if (f) f.remove();
+  // Import en cours : le cadre reste (l'envoi s'arrêterait), le dossier
+  // demandé n'est pas ouvert.
+  if (f && !frameImporting(f)) f.remove();
   go("explorateur");
 }
 
@@ -1243,7 +1419,10 @@ function actionForm(a, done) {
     box.appendChild(b);
     return box;
   }
-  const f = el("form", undefined, (a["champs"] || []).length > 3 ? "form grid" : "form");
+  // Mots de la preuve de la phrase : dans leur grille, pas en champs.
+  const proofNames = Array.isArray(a["preuve_phrase"]) ? a["preuve_phrase"].map((n) => "mot " + n) : [];
+  const plainFields = (a["champs"] || []).filter((n) => !proofNames.includes(n));
+  const f = el("form", undefined, plainFields.length > 3 ? "form grid" : "form");
   const values = a["valeurs"] || {};
   const types = a["types"] || {};
   const help = a["aide"] || {};
@@ -1258,7 +1437,8 @@ function actionForm(a, done) {
   // `texte` : explication (une ligne ou une liste) sous le titre.
   (Array.isArray(a["texte"]) ? a["texte"] : a["texte"] ? [a["texte"]] : []).forEach((t) =>
     f.appendChild(el("p", t, "form-text")));
-  const inputs = (a["champs"] || []).map((name) => {
+  // `preuve_phrase` : mots de la phrase demandés dans une fenêtre, à l'envoi.
+  const inputs = plainFields.map((name) => {
     const l = el("label");
     labelsOf[name] = l;
     const type = types[name];
@@ -1271,7 +1451,9 @@ function actionForm(a, done) {
       i.rows = 5;
       if (values[name] !== undefined && values[name] !== null) i.value = String(values[name]);
       l.classList.add("wide");
-      l.append(el("span", text), i);
+      // Phrase de 24 mots : chaque mot complété d'après la liste BIP-39.
+      const phrase = /^phrase (de récupération|d'annonce)$/.test(name);
+      l.append(el("span", text), phrase ? bip39Complete(i, true) : i);
       if (tip) l.firstChild.appendChild(el("span", " ⓘ", "tip"));
     } else if (type === "choix") {
       (options[name] || []).forEach(([v, t]) => {
@@ -1361,7 +1543,9 @@ function actionForm(a, done) {
         i.setAttribute("list", list.id);
         l.appendChild(list);
       }
-      l.append(el("span", text), i);
+      // Phrase saisie sur une ligne : mots complétés d'après la liste BIP-39.
+      const phrase = /^phrase (de récupération|d'annonce)$/.test(name);
+      l.append(el("span", text), phrase ? bip39Complete(i, true) : i);
       if (tip) l.firstChild.appendChild(el("span", " ⓘ", "tip"));
     }
     if (tip) l.title = tip;
@@ -1386,7 +1570,7 @@ function actionForm(a, done) {
   f.appendChild(b);
   f.addEventListener("submit", async (ev) => {
     ev.preventDefault();
-    const body = Object.assign({}, a["fixes"] || {}, a["valeurs"] && !(a["champs"] || []).length ? a["valeurs"] : {});
+    const body = Object.assign({}, a["fixes"] || {}, a["valeurs"] && !plainFields.length ? a["valeurs"] : {});
     inputs
       .filter((i) => !(labelsOf[i.name] && labelsOf[i.name].hidden))
       .forEach((i) => {
@@ -1419,6 +1603,12 @@ function actionForm(a, done) {
     }
     // `confirmer` : fenêtre de confirmation avant l'envoi.
     if (a["confirmer"] && !(await askConfirm(a["confirmer"]))) return;
+    // `preuve_phrase` : mots demandés dans la grille, dans une fenêtre.
+    if (proofNames.length) {
+      const words = await askProof(a);
+      if (!words) return;
+      Object.assign(body, words);
+    }
     const send = () =>
       runAction(a["nom"], body, b, a["libellé"]).then((ok) => {
         if (!ok) return;
@@ -1785,6 +1975,68 @@ function cards(list) {
   return box;
 }
 
+// --------------------------------------------------- mise à jour des pages
+
+// Mise à jour remise à plus tard : un bloc changé était en cours
+// d'utilisation (saisie, liste déroulante ouverte) ; refaite à la sortie.
+let deferred = false;
+
+// Bloc en cours d'utilisation : le focus est dans un de ses champs (le
+// filtre d'un tableau, lui, est rendu avec son curseur après reconstruction,
+// sauf `strict`).
+function busy(node, strict) {
+  const a = document.activeElement;
+  if (!a || !node || !node.contains(a) || !/^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName)) return false;
+  return strict || !a.classList.contains("table-filter");
+}
+
+// Enfants de `parent` mis en conformité avec `blocks` ({ key, sig, build }) :
+// bloc inchangé gardé tel quel (jamais déplacé s'il est déjà à sa place),
+// bloc changé reconstruit en place, bloc disparu retiré.
+function reconcile(parent, blocks) {
+  const old = new Map();
+  [...parent.children].forEach((c) => {
+    if (c.dataset.block !== undefined) old.set(c.dataset.block, c);
+  });
+  let prev = null;
+  blocks.forEach((b) => {
+    let n = old.get(b.key);
+    old.delete(b.key);
+    if (n && n.dataset.sig !== b.sig) {
+      if (busy(n)) {
+        deferred = true;
+      } else {
+        const fresh = b.build();
+        fresh.dataset.block = b.key;
+        fresh.dataset.sig = b.sig;
+        n.replaceWith(fresh);
+        n = fresh;
+      }
+    } else if (!n) {
+      n = b.build();
+      n.dataset.block = b.key;
+      n.dataset.sig = b.sig;
+    }
+    const ref = prev ? prev.nextElementSibling : parent.firstElementChild;
+    if (ref !== n) parent.insertBefore(n, ref);
+    prev = n;
+  });
+  old.forEach((n) => n.remove());
+}
+
+function pickSectionTab(n) {
+  tabState[page + "#sections"] = n;
+  const bar = [...main.children].find((c) => c.classList.contains("section-tabs"));
+  if (bar) [...bar.children].forEach((b, j) => b.setAttribute("aria-selected", String(j === n)));
+  [...main.children].filter((c) => c.dataset.pane !== undefined).forEach((x) => (x.hidden = Number(x.dataset.pane) !== n));
+}
+
+document.addEventListener("focusout", () =>
+  setTimeout(() => {
+    if (deferred && lastStatus) show(lastStatus);
+  }, 0),
+);
+
 function show(status) {
   lastStatus = status;
   modeSwitch(status);
@@ -1840,46 +2092,92 @@ function show(status) {
   // Défilement horizontal des sections conservé d'un rafraîchissement à l'autre.
   const scrolls = {};
   main.querySelectorAll("[data-scroll-key]").forEach((x) => (scrolls[x.dataset.scrollKey] = x.scrollLeft));
-  // Défilement vertical : la page ne remonte pas pendant le redessin.
+  // Défilement vertical : la page ne remonte pas pendant la mise à jour.
   const pageY = window.scrollY;
   main.style.minHeight = main.offsetHeight + "px";
+  deferred = false;
   // Les formulaires ne sont reconstruits que s'ils changent, et restent dans
-  // la page entre deux rafraîchissements : saisie et focus préservés.
+  // la page entre deux rafraîchissements : saisie et focus préservés ; en
+  // cours de saisie, ils attendent la fin de la saisie.
   const key = page + JSON.stringify(actions);
   let keep = document.getElementById("actions");
   if (keep && key !== actionsKey) {
-    keep.remove();
-    keep = null;
+    if (keep.dataset.page === page && busy(keep)) {
+      deferred = true;
+    } else {
+      keep.remove();
+      keep = null;
+    }
   }
   // Écran intégré (`cadre`, ex. la carte) : gardé entre deux rafraîchissements
   // (zoom et position conservés).
   let frame = document.getElementById("frame");
+  // Cadre dont un import est en cours (Explorateur) : caché, pas supprimé,
+  // pendant la visite d'une autre page ; repris au retour (jamais déplacé :
+  // un cadre déplacé se recharge).
   if (frame && frame.dataset.page !== page) {
-    frame.remove();
+    if (frameImporting(frame)) {
+      frame.hidden = true;
+      frame.id = "frame-parked";
+    } else {
+      frame.remove();
+    }
     frame = null;
   }
-  [...main.children].forEach((c) => c !== keep && c !== frame && c.remove());
-  const frag = document.createDocumentFragment();
-  // `bandeau` : un objet, ou une liste de bandeaux.
-  [].concat(status["bandeau"] || []).forEach((b) => frag.appendChild(bannerNode(b)));
-  if (pages.length > 1) frag.appendChild(el("h2", p.titre, "page-title"));
-  if (highlighted.length) {
-    const b = el("section", undefined, "callout");
-    const row = el("div", undefined, "callout-forms");
-    highlighted.forEach((a) => row.appendChild(actionForm(a)));
-    b.appendChild(row);
-    frag.appendChild(b);
+  let parked = document.getElementById("frame-parked");
+  if (parked && parked.dataset.page === page && !frame) {
+    parked.hidden = false;
+    parked.id = "frame";
+    frame = parked;
+    parked = null;
   }
-  if (p["résumé"] && Array.isArray(status["résumé"])) frag.appendChild(cards(status["résumé"]));
+  // Mise à jour chirurgicale : chaque bloc (bandeau, cartes, section…) a une
+  // clé et la signature des données qu'il affiche ; seuls les blocs dont les
+  // données changent sont reconstruits, en place.
+  [...main.children].forEach((c) => c !== keep && c !== frame && c !== parked && c.dataset.block === undefined && c.remove());
+  const salt = JSON.stringify([page, expert]);
+  const blocks = [];
+  const add = (k, data, build) => blocks.push({ key: page + "\u0000" + k, sig: salt + JSON.stringify(data === undefined ? null : data), build });
+  // `bandeau` : un objet, ou une liste de bandeaux.
+  [].concat(status["bandeau"] || []).forEach((b, i) => add("bandeau:" + i, b, () => bannerNode(b)));
+  // Import en cours dans un cadre caché : avancement, retour d'un clic.
+  if (parked && frameImporting(parked)) {
+    let text = "";
+    try {
+      const st = parked.contentDocument.getElementById("status");
+      text = st ? st.textContent : "";
+    } catch (_) {
+      /* sans effet */
+    }
+    const target = parked.dataset.page;
+    add("import", [text, target], () => {
+      const b = el("p", T("label.import_running") + (text ? " — " + text : ""), "callout import-running");
+      b.addEventListener("click", () => go(target));
+      return b;
+    });
+  }
+  if (pages.length > 1) add("titre", p.titre, () => el("h2", p.titre, "page-title"));
+  if (highlighted.length) {
+    add("mise en avant", highlighted, () => {
+      const b = el("section", undefined, "callout");
+      const row = el("div", undefined, "callout-forms");
+      highlighted.forEach((a) => row.appendChild(actionForm(a)));
+      b.appendChild(row);
+      return b;
+    });
+  }
+  if (p["résumé"] && Array.isArray(status["résumé"])) add("résumé", status["résumé"], () => cards(status["résumé"]));
   const mapPage = pages.find((x) => x["cadre"] === "map.html");
   if (status["carte"] && p.carte) {
-    const s = el("section");
-    const b = el("button", "Ouvrir la carte du monde");
-    b.addEventListener("click", () =>
-      mapPage ? go(mapPage.id) : window.open("map.html#token=" + encodeURIComponent(token), "_blank", "noopener"),
-    );
-    s.appendChild(b);
-    frag.appendChild(s);
+    add("carte", mapPage ? mapPage.id : null, () => {
+      const s = el("section");
+      const b = el("button", "Ouvrir la carte du monde");
+      b.addEventListener("click", () =>
+        mapPage ? go(mapPage.id) : window.open("map.html#token=" + encodeURIComponent(token), "_blank", "noopener"),
+      );
+      s.appendChild(b);
+      return s;
+    });
   }
   if (p["cadre"] && !frame) {
     frame = el("iframe", undefined, "frame");
@@ -1890,78 +2188,90 @@ function show(status) {
     main.appendChild(frame);
   }
   if (p["cadre"]) {
-    const full = el("a", "Ouvrir en plein écran", "frame-link");
-    full.href = p["cadre"] + "#token=" + encodeURIComponent(token);
-    full.target = "_blank";
-    full.rel = "noopener";
-    frag.appendChild(full);
+    add("plein écran", p["cadre"], () => {
+      const full = el("a", "Ouvrir en plein écran", "frame-link");
+      full.href = p["cadre"] + "#token=" + encodeURIComponent(token);
+      full.target = "_blank";
+      full.rel = "noopener";
+      return full;
+    });
   }
   formCacheNext = new Map();
-  const section = (k, into) => {
-    if (!(k in status)) return;
-    const s = el("section");
-    s.dataset.scrollKey = page + "/" + k;
-    const v = status[k];
-    if (v && typeof v === "object" && v["_repliable"]) {
-      // Section repliable ; l'état est retenu dans ce navigateur.
-      const d = el("details", undefined, "foldable");
-      const sum = el("summary");
-      sum.appendChild(labelEl("span", k));
-      d.appendChild(sum);
-      let open = true;
-      try {
-        open = localStorage.getItem("s3m-fold:" + k) !== "0";
-      } catch (e) {
-        /* ouvert */
-      }
-      d.open = open;
-      d.addEventListener("toggle", () => {
+  const section = (k) => ({
+    key: page + "\u0000s:" + k,
+    sig: salt + JSON.stringify([status[k], (p["configurer"] || {})[k] || null, status["page des réglages"] || null]),
+    build: () => {
+      const s = el("section");
+      s.dataset.scrollKey = page + "/" + k;
+      const v = status[k];
+      if (v && typeof v === "object" && v["_repliable"]) {
+        // Section repliable ; l'état est retenu dans ce navigateur.
+        const d = el("details", undefined, "foldable");
+        const sum = el("summary");
+        sum.appendChild(labelEl("span", k));
+        d.appendChild(sum);
+        let open = true;
         try {
-          localStorage.setItem("s3m-fold:" + k, d.open ? "1" : "0");
+          open = localStorage.getItem("s3m-fold:" + k) !== "0";
         } catch (e) {
-          /* sans effet */
+          /* ouvert */
         }
-      });
-      d.appendChild(render(v, k));
-      s.appendChild(d);
-    } else {
-      s.appendChild(labelEl("h2", k));
-      s.appendChild(render(v, k));
-    }
-    // `configurer` : { section: onglet } — bouton vers la page des réglages.
-    const tab = (p["configurer"] || {})[k];
-    if (tab) s.appendChild(goButton("Configurer", status["page des réglages"] || "configuration", tab, "secondary small configure"));
-    into.appendChild(s);
-  };
-  p.sections.forEach((k) => section(k, frag));
-  // Onglets de sections ; l'onglet ouvert est retenu.
+        d.open = open;
+        d.addEventListener("toggle", () => {
+          try {
+            localStorage.setItem("s3m-fold:" + k, d.open ? "1" : "0");
+          } catch (e) {
+            /* sans effet */
+          }
+        });
+        d.appendChild(render(v, k));
+        s.appendChild(d);
+      } else {
+        s.appendChild(labelEl("h2", k));
+        s.appendChild(render(v, k));
+      }
+      // `configurer` : { section: onglet } — bouton vers la page des réglages.
+      const tab = (p["configurer"] || {})[k];
+      if (tab) s.appendChild(goButton("Configurer", status["page des réglages"] || "configuration", tab, "secondary small configure"));
+      return s;
+    },
+  });
+  p.sections.filter((k) => k in status).forEach((k) => blocks.push(section(k)));
+  // Onglets de sections ; l'onglet ouvert est retenu. Chaque volet garde
+  // ses sections d'un rafraîchissement à l'autre.
   const groups = p["onglets de sections"] || [];
   if (groups.length) {
-    const tabs = el("div", undefined, "tabs");
-    tabs.setAttribute("role", "tablist");
-    const panes = groups.map((g) => {
-      const pane = el("div");
-      (g.sections || []).forEach((k) => section(k, pane));
-      return pane;
+    add("onglets", groups.map((g) => g.titre), () => {
+      const tabs = el("div", undefined, "tabs section-tabs");
+      tabs.setAttribute("role", "tablist");
+      groups.forEach((g, n) => {
+        const b = el("button", g.titre, "tab");
+        b.type = "button";
+        b.setAttribute("role", "tab");
+        b.addEventListener("click", () => pickSectionTab(n));
+        tabs.appendChild(b);
+      });
+      return tabs;
     });
-    const pick = (n) => {
-      tabState[page + "#sections"] = n;
-      [...tabs.children].forEach((b, j) => b.setAttribute("aria-selected", String(j === n)));
-      panes.forEach((x, j) => (x.hidden = j !== n));
-    };
-    groups.forEach((g, n) => {
-      const b = el("button", g.titre, "tab");
-      b.type = "button";
-      b.setAttribute("role", "tab");
-      b.addEventListener("click", () => pick(n));
-      tabs.appendChild(b);
-    });
-    frag.appendChild(tabs);
-    panes.forEach((x) => frag.appendChild(x));
-    pick(Math.min(tabState[page + "#sections"] || 0, groups.length - 1));
+    groups.forEach((g, n) =>
+      add("volet:" + n, g.titre, () => {
+        const pane = el("div");
+        pane.dataset.pane = String(n);
+        return pane;
+      }),
+    );
   }
+  reconcile(main, blocks);
+  groups.forEach((g, n) => {
+    const pane = [...main.children].find((c) => c.dataset.block === page + "\u0000volet:" + n);
+    if (pane) reconcile(pane, (g.sections || []).filter((k) => k in status).map(section));
+  });
+  if (groups.length) pickSectionTab(Math.min(tabState[page + "#sections"] || 0, groups.length - 1));
+  // Formulaires des sections gardées telles quelles : toujours en cache.
+  formCache.forEach((f, k) => {
+    if (!formCacheNext.has(k) && main.contains(f)) formCacheNext.set(k, f);
+  });
   formCache = formCacheNext;
-  main.insertBefore(frag, frame || keep);
   main.querySelectorAll("[data-scroll-key]").forEach((x) => {
     if (scrolls[x.dataset.scrollKey]) x.scrollLeft = scrolls[x.dataset.scrollKey];
   });
@@ -1971,6 +2281,7 @@ function show(status) {
   if (!keep && actions.length) {
     const s = el("section");
     s.id = "actions";
+    s.dataset.page = page;
     s.appendChild(el("h2", "Actions"));
     if (p["onglets"] && actions.length > 1) {
       // Une sous-section par onglet ; l'onglet ouvert est retenu.

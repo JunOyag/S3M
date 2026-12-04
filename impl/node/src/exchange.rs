@@ -10,14 +10,14 @@
 //!   vers d'autres Nœuds (identité libp2p dérivée de `priv_node`).
 
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::Duration;
 
 use futures::{AsyncReadExt, AsyncWriteExt, StreamExt};
 use libp2p::multiaddr::Protocol;
 use libp2p::request_response::{self, OutboundRequestId, ProtocolSupport};
 use libp2p::swarm::SwarmEvent;
-use libp2p::{identity, noise, tcp, yamux, Multiaddr, PeerId, StreamProtocol, Swarm};
+use libp2p::{identity, tcp, yamux, Multiaddr, PeerId, StreamProtocol, Swarm};
 use s3m_core::k_attach::derive_k_attach_as_node;
 use s3m_core::symmetric_suite::hash_sha256;
 use s3m_protocol::dht::verify_migration_pointer;
@@ -319,6 +319,9 @@ pub struct NodeService {
     /// Partenaires qui refusent un vrai fragment à quota atteint : du
     /// remplissage y sera libéré.
     pub need_room: std::collections::HashSet<Id>,
+    /// Stripes dispersés depuis le début du cycle en cours (avancement
+    /// affiché par le dashboard).
+    pub cycle_stripes: usize,
     /// Maintenance après la perte d'un volume : dépôts des partenaires
     /// refusés, fragments perdus signalés `Maintenance`
     /// (`securite.integrite-autoreparation#maintenance`).
@@ -427,6 +430,7 @@ impl NodeService {
             revoked_shares: Default::default(),
             subnets: HashMap::new(),
             need_room: Default::default(),
+            cycle_stripes: 0,
             maintenance: false,
             restoring: Default::default(),
             rebuild: Default::default(),
@@ -1727,7 +1731,7 @@ pub fn successor_from_node_entry(envelope: &[u8], node_id: &Id) -> Option<Id> {
 /// Rafraîchit [`NodeService::successors`] depuis la DHT pour tous les Nœuds
 /// propriétaires de fragments hébergés.
 pub async fn refresh_successors(
-    service: &Mutex<NodeService>,
+    service: &crate::service_lock::ServiceLock<NodeService>,
     dht: &crate::dht_directory::DhtNode,
 ) -> Result<(), crate::dht_directory::DhtNodeError> {
     let owners: Vec<Id> = {
@@ -1870,25 +1874,28 @@ pub(crate) enum Cmd {
     Request(Box<(Multiaddr, Request, Reply)>),
 }
 
-type Behaviour = request_response::Behaviour<FrameCodec>;
+#[derive(libp2p::swarm::NetworkBehaviour)]
+struct Behaviour {
+    rr: request_response::Behaviour<FrameCodec>,
+    identify: libp2p::identify::Behaviour,
+}
 
 /// Construit un swarm d'échange de blocs (partagé avec le Connecteur par
-/// copie de ce motif : identité fournie, TCP + Noise + Yamux).
+/// copie de ce motif : identité fournie, TCP + Noise + Yamux, prologue et
+/// protocoles du réseau courant, `network.reseaux`).
 fn build_swarm(keypair: identity::Keypair) -> Result<Swarm<Behaviour>, ExchangeError> {
     let net = |e: &dyn std::fmt::Display| ExchangeError::Network(e.to_string());
+    let n = s3m_protocol::network::current();
     Ok(libp2p::SwarmBuilder::with_existing_identity(keypair)
         .with_tokio()
-        .with_tcp(
-            tcp::Config::default(),
-            noise::Config::new,
-            yamux::Config::default,
-        )
+        .with_tcp(tcp::Config::default(), crate::net::noise_upgrade(n), yamux::Config::default)
         .map_err(|e| net(&e))?
-        .with_behaviour(|_| {
-            request_response::Behaviour::new(
-                [(StreamProtocol::new(PROTOCOL), ProtocolSupport::Full)],
+        .with_behaviour(|key| Behaviour {
+            rr: request_response::Behaviour::new(
+                [(StreamProtocol::new(s3m_protocol::network::blocks_protocol(n)), ProtocolSupport::Full)],
                 request_response::Config::default().with_request_timeout(Duration::from_secs(30)),
-            )
+            ),
+            identify: crate::net::identify_behaviour(key, n),
         })
         .map_err(|e| net(&e))?
         .with_swarm_config(|c| c.with_idle_connection_timeout(Duration::from_secs(60)))
@@ -1906,7 +1913,7 @@ impl BlockServer {
     pub async fn start(
         node_seed: [u8; 32],
         listen: Multiaddr,
-        service: Arc<Mutex<NodeService>>,
+        service: Arc<crate::service_lock::ServiceLock<NodeService>>,
         clock: Arc<dyn Fn() -> u64 + Send + Sync>,
     ) -> Result<Self, ExchangeError> {
         let net = |e: &dyn std::fmt::Display| ExchangeError::Network(e.to_string());
@@ -1990,7 +1997,7 @@ pub(crate) trait RrHost {
 
 impl RrHost for Swarm<Behaviour> {
     fn rr(&mut self) -> &mut request_response::Behaviour<FrameCodec> {
-        self.behaviour_mut()
+        &mut self.behaviour_mut().rr
     }
     fn connected(&self, peer: &PeerId) -> bool {
         self.is_connected(peer)
@@ -2003,22 +2010,111 @@ impl RrHost for Swarm<Behaviour> {
     }
 }
 
+/// Réponse calculée hors de la boucle réseau, à envoyer par le swarm.
+pub(crate) type Done = (request_response::ResponseChannel<Frame>, Frame);
+
+/// Requête dont le service dépasse cette durée : signalée au journal.
+pub const SLOW_REQUEST: Duration = Duration::from_secs(2);
+
+/// Nom du type de requête (journal des requêtes lentes).
+pub fn body_kind(b: &Body) -> &'static str {
+    match b {
+        Body::GetBlock { .. } => "GetBlock",
+        Body::PutBlock { .. } => "PutBlock",
+        Body::CommitRoot { .. } => "CommitRoot",
+        Body::ReportIncident { .. } => "ReportIncident",
+        Body::RenewGrant { .. } => "RenewGrant",
+        Body::Delegate(_) => "Delegate",
+        Body::StoreFragment { .. } => "StoreFragment",
+        Body::Challenge { .. } => "Challenge",
+        Body::FetchFragment { .. } => "FetchFragment",
+        Body::Tombstone { .. } => "Tombstone",
+        Body::OwnershipQuery { .. } => "OwnershipQuery",
+        Body::Probe { .. } => "Probe",
+        Body::ProposePartnership { .. } => "ProposePartnership",
+        Body::Attach { .. } => "Attach",
+        Body::EmergencyPut { .. } => "EmergencyPut",
+        Body::EmergencyGet { .. } => "EmergencyGet",
+        Body::EmergencyRelease { .. } => "EmergencyRelease",
+        Body::ReadMessages { .. } => "ReadMessages",
+        Body::PostMessage { .. } => "PostMessage",
+        Body::RevokeShare { .. } => "RevokeShare",
+        Body::ReleaseBlocks { .. } => "ReleaseBlocks",
+        Body::ListBlocks { .. } => "ListBlocks",
+        Body::ListFragments { .. } => "ListFragments",
+        Body::ListRoots => "ListRoots",
+        Body::PurgeRoots { .. } => "PurgeRoots",
+        Body::BlockStatus { .. } => "BlockStatus",
+        Body::RotateUser { .. } => "RotateUser",
+        Body::Set2fa { .. } => "Set2fa",
+        Body::Remove2fa { .. } => "Remove2fa",
+        Body::ListPending => "ListPending",
+        Body::CancelPending { .. } => "CancelPending",
+        Body::ListDevices => "ListDevices",
+    }
+}
+
+/// Sert une requête entrante (hors de la boucle réseau : l'attente du
+/// verrou du service ne bloque ni les connexions ni les autres échanges).
+fn serve(
+    service: &crate::service_lock::ServiceLock<NodeService>,
+    peer: PeerId,
+    local: PeerId,
+    ip: Option<IpAddr>,
+    data: &[u8],
+    now: u64,
+) -> Response {
+    let req = match decode_request(data) {
+        Err(e) => return Response::Failure(e),
+        Ok(r) => r,
+    };
+    let user = match &req.credential {
+        Some(Credential::User { user_id, .. }) => <[u8; 32]>::try_from(user_id.as_slice()).ok(),
+        _ => None,
+    };
+    let kind = body_kind(&req.body);
+    let start = std::time::Instant::now();
+    let mut sv = service.lock().unwrap();
+    let waited = start.elapsed();
+    let r = sv.handle(&peer.to_bytes(), node_id_of(&peer), &local.to_bytes(), req, now);
+    if let (Some(u), Some(ip), false) = (user, ip, matches!(r, Response::Failure(_))) {
+        if sv.record_user_ips && sv.users.contains_key(&u) {
+            sv.last_user_ip.insert(u, ip.to_string());
+            sv.note_device_ip(&u, &peer.to_bytes(), &ip.to_string());
+        }
+    }
+    drop(sv);
+    let total = start.elapsed();
+    if total >= SLOW_REQUEST {
+        use crate::service_lock::secs;
+        crate::service_lock::report(format!(
+            "requête lente ({kind}) : {} s, dont {} s d'attente du verrou",
+            secs(total),
+            secs(waited)
+        ));
+    }
+    r
+}
+
 /// Machine d'état de l'échange de blocs, indépendante du swarm.
 pub(crate) struct ExchangeLoop {
     local: PeerId,
-    service: Option<Arc<Mutex<NodeService>>>,
+    service: Option<Arc<crate::service_lock::ServiceLock<NodeService>>>,
     clock: Arc<dyn Fn() -> u64 + Send + Sync>,
     waiting: HashMap<PeerId, Vec<(Vec<u8>, Reply)>>,
     inflight: HashMap<OutboundRequestId, Reply>,
     peer_ips: HashMap<PeerId, IpAddr>,
+    done_tx: mpsc::UnboundedSender<Done>,
+    done_rx: Option<mpsc::UnboundedReceiver<Done>>,
 }
 
 impl ExchangeLoop {
     pub(crate) fn new(
         local: PeerId,
-        service: Option<Arc<Mutex<NodeService>>>,
+        service: Option<Arc<crate::service_lock::ServiceLock<NodeService>>>,
         clock: Arc<dyn Fn() -> u64 + Send + Sync>,
     ) -> Self {
+        let (done_tx, done_rx) = mpsc::unbounded_channel();
         Self {
             local,
             service,
@@ -2026,7 +2122,19 @@ impl ExchangeLoop {
             waiting: HashMap::new(),
             inflight: HashMap::new(),
             peer_ips: HashMap::new(),
+            done_tx,
+            done_rx: Some(done_rx),
         }
+    }
+
+    /// Réponses prêtes, à faire suivre par [`Self::on_done`] (pris une fois,
+    /// par la boucle réseau).
+    pub(crate) fn take_done(&mut self) -> mpsc::UnboundedReceiver<Done> {
+        self.done_rx.take().expect("réponses prises une seule fois")
+    }
+
+    pub(crate) fn on_done(&mut self, sw: &mut dyn RrHost, (channel, frame): Done) {
+        let _ = sw.rr().send_response(channel, frame);
     }
 
     pub(crate) fn on_cmd(&mut self, sw: &mut dyn RrHost, cmd: Cmd) {
@@ -2103,36 +2211,17 @@ impl ExchangeLoop {
                     let resp = match (&self.service, request) {
                         (None, _) => Response::Failure(Refusal::Unauthorized),
                         (Some(_), Frame::TooLarge) => Response::Failure(Refusal::TooLarge),
-                        (Some(s), Frame::Data(d)) => match decode_request(&d) {
-                            Err(e) => Response::Failure(e),
-                            Ok(req) => {
-                                let user = match &req.credential {
-                                    Some(Credential::User { user_id, .. }) => {
-                                        <[u8; 32]>::try_from(user_id.as_slice()).ok()
-                                    }
-                                    _ => None,
-                                };
-                                let mut sv = s.lock().unwrap();
-                                let r = sv.handle(
-                                    &peer.to_bytes(),
-                                    node_id_of(&peer),
-                                    &self.local.to_bytes(),
-                                    req,
-                                    (self.clock)(),
-                                );
-                                if let (Some(u), Some(ip), false) = (
-                                    user,
-                                    self.peer_ips.get(&peer),
-                                    matches!(r, Response::Failure(_)),
-                                ) {
-                                    if sv.record_user_ips && sv.users.contains_key(&u) {
-                                        sv.last_user_ip.insert(u, ip.to_string());
-                                        sv.note_device_ip(&u, &peer.to_bytes(), &ip.to_string());
-                                    }
-                                }
-                                r
-                            }
-                        },
+                        (Some(s), Frame::Data(d)) => {
+                            // Servie hors de la boucle : la réponse revient
+                            // par `done_tx` (`on_done`).
+                            let (s, clock, tx) = (s.clone(), self.clock.clone(), self.done_tx.clone());
+                            let (local, ip) = (self.local, self.peer_ips.get(&peer).copied());
+                            tokio::task::spawn_blocking(move || {
+                                let r = serve(&s, peer, local, ip, &d, clock());
+                                let _ = tx.send((channel, Frame::Data(encode_response(&r))));
+                            });
+                            return;
+                        }
                     };
                     let _ = sw
                         .rr()
@@ -2162,16 +2251,18 @@ impl ExchangeLoop {
 async fn run(
     mut swarm: Swarm<Behaviour>,
     mut rx: mpsc::Receiver<Cmd>,
-    service: Option<Arc<Mutex<NodeService>>>,
+    service: Option<Arc<crate::service_lock::ServiceLock<NodeService>>>,
     clock: Arc<dyn Fn() -> u64 + Send + Sync>,
 ) {
     let mut el = ExchangeLoop::new(*swarm.local_peer_id(), service, clock);
+    let mut done = el.take_done();
     loop {
         tokio::select! {
             cmd = rx.recv() => match cmd {
                 None => return,
                 Some(c) => el.on_cmd(&mut swarm, c),
             },
+            Some(d) = done.recv() => el.on_done(&mut swarm, d),
             event = swarm.select_next_some() => match event {
                 SwarmEvent::ConnectionEstablished { peer_id, endpoint, .. } => {
                     el.on_connected(&mut swarm, peer_id, endpoint.get_remote_address());
@@ -2179,7 +2270,7 @@ async fn run(
                 SwarmEvent::OutgoingConnectionError { peer_id: Some(p), error, .. } => {
                     el.on_dial_error(p, error.to_string());
                 }
-                SwarmEvent::Behaviour(ev) => el.on_event(&mut swarm, ev),
+                SwarmEvent::Behaviour(BehaviourEvent::Rr(ev)) => el.on_event(&mut swarm, ev),
                 _ => {}
             }
         }

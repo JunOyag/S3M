@@ -23,7 +23,7 @@ const INVITE_AAD: &[u8] = b"s3m/share-invite";
 
 /// `share_id = SHA-256(L("s3m/share-id") ‖ S)`.
 pub fn share_id(secret: &[u8; 32]) -> [u8; 32] {
-    let mut m = canonical_encode(&[b"s3m/share-id"]);
+    let mut m = canonical_encode(&[&crate::network::tag_bytes(b"s3m/share-id")]);
     m.extend_from_slice(secret);
     hash_sha256(&m)
 }
@@ -49,7 +49,7 @@ pub fn share_dht_key(sig_pub_share: &[u8; 32]) -> [u8; 32] {
 }
 
 fn invite_aad(recipient_pub_user: &[u8; 32]) -> Vec<u8> {
-    canonical_encode(&[INVITE_AAD, recipient_pub_user])
+    canonical_encode(&[&crate::network::tag_bytes(INVITE_AAD), recipient_pub_user])
 }
 
 /// Chiffre `token` pour `recipient_pub_user` seul : `éph_pub ‖ nonce ‖

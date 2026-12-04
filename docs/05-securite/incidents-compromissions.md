@@ -38,8 +38,10 @@ confirmation) :
    **révoque** l'ancienne identité, qui ne peut plus ni se connecter ni se
    rattacher. Le descripteur de racine de l'ancienne clé est oublié ; le
    Connecteur en scelle un nouveau à son premier contact.
-4. Le Connecteur affiche la nouvelle phrase à noter, garde l'ancienne
-   (`user.seed.revoquee-…`) et redémarre l'identité.
+4. Le Connecteur affiche la nouvelle phrase à noter et redémarre
+   l'identité. L'ancienne phrase n'est pas conservée (depuis le
+   2026-12-02) : compromise, elle n'apporte rien que le trousseau n'ait
+   déjà.
 
 Les fichiers restent lisibles (anciennes clés du trousseau). L'Explorateur
 marque « 🔓 ancienne clé » chaque élément encore chiffré avec une clé
@@ -98,6 +100,33 @@ tête de l'accueil dès que le Nœud répond « 2FA non activé ». Un 2FA ne
 protège ni l'annuaire DHT ni un rattachement ailleurs (aucun
 vérificateur) : la parade y reste le délai de 72 h, l'alerte de nouvel
 appareil et le changement d'identité.
+
+### Preuve de la phrase avant l'activation {: #preuve-phrase }
+
+Ajout du 2026-12-02 : sans 2FA, toute personne qui ouvre le tableau de
+bord pourrait l'activer avec son propre téléphone et priver la victime
+des opérations immédiates. Avant d'afficher le QR code (activation par le
+Connecteur, activation et régénération du [2FA du Nœud](../07-deploiement/packaging.md#2fa-noeud)),
+le tableau de bord demande donc **4 mots de la phrase** de 24 mots :
+
+- les 4 positions sont tirées au hasard, de nouveau à chaque tentative ;
+  la grille 6 × 4 de la phrase est affichée avec ces 4 cases à remplir et
+  les 20 autres fermées (une phrase reprise de 12 mots : grille 3 × 4) ;
+- la vérification est faite par le moteur qui détient la phrase (le
+  Connecteur, ou le Nœud qui la garde en mémoire pendant qu'il tourne) ;
+  un échec ne dit pas quel mot est faux ;
+- **5 échecs** bloquent l'activation **15 min** ; le compteur est gardé sur
+  le disque (un redémarrage ne le remet pas à zéro) ;
+- la saisie est complétée d'après la liste BIP-39 anglaise : à partir de
+  la 2ᵉ lettre, une liste propose les mots possibles ; 4 lettres
+  désignent un seul mot, complété aussitôt (le moteur accepte aussi ces
+  4 lettres seules). La même saisie sert à la reprise d'une identité par
+  sa phrase et à la phrase d'annonce du Nœud.
+
+Le remplacement d'un 2FA déjà actif reste protégé par le code courant.
+Une personne qui détient à la fois la phrase et le tableau de bord n'est
+pas arrêtée par cette preuve : la parade reste le délai de 72 h, l'alerte
+de nouvel appareil et le changement d'identité.
 
 ## Nouvel appareil connecté {: #nouvel-appareil }
 
@@ -225,12 +254,14 @@ requêtes servies tantôt par l'un, tantôt par l'autre, entrées Node qui se
 remplacent, challenges PoS perdus chez les partenaires (liste noire pour
 fraude), incidents chez les Utilisateurs.
 
-- **Au démarrage**, avant de rejoindre le réseau, le Nœud écoute 3 s les
-  annonces mDNS du réseau local ([`network.bootstrap`](../01-network-dht/bootstrap.md#reseau-local)),
-  sous une identité réseau éphémère. Si sa propre identité y est déjà
+- **Au démarrage**, si l'annonce mDNS est activée (`mdns`, par défaut,
+  [`network.bootstrap`](../01-network-dht/bootstrap.md#reseau-local)), avant
+  de rejoindre le réseau, le Nœud écoute 3 s les annonces mDNS du réseau
+  local, sous une identité réseau éphémère. Si sa propre identité y est déjà
   annoncée, il **ne démarre pas sa pile réseau** et son tableau de bord
   affiche l'alerte et la marche à suivre. Le second lancé s'arrête donc
-  toujours, le premier continue.
+  toujours, le premier continue. Avec `mdns: false`, seule la relecture de
+  l'annuaire ci-dessous détecte un double.
 - **En marche**, s'il relit dans l'annuaire, deux fois de suite, une entrée
   Node sous sa clé qu'il n'a pas publiée et dont les adresses diffèrent des
   siennes, il l'**avertit** dans son tableau de bord sans s'arrêter : une

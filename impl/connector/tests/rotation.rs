@@ -3,7 +3,7 @@
 //! anciens fichiers lisibles, rechiffrement, appareil neuf.
 
 use std::path::Path;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use s3m_connector::daemon::*;
 use s3m_node::exchange::{BlockServer, NodeService, UserAccount};
@@ -80,7 +80,7 @@ async fn a_compromised_phrase_is_replaced_without_losing_files() {
             root: [0; 32],
         },
     );
-    let service = Arc::new(Mutex::new(ns));
+    let service = Arc::new(s3m_node::service_lock::ServiceLock::new(ns));
     let clock: Arc<dyn Fn() -> u64 + Send + Sync> = Arc::new(|| 1_000_000);
     let node = BlockServer::start(NODE, "/ip4/127.0.0.1/tcp/0".parse().unwrap(), service.clone(), clock)
         .await
@@ -98,8 +98,27 @@ async fn a_compromised_phrase_is_replaced_without_losing_files() {
         put(&s, "/d/x.txt", "contenu X");
         put(&s, "/d/y.txt", "contenu Y");
         sync_drive(&s).unwrap().unwrap();
-        // 2FA activé : la rotation est immédiate avec un code.
-        security_action(&s, "prepare_2fa", &json!({})).unwrap();
+        // 2FA activé : la rotation est immédiate avec un code. L'activation
+        // demande d'abord 4 mots de la phrase, dans sa grille
+        // (`securite.incidents-compromissions#preuve-phrase`).
+        assert!(security_action(&s, "prepare_2fa", &json!({})).is_err(), "sans les mots : refusé");
+        assert!(s.twofa_setup.lock().unwrap().is_none());
+        let st = status(&s);
+        let form = st["sécurité renforcée (2FA)"]["_formulaires"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|f| f["nom"] == "prepare_2fa")
+            .unwrap()
+            .clone();
+        let pos: Vec<u8> = serde_json::from_value(form["preuve_phrase"].clone()).unwrap();
+        assert_eq!((pos.len(), form["preuve_phrase_mots"].as_u64()), (4, Some(12)));
+        let words: Vec<&str> = MNEMONIC.split_whitespace().collect();
+        let mut proof = json!({});
+        for p in &pos {
+            proof[format!("mot {p}")] = json!(&words[usize::from(*p) - 1][..4]);
+        }
+        security_action(&s, "prepare_2fa", &proof).unwrap();
         let secret = s.twofa_setup.lock().unwrap().clone().unwrap().0;
         let code = |step: u64| format!("{:06}", s3m_node::admin::hotp(&secret, step, 6));
         security_action(&s, "confirm_2fa", &json!({ "code": code(1_000_000 / 30) })).unwrap();
@@ -111,6 +130,11 @@ async fn a_compromised_phrase_is_replaced_without_losing_files() {
     .await;
     stop(sh).await;
     assert_eq!(words.split_whitespace().count(), 24);
+    // L'ancienne phrase, compromise, n'est pas gardée sur l'appareil.
+    assert!(
+        std::fs::read_dir(&dir).unwrap().flatten().all(|e| !e.file_name().to_string_lossy().contains("revoquee")),
+        "aucune copie de l'ancienne phrase"
+    );
     let (_, new_user) = user_keys(&words, 0).unwrap();
     {
         let s = service.lock().unwrap();
@@ -221,7 +245,7 @@ async fn without_2fa_the_rotation_is_deferred_then_applied() {
     let salt = [7u8; 16];
     let mut ns = NodeService::new(NODE);
     ns.users.insert(old_user, UserAccount { salt: salt.to_vec(), quota_bytes: 1 << 30, used_bytes: 0, root: [0; 32] });
-    let service = Arc::new(Mutex::new(ns));
+    let service = Arc::new(s3m_node::service_lock::ServiceLock::new(ns));
     let clock: Arc<dyn Fn() -> u64 + Send + Sync> = Arc::new(|| 1_000_000);
     let node = BlockServer::start(NODE, "/ip4/127.0.0.1/tcp/0".parse().unwrap(), service.clone(), clock).await.unwrap();
     let addr = node.listen_addr().await.unwrap().to_string();
@@ -256,7 +280,7 @@ async fn a_restarted_connector_is_the_same_device_for_its_node() {
     let salt = [7u8; 16];
     let mut ns = NodeService::new(NODE);
     ns.users.insert(user, UserAccount { salt: salt.to_vec(), quota_bytes: 1 << 30, used_bytes: 0, root: [0; 32] });
-    let service = Arc::new(Mutex::new(ns));
+    let service = Arc::new(s3m_node::service_lock::ServiceLock::new(ns));
     let clock: Arc<dyn Fn() -> u64 + Send + Sync> = Arc::new(|| 1_000_000);
     let node = BlockServer::start(NODE, "/ip4/127.0.0.1/tcp/0".parse().unwrap(), service.clone(), clock).await.unwrap();
     let addr = node.listen_addr().await.unwrap().to_string();

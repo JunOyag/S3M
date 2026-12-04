@@ -34,6 +34,7 @@ fn config(dir: &std::path::Path) -> Config {
         dht_listen: None,
         blocks_listen: None,
         bootstrap: vec![],
+        trusted_bootstrap: false,
         api_port: 0,
         dispersal: Default::default(),
         upkeep: Default::default(),
@@ -323,13 +324,14 @@ async fn critical_actions_need_the_node_2fa_or_wait_72_hours() {
     let dir = temp_dir("node2fa");
     let (sh, _url) = start(config(&dir)).await.unwrap();
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
-    let st = status(&sh, now);
+    let st = status(&sh, now);
+
     s3m_protocol::i18n::assert_no_french(&st);
     assert!(st["bandeau"]["texte"].as_str().unwrap().contains("2FA"));
     // Le formulaire d'une action critique porte le champ « code 2FA ».
     assert!(st.to_string().contains("code 2FA"));
     // Sans code : différée, puis annulée.
-    let r = act(&sh, "regenerate_totp", serde_json::json!({})).unwrap();
+    let r = act(&sh, "regenerate_totp", with_proof(&sh, now, serde_json::json!({}))).unwrap();
     assert!(r["message"].as_str().unwrap().contains("72 h"), "{r}");
     assert_eq!(sh.admin_serial.load(SeqCst), 0, "rien d'exécuté");
     let id = sh.node2fa.lock().unwrap().pending[0].id;
@@ -340,9 +342,9 @@ async fn critical_actions_need_the_node_2fa_or_wait_72_hours() {
     let code = |t: u64| format!("{:06}", s3m_node::admin::hotp(&secret, t / 30, 6));
     act(&sh, "enable_node_2fa", serde_json::json!({ "code": code(now - 30) })).unwrap();
     assert!(status(&sh, now).get("bandeau").is_none(), "bandeau retiré");
-    assert!(act(&sh, "regenerate_totp", serde_json::json!({ "code 2FA": "000000" })).is_err());
+    assert!(act(&sh, "regenerate_totp", with_proof(&sh, now, serde_json::json!({ "code 2FA": "000000" }))).is_err());
     // Différée puis exécutée à échéance : nouvelle série, 2FA à réactiver.
-    act(&sh, "regenerate_totp", serde_json::json!({})).unwrap();
+    act(&sh, "regenerate_totp", with_proof(&sh, now, serde_json::json!({}))).unwrap();
     run_due_node_ops(&sh, now + 71 * 3600);
     assert_eq!(sh.admin_serial.load(SeqCst), 0);
     run_due_node_ops(&sh, now + 73 * 3600);
@@ -350,6 +352,44 @@ async fn critical_actions_need_the_node_2fa_or_wait_72_hours() {
     assert!(status(&sh, now).get("bandeau").is_some(), "2FA à réactiver");
     // État conservé sur disque.
     assert_eq!(s3m_node::node2fa::load(&dir.join("data")).enabled_serial, Some(0));
+}
+
+/// Mots demandés par la preuve de la phrase, ajoutés à `v`.
+fn with_proof(sh: &s3m_node::daemon::Shared, now: u64, mut v: serde_json::Value) -> serde_json::Value {
+    let _ = status(sh, now);
+    let words: Vec<&str> = MNEMONIC.split_whitespace().collect();
+    for p in sh.phrase_proof.lock().unwrap().positions.clone() {
+        v[format!("mot {p}")] = words[usize::from(p) - 1].into();
+    }
+    v
+}
+
+/// Preuve de la phrase (`securite.incidents-compromissions#preuve-phrase`) :
+/// le QR code 2FA ne s'affiche qu'avec 4 mots justes de la phrase du Nœud,
+/// demandés en grille ; 5 échecs bloquent 15 min, même après redémarrage.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_2fa_qr_code_needs_four_words_of_the_node_phrase() {
+    let dir = temp_dir("preuve");
+    let (sh, _url) = start(config(&dir)).await.unwrap();
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
+    let st = status(&sh, now);
+    s3m_protocol::i18n::assert_no_french(&st);
+    let pos = sh.phrase_proof.lock().unwrap().positions.clone();
+    assert_eq!(pos.len(), 4);
+    assert!(st.to_string().contains("\"preuve_phrase\""), "grille demandée dans le formulaire");
+    assert!(act(&sh, "show_totp", serde_json::json!({})).is_err(), "sans les mots : refusé");
+    assert!(sh.admin_reveal_until.lock().unwrap().is_none());
+    // Juste : QR code affiché.
+    act(&sh, "show_totp", with_proof(&sh, now, serde_json::json!({}))).unwrap();
+    assert!(sh.admin_reveal_until.lock().unwrap().is_some());
+    // 5 échecs (le premier ci-dessus compte déjà… puis remis à zéro par la réussite).
+    for _ in 0..5 {
+        let _ = status(&sh, now);
+        assert!(act(&sh, "show_totp", serde_json::json!({ "mot 1": "zoo" })).is_err());
+    }
+    let locked = s3m_node::node2fa::load_proof(&dir.join("data"));
+    assert!(locked.locked_until > now, "blocage gardé sur le disque");
+    assert!(act(&sh, "show_totp", with_proof(&sh, now, serde_json::json!({}))).is_err(), "bloqué même avec les bons mots");
 }
 
 /// Équilibre du stockage (`node.PartnerAccount#dimensionnement`) :
@@ -368,7 +408,8 @@ async fn storage_balance_follows_attach_and_manual_offer_settings() {
         s.partner_policy.offer_auto = false;
         s.partner_policy.offer_bytes = 10 * G;
     }
-    let st = status(&sh, now);
+    let st = status(&sh, now);
+
     s3m_protocol::i18n::assert_no_french(&st);
     let b = &st["équilibre du stockage"];
     assert_eq!(b["espace des utilisateurs"], "0.0 Gio / 0.0 Gio", "{b}");
@@ -381,9 +422,108 @@ async fn storage_balance_follows_attach_and_manual_offer_settings() {
     };
     assert!(!banners(&st).iter().any(|t| t.contains("espace offert")));
     sh.service.lock().unwrap().partner_policy.offer_bytes = 90 * G;
-    let st = status(&sh, now);
+    let st = status(&sh, now);
+
     s3m_protocol::i18n::assert_no_french(&st);
     assert!(banners(&st).iter().any(|t| t.contains("espace offert")), "bandeau d'alerte");
     assert!(banners(&st).iter().any(|t| t.contains("2FA")), "le bandeau 2FA reste");
     assert!(st["équilibre du stockage"].get("espace vide inexploité").is_none());
+}
+
+/// Identité fixée par l'assistant (`deploiement.appairage-admin#temporaire`) :
+/// UPnP activé, mDNS gardé (`network.bootstrap#reseau-local`), dans `node.json`.
+#[test]
+fn fixing_the_identity_enables_upnp_and_keeps_mdns() {
+    let dir = temp_dir("identity-fixed");
+    let path = dir.join("node.json");
+    let mut init = config(&dir);
+    init.upnp = false;
+    init.mdns = true;
+    std::fs::write(&path, serde_json::to_string_pretty(&init).unwrap()).unwrap();
+    let mut c = Config::load(&path).unwrap();
+    s3m_node::setup::on_identity_fixed(&mut c).unwrap();
+    assert!(c.upnp && c.mdns);
+    let saved = Config::load(&path).unwrap();
+    assert!(saved.upnp && saved.mdns);
+}
+
+/// Adresse directe publiée (`network.traversee-nat#annonce`) : adresse et
+/// port publics paramétrés, sinon box ouverte par UPnP, sinon rien ; jamais
+/// une adresse de réseau local ni une adresse observée par un pair.
+#[test]
+fn only_configured_or_upnp_public_addresses_are_published() {
+    use s3m_node::net::NatState;
+    let mut c = config(&temp_dir("announce"));
+    c.listen = "/ip4/192.168.1.20/tcp/4001".into();
+    let observed = NatState {
+        external: vec!["/ip4/203.0.113.50/tcp/51000".into()],
+        lan: vec!["/ip4/192.168.1.20/tcp/4001".into()],
+        ..Default::default()
+    };
+    // Ni public_ip, ni UPnP : aucune adresse (ni l'écoute, ni l'observée).
+    assert_eq!(announced_direct(&c, &observed), None);
+    // Box ouverte par UPnP.
+    let upnp = NatState {
+        published: vec!["/ip4/203.0.113.9/tcp/24001".into()],
+        ..Default::default()
+    };
+    assert_eq!(announced_direct(&c, &upnp), Some(("203.0.113.9".into(), 24001)));
+    // Adresse paramétrée : prioritaire, port d'écoute à défaut de port public.
+    c.public_ip = Some("198.51.100.4".into());
+    assert_eq!(announced_direct(&c, &upnp), Some(("198.51.100.4".into(), 4001)));
+    c.public_port = Some(14001);
+    assert_eq!(announced_addr(&c), Some(("198.51.100.4".into(), 14001)));
+    assert_eq!(declared_external(&c).len(), 2);
+    // Adresse paramétrée de réseau local : jamais publiée (UPnP à défaut).
+    for ip in ["192.168.1.20", "10.0.0.1", "127.0.0.1", "100.64.1.1", "fe80::1"] {
+        c.public_ip = Some(ip.into());
+        assert!(declared_external(&c).is_empty(), "{ip}");
+        assert_eq!(announced_direct(&c, &observed), None, "{ip}");
+        assert_eq!(announced_direct(&c, &upnp), Some(("203.0.113.9".into(), 24001)), "{ip}");
+    }
+}
+
+/// Pendant un cycle (état de dispersion verrouillé), la page Partenaires
+/// garde le dernier état lu : un partenaire sondé reste « en ligne », pas
+/// « ? », et la carte garde ses candidats (`deploiement.packaging`).
+#[tokio::test(flavor = "multi_thread")]
+async fn partners_stay_online_in_the_dashboard_during_a_cycle() {
+    let dir = temp_dir("partners-view");
+    let (sh, _url) = start(config(&dir)).await.unwrap();
+    let now = 2_000_000_000;
+    let id = [0x42u8; 32];
+    sh.service.lock().unwrap().partners.insert(id, PartnerState::default());
+    {
+        let mut d = sh.dispersal.lock().await;
+        let p = d.partnering.peers.entry(hex::encode(id)).or_default();
+        p.status = "partenaire".into();
+        p.last_probe = now - 10;
+        p.last_answer = now - 10;
+        let c = d.partnering.peers.entry(hex::encode([0x43u8; 32])).or_default();
+        c.status = "candidat".into();
+        c.ip = "8.8.8.8".into();
+    }
+    let online = |v: &serde_json::Value| v.to_string().contains('✔');
+    let candidates = |v: &serde_json::Value| {
+        v["points"].as_array().unwrap().iter().filter(|p| p["kind"] == "candidat").count() as u64
+            + v["non_localises"]["candidat"].as_u64().unwrap_or(0)
+    };
+    assert!(online(&status(&sh, now)), "partenaire sondé : en ligne");
+    assert_eq!(candidates(&map_points(&sh)), 1);
+    let cycle = sh.dispersal.lock().await;
+    let during = status(&sh, now);
+    assert!(online(&during), "pendant un cycle : dernier état gardé");
+    assert!(during.to_string().contains("dispersion-utilisateurs"), "panneau de la dispersion gardé");
+    assert!(!during.to_string().contains("cycle en cours"), "aucune section vidée");
+    assert_eq!(candidates(&map_points(&sh)), 1, "carte : candidats gardés pendant un cycle");
+    // Cycle signalé, avec son avancement.
+    *sh.cycle_since.lock().unwrap() = Some(now - 60);
+    sh.service.lock().unwrap().cycle_stripes = 7;
+    let marked = status(&sh, now);
+    assert_eq!(marked["dispersion"]["cycle en cours depuis"], now - 60);
+    assert_eq!(marked["dispersion"]["groupes de blocs dispersés pendant le cycle"], 7);
+    assert_eq!(marked["contrôles et réparation"]["cycle en cours depuis"], now - 60);
+    *sh.cycle_since.lock().unwrap() = None;
+    drop(cycle);
+    assert!(status(&sh, now)["dispersion"].get("cycle en cours depuis").is_none(), "fin du cycle : plus signalé");
 }

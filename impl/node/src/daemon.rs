@@ -80,6 +80,11 @@ pub struct Config {
     pub blocks_listen: Option<String>,
     #[serde(default)]
     pub bootstrap: Vec<String>,
+    /// Liste d'amorçage de confiance du réseau, inscrite dans le code
+    /// (`network.reseaux#amorcage`), ajoutée à `bootstrap`. Désactivable
+    /// (essais isolés, tests).
+    #[serde(default = "default_true")]
+    pub trusted_bootstrap: bool,
     #[serde(default = "default_api_port")]
     pub api_port: u16,
     /// Paramètres de dispersion (k, coef, délai de padding, délai de grâce).
@@ -89,8 +94,9 @@ pub struct Config {
     #[serde(default)]
     pub upkeep: UpkeepConfig,
     /// Adresse publique annoncée dans l'entrée DHT Node (IP joignable par
-    /// les Connecteurs et partenaires). Absente : IP d'écoute de l'échange
-    /// de blocs si elle est explicite.
+    /// les Connecteurs et partenaires). Absente : adresse de la box ouverte
+    /// par UPnP, sinon aucune adresse directe. Une adresse de réseau local
+    /// n'est jamais publiée (`network.traversee-nat#annonce`).
     #[serde(default)]
     pub public_ip: Option<String>,
     /// Port public de l'échange de blocs (défaut : port d'écoute).
@@ -119,7 +125,9 @@ pub struct Config {
     /// Alertes critiques hors tableau de bord (`deploiement.packaging#alertes`).
     #[serde(default)]
     pub alerts: crate::alerts::AlertConfig,
-    /// Ouverture automatique du port sur la box (UPnP).
+    /// Ouverture automatique du port sur la box (UPnP). Désactivée dans la
+    /// configuration initiale, activée dès l'identité fixée
+    /// (`crate::setup::on_identity_fixed`).
     #[serde(default = "default_true")]
     pub upnp: bool,
     /// Service de relais rendu aux Nœuds derrière un NAT.
@@ -133,8 +141,9 @@ pub struct Config {
     /// Réserver des relais même sans NAT détecté.
     #[serde(default)]
     pub force_relay: bool,
-    /// Annonce sur le réseau local (mDNS) : l'assistant du Connecteur trouve
-    /// ce Nœud.
+    /// Annonce sur le réseau local (mDNS), activée par défaut : le
+    /// Connecteur trouve ce Nœud, à configurer ou configuré
+    /// (`network.bootstrap#reseau-local`). Jamais dans l'annuaire.
     #[serde(default = "default_true")]
     pub mdns: bool,
     /// Administration à distance par le canal `/s3m/admin/1`
@@ -191,6 +200,16 @@ impl Config {
         out
     }
 
+    /// Dossiers propres au réseau (`network.reseaux#stockage`) : données dans
+    /// `<data_dir>/<réseau>/`, volumes dans `<mount_path>/<réseau>/`.
+    pub fn for_network(mut self, n: s3m_protocol::network::Network) -> Self {
+        self.data_dir = self.data_dir.join(n.name());
+        for v in &mut self.volumes {
+            v.mount_path = v.mount_path.join(n.name());
+        }
+        self
+    }
+
     pub fn load(path: &Path) -> Result<Self, DaemonError> {
         let s = std::fs::read_to_string(path)?;
         let mut c: Config =
@@ -233,15 +252,12 @@ pub fn node_recovery_pub(mnemonic: &str, index: u32) -> Result<[u8; 32], DaemonE
         .to_bytes())
 }
 
-/// Adresse TCP directe annoncée : configuration, sinon adresse externe
-/// confirmée par la traversée de NAT, sinon IP et port d'écoute explicites.
+/// Adresse TCP directe publiée (`network.traversee-nat#annonce`) :
+/// adresse et port publics paramétrés, sinon adresse de la box et port
+/// ouverts par UPnP, sinon aucune. Jamais une adresse de réseau local, ni
+/// une adresse observée par un pair ou celle d'un Nœud d'amorçage.
 pub fn announced_direct(c: &Config, nat: &NatState) -> Option<(String, u16)> {
-    if c.public_ip.is_none() {
-        if let Some((ip, port)) = nat.direct_tcp() {
-            return Some((ip, c.public_port.unwrap_or(port)));
-        }
-    }
-    announced_addr(c)
+    announced_addr(c).or_else(|| nat.published_tcp())
 }
 
 /// Adresses externes déclarées par `public_ip` (TCP et QUIC, même port).
@@ -259,20 +275,48 @@ pub fn declared_external(c: &Config) -> Vec<Multiaddr> {
     .collect()
 }
 
-/// Adresse annoncée : configuration, sinon IP et port d'écoute explicites.
+/// Adresse publique paramétrée : `public_ip` (adresse publique seulement)
+/// et `public_port`, à défaut port d'écoute.
 pub fn announced_addr(c: &Config) -> Option<(String, u16)> {
-    let listen: Multiaddr = c.listen_addrs().first()?.parse().ok()?;
-    let (mut ip, mut port) = (None, 0);
-    for p in listen.iter() {
-        match p {
-            libp2p::multiaddr::Protocol::Ip4(v) if !v.is_unspecified() => ip = Some(v.to_string()),
-            libp2p::multiaddr::Protocol::Tcp(v) => port = v,
-            _ => {}
+    let ip = c.public_ip.clone()?;
+    if !ip
+        .parse::<std::net::IpAddr>()
+        .is_ok_and(|a| crate::net::is_public_ip(&a))
+    {
+        return None;
+    }
+    let listen_port = c
+        .listen_addrs()
+        .first()
+        .and_then(|l| l.parse::<Multiaddr>().ok())
+        .and_then(|m| {
+            m.iter().find_map(|p| match p {
+                libp2p::multiaddr::Protocol::Tcp(v) => Some(v),
+                _ => None,
+            })
+        })
+        .unwrap_or(0);
+    let port = c.public_port.unwrap_or(listen_port);
+    (port != 0).then_some((ip, port))
+}
+
+/// Réseau des données (`network.reseaux#stockage`) : fichier `network` du
+/// dossier de données, écrit au premier démarrage ; des données d'un autre
+/// réseau font refuser le démarrage.
+pub fn check_network(data_dir: &Path, n: s3m_protocol::network::Network) -> Result<(), DaemonError> {
+    let marker = data_dir.join("network");
+    match std::fs::read_to_string(&marker) {
+        Ok(s) if s.trim() == n.name() => Ok(()),
+        Ok(s) => Err(DaemonError::Config(format!(
+            "données du réseau {net} : lancez le Nœud avec --net {net}",
+            net = s.trim()
+        ))),
+        Err(_) => {
+            std::fs::create_dir_all(data_dir)?;
+            std::fs::write(&marker, n.name())?;
+            Ok(())
         }
     }
-    let ip = c.public_ip.clone().or(ip)?;
-    let port = c.public_port.unwrap_or(port);
-    (port != 0).then_some((ip, port))
 }
 
 /// Nouvelle phrase de récupération de 24 mots.
@@ -707,6 +751,11 @@ pub const ASSETS: &[Asset] = &[
         include_bytes!("../dashboard/i18n.js"),
     ),
     (
+        "bip39.js",
+        "text/javascript; charset=utf-8",
+        include_bytes!("../dashboard/bip39.js"),
+    ),
+    (
         "map.html",
         "text/html; charset=utf-8",
         include_bytes!("../dashboard/map.html"),
@@ -769,11 +818,20 @@ impl VolumesUi {
 
 /// Contexte partagé par le dashboard et les tâches.
 pub struct Shared {
-    pub service: Arc<Mutex<NodeService>>,
+    pub service: Arc<crate::service_lock::ServiceLock<NodeService>>,
     pub addrs: Arc<Mutex<HashMap<[u8; 32], String>>>,
     pub dispersal: tokio::sync::Mutex<DispersalState>,
     /// Dernier cycle de dispersion : `(instant, bilan)`.
     pub last_cycle: Mutex<Option<(u64, CycleReport)>>,
+    /// Dernier état lu (partenaires, contrôles, snapshot), gardé pendant un
+    /// cycle (état de dispersion verrouillé) : voir [`dispersal_view`].
+    pub dispersal_view: Mutex<DispersalView>,
+    /// Dispersion par utilisateur et entrées DHT des utilisateurs, telles
+    /// que lues avant le cycle en cours (même rôle).
+    pub users_dispersal_view: Mutex<Option<Value>>,
+    pub users_republish_view: Mutex<Vec<(String, u64, u64)>>,
+    /// Début du cycle en cours (état de dispersion verrouillé), sinon `None`.
+    pub cycle_since: Mutex<Option<u64>>,
     /// Dernier taux de redondance calculé `(global, plus faible stripe)`,
     /// gardé pendant un cycle de dispersion.
     pub last_redundancy: Mutex<Option<(f64, f64)>>,
@@ -805,6 +863,10 @@ pub struct Shared {
     pub admin_reveal_until: Mutex<Option<u64>>,
     /// 2FA de l'opérateur et actions critiques différées (`crate::node2fa`).
     pub node2fa: Mutex<crate::node2fa::State>,
+    /// Phrase secrète du Nœud, gardée en mémoire pour la preuve de la
+    /// phrase avant le 2FA (`securite.incidents-compromissions#preuve-phrase`).
+    pub phrase: String,
+    pub phrase_proof: Mutex<s3m_protocol::phrase_proof::State>,
     pub admin: Mutex<Option<crate::admin::AdminServer>>,
     /// Brouillon et suivi de la gestion des volumes.
     pub volumes_ui: Mutex<VolumesUi>,
@@ -849,17 +911,11 @@ pub fn status(sh: &Shared, now: u64) -> Value {
     volumes_status(sh, &mut v);
     v["administration à distance"] = admin_status(sh);
     v["phrase secrète du Nœud"] = vault_status(sh);
-    if let Some(a) = v.get_mut("actions").and_then(|a| a.as_array_mut()) {
-        a.push(
-            json!({ "nom": "show_totp", "titre": "Double authentification (2FA)",
-            "libellé": "Afficher le QR code 2FA (2 min)", "champs": [] }),
-        );
-        a.push(json!({ "nom": "regenerate_totp", "libellé": "Régénérer le 2FA (téléphone perdu)", "champs": [] }));
-    }
     v["configuration"] = json!({
         "fichier": sh.config.source.as_ref().map(|p| p.display().to_string()),
         "en attente de redémarrage": if pending.is_empty() { json!("rien") } else { json!(pending) },
     });
+    mark_cycle(sh, &mut v);
     v["résumé"] = node_summary(&v);
     // Défaillances matérielles des volumes : alerte à l'opérateur.
     let faults = disk_alerts(sh);
@@ -942,7 +998,7 @@ pub fn status(sh: &Shared, now: u64) -> Value {
           "sections": ["traversée de NAT", "annuaire (entrée Node)", "republication DHT"], "actions": [],
           "configurer": { "traversée de NAT": "Relais", "annuaire (entrée Node)": "Réseau" } },
         { "id": "distance", "titre": "Administration à distance",
-          "sections": ["2FA du nœud", "opérations critiques en attente", "administration à distance", "phrase secrète du Nœud"], "actions": ["show_totp", "regenerate_totp"],
+          "sections": ["2FA du nœud", "opérations critiques en attente", "administration à distance", "phrase secrète du Nœud"], "actions": [],
           "configurer": { "administration à distance": "Administration à distance" } },
         { "id": "configuration", "titre": "Configuration", "sections": [],
           "actions": ["set_config", "set_node_name", "set_attach_policy", "set_emergency_policy", "geoip_update", "test_alerts"], "onglets": true },
@@ -1368,29 +1424,76 @@ fn set_config(sh: &Shared, v: &Value) -> Result<Value, String> {
     Ok(json!({ "ok": true, "message": message }))
 }
 
+/// Cycle en cours, de sa prise de l'état de dispersion à sa fin.
+struct CycleMark<'a>(&'a Shared);
+
+impl<'a> CycleMark<'a> {
+    fn start(sh: &'a Shared, now: u64) -> Self {
+        *sh.cycle_since.lock().unwrap() = Some(now);
+        sh.service.lock().unwrap().cycle_stripes = 0;
+        Self(sh)
+    }
+}
+
+impl Drop for CycleMark<'_> {
+    fn drop(&mut self) {
+        *self.0.cycle_since.lock().unwrap() = None;
+    }
+}
+
+/// Cycle en cours : signalé dans les sections qui montrent l'état d'avant
+/// le cycle ([`dispersal_view`]), avec l'avancement de la dispersion.
+fn mark_cycle(sh: &Shared, v: &mut Value) {
+    let Some(since) = *sh.cycle_since.lock().unwrap() else { return };
+    let stripes = sh.service.lock().unwrap().cycle_stripes;
+    let note = "Chiffres d'avant le cycle en cours, mis à jour à sa fin.";
+    for k in ["recherche de partenaires", "dispersion", "contrôles et réparation", "snapshot du nœud"] {
+        if let Some(o) = v.get_mut(k).and_then(Value::as_object_mut) {
+            o.insert("cycle en cours depuis".into(), json!(since));
+            if k == "dispersion" {
+                o.insert("groupes de blocs dispersés pendant le cycle".into(), json!(stripes));
+            }
+            if !o.contains_key("_note") {
+                o.insert("_note".into(), json!(note));
+            }
+        }
+    }
+}
+
+/// État vu par le dashboard : partenaires, contrôles, snapshot.
+#[derive(Debug, Clone, Default)]
+pub struct DispersalView {
+    pub partnering: crate::partnering::PartneringState,
+    pub upkeep: crate::upkeep::UpkeepState,
+    pub snapshot: crate::dispersal_engine::SnapshotRec,
+}
+
+/// État relu s'il est libre, sinon le dernier lu : un cycle le garde
+/// verrouillé, et le dashboard ne doit pas changer pendant ce temps (sans
+/// cela, partenaires « ? » et carte vidée de ses candidats à chaque cycle).
+pub fn dispersal_view(sh: &Shared) -> DispersalView {
+    match sh.dispersal.try_lock() {
+        Ok(d) => {
+            let v = DispersalView {
+                partnering: d.partnering.clone(),
+                upkeep: d.upkeep.clone(),
+                snapshot: d.snapshot.clone(),
+            };
+            drop(d);
+            *sh.dispersal_view.lock().unwrap() = v.clone();
+            v
+        }
+        Err(_) => sh.dispersal_view.lock().unwrap().clone(),
+    }
+}
+
 fn status_base(sh: &Shared, now: u64) -> Value {
+    let view = dispersal_view(sh);
     let s = sh.service.lock().unwrap();
     let addrs = sh.addrs.lock().unwrap();
-    let d = sh.dispersal.try_lock().ok();
-    let peers = d
-        .as_ref()
-        .map(|d| d.partnering.peers.clone())
-        .unwrap_or_default();
-    let pos = d
-        .as_ref()
-        .map(|d| {
-            (
-                d.upkeep.pos_ok.clone(),
-                d.upkeep.pos_fail.clone(),
-                d.upkeep.last_seen.clone(),
-            )
-        })
-        .unwrap_or_default();
-    let fillers = d
-        .as_ref()
-        .map(|d| d.upkeep.fillers.clone())
-        .unwrap_or_default();
-    drop(d);
+    let peers = view.partnering.peers;
+    let pos = (view.upkeep.pos_ok, view.upkeep.pos_fail, view.upkeep.last_seen);
+    let fillers = view.upkeep.fillers;
     let country = |ip: Option<&String>| {
         ip.and_then(|i| sh.geo.read().unwrap().locate(i))
             .map(|p| p.country)
@@ -1535,6 +1638,8 @@ fn status_base(sh: &Shared, now: u64) -> Value {
         },
         "carte": true,
         "identité": {
+            // Réseau du Nœud (`network.reseaux#executables`).
+            "Réseau": s3m_protocol::network::current().name(),
             "node_id": hx(&s.node_id()),
             "nom": s3m_protocol::pseudo::display(&[s.name.as_deref()], &s.node_id()),
             "empreinte": s3m_protocol::pseudo::fingerprint(&s.node_id()),
@@ -1683,7 +1788,13 @@ fn emergency_status(sh: &Shared, s: &NodeService) -> Value {
 fn dispersal_status(sh: &Shared, labels: &HashMap<[u8; 32], String>) -> Value {
     let cycle = sh.last_cycle.lock().unwrap().clone();
     let users: Value = match sh.dispersal.try_lock() {
-        Err(_) => json!({ "état": "cycle en cours" }),
+        // Cycle en cours : dernier état lu (le panneau ouvert reste).
+        Err(_) => sh
+            .users_dispersal_view
+            .lock()
+            .unwrap()
+            .clone()
+            .unwrap_or_else(|| json!({ "état": "cycle en cours" })),
         Ok(d) => {
             *sh.last_redundancy.lock().unwrap() =
                 crate::dispersal_engine::redundancy(&d, sh.config.dispersal.k);
@@ -1709,7 +1820,7 @@ fn dispersal_status(sh: &Shared, labels: &HashMap<[u8; 32], String>) -> Value {
             };
             let last = d.users.values().map(|x| x.published_at).max().filter(|t| *t > 0);
             let errors: Vec<&String> = d.users.values().filter_map(|x| x.last_error.as_ref()).collect();
-            json!({
+            let v = json!({
                 "utilisateurs": d.users.len(),
                 "stripes": sum(|x| x.stripes.len()),
                 "blocs en attente": sum(|x| x.pending.len()),
@@ -1721,7 +1832,9 @@ fn dispersal_status(sh: &Shared, labels: &HashMap<[u8; 32], String>) -> Value {
                 "dernière erreur": errors.first(),
                 "_détails": { "libellé": "Détails", "titre": "Dispersion par utilisateur",
                               "clé": "dispersion-utilisateurs", "large": true, "contenu": rows },
-            })
+            });
+            *sh.users_dispersal_view.lock().unwrap() = Some(v.clone());
+            v
         }
     };
     let red = *sh.last_redundancy.lock().unwrap();
@@ -1744,10 +1857,7 @@ fn dispersal_status(sh: &Shared, labels: &HashMap<[u8; 32], String>) -> Value {
 
 fn upkeep_status(sh: &Shared) -> Value {
     let last = sh.last_upkeep.lock().unwrap().clone();
-    let up = match sh.dispersal.try_lock() {
-        Err(_) => return json!({ "état": "cycle en cours" }),
-        Ok(d) => d.upkeep.clone(),
-    };
+    let up = dispersal_view(sh).upkeep;
     let blacklist: Vec<Value> = up
         .blacklist
         .iter()
@@ -1906,19 +2016,26 @@ fn republication_status(sh: &Shared) -> Value {
             n.next_republish,
         ));
     }
+    // Cycle en cours : entrées des utilisateurs lues avant.
     match sh.dispersal.try_lock() {
         Ok(d) => {
-            for (u, x) in &d.users {
-                if x.pointer.is_some() || x.published_at > 0 {
-                    entries.push((
+            let users: Vec<(String, u64, u64)> = d
+                .users
+                .iter()
+                .filter(|(_, x)| x.pointer.is_some() || x.published_at > 0)
+                .map(|(u, x)| {
+                    (
                         format!("DispersalManifest {}…", &u[..12.min(u.len())]),
                         x.published_at,
                         x.next_republish,
-                    ));
-                }
-            }
+                    )
+                })
+                .collect();
+            drop(d);
+            *sh.users_republish_view.lock().unwrap() = users.clone();
+            entries.extend(users);
         }
-        Err(_) => return json!({ "état": "cycle en cours" }),
+        Err(_) => entries.extend(sh.users_republish_view.lock().unwrap().iter().cloned()),
     }
     let on_time = |p: u64| p > 0 && now < p + REPUBLISH_PERIOD_S + REPUBLISH_GRACE_S;
     let ok = entries.iter().filter(|e| on_time(e.1)).count();
@@ -1951,10 +2068,7 @@ fn node_entry_status(sh: &Shared) -> Value {
 }
 
 fn snapshot_status(sh: &Shared) -> Value {
-    let snap = match sh.dispersal.try_lock() {
-        Err(_) => return json!({ "état": "cycle en cours" }),
-        Ok(d) => d.snapshot.clone(),
-    };
+    let snap = dispersal_view(sh).snapshot;
     json!({
         "dernier snapshot": if snap.last_at == 0 { Value::Null } else { json!(snap.last_at) },
         "fragments placés": snap.stripe.as_ref().map(|s| s.parity.len()),
@@ -1983,17 +2097,10 @@ pub fn map_points(sh: &Shared) -> Value {
                 .filter(|i| public(i))
                 .or_else(|| n.public_ip.clone())
         });
+    let view = dispersal_view(sh);
     let s = sh.service.lock().unwrap();
-    let d = sh.dispersal.try_lock().ok();
-    let peers = d
-        .as_ref()
-        .map(|d| d.partnering.peers.clone())
-        .unwrap_or_default();
-    let black: std::collections::BTreeMap<String, (u64, String)> = d
-        .as_ref()
-        .map(|d| d.upkeep.blacklist.clone())
-        .unwrap_or_default();
-    drop(d);
+    let peers = view.partnering.peers;
+    let black = view.upkeep.blacklist;
     let addrs = sh.addrs.lock().unwrap();
     let mut points = Vec::new();
     let mut unlocated: std::collections::BTreeMap<&str, u64> = Default::default();
@@ -2340,7 +2447,10 @@ fn node2fa_status(sh: &Shared, v: &mut Value) {
         content["clé 2FA"] = json!(s3m_core::identity_derivation::base32_encode(&secret));
     }
     let forms = if enabled {
-        json!([{ "nom": "disable_node_2fa", "titre": "Désactiver le 2FA", "libellé": "Désactiver", "style": "danger", "champs": [] }])
+        json!([
+            { "nom": "regenerate_totp", "libellé": "Régénérer le 2FA (téléphone perdu)", "style": "secondary", "champs": [] },
+            { "nom": "disable_node_2fa", "titre": "Désactiver le 2FA", "libellé": "Désactiver", "style": "danger", "champs": [] }
+        ])
     } else {
         json!([
             { "nom": "show_totp", "libellé": "1. Afficher le QR code (2 min)", "style": "secondary", "champs": [] },
@@ -2370,6 +2480,35 @@ fn node2fa_status(sh: &Shared, v: &mut Value) {
     }
     let critical = |n: &str| is_critical(sh, n);
     crate::node2fa::add_code_fields(v, &critical, enabled);
+    let positions = {
+        let mut r = [0u8; 8];
+        let _ = getrandom::getrandom(&mut r);
+        let mut st = sh.phrase_proof.lock().unwrap();
+        let had = st.positions.len() == s3m_protocol::phrase_proof::ASKED;
+        let p = st.challenge(&r, s3m_protocol::phrase_proof::word_count(&sh.phrase));
+        if !had {
+            crate::node2fa::save_proof(&sh.config.data_dir, &st);
+        }
+        p
+    };
+    crate::node2fa::add_proof_fields(v, &positions, s3m_protocol::phrase_proof::word_count(&sh.phrase));
+}
+
+/// Preuve de la phrase avant d'afficher ou de régénérer le 2FA ; les
+/// champs des mots sont retirés des valeurs.
+fn check_phrase_proof(sh: &Shared, v: &mut Value) -> Result<(), String> {
+    let r = {
+        let mut st = sh.phrase_proof.lock().unwrap();
+        let r = st.verify(&sh.phrase, &|p| s3m_protocol::phrase_proof::answer_of(v, p), unix_now());
+        crate::node2fa::save_proof(&sh.config.data_dir, &st);
+        r
+    };
+    s3m_protocol::phrase_proof::strip_answers(v);
+    if let Err(e) = &r {
+        note(sh, "preuve de la phrase refusée (2FA du Nœud)");
+        return Err(e.to_string());
+    }
+    Ok(())
 }
 
 /// Actions du dashboard Nœud ; les actions critiques passent par le 2FA.
@@ -2399,10 +2538,13 @@ pub fn act(sh: &Shared, name: &str, v: Value) -> Result<Value, String> {
         note(sh, format!("action différée annulée : {label}"));
         return Ok(json!({ "ok": true, "message": format!("Annulée : {label}") }));
     }
+    let mut v = v;
+    if crate::node2fa::PROOF_ACTIONS.contains(&name) {
+        check_phrase_proof(sh, &mut v)?;
+    }
     if let Some(r) = twofa_gate(sh, name, &v) {
         return r;
     }
-    let mut v = v;
     if let Some(o) = v.as_object_mut() {
         o.remove("code 2FA");
     }
@@ -2442,7 +2584,7 @@ fn act_inner(sh: &Shared, name: &str, v: Value) -> Result<Value, String> {
             .unwrap_or(0);
         *sh.admin_reveal_until.lock().unwrap() = Some(now + 120);
         return Ok(json!({ "ok": true, "message": if name == "show_totp" {
-            "QR code 2FA affiché pendant 2 minutes (section « administration à distance »)"
+            "QR code 2FA affiché pendant 2 minutes (section « 2FA du nœud »)"
         } else {
             "Nouveau 2FA : scannez le nouveau QR code ; l'ancien et les sessions à distance ne valent plus"
         } }));
@@ -3112,6 +3254,7 @@ pub async fn start_with(
     let seed = node_seed_from_mnemonic(&mnemonic, config.identity_index)?;
     let recovery_pub = node_recovery_pub(&mnemonic, config.identity_index)?;
     std::fs::create_dir_all(&config.data_dir)?;
+    check_network(&config.data_dir, s3m_protocol::network::current())?;
     let volumes = config
         .volumes
         .iter()
@@ -3162,7 +3305,7 @@ pub async fn start_with(
         }
     }
     service.rebuild_emergency(system_clock()());
-    let service = Arc::new(Mutex::new(service));
+    let service = Arc::new(crate::service_lock::ServiceLock::new(service));
     let fresh = !state_path(&config).exists() && !dispersal_path(&config).exists();
     let mut dispersal: DispersalState = match std::fs::read(dispersal_path(&config)) {
         Ok(b) => serde_json::from_slice(&b).map_err(|e| DaemonError::Config(e.to_string()))?,
@@ -3200,11 +3343,18 @@ pub async fn start_with(
             }
         }
     }
+    // Réseau courant (`network.reseaux`) : liste d'amorçage de confiance
+    // inscrite dans le code, puis adresses de la configuration.
+    let network = s3m_protocol::network::current();
     let node_net = crate::net::start(NetConfig {
+        network,
         node_seed: seed,
         listen,
-        bootstrap: config
-            .bootstrap
+        bootstrap: if config.trusted_bootstrap {
+            s3m_protocol::network::bootstrap_with(network, &config.bootstrap)
+        } else {
+            config.bootstrap.clone()
+        }
             .iter()
             .map(|b| parse(b))
             .collect::<Result<_, _>>()?,
@@ -3266,6 +3416,10 @@ pub async fn start_with(
         last_partnering: Mutex::new(None),
         dispersal: tokio::sync::Mutex::new(dispersal),
         last_cycle: Mutex::new(None),
+        dispersal_view: Default::default(),
+        users_dispersal_view: Default::default(),
+        users_republish_view: Default::default(),
+        cycle_since: Default::default(),
         last_redundancy: Mutex::new(None),
         last_upkeep: Mutex::new(None),
         alert_cfg: Mutex::new(config.alerts.clone()),
@@ -3281,6 +3435,8 @@ pub async fn start_with(
         admin_serial: std::sync::atomic::AtomicU32::new(config.admin_totp_serial),
         admin_reveal_until: Mutex::new(None),
         node2fa: Mutex::new(crate::node2fa::load(&config.data_dir)),
+        phrase: mnemonic.clone(),
+        phrase_proof: Mutex::new(crate::node2fa::load_proof(&config.data_dir)),
         admin: Mutex::new(None),
         volumes_ui: Mutex::new(VolumesUi::default()),
         unblacklist: Mutex::new(Vec::new()),
@@ -3289,6 +3445,14 @@ pub async fn start_with(
         journal: Mutex::new(Vec::new()),
         emergency_ui: Mutex::new(EmergencyUi::default()),
     });
+    // Verrou gardé longtemps, requêtes lentes : au journal du Nœud.
+    {
+        let weak = Arc::downgrade(&shared);
+        crate::service_lock::set_report(move |m| match weak.upgrade() {
+            Some(sh) => note(&sh, m),
+            None => eprintln!("{m}"),
+        });
+    }
     {
         let weak = Arc::downgrade(&shared);
         shared.service.lock().unwrap().locate = Some(Arc::new(move |ip: &str| {
@@ -3374,6 +3538,7 @@ pub async fn start_with(
                 }
             };
             sh.node_entry.lock().unwrap().proof_ready = true;
+            let mut provided_ip: Option<std::net::IpAddr> = None;
             loop {
                 // Sauvegarde pas encore reprise : rien n'est publié (elle
                 // serait écrasée).
@@ -3385,12 +3550,27 @@ pub async fn start_with(
                     let n = sh.nat.lock().unwrap();
                     (announced_direct(&sh.config, &n), n.announced())
                 };
-                if direct.is_none() && addrs.is_empty() {
-                    sh.node_entry.lock().unwrap().last_error = Some(
-                        "aucune adresse joignable encore (public_ip, UPnP ou relais en attente)"
-                            .into(),
-                    );
-                } else {
+                // Index par adresse IP publique : déclaration de fournisseur
+                // pour l'adresse directe publiée (`network.decouverte-noeuds`).
+                {
+                    let ip = direct
+                        .as_ref()
+                        .and_then(|(ip, _)| ip.parse::<std::net::IpAddr>().ok());
+                    if ip != provided_ip {
+                        let n = s3m_protocol::network::current();
+                        if let Some(old) = &provided_ip {
+                            let _ = dht.unprovide(s3m_protocol::network::ip_key(n, old)).await;
+                        }
+                        if let Some(new) = &ip {
+                            let _ = dht.provide(s3m_protocol::network::ip_key(n, new)).await;
+                        }
+                        provided_ip = ip;
+                    }
+                }
+                // Sans adresse publiable, l'entrée est publiée quand même
+                // (pointeur de snapshot, clé d'annonce), sans adresse
+                // (`network.traversee-nat#annonce`).
+                {
                     let snapshot = sh.snapshot_pointer.lock().unwrap().clone();
                     let (announce, name) = {
                         let s = sh.service.lock().unwrap();
@@ -3467,6 +3647,7 @@ pub async fn start_with(
                 }
                 alert_tick(&sh, now).await;
                 let mut d = sh.dispersal.lock().await;
+                let _cycle = CycleMark::start(&sh, now);
                 restore_tick(&sh, &fabric, &mut d, now).await;
                 if frozen(&sh) {
                     if let Err(e) = save_dispersal(&sh.config, &d) {
@@ -3672,7 +3853,8 @@ fn journal_rows(sh: &Shared) -> Value {
         .iter()
         .map(|(t, m)| (*t, "Nœud", m.clone()))
         .collect();
-    if let Ok(d) = sh.dispersal.try_lock() {
+    {
+        let d = dispersal_view(sh);
         rows.extend(d.upkeep.events.iter().map(|e| {
             let (t, m) = split_event(e);
             (t, "contrôles", m)

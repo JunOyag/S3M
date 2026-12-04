@@ -159,3 +159,28 @@ pub fn add_code_fields(v: &mut Value, critical: &dyn Fn(&str) -> bool, enabled: 
         _ => {}
     }
 }
+
+/// Preuve de la phrase (`securite.incidents-compromissions#preuve-phrase`)
+/// exigée avant d'afficher le QR code 2FA ou de le régénérer.
+pub const PROOF_ACTIONS: &[&str] = &["show_totp", "regenerate_totp"];
+const PROOF_FILE: &str = "preuve-phrase.json";
+
+pub fn load_proof(dir: &Path) -> s3m_protocol::phrase_proof::State {
+    std::fs::read(dir.join(PROOF_FILE))
+        .ok()
+        .and_then(|b| serde_json::from_slice(&b).ok())
+        .unwrap_or_default()
+}
+
+pub fn save_proof(dir: &Path, st: &s3m_protocol::phrase_proof::State) {
+    let tmp = dir.join(format!("{PROOF_FILE}.tmp"));
+    if std::fs::write(&tmp, serde_json::to_vec_pretty(st).expect("sérialisable")).is_ok() {
+        let _ = std::fs::rename(tmp, dir.join(PROOF_FILE));
+    }
+}
+
+/// Champs des 4 mots ajoutés aux formulaires de [`PROOF_ACTIONS`], partout
+/// dans l'état présenté.
+pub fn add_proof_fields(v: &mut Value, positions: &[u8], words: u8) {
+    s3m_protocol::phrase_proof::add_to_forms(v, PROOF_ACTIONS, positions, words);
+}
