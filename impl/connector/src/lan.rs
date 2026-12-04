@@ -32,6 +32,31 @@ pub struct FoundNode {
     /// (`deploiement.appairage-admin`) ; `addr` est alors son adresse
     /// d'administration.
     pub to_configure: bool,
+    /// Provenance (`network.decouverte-noeuds`).
+    pub origin: Origin,
+}
+
+/// Provenance d'un Nœud proposé (`network.decouverte-noeuds`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Origin {
+    /// Annoncé par mDNS sur le réseau local.
+    #[default]
+    Lan,
+    /// Même adresse IP publique que le Connecteur (fournisseur de `ip_key`).
+    SameIp,
+    /// Parmi les 20 plus proches de `pub_user` (distance XOR).
+    Near,
+}
+
+impl Origin {
+    /// Libellé affiché (« trouvé par »).
+    pub fn label(self) -> &'static str {
+        match self {
+            Origin::Lan => "réseau local",
+            Origin::SameIp => "votre box",
+            Origin::Near => "proche",
+        }
+    }
 }
 
 /// `pub_node` d'un `PeerId` Ed25519.
@@ -168,6 +193,7 @@ async fn probe_found(found: BTreeMap<PeerId, Vec<Multiaddr>>) -> Result<Vec<Foun
                     accepting_users,
                     name: node_name,
                     to_configure: false,
+                    origin: Origin::Lan,
                 });
                 probed = true;
                 break;
@@ -189,6 +215,7 @@ async fn probe_found(found: BTreeMap<PeerId, Vec<Multiaddr>>) -> Result<Vec<Foun
                         accepting_users: false,
                         name: None,
                         to_configure: true,
+                        origin: Origin::Lan,
                     });
                 }
                 break;

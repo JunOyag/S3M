@@ -25,5 +25,7 @@ COPY --from=build /src/node/target/release/s3m-node /usr/local/bin/s3m-node
 USER p2p
 VOLUME /data
 EXPOSE 4001 4001/udp 4003
+# Réseau (network.reseaux) : mainnet par défaut ; testnet :
+#   docker run … <image> --net testnet /data/node.json
 ENTRYPOINT ["s3m-node"]
 CMD ["/data/node.json"]

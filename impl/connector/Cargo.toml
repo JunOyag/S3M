@@ -9,6 +9,7 @@ license = "MIT"
 name = "s3m_connector"
 
 [dependencies]
+igd-next = { version = "0.14", features = ["aio_tokio"] }
 async-trait = "0.1"
 axum = { version = "0.7", features = ["ws"] }
 bip39 = "2"

@@ -79,7 +79,7 @@ async fn node_restored_from_seed_alone_recovers_users_partners_and_every_block()
         let s = BlockServer::start(
             seed,
             listen.clone(),
-            Arc::new(Mutex::new(ps)),
+            Arc::new(s3m_node::service_lock::ServiceLock::new(ps)),
             clock.clone(),
         )
         .await
@@ -108,7 +108,7 @@ async fn node_restored_from_seed_alone_recovers_users_partners_and_every_block()
     service.twofa.insert(pk(&USER), twofa.clone());
     let pending = s3m_node::user2fa::Pending { id: 42, kind: s3m_node::user2fa::PendingKind::Purge { before: 5 }, created_at: 1, due_at: 2 };
     service.pending_ops.insert(pk(&USER), vec![pending.clone()]);
-    let service = Arc::new(Mutex::new(service));
+    let service = Arc::new(s3m_node::service_lock::ServiceLock::new(service));
     let originals = [block(1), block(2), block(3)];
     for b in &originals {
         let mut s = service.lock().unwrap();
@@ -175,7 +175,7 @@ async fn node_restored_from_seed_alone_recovers_users_partners_and_every_block()
     tokio::time::sleep(std::time::Duration::from_millis(300)).await;
 
     // Nouvelle installation : seule la seed.
-    let fresh = Arc::new(Mutex::new(NodeService::new(NODE)));
+    let fresh = Arc::new(s3m_node::service_lock::ServiceLock::new(NodeService::new(NODE)));
     let server = BlockServer::start(NODE, listen, fresh.clone(), clock.clone())
         .await
         .unwrap();
@@ -223,7 +223,7 @@ async fn node_restored_from_seed_alone_recovers_users_partners_and_every_block()
 
     // Reprise à la reconnexion : la fiche de dispersion existe pour ce
     // Nœud avec ce sel seulement.
-    let third = Mutex::new(NodeService::new(NODE));
+    let third = s3m_node::service_lock::ServiceLock::new(NodeService::new(NODE));
     assert!(was_attached(&third, &dht2, &pk(&USER), &[7; 16])
         .await
         .unwrap());

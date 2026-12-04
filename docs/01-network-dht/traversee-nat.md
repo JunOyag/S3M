@@ -19,13 +19,17 @@ STUN/TURN dédié n'est requis.
 
 La DHT ([`network.dht-directory`](dht-directory.md)) et l'échange de blocs
 ([`protocols.echange-blocs`](../04-protocols/echange-blocs.md)) partagent
-une seule pile libp2p (même identité `pub_node`, mêmes ports) : TCP et
+une seule pile libp2p (même identité `pub_node`, mêmes ports ; prologue
+Noise et protocoles propres au réseau, [`network.reseaux`](reseaux.md#couches)) : TCP et
 **QUIC** (UDP, même numéro de port), Noise, Yamux.
 
 ## Quatre mécanismes, du moins au plus coûteux
 
 1. **UPnP / IGD** : le Nœud demande à la box la redirection de son port
-   (TCP et UDP). Activé par défaut, désactivable (`upnp: false`). La
+   (TCP et UDP). Désactivé dans la configuration initiale d'un Nœud à
+   configurer, activé automatiquement dès que son identité est fixée
+   (arbitrage du 2026-11-30, voir [`deploiement.appairage-admin`](../07-deploiement/appairage-admin.md#temporaire)),
+   désactivable ensuite (`upnp: false`). La
    recherche de la box part de l'adresse locale de la route par défaut
    (sinon, sur une machine à plusieurs cartes réseau — WSL, Hyper-V, VPN —
    elle peut sortir par une carte virtuelle et rester sans réponse) ; bail
@@ -33,7 +37,8 @@ une seule pile libp2p (même identité `pub_node`, mêmes ports) : TCP et
 2. **Détection de joignabilité** (AutoNAT, Identify) : les pairs renvoient
    l'adresse publique observée et testent un rappel ; le Nœud se sait
    *public* ou *derrière un NAT*. Les adresses confirmées deviennent ses
-   adresses externes.
+   adresses externes ; elles servent au diagnostic et à la carte, mais ne
+   sont **pas publiées** (voir [Annonce des adresses](#annonce)).
 3. **Relais** (circuit relay v2) : un Nœud derrière un NAT réserve une place
    chez au plus **2** Nœuds publics, de préférence ses partenaires, et
    annonce l'adresse `…/p2p/<relais>/p2p-circuit/p2p/<lui>`. Tout Nœud
@@ -46,20 +51,40 @@ une seule pile libp2p (même identité `pub_node`, mêmes ports) : TCP et
    connexion directe simultanée, en QUIC de préférence ; en cas de succès,
    le relais n'est plus utilisé.
 
-## Annonce des adresses
+## Annonce des adresses {: #annonce }
 
-L'entrée DHT Node ([`network.NodeEntry`](../02-schemas/network/NodeEntry.md))
-porte, champ additif `addrs`, la liste des multiaddrs joignables : adresses
-externes confirmées (TCP puis QUIC) d'abord, adresses via relais ensuite,
-puis, ajout du 2026-11-22, ses adresses sur le réseau local (IPv4 privées).
-Sans adresse externe ni relais, le Nœud publie donc quand même son entrée,
-avec ses seules adresses locales : les Nœuds d'un même réseau local se
-découvrent et deviennent partenaires sans être joignables depuis Internet.
-Un pair qui partage un réseau local (même préfixe /24) avec le Nœud essaie
-d'abord son adresse locale, sans dépendre du retour par la box.
-`ip`/`port` restent l'adresse TCP directe (configurée par `public_ip`, sinon
-détectée). Les pairs, la recherche de partenaires, la restauration et le
-Connecteur essaient les adresses dans cet ordre.
+Règles révisées le 2026-11-30. L'entrée DHT Node
+([`network.NodeEntry`](../02-schemas/network/NodeEntry.md)) porte
+`ip`/`port` (adresse TCP directe) et, champ additif `addrs`, la liste des
+multiaddrs joignables. Un Nœud **configuré** (identité fixée) y publie :
+
+1. **adresse directe** : l'adresse et le port publics paramétrés
+   (`public_ip`, `public_port`, à défaut le port d'écoute) ; à défaut,
+   l'adresse publique de la box avec le port ouvert par UPnP, si
+   l'ouverture UPnP est active et a réussi. Chacune en TCP puis en QUIC
+   (même port) ;
+2. **adresses via relais**, uniquement chez des relais d'adresse publique.
+
+Si l'ouverture UPnP n'est pas active et qu'aucune adresse publique n'est
+paramétrée, aucune adresse directe n'est publiée. Les adresses observées par
+les pairs (AutoNAT, Identify), les adresses d'écoute et celles des Nœuds
+d'amorçage ([`network.bootstrap`](bootstrap.md#amorcage-noeud)) ne le sont
+jamais.
+
+**Jamais d'adresse de réseau local dans la DHT** : une adresse privée,
+de boucle locale, de lien local ou partagée (CGNAT, 100.64.0.0/10) est
+écartée partout, y compris un `public_ip` mal renseigné (ignoré : l'adresse
+ouverte par UPnP le remplace s'il y en a une). L'entrée Node est publiée même sans aucune adresse (pointeur de
+snapshot, clé d'annonce) : le Nœud n'est alors joignable que par les pairs
+qui le connaissent déjà. Un Nœud à configurer (identité temporaire) ne publie
+rien ([`deploiement.appairage-admin`](../07-deploiement/appairage-admin.md#temporaire)).
+L'annonce mDNS d'un Nœud ([`network.bootstrap`](bootstrap.md#reseau-local))
+reste confinée au réseau local : elle ne publie rien dans l'annuaire. Un
+Nœud qui publie une adresse directe s'y déclare aussi par son adresse IP
+publique ([`network.decouverte-noeuds`](decouverte-noeuds.md#meme-ip)).
+
+Les pairs, la recherche de partenaires, la restauration et le Connecteur
+essaient les adresses dans l'ordre publié.
 
 ## Connecteur
 

@@ -15,7 +15,7 @@ RÈGLES :
 
 Convention (docs/03-crypto/symmetric-suite.md, § KDF) :
     KDF(secret, label, salt, entrées…) = HKDF-SHA256(IKM = secret, salt,
-        info = "s3m/kdf/v1" ‖ L(label) ‖ L(entrée_1) ‖ …, 32 o)
+        info = "s3m/<réseau>/kdf/v1" ‖ L(label) ‖ L(entrée_1) ‖ …, 32 o)
     L(x) = u32 big-endian(len(x)) ‖ x
 
 Régénérer, depuis la racine du dépôt :
@@ -54,7 +54,8 @@ VW, VC = 1, 2
 BLOCK_PREFIX = "contenu de bloc test s3m".encode("ascii")
 BLOCK_LEN, BLOCK_CLEAR_LEN = 65536, 65506
 
-PREFIX = b"s3m/kdf/v1"
+# Réseau mainnet (`network.reseaux`) : toute chaîne s3m/… devient s3m/mainnet/….
+PREFIX = b"s3m/mainnet/kdf/v1"
 
 
 def L(x: bytes) -> bytes:
@@ -91,7 +92,7 @@ V["SIG_PRIV_USER_SEED"] = kdf(FX["PRIV_USER"], "dht-signing", b"", FX["PUB_USER"
 V["K_ELEM"] = kdf(FX["MASTER_KEY"], "element", FX["ENC_SALT"])
 V["K_BLOCK"] = kdf(V["K_ELEM"], "block", b"", u32(BLOCK_INDEX))
 V["K_CHILD_WRAP"] = kdf(V["K_ELEM"], "child-wrap")
-V["SHARE_ID"] = sha256(L(b"s3m/share-id") + FX["SECRET"]).digest()
+V["SHARE_ID"] = sha256(L(b"s3m/mainnet/share-id") + FX["SECRET"]).digest()
 V["K_SHARE_CONTENT"] = kdf(FX["SECRET"], "share-content")
 
 clear = BLOCK_PREFIX + b"\x00" * (BLOCK_CLEAR_LEN - len(BLOCK_PREFIX))

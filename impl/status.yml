@@ -288,7 +288,22 @@ entries:
       - daemon::saved_state_roundtrips_users_partners_and_addresses
       - daemon::connector_watches_its_node_keeps_a_rescue_grant_and_serves_its_dashboard
       - lan::local_node_is_found_by_mdns_and_confirmed_by_probe
+      - assets::every_page_serves_the_scripts_of_its_index_including_the_translation
+      - block_cache::reads_keep_only_raw_encrypted_blocks_and_decrypt_just_the_range
+      - block_cache::the_cache_is_bounded_and_never_evicts_kept_or_directory_blocks
+      - block_cache::a_new_cache_path_takes_the_protected_blocks_and_leaves_other_files_alone
+      - block_cache::the_old_decrypted_cache_is_wiped_and_directory_blocks_are_taken_over
+      - local_storage::old_configurations_are_deleted_unless_they_hold_unsent_changes
+      - identities::the_origin_identity_is_moved_into_identites_1
+      - sync_flood::importing_many_files_never_deadlocks_the_connector
+      - drive::presealed_content_is_reused_and_superseded_content_released
+      - daemon::partners_stay_online_in_the_dashboard_during_a_cycle
     notes: >-
+      2026-12-02 : cache de blocs bruts du Connecteur (chiffrés, plage lue
+      seule déchiffrée, chemin et taille maximale réglables, éviction LRU,
+      blocs gardés et répertoires protégés), section « Stockage local »,
+      anciennes configurations effacées après rattachement, identité
+      d'origine rangée dans identites\1, saisie BIP-39 complétée.
       Livrés (2026-11-20) : exécutables s3m-node et
       s3m-connector (init + config JSON, phrase de récupération BIP-39),
       stockage disque du Nœud, état persistant, API locale HTTP/WebSocket
@@ -481,7 +496,14 @@ entries:
       - bootstrap::unknown_user_without_cache_is_an_explicit_error
       - bootstrap::migration_pointer_is_only_proposed_never_followed
       - bootstrap::local_cache_roundtrips_and_rejects_corruption
+      - partition::local_entries_are_replaced_by_newer_ones_after_bootstrap
+      - lan_setup::a_new_connector_finds_a_temporary_node_of_its_own_network_only
     notes: >-
+      2026-11-30 (node) : adresses d'amorçage réservées à l'entrée dans le
+      réseau (Kademlia de proche en proche, adresses publiques seules dans la
+      table de routage) ; entrées rechargées du disque relues et remplacées
+      par les plus récentes à la première requête d'amorçage réussie ; plus
+      de mDNS pour un Nœud configuré.
       impl/connector/src/bootstrap.rs : resolve() — chemin à froid (seed ->
       user_dht_key -> entrée User vérifiée -> K_self -> attachement le plus
       récent -> entrée Node), chemin rapide par LocalCache (l'entrée DHT plus
@@ -1011,6 +1033,13 @@ entries:
       - incidents::node_rotation_publishes_a_pointer_signed_by_the_old_recovery_key
       - dht::migration_pointer_rules
       - bootstrap::migration_pointer_is_only_proposed_never_followed
+      - phrase_proof::four_right_words_prove_the_phrase_and_consume_the_question
+      - phrase_proof::four_letters_suffice_and_case_is_ignored
+      - phrase_proof::one_wrong_word_fails_without_saying_which_and_redraws
+      - phrase_proof::five_failures_lock_for_15_minutes_and_the_lock_survives_serialization
+      - phrase_proof::form_gets_one_field_per_word_and_the_positions
+      - phrase_proof::a_12_word_phrase_is_asked_among_its_12_words
+      - daemon::the_2fa_qr_code_needs_four_words_of_the_node_phrase
     notes: >-
       connector : impl/connector/src/incidents.rs, rotation User (index
       suivant ou nouvelle mnémonique, nouvelle master_key, re-wrap plat de la
@@ -1019,7 +1048,10 @@ entries:
       de la même seed, migration_pointer signé par l'ancienne clé de secours
       (vérification, séquence et suivi d'un seul saut déjà couverts par
       network.dht-directory et network.bootstrap). Purge des absents à 6 mois
-      : protocols.volatilite-reparation.
+      : protocols.volatilite-reparation. 2026-12-02 : preuve de la phrase
+      avant le 2FA (4 mots, grille, 5 échecs → 15 min ; partie commune
+      impl/protocol/src/phrase_proof.rs, Nœud et Connecteur), ancienne
+      phrase plus conservée après une rotation.
   securite.integrite-autoreparation:
     kind: narrative
     status: done
@@ -1209,6 +1241,7 @@ entries:
     status: done
     owner: claude-code
     tests:
+      - service_lock::a_held_lock_neither_freezes_the_network_nor_goes_unreported
       - fuzz::random_and_mutated_messages_never_panic
       - release::released_blocks_refund_quota_and_are_erased_after_the_grace_period
       - release::released_blocks_outlive_the_history_unless_it_is_purged
@@ -1303,6 +1336,67 @@ entries:
       enrichie, carte du monde (dashboard/map.*, geo.rs, base DB-IP City Lite
       par geoip-update). connector : rattachement automatique avec preuve VDF.
       Essai réel : carte géolocalisée et regroupée vérifiée par capture.
+  network.decouverte-noeuds:
+    kind: narrative
+    status: done
+    owner: claude-code
+    tests:
+      - network::the_public_ip_index_key_is_bound_to_the_network_and_the_address
+      - discovery::an_entry_publishes_an_ip_only_as_a_direct_address
+      - discovery::a_connector_finds_the_nodes_of_its_ip_and_the_nearest_ones
+      - lan::local_node_is_found_by_mdns_and_confirmed_by_probe
+      - node_moved::connector_finds_its_node_again_after_an_address_change
+      - twin::only_announcements_of_our_own_identity_count
+      - twin::running_node_with_the_same_identity_is_detected_on_the_lan
+      - daemon::fixing_the_identity_enables_upnp_and_keeps_mdns
+    notes: >-
+      Livré le 2026-11-30. protocol : ip_key (index par IP publique, lié au
+      réseau). node : déclaration de fournisseur Kademlia pour l'adresse
+      directe publiée (TTL 3 h, republication 1 h, retrait au changement
+      d'adresse), déclarations reçues gardées ; mDNS rétabli (réglage mdns,
+      activé par défaut, gardé à la confirmation de l'identité), annonce
+      seule, découvertes hors table de routage ; détection de jumeau au
+      démarrage rétablie. connector : IP publique par UPnP (lecture seule)
+      sinon Identify ; fournisseurs vérifiés par l'entrée Node ; 20 plus
+      proches de pub_user ; Probe ; assistant (colonne « trouvé par ») et
+      tableau de bord (« Nœuds proposés ») ; Nœud retrouvé par mDNS s'il
+      change d'adresse. Non couverts par un test automatique : interrogation
+      UPnP réelle de la box ; déclaration de fournisseur par la boucle de
+      publication du démon (testée au niveau de DhtNode::provide).
+  network.reseaux:
+    kind: narrative
+    status: done
+    owner: claude-code
+    tests:
+      - network::tag_prefixes_only_s3m_strings
+      - network::the_same_seed_gives_different_identities_on_each_network
+      - network::kdf_outputs_differ_between_networks
+      - network::mainnet_is_the_default
+      - network::a_block_sealed_on_one_network_cannot_be_opened_on_the_other
+      - network::a_signature_from_the_other_network_is_rejected
+      - network::protocols_and_noise_prologue_are_specific_to_each_network
+      - network::each_network_has_its_trusted_bootstrap_list
+      - network::nodes_of_different_networks_cannot_talk
+      - network::data_of_the_other_network_is_refused
+      - network::data_and_volumes_live_in_a_folder_per_network
+      - network::trusted_bootstrap_addresses_are_valid_multiaddrs_with_a_peer_id
+      - network::the_net_option_selects_the_network_and_defaults_to_mainnet
+      - network::the_trusted_list_of_the_network_is_added_to_the_configuration
+      - network::data_live_in_a_folder_per_network_and_the_other_network_is_refused
+      - lan_setup::a_new_connector_finds_a_temporary_node_of_its_own_network_only
+    notes: >-
+      Livré le 2026-11-30. core : module network (réseau du processus,
+      surcharge par thread pour les tests), indice de réseau dans le chemin
+      de dérivation, préfixe s3m/<réseau>/ sur la KDF et les AAD/hachages ;
+      vecteurs régénérés (mainnet). protocol : signatures, AAD de blob,
+      identité SPAKE2 et empreinte liées au réseau ; noms de protocoles et
+      prologue Noise par réseau ; boot_mainnet.rs / boot_testnet.rs. node et
+      connector : prologue et protocoles sur tous les swarms (Identify
+      partout), fermeture sans Identify du même réseau sous 10 s, refus de
+      l'autre réseau, dossiers par réseau et fichier network, option --net,
+      réseau affiché. Restent ouverts (SPEC_GAPS) : PeerId des Nœuds
+      d'amorçage avec les nouvelles identités ; protocoles libp2p standard
+      pendant les 10 s avant Identify.
   network.traversee-nat:
     kind: narrative
     status: done
@@ -1314,7 +1408,14 @@ entries:
       - nat::announced_addresses_put_direct_tcp_first_then_quic_then_relays
       - nat::connector_reaches_a_node_behind_nat_through_its_relay
       - entries::node_entry_is_accepted_with_proof_on_tagged_pub_node
+      - daemon::only_configured_or_upnp_public_addresses_are_published
+      - partnering::lan_addresses_are_never_announced_and_preferred_on_the_same_lan
     notes: >-
+      2026-11-30 : publication restreinte — adresse/port publics paramétrés,
+      sinon box ouverte par UPnP, sinon aucune adresse directe ; relais
+      d'adresse publique seulement ; jamais d'adresse de réseau local, ni
+      observée par un pair (AutoNAT), ni d'amorçage ; entrée Node publiée
+      même sans adresse.
       Livré le 2026-11-20. node : pile libp2p unique (net.rs) portant DHT,
       échange de blocs, TCP+QUIC, Identify, AutoNAT, UPnP (désactivable),
       service de relais aux limites prudentes, client de relais (2
@@ -1340,7 +1441,10 @@ entries:
       - admin::recovery_input_accepts_the_words_only
       - appairage::a_temporary_node_is_configured_remotely_with_its_pairing_code
       - appairage::a_configured_node_is_administered_with_the_totp_code_only
+      - daemon::fixing_the_identity_enables_upnp_and_keeps_mdns
     notes: >-
+      2026-11-30 : configuration initiale sans UPnP, avec mDNS ; identité
+      fixée dans l'assistant -> upnp: true, mdns: false enregistrés.
       Livré le 2026-11-20. core : code de récupération S3M1 (retiré le 2026-11-22 : phrase seule) (base32, contrôle
       SHA-256, rôle), étiquette KDF admin-totp. protocol : messages
       /s3m/admin/1, SPAKE2 et confirmations liées aux PeerId. node : identité

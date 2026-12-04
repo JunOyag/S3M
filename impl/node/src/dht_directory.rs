@@ -20,14 +20,14 @@ use libp2p::kad::store::{MemoryStore, RecordStore};
 use libp2p::kad::{self, GetRecordOk, QueryResult, Quorum, Record, RecordKey};
 use libp2p::multiaddr::Protocol;
 use libp2p::swarm::{NetworkBehaviour, SwarmEvent};
-use libp2p::{identity, noise, tcp, yamux, Multiaddr, PeerId, StreamProtocol, Swarm};
+use libp2p::{identity, tcp, yamux, Multiaddr, PeerId, StreamProtocol, Swarm};
 use s3m_core::vdf::VdfProof;
 use s3m_core::CoreError;
 use s3m_protocol::dht::{accept_record, DhtError};
 use tokio::sync::{mpsc, oneshot};
 
-/// Protocole Kademlia propre au réseau S3m.
-pub const KAD_PROTOCOL: &str = "/s3m/kad/1.0.0";
+// Protocole Kademlia : `s3m_protocol::network::kad_protocol` (propre au
+// réseau, `network.reseaux`).
 
 /// Vérificateur VDF partagé entre tâches (`chiavdf` en production).
 pub type SharedVdfVerifier =
@@ -76,10 +76,21 @@ pub enum DhtNodeError {
 #[derive(NetworkBehaviour)]
 struct Behaviour {
     kad: kad::Behaviour<MemoryStore>,
+    /// Identify du réseau : sans lui, la pile du Nœud ferme la connexion.
+    identify: libp2p::identify::Behaviour,
 }
+
+/// Durée de vie d'une déclaration de fournisseur (`network.decouverte-noeuds`).
+pub const PROVIDER_TTL: Duration = Duration::from_secs(3 * 3600);
+/// Republication des déclarations de fournisseur.
+pub const PROVIDER_REPUBLISH: Duration = Duration::from_secs(3600);
 
 pub(crate) enum Command {
     Put(Vec<u8>, Vec<u8>, oneshot::Sender<Result<(), DhtNodeError>>),
+    /// Se déclarer fournisseur de la clé (index par IP publique).
+    Provide(Vec<u8>),
+    /// Cesser de fournir la clé.
+    Unprovide(Vec<u8>),
     Get(Vec<u8>, oneshot::Sender<Option<Vec<u8>>>),
     ListenAddr(oneshot::Sender<Option<Multiaddr>>),
     /// Pairs les plus proches d'une clé (découverte de partenaires).
@@ -102,23 +113,24 @@ impl DhtNode {
             identity::ed25519::SecretKey::try_from_bytes(config.node_seed).map_err(|e| net(&e))?;
         let keypair = identity::Keypair::from(identity::ed25519::Keypair::from(secret));
         let peer_id = keypair.public().to_peer_id();
+        let n = s3m_protocol::network::current();
         let mut swarm = libp2p::SwarmBuilder::with_existing_identity(keypair)
             .with_tokio()
-            .with_tcp(
-                tcp::Config::default(),
-                noise::Config::new,
-                yamux::Config::default,
-            )
+            .with_tcp(tcp::Config::default(), crate::net::noise_upgrade(n), yamux::Config::default)
             .map_err(|e| net(&e))?
             .with_behaviour(|key| {
                 let id = key.public().to_peer_id();
-                let mut cfg = kad::Config::new(StreamProtocol::new(KAD_PROTOCOL));
+                let mut cfg =
+                    kad::Config::new(StreamProtocol::new(s3m_protocol::network::kad_protocol(n)));
                 cfg.set_record_filtering(kad::StoreInserts::FilterBoth);
                 cfg.set_publication_interval(None);
                 cfg.set_record_ttl(None);
                 let mut kad = kad::Behaviour::with_config(id, MemoryStore::new(id), cfg);
                 kad.set_mode(Some(kad::Mode::Server));
-                Behaviour { kad }
+                Behaviour {
+                    kad,
+                    identify: crate::net::identify_behaviour(key, n),
+                }
             })
             .map_err(|e| net(&e))?
             .with_swarm_config(|c| c.with_idle_connection_timeout(Duration::from_secs(60)))
@@ -181,6 +193,17 @@ impl DhtNode {
             .await
             .map_err(|_| DhtNodeError::Stopped)?;
         rx.await.map_err(|_| DhtNodeError::Stopped)
+    }
+
+    /// Se déclare fournisseur de `key` (`network.decouverte-noeuds#meme-ip`),
+    /// republié automatiquement toutes les heures.
+    pub async fn provide(&self, key: Vec<u8>) -> Result<(), DhtNodeError> {
+        self.tx.send(Command::Provide(key)).await.map_err(|_| DhtNodeError::Stopped)
+    }
+
+    /// Cesse de fournir `key` (adresse publiée changée).
+    pub async fn unprovide(&self, key: Vec<u8>) -> Result<(), DhtNodeError> {
+        self.tx.send(Command::Unprovide(key)).await.map_err(|_| DhtNodeError::Stopped)
     }
 
     /// Lit l'enveloppe valide publiée sous `key` (locale ou réseau).
@@ -280,6 +303,11 @@ pub(crate) struct DhtLoop {
     pending_get: PendingGets,
     pending_put: PendingPuts,
     pending_closest: PendingClosest,
+    /// Rafraîchissement de l'annuaire local attendu à la prochaine requête
+    /// d'amorçage réussie (`network.bootstrap#amorcage-noeud`).
+    refresh_pending: bool,
+    /// Relectures en cours des entrées locales.
+    refreshing: std::collections::HashSet<kad::QueryId>,
 }
 
 impl DhtLoop {
@@ -290,6 +318,59 @@ impl DhtLoop {
             pending_get: Default::default(),
             pending_put: Default::default(),
             pending_closest: Default::default(),
+            refresh_pending: false,
+            refreshing: Default::default(),
+        }
+    }
+
+    /// Demande, à la première requête d'amorçage réussie, la relecture sur
+    /// le réseau de chaque entrée détenue localement (rechargée du disque) :
+    /// la version la plus récente remplace la copie locale.
+    pub(crate) fn refresh_after_bootstrap(&mut self) {
+        self.refresh_pending = true;
+    }
+
+    fn start_refresh(&mut self, kad: &mut kad::Behaviour<MemoryStore>) {
+        self.refresh_pending = false;
+        let keys: Vec<RecordKey> = kad.store_mut().records().map(|r| r.key.clone()).collect();
+        for k in keys {
+            let id = kad.get_record(k);
+            self.refreshing.insert(id);
+        }
+    }
+
+    /// Résultat d'une relecture : une entrée distante remplace la copie
+    /// locale seulement si elle est valide et plus récente (`seq`
+    /// strictement croissant, horodatage jamais antérieur).
+    fn on_refresh(
+        &mut self,
+        kad: &mut kad::Behaviour<MemoryStore>,
+        id: kad::QueryId,
+        result: &QueryResult,
+        last: bool,
+    ) {
+        if let QueryResult::GetRecord(Ok(GetRecordOk::FoundRecord(found))) = result {
+            if found.peer.is_some() {
+                let now = (self.clock)();
+                let store = kad.store_mut();
+                let local = store.get(&found.record.key).map(|r| r.value.clone());
+                if local.as_deref() != Some(&found.record.value[..]) {
+                    if let Ok(exp) = accept(
+                        found.record.key.as_ref(),
+                        &found.record.value,
+                        local.as_deref(),
+                        &self.vdf,
+                        now,
+                    ) {
+                        let mut r = Record::new(found.record.key.clone(), found.record.value.clone());
+                        r.expires = Some(expiry_instant(exp, now));
+                        let _ = store.put(r);
+                    }
+                }
+            }
+        }
+        if last {
+            self.refreshing.remove(&id);
         }
     }
 
@@ -304,6 +385,10 @@ impl DhtLoop {
             Command::ListenAddr(reply) => {
                 let _ = reply.send(listen);
             }
+            Command::Provide(key) => {
+                let _ = kad.start_providing(RecordKey::new(&key));
+            }
+            Command::Unprovide(key) => kad.stop_providing(&RecordKey::new(&key)),
             Command::Closest(key, reply) => {
                 let id = kad.get_closest_peers(key);
                 self.pending_closest.insert(id, reply);
@@ -346,6 +431,23 @@ impl DhtLoop {
 
     /// Événement Kademlia.
     pub(crate) fn on_event(&mut self, kad: &mut kad::Behaviour<MemoryStore>, ev: kad::Event) {
+        if let kad::Event::OutboundQueryProgressed {
+            id, result, step, ..
+        } = &ev
+        {
+            if self.refreshing.contains(id) {
+                self.on_refresh(kad, *id, result, step.last);
+                return;
+            }
+            if self.refresh_pending
+                && step.last
+                && matches!(result, QueryResult::Bootstrap(Ok(_)))
+                && kad.kbuckets().any(|b| b.num_entries() > 0)
+            {
+                self.start_refresh(kad);
+                return;
+            }
+        }
         let (vdf, clock) = (&self.vdf, &self.clock);
         match ev {
             kad::Event::OutboundQueryProgressed {
@@ -367,6 +469,17 @@ impl DhtLoop {
                     peers.dedup();
                     let _ = reply.send(peers);
                 }
+            }
+            // Déclaration de fournisseur reçue (`StoreInserts::FilterBoth`) :
+            // gardée ; le lecteur la vérifie par l'entrée Node signée
+            // (`network.decouverte-noeuds#meme-ip`).
+            kad::Event::InboundRequest {
+                request:
+                    kad::InboundRequest::AddProvider {
+                        record: Some(record),
+                    },
+            } => {
+                let _ = kad.store_mut().add_provider(record);
             }
             // Enregistrement poussé par un pair : vérifié avant stockage.
             kad::Event::InboundRequest {

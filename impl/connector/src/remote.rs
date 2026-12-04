@@ -11,7 +11,8 @@ use crate::admin_client::RemoteSession;
 use crate::local_http::{self, ActionFn, Asset, StatusFn};
 
 // La carte du monde est celle du dashboard du Nœud (mêmes fichiers).
-const ASSETS: &[Asset] = &[
+/// Fichiers de la page : `index.html` charge `app.js` et `i18n.js` (traduction).
+pub const ASSETS: &[Asset] = &[
     (
         "map.html",
         "text/html; charset=utf-8",
@@ -41,6 +42,15 @@ const ASSETS: &[Asset] = &[
         "app.js",
         "text/javascript; charset=utf-8",
         include_bytes!("../dashboard/app.js"),
+    ),    (
+        "i18n.js",
+        "text/javascript; charset=utf-8",
+        include_bytes!("../dashboard/i18n.js"),
+    ),
+    (
+        "bip39.js",
+        "text/javascript; charset=utf-8",
+        include_bytes!("../dashboard/bip39.js"),
     ),
 ];
 
@@ -73,9 +83,18 @@ pub async fn serve_remote(session: RemoteSession) -> Result<String, String> {
                 match session.status().await {
                     Ok(v) => *cache.lock().unwrap() = decorate(v, &addr),
                     Err(e) => {
+                        // Identité confirmée : le Nœud redémarre sous son
+                        // identité définitive, l'identité temporaire visée ne
+                        // répond plus (`deploiement.appairage-admin`). Cas
+                        // normal, pas une panne.
+                        let etat = if e.contains("Unexpected peer ID") {
+                            "Le Nœud a redémarré avec son identité définitive : administrez-le désormais depuis le tableau de bord de S3m avec le code 2FA.".to_string()
+                        } else {
+                            format!("{e}. Un Nœud qui vient d'être configuré redémarre avec son identité définitive : administrez-le ensuite depuis le tableau de bord de S3m avec le code 2FA.")
+                        };
                         *cache.lock().unwrap() = json!({
                             "titre": "S3m Nœud (à distance) — connexion terminée",
-                            "état": format!("{e}. Un Nœud qui vient d'être configuré redémarre avec son identité définitive : administrez-le ensuite depuis le tableau de bord de S3m avec le code 2FA."),
+                            "état": etat,
                         });
                         return;
                     }

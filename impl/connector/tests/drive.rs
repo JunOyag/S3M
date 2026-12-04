@@ -407,3 +407,51 @@ fn released_blocks_are_never_needed_by_the_new_root() {
     d.confirm_release(&released).unwrap();
     assert!(d.pending_release(usize::MAX).is_empty());
 }
+
+/// Envoi d'avance hors du verrou de l'espace (`deploiement.packaging#explorateur`) :
+/// la synchronisation reprend les blocs déjà envoyés sans les renvoyer ; un
+/// contenu remplacé entre-temps est libéré ; deux fichiers identiques ne
+/// partagent jamais de blocs.
+#[test]
+fn presealed_content_is_reused_and_superseded_content_released() {
+    let node = Arc::new(MemNode::default());
+    let ws = workspace("preseal");
+    let mut d = drive(&node, &ws);
+    let big: Vec<u8> = (0..200_000u32).map(|i| (i % 249) as u8).collect();
+    for p in ["/a.bin", "/b.bin", "/jumeau.bin"] {
+        d.create(p, false).unwrap();
+        d.write(p, 0, &big).unwrap();
+    }
+    d.create("/remplace.bin", false).unwrap();
+    d.write("/remplace.bin", 0, b"ancien").unwrap();
+    let mut jobs = 0;
+    while let Some(j) = d.preseal_next().unwrap() {
+        j.upload(&*d.io()).unwrap();
+        d.preseal_done(j);
+        jobs += 1;
+    }
+    // Contenu identique : chiffré une seule fois d'avance.
+    assert_eq!(jobs, 2);
+    let presealed: std::collections::HashSet<BlockHash> = node.blocks.lock().unwrap().keys().copied().collect();
+
+    // Remplacé avant la synchronisation : son envoi d'avance ne sert plus.
+    d.write("/remplace.bin", 0, b"nouveau").unwrap();
+    d.sync().unwrap();
+    let after: std::collections::HashSet<BlockHash> = node.blocks.lock().unwrap().keys().copied().collect();
+    let sent_again = after.difference(&presealed).count();
+    // Nouveaux blocs : un des deux fichiers identiques, le remplaçant et le
+    // répertoire racine — pas le second gros fichier.
+    let per_file = big.len().div_ceil(65_000);
+    assert!(sent_again < 2 * per_file + 3, "{sent_again} blocs renvoyés");
+    let released = d.pending_release(usize::MAX);
+    assert!(!released.is_empty(), "ancien contenu envoyé d'avance libéré");
+    let mut other = drive(&node, &workspace("preseal-lecteur"));
+    assert!(other.adopt_root(d.root()).unwrap());
+    for h in &released {
+        node.blocks.lock().unwrap().remove(h);
+    }
+    for p in ["/a.bin", "/b.bin", "/jumeau.bin"] {
+        assert_eq!(other.read(p, 0, big.len()).unwrap(), big, "{p}");
+    }
+    assert_eq!(other.read("/remplace.bin", 0, 100).unwrap(), b"nouveau");
+}

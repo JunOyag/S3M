@@ -51,8 +51,8 @@ const UCFG: UpkeepConfig = UpkeepConfig {
 };
 
 struct Net {
-    service: Arc<Mutex<NodeService>>,
-    partners: HashMap<[u8; 32], Arc<Mutex<NodeService>>>,
+    service: Arc<s3m_node::service_lock::ServiceLock<NodeService>>,
+    partners: HashMap<[u8; 32], Arc<s3m_node::service_lock::ServiceLock<NodeService>>>,
     fabric: NetFabric,
     _servers: Vec<BlockServer>,
 }
@@ -79,7 +79,7 @@ async fn network(service: NodeService) -> Net {
                 ..Default::default()
             },
         );
-        let ps = Arc::new(Mutex::new(ps));
+        let ps = Arc::new(s3m_node::service_lock::ServiceLock::new(ps));
         let s = BlockServer::start(seed, listen.clone(), ps.clone(), clock.clone())
             .await
             .unwrap();
@@ -97,7 +97,7 @@ async fn network(service: NodeService) -> Net {
             root: [0; 32],
         },
     );
-    let service = Arc::new(Mutex::new(service));
+    let service = Arc::new(s3m_node::service_lock::ServiceLock::new(service));
     let dht = DhtNode::start(DhtConfig {
         node_seed: NODE,
         listen: listen.clone(),

@@ -307,7 +307,7 @@ async fn nodes_discover_score_and_partner_then_retire_weak_partners() {
 
     let mut sb = NodeService::new(B);
     sb.vdf = Some(permissive());
-    let sb = Arc::new(Mutex::new(sb));
+    let sb = Arc::new(s3m_node::service_lock::ServiceLock::new(sb));
     let server_b = BlockServer::start(B, listen.clone(), sb.clone(), clock.clone())
         .await
         .unwrap();
@@ -315,7 +315,7 @@ async fn nodes_discover_score_and_partner_then_retire_weak_partners() {
         Some(libp2p::multiaddr::Protocol::Tcp(p)) => p,
         _ => panic!(),
     };
-    let sa = Arc::new(Mutex::new(NodeService::new(A)));
+    let sa = Arc::new(s3m_node::service_lock::ServiceLock::new(NodeService::new(A)));
     let server_a = BlockServer::start(A, listen, sa.clone(), clock.clone())
         .await
         .unwrap();
@@ -419,12 +419,13 @@ async fn nodes_discover_score_and_partner_then_retire_weak_partners() {
     );
 }
 
-/// Réseau local sans adresse externe (`network.traversee-nat`) : adresses
-/// locales publiées en dernier, et préférées entre Nœuds du même /24.
+/// Réseau local (`network.traversee-nat#annonce`) : adresses locales jamais
+/// publiées ; une adresse locale déjà connue d'un pair reste préférée entre
+/// Nœuds du même /24.
 #[test]
-fn lan_addresses_are_announced_last_and_preferred_on_the_same_lan() {
+fn lan_addresses_are_never_announced_and_preferred_on_the_same_lan() {
     let n = s3m_node::net::NatState {
-        external: vec!["/ip4/82.1.2.3/tcp/20385/p2p/12D3KooWRfTtCoAc8xt85RJ5PyPrGUdvERfWCApb1GbfZ3tAyhj9".into()],
+        published: vec!["/ip4/82.1.2.3/tcp/20385/p2p/12D3KooWRfTtCoAc8xt85RJ5PyPrGUdvERfWCApb1GbfZ3tAyhj9".into()],
         relayed: vec!["/ip4/5.6.7.8/tcp/4001/p2p/12D3KooWRfTtCoAc8xt85RJ5PyPrGUdvERfWCApb1GbfZ3tAyhj9/p2p-circuit/p2p/12D3KooWRfTtCoAc8xt85RJ5PyPrGUdvERfWCApb1GbfZ3tAyhj9".into()],
         lan: vec![
             "/ip4/192.168.0.10/udp/4001/quic-v1/p2p/12D3KooWRfTtCoAc8xt85RJ5PyPrGUdvERfWCApb1GbfZ3tAyhj9".into(),
@@ -432,16 +433,12 @@ fn lan_addresses_are_announced_last_and_preferred_on_the_same_lan() {
         ],
         ..Default::default()
     };
-    let a = n.announced();
+    let announced = n.announced();
     assert_eq!(
-        a[0],
+        announced[0],
         "/ip4/82.1.2.3/tcp/20385/p2p/12D3KooWRfTtCoAc8xt85RJ5PyPrGUdvERfWCApb1GbfZ3tAyhj9"
     );
-    assert_eq!(
-        a[2],
-        "/ip4/192.168.0.10/tcp/4001/p2p/12D3KooWRfTtCoAc8xt85RJ5PyPrGUdvERfWCApb1GbfZ3tAyhj9"
-    );
-    assert_eq!(a.len(), 4);
+    assert_eq!(announced.len(), 2);
     let only_lan = s3m_node::net::NatState {
         lan: vec![
             "/ip4/10.0.0.5/tcp/4001/p2p/12D3KooWRfTtCoAc8xt85RJ5PyPrGUdvERfWCApb1GbfZ3tAyhj9"
@@ -449,14 +446,12 @@ fn lan_addresses_are_announced_last_and_preferred_on_the_same_lan() {
         ],
         ..Default::default()
     };
-    assert_eq!(
-        only_lan.announced(),
-        vec![
-            "/ip4/10.0.0.5/tcp/4001/p2p/12D3KooWRfTtCoAc8xt85RJ5PyPrGUdvERfWCApb1GbfZ3tAyhj9"
-                .to_string()
-        ]
-    );
+    assert!(only_lan.announced().is_empty());
 
+    // Liste d'adresses d'un pair contenant une adresse locale (connue par
+    // ailleurs) : préférée sur le même /24.
+    let mut a = announced.clone();
+    a.push("/ip4/192.168.0.10/tcp/4001/p2p/12D3KooWRfTtCoAc8xt85RJ5PyPrGUdvERfWCApb1GbfZ3tAyhj9".into());
     let own = vec![
         "/ip4/192.168.0.20/tcp/4001/p2p/12D3KooWRfTtCoAc8xt85RJ5PyPrGUdvERfWCApb1GbfZ3tAyhj9"
             .to_string(),

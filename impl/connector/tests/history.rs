@@ -1,7 +1,7 @@
 //! Historique des versions (`protocols.historique-versions`) : version
 //! passée parcourue, lue, restaurée ; blocs gardés puis libérés à la purge.
 
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use s3m_connector::daemon::*;
 use s3m_node::exchange::{BlockServer, NodeService, UserAccount};
@@ -35,7 +35,7 @@ async fn a_past_version_is_browsed_restored_then_purged() {
             root: [0; 32],
         },
     );
-    let service = Arc::new(Mutex::new(ns));
+    let service = Arc::new(s3m_node::service_lock::ServiceLock::new(ns));
     let clock: Arc<dyn Fn() -> u64 + Send + Sync> = Arc::new(|| 1_000_000);
     let node = BlockServer::start(
         NODE,
@@ -68,6 +68,8 @@ async fn a_past_version_is_browsed_restored_then_purged() {
         free_after_days: 0,
         always_free: false,
         keep_offline: vec![],
+        cache_dir: None,
+        cache_max_bytes: s3m_connector::block_cache::DEFAULT_MAX_BYTES,
         source: None,
     };
     let (sh, _) = start(config, clock).await.unwrap();
@@ -116,7 +118,8 @@ async fn a_past_version_is_browsed_restored_then_purged() {
         assert_eq!(listed["entrées"][0]["nom"], "a.txt");
 
         // Blocs remplacés gardés pour l'historique (comptés dans le quota).
-        let st = status(&sh);
+        let st = status(&sh);
+
         s3m_protocol::i18n::assert_no_french(&st);
         let held = st["historique des versions"]["_contenu"]["espace occupé par l'historique (octets)"]
             .as_u64()
@@ -141,7 +144,8 @@ async fn a_past_version_is_browsed_restored_then_purged() {
         let listed = act("explorer_list", json!({ "chemin": "/" })).unwrap();
         assert!(listed["entrées"].as_array().unwrap().iter().any(|e| e["nom"] == "a.txt" && e["favori"] == true));
         act("explorer_fav_rename", json!({ "chemin": "/a.txt", "nom": "Mon fichier" })).unwrap();
-        let st = status(&sh);
+        let st = status(&sh);
+
         s3m_protocol::i18n::assert_no_french(&st);
         assert_eq!(st["favoris"]["_contenu"][0]["nom"], "Mon fichier");
         assert_eq!(st["favoris"]["_contenu"][0]["_explorer"], "/");
@@ -153,7 +157,8 @@ async fn a_past_version_is_browsed_restored_then_purged() {
         let msg = purge_versions(&sh, &json!({ "avant": "0" })).unwrap();
         assert!(msg["message"].as_str().unwrap().contains("programmée"), "{msg}");
         // Annulable aussitôt depuis l'historique.
-        let st = status(&sh);
+        let st = status(&sh);
+
         s3m_protocol::i18n::assert_no_french(&st);
         assert_eq!(st["historique des versions"]["_formulaires"][0]["nom"], "cancel_pending", "{}", st["historique des versions"]);
         assert!(st["historique des versions"]["_contenu"]["purge programmée"].is_string());

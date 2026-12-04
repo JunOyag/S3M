@@ -20,8 +20,7 @@ use s3m_core::symmetric_suite::{canonical_encode, kdf};
 use crate::dht::{sign, verify_signature};
 use crate::fb::exchange as fb;
 
-/// Nom du protocole libp2p requête/réponse.
-pub const PROTOCOL: &str = "/s3m/blocks/1";
+// Nom du protocole libp2p requête/réponse : `crate::network::blocks_protocol`.
 /// Taille maximale d'un message (requête ou réponse), préfixe exclu.
 pub const MAX_MESSAGE_BYTES: usize = 1 << 20;
 /// Version courante des messages.

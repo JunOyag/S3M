@@ -150,8 +150,22 @@ fn act(st: &mut State, seed_file: &PathBuf, name: &str, v: &Value) -> Result<Val
     }
 }
 
-/// Assistant sous identité temporaire ; rend quand la phrase est écrite.
-pub async fn run(config: &Config, switch: &Arc<Switch>) -> Result<(), String> {
+/// Identité fixée (`deploiement.appairage-admin#temporaire`) : ouverture
+/// de port UPnP activée, enregistrée dans `node.json` ; l'annonce mDNS
+/// garde son réglage (`network.bootstrap#reseau-local`).
+pub fn on_identity_fixed(config: &mut Config) -> Result<(), String> {
+    config.upnp = true;
+    if let Some(path) = config.source.as_deref() {
+        crate::settings::edit_raw(path, |file| {
+            file["upnp"] = json!(true);
+        })?;
+    }
+    Ok(())
+}
+
+/// Assistant sous identité temporaire ; rend quand la phrase est écrite,
+/// configuration réseau basculée ([`on_identity_fixed`]).
+pub async fn run(config: &mut Config, switch: &Arc<Switch>) -> Result<(), String> {
     let key = libp2p::identity::Keypair::generate_ed25519();
     let temp = key.public().to_peer_id().to_string();
     let mut r = [0u8; 5];
@@ -204,5 +218,5 @@ pub async fn run(config: &Config, switch: &Arc<Switch>) -> Result<(), String> {
     if let Ok(s) = server {
         s.stop().await;
     }
-    Ok(())
+    on_identity_fixed(config)
 }

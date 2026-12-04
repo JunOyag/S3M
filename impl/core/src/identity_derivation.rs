@@ -130,7 +130,9 @@ pub fn slip10_hardened_child(
     Ok((k, c))
 }
 
-/// Dérivation complète d'une identité : `m/0x703270'/<role>'/<index>'`.
+/// Dérivation complète d'une identité sur le réseau courant
+/// (`network.reseaux`) : `m/0x703270'/<n>'/<role>'/<index>'`, `<n>` l'indice
+/// du réseau (mainnet `1'`, testnet `2'`).
 ///
 /// `index` est l'index non durci du rôle (`<index>'` pour les identités,
 /// `version'` pour `IdentityRole::MasterKey` — borné `uint16` par la spec,
@@ -144,6 +146,8 @@ pub fn derive_identity_seed(
 ) -> Result<[u8; 32], CoreError> {
     let (k, c) = slip10_master_key(bip39_seed)?;
     let (k, c) = slip10_hardened_child(&k, &c, PURPOSE)?;
+    let (k, c) =
+        slip10_hardened_child(&k, &c, crate::network::current().derivation_index())?;
     let (k, c) = slip10_hardened_child(&k, &c, role as u32)?;
     let (k, _c) = slip10_hardened_child(&k, &c, index)?;
     Ok(k)

@@ -31,7 +31,10 @@ async fn a_temporary_node_is_configured_remotely_with_its_pairing_code() {
     let switch = Switch::new();
     // L'assistant écrit son code d'appairage dans son statut local.
     let (sw, cfg) = (switch.clone(), config.clone());
-    let setup = tokio::spawn(async move { s3m_node::setup::run(&cfg, &sw).await });
+    let setup = tokio::spawn(async move {
+        let mut cfg = cfg;
+        s3m_node::setup::run(&mut cfg, &sw).await
+    });
     let mut code = String::new();
     for _ in 0..100 {
         let st = switch.status_fn()();

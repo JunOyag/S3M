@@ -113,6 +113,12 @@ pub struct Config {
     /// (chemins du lecteur), jamais libérés.
     #[serde(default)]
     pub keep_offline: Vec<String>,
+    /// Cache des blocs (`deploiement.packaging#cache-local`) : emplacement
+    /// (défaut `data\workspace\cache`) et taille maximale.
+    #[serde(default)]
+    pub cache_dir: Option<PathBuf>,
+    #[serde(default = "default_cache_max")]
+    pub cache_max_bytes: u64,
     /// Fichier d'où la configuration a été lue (modifications depuis le
     /// dashboard).
     #[serde(skip)]
@@ -456,17 +462,35 @@ fn default_api_port() -> u16 {
 fn default_q_max() -> u64 {
     DEFAULT_Q_MAX_BYTES
 }
+fn default_cache_max() -> u64 {
+    crate::block_cache::DEFAULT_MAX_BYTES
+}
 fn default_watch() -> u64 {
     DEFAULT_WATCH_INTERVAL_S
 }
 
 impl Config {
+    /// Dossier de données propre au réseau (`network.reseaux#stockage`) :
+    /// `<data_dir>/<réseau>/` (exécutable `s3m-connector`).
+    pub fn for_network(mut self, n: s3m_protocol::network::Network) -> Self {
+        self.data_dir = self.data_dir.join(n.name());
+        self
+    }
+
+    /// Liste d'amorçage de confiance du réseau (inscrite dans le code,
+    /// `network.reseaux#amorcage`) ajoutée à `dht_bootstrap`. Appliquée par
+    /// les exécutables.
+    pub fn with_trusted_bootstrap(mut self, n: s3m_protocol::network::Network) -> Self {
+        self.dht_bootstrap = s3m_protocol::network::bootstrap_with(n, &self.dht_bootstrap);
+        self
+    }
+
     pub fn load(path: &Path) -> Result<Self, DaemonError> {
         let s = std::fs::read_to_string(path)?;
         let mut c: Config =
             serde_json::from_str(&s).map_err(|e| DaemonError::Config(e.to_string()))?;
         let base = path.parent().unwrap_or(Path::new("."));
-        for p in [&mut c.seed_file, &mut c.data_dir] {
+        for p in [&mut c.seed_file, &mut c.data_dir].into_iter().chain(c.cache_dir.as_mut()) {
             if p.is_relative() {
                 *p = base.join(&*p);
             }
@@ -677,8 +701,15 @@ pub type RemountTx = std::sync::mpsc::Sender<(String, std::sync::mpsc::Sender<Re
 /// Contexte partagé par le dashboard et la surveillance.
 pub struct Shared {
     pub config: Config,
-    /// Dernière recherche du Nœud sur le réseau local (adresse changée).
-    pub last_lan_search: Mutex<Option<u64>>,
+    /// Nœuds sous identité temporaire du même réseau S3m trouvés sur le
+    /// réseau local (`network.bootstrap#reseau-local`), recherchés en
+    /// permanence.
+    pub lan_to_configure: Mutex<Vec<crate::lan::FoundNode>>,
+    /// Tous les Nœuds annoncés sur le réseau local (dernière recherche).
+    pub lan_found: Mutex<Vec<crate::lan::FoundNode>>,
+    /// Nœuds proposés : réseau local, même IP publique, 20 plus proches
+    /// (`network.decouverte-noeuds`).
+    pub proposed: Mutex<Vec<crate::lan::FoundNode>>,
     /// « Changer de Nœud » demandé (l'application redémarre sur l'assistant).
     pub change_node: std::sync::atomic::AtomicBool,
     /// Accès aux fichiers changé : l'identité redémarre seule (S3m).
@@ -721,6 +752,11 @@ pub struct Shared {
     /// `(secret, codes de secours)` ; état lu chez le Nœud `(actif,
     /// opérations différées)`.
     pub twofa_setup: Mutex<Option<(Vec<u8>, Vec<String>)>>,
+    /// Stockage local (`deploiement.packaging#stockage-local`).
+    pub local_storage: Mutex<crate::local_storage::State>,
+    /// Preuve de la phrase avant l'activation du 2FA
+    /// (`securite.incidents-compromissions#preuve-phrase`).
+    pub phrase_proof: Mutex<s3m_protocol::phrase_proof::State>,
     pub security: Mutex<Option<(bool, Vec<s3m_protocol::exchange::PendingOp>)>>,
     /// Dernière connexion de chaque appareil vue par le Nœud (`PeerId` →).
     pub device_seen: Mutex<std::collections::HashMap<Vec<u8>, s3m_protocol::exchange::DeviceSeen>>,
@@ -731,6 +767,9 @@ pub struct Shared {
     pub wake: tokio::sync::Notify,
     /// Synchronisation en cours.
     pub syncing: std::sync::atomic::AtomicBool,
+    /// Synchronisation demandée par [`sync_now`] : une tâche tourne déjà, elle
+    /// refera un tour (jamais une tâche par fichier).
+    pub sync_requested: std::sync::atomic::AtomicBool,
     pub user_entry: Mutex<UserEntryState>,
     pub attach: Mutex<AttachState>,
     /// Client DHT (si `dht_bootstrap`), pour relire l'entrée du Nœud.
@@ -830,13 +869,16 @@ pub fn status(sh: &Shared) -> Value {
         let mut access = crate::setup::access_form(&current_access(sh), &identity_dir(sh));
         access["titre"] = json!("Configuration — Fichiers");
         let extra = v.as_object_mut().and_then(|o| o.remove("_réglages de l'accès"));
+        let storage = crate::local_storage::forms(sh);
         if let Some(a) = v.get_mut("actions").and_then(|a| a.as_array_mut()) {
             a.push(access);
             if let Some(Value::Array(x)) = extra {
                 a.extend(x);
             }
+            a.extend(storage);
         }
     }
+    v["stockage local"] = crate::local_storage::status(sh);
     v["santé"] = health_status(sh);
     contacts_status(sh, &mut v);
     if sh.drive.is_some() {
@@ -934,7 +976,7 @@ pub fn status(sh: &Shared) -> Value {
           "actions": ["sync_now", "release_old_versions"],
           "configurer": { "accès aux fichiers": "Fichiers", "libération d'espace": "Fichiers" } },
         { "id": "noeud", "titre": "Mon Nœud",
-          "sections": ["remplacement de mon nœud annoncé", "nœud rattaché", "clé d'annonce du nœud", "espace", "rattachement automatique"], "actions": ["admin_node", "change_node"],
+          "sections": ["remplacement de mon nœud annoncé", "nœud rattaché", "clé d'annonce du nœud", "espace", "rattachement automatique", "nœuds à configurer sur le réseau local", "nœuds proposés"], "actions": ["admin_node", "change_node"],
           "configurer": { "nœud rattaché": "Mon Nœud" } },
         { "id": "explorateur", "titre": "Mes fichiers", "cadre": "explorer.html", "sections": [], "actions": [] },
         { "id": "contacts", "titre": "Contacts", "sections": ["contacts", "mon identifiant"],
@@ -947,14 +989,14 @@ pub fn status(sh: &Shared) -> Value {
         { "id": "urgence", "titre": "Écriture d'urgence",
           "sections": ["écriture d'urgence"], "actions": [] },
         { "id": "securite", "titre": "Mon compte",
-          "sections": ["opérations de sécurité en attente", "2FA à réactiver", "utilisateur", "mes appareils", "sécurité renforcée (2FA)", "annuaire (entrée User)", "autorisation de secours", "incidents d'intégrité"], "actions": ["rotate_identity"],
+          "sections": ["opérations de sécurité en attente", "2FA à réactiver", "utilisateur", "mes appareils", "sécurité renforcée (2FA)"], "actions": ["rotate_identity"],
           "configurer": { "utilisateur": "Identité" } },
         { "id": "diagnostic", "titre": "Diagnostic", "sections": [], "actions": [],
-          "onglets de sections": [{ "titre": "État de santé", "sections": ["santé"] },
+          "onglets de sections": [{ "titre": "État de santé", "sections": ["santé", "incidents d'intégrité", "autorisation de secours", "annuaire (entrée User)"] },
                                   { "titre": "Avancé", "sections": ["journal"] }],
           "configurer": { "journal": "Journal" } },
-        { "id": "parametres", "titre": "Paramètres", "sections": ["configuration"],
-          "actions": ["set_pseudo", "set_node_label", "set_access", "set_always_free", "set_auto_free", "set_log_retention"], "onglets": true }
+        { "id": "parametres", "titre": "Paramètres", "sections": ["configuration", "stockage local"],
+          "actions": ["set_pseudo", "set_node_label", "set_access", "set_always_free", "set_auto_free", "set_log_retention", "set_cache", "clear_cache"], "onglets": true }
     ]);
     simple_pages(sh, &mut v, new_phrase.is_some(), setup.is_some());
     v
@@ -1060,13 +1102,13 @@ fn simple_pages(sh: &Shared, v: &mut Value, new_phrase: bool, setup: bool) {
             "sections": ["alerte du nœud", "messages du nœud", "écrire à mon nœud"],
             "actions": ["mark_all_read"] }));
     }
-    pages.push(json!({ "id": "parametres", "titre": "Paramètres", "sections": ["configuration"],
-          "actions": ["set_pseudo", "set_node_label", "set_access", "set_always_free", "set_auto_free", "set_log_retention"], "onglets": true }));
+    pages.push(json!({ "id": "parametres", "titre": "Paramètres", "sections": ["configuration", "stockage local"],
+          "actions": ["set_pseudo", "set_node_label", "set_access", "set_always_free", "set_auto_free", "set_log_retention", "set_cache", "clear_cache"], "onglets": true }));
     v["pages simples"] = json!(pages);
 }
 
 /// Taille lisible (Kio, Mio, Gio, Tio).
-fn human_bytes(n: u64) -> String {
+pub(crate) fn human_bytes(n: u64) -> String {
     let units = ["o", "Kio", "Mio", "Gio", "Tio"];
     let mut x = n as f64;
     let mut i = 0;
@@ -1581,6 +1623,8 @@ fn status_base(sh: &Shared) -> Value {
     let names = sh.names.lock().unwrap().clone();
     json!({
         "titre": "Connecteur S3m",
+        // Réseau du Connecteur (`network.reseaux#executables`).
+        "Réseau": s3m_protocol::network::current().name(),
         "nœud rattaché": {
             "nom": names.node_display(&sh.pub_node),
             "nom publié par l'opérateur": names.node_name,
@@ -1628,6 +1672,8 @@ fn status_base(sh: &Shared) -> Value {
                   "valeurs": { "toujours libérer l'espace": sh.always_free.load(std::sync::atomic::Ordering::Relaxed) },
                   "aide": { "toujours libérer l'espace": "Ne garde aucun contenu de fichier sur cet appareil une fois reçu par votre Nœud et dispersé chez ses partenaires : un voleur de l'ordinateur ne trouve rien quand S3m n'est pas lancé. Chaque ouverture retélécharge le fichier ; hors connexion, seuls les éléments « gardés sur cet appareil » restent lisibles." } }],
         "écriture d'urgence": emergency_status(sh, now),
+        "nœuds à configurer sur le réseau local": lan_to_configure_status(sh),
+        "nœuds proposés": proposed_status(sh),
         "actions": [
             { "nom": "sync_now", "libellé": "Synchroniser maintenant", "champs": [] },
             { "nom": "admin_node", "titre": "Administrer mon Nœud à distance",
@@ -1935,13 +1981,35 @@ fn spawn_user_entry(sh: Arc<Shared>, priv_user: [u8; 32], pub_node: [u8; 32], sa
 /// Surveillance puis synchronisation immédiates (menu, dashboard), même si
 /// la synchronisation automatique est suspendue.
 pub fn sync_now(sh: &Arc<Shared>) {
+    use std::sync::atomic::Ordering::SeqCst;
     let sh = sh.clone();
     sh.scheduler.lock().unwrap().sync_now();
+    // Une seule tâche à la fois : les demandes reçues pendant un tour (un
+    // dossier importé en fait une par fichier) en font faire un de plus.
+    if sh.sync_requested.swap(true, SeqCst) {
+        return;
+    }
     spawn_tracked(&sh.clone(), async move {
-        watch_once(&sh).await;
-        let s2 = sh.clone();
-        let _ = tokio::task::spawn_blocking(move || sync_drive(&s2)).await;
+        while sh.sync_requested.swap(false, SeqCst) {
+            watch_once(&sh).await;
+            let s2 = sh.clone();
+            let _ = tokio::task::spawn_blocking(move || sync_drive(&s2)).await;
+        }
     });
+}
+
+/// Espace local depuis du code asynchrone : toujours hors des fils du
+/// runtime. Une synchronisation garde l'espace en attendant le réseau ;
+/// attendre l'espace sur un fil du runtime peut priver le réseau de fils
+/// et tout bloquer.
+pub async fn with_drive<R: Send + 'static>(
+    d: &Arc<Mutex<Drive>>,
+    f: impl FnOnce(&mut Drive) -> R + Send + 'static,
+) -> R {
+    let d = d.clone();
+    tokio::task::spawn_blocking(move || f(&mut d.lock().unwrap()))
+        .await
+        .expect("tâche de l'espace local")
 }
 
 /// État résumé pour l'icône de la barre des tâches.
@@ -2521,11 +2589,8 @@ fn release_old_versions(sh: &Shared) -> Result<Value, String> {
 /// défaut, l'entrée User de l'annuaire la donnera.
 async fn adopt_known_root(sh: &Shared) {
     let Some(d) = &sh.drive else { return };
-    {
-        let g = d.lock().unwrap();
-        if g.root().fs_root_hash != [0u8; 32] || g.pending() > 0 {
-            return;
-        }
+    if with_drive(d, |g| g.root().fs_root_hash != [0u8; 32] || g.pending() > 0).await {
+        return;
     }
     // CommitRoot neutre : lit la racine courante sans rien changer.
     let read = sh.session.commit_root(&[0u8; 32], &[0u8; 32]);
@@ -2541,7 +2606,7 @@ async fn adopt_known_root(sh: &Shared) {
     // Descripteur gardé par le Nœud d'abord : la phrase de récupération
     // suffit (`crypto.k-self#k-root`).
     if let Some(root) = root_from_node(sh, cur).or_else(|| root_from_set_aside(sh, cur)) {
-        if d.lock().unwrap().adopt_root(root).unwrap_or(false) {
+        if with_drive(d, move |g| g.adopt_root(root).unwrap_or(false)).await {
             eprintln!("version des fichiers reprise");
         }
     }
@@ -2867,6 +2932,35 @@ fn security_status(sh: &Shared, v: &mut Value) {
             "_note": "Si vous n'avez pas demandé une de ces opérations, quelqu'un utilise votre phrase de récupération : annulez-la, activez le 2FA, puis changez d'identité.",
         });
     }
+    let words = s3m_protocol::phrase_proof::word_count(&sh.mnemonic);
+    let positions = {
+        let mut r = [0u8; 8];
+        let _ = getrandom::getrandom(&mut r);
+        let mut st = sh.phrase_proof.lock().unwrap();
+        let had = st.positions.len() == s3m_protocol::phrase_proof::ASKED;
+        let p = st.challenge(&r, words);
+        if !had {
+            save_proof(&sh.config.data_dir, &st);
+        }
+        p
+    };
+    s3m_protocol::phrase_proof::add_to_forms(v, &["prepare_2fa"], &positions, words);
+}
+
+const PROOF_FILE: &str = "preuve-phrase.json";
+
+fn load_proof(dir: &std::path::Path) -> s3m_protocol::phrase_proof::State {
+    std::fs::read(dir.join(PROOF_FILE))
+        .ok()
+        .and_then(|b| serde_json::from_slice(&b).ok())
+        .unwrap_or_default()
+}
+
+fn save_proof(dir: &std::path::Path, st: &s3m_protocol::phrase_proof::State) {
+    let tmp = dir.join(format!("{PROOF_FILE}.tmp"));
+    if std::fs::write(&tmp, serde_json::to_vec_pretty(st).expect("sérialisable")).is_ok() {
+        let _ = std::fs::rename(tmp, dir.join(PROOF_FILE));
+    }
 }
 
 /// Actions du 2FA.
@@ -2880,6 +2974,13 @@ pub fn security_action(sh: &Shared, name: &str, v: &Value) -> Result<Value, Stri
     };
     match name {
         "prepare_2fa" => {
+            let r = {
+                let mut st = sh.phrase_proof.lock().unwrap();
+                let r = st.verify(&sh.mnemonic, &|p| s3m_protocol::phrase_proof::answer_of(v, p), (sh.clock)());
+                save_proof(&sh.config.data_dir, &st);
+                r
+            };
+            r.map_err(|e| e.to_string())?;
             let mut secret = vec![0u8; 20];
             getrandom::getrandom(&mut secret).map_err(|e| e.to_string())?;
             let alphabet = b"ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
@@ -2988,18 +3089,9 @@ fn apply_rotation(sh: &Shared, new_words: &str, salt: &[u8; 16], kc: Option<&cra
             crate::keychain::Keychain::wrap(&cur_keys, &new_master, cur_version + 1)?
         }
     };
-    let now = (sh.clock)();
     let seed = &sh.config.seed_file;
-    // Ancienne phrase gardée (même rangement), puis remplacée.
-    if let Ok(old) = s3m_protocol::vault::read(seed) {
-        let backup = seed.with_extension(format!("seed.revoquee-{now}"));
-        let kept = s3m_protocol::vault::storage(seed) == s3m_protocol::vault::Storage::System
-            && s3m_protocol::vault::protect_system(&backup, old.trim()).is_ok();
-        if !kept {
-            let _ = std::fs::write(&backup, &old);
-            s3m_protocol::vault::restrict(&backup);
-        }
-    }
+    // Ancienne phrase remplacée, pas conservée (compromise : le trousseau
+    // garde les anciennes clés, `securite.incidents-compromissions#rotation-user`).
     s3m_protocol::vault::write(seed, new_words).map_err(|e| e.to_string())?;
     let text = std::fs::read_to_string(&path).map_err(|e| e.to_string())?;
     let mut raw: Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
@@ -3314,16 +3406,36 @@ fn send_releases(sh: &Shared, drive: &mut crate::drive::Drive) {
 
 pub fn sync_drive(sh: &Shared) -> Option<Result<usize, DriveError>> {
     let d = sh.drive.as_ref()?;
-    let mut drive = d.lock().unwrap();
     use std::sync::atomic::Ordering::Relaxed;
-    // Garde-fou : modification massive de fichiers existants (rançongiciel ?).
-    if !sh.mass_change.load(Relaxed) && drive.modified_existing(MASS_CHANGE) >= MASS_CHANGE {
-        sh.mass_change.store(true, Relaxed);
-        sh.paused.store(true, Relaxed);
-        eprintln!("modification massive : synchronisation suspendue");
-        return Some(Ok(0));
+    {
+        let mut drive = d.lock().unwrap();
+        // Garde-fou : modification massive de fichiers existants (rançongiciel ?).
+        if !sh.mass_change.load(Relaxed) && drive.modified_existing(MASS_CHANGE) >= MASS_CHANGE {
+            sh.mass_change.store(true, Relaxed);
+            sh.paused.store(true, Relaxed);
+            eprintln!("modification massive : synchronisation suspendue");
+            return Some(Ok(0));
+        }
     }
     sh.syncing.store(true, Relaxed);
+    // Contenu des fichiers envoyé d'avance, un fichier à la fois, l'espace
+    // libre pendant chaque envoi : l'Explorateur et le lecteur restent
+    // utilisables pendant un gros import. Échec : la synchronisation
+    // ci-dessous réessaie et rapporte l'erreur.
+    loop {
+        let (job, io) = {
+            let mut g = d.lock().unwrap();
+            match g.preseal_next() {
+                Ok(Some(j)) => (j, g.io()),
+                _ => break,
+            }
+        };
+        if job.upload(&*io).is_err() {
+            break;
+        }
+        d.lock().unwrap().preseal_done(job);
+    }
+    let mut drive = d.lock().unwrap();
     history_tick(sh, &mut drive, false);
     // Libérations en attente d'abord : elles rendent du quota.
     send_releases(sh, &mut drive);
@@ -3435,8 +3547,99 @@ pub fn node_candidates(pub_node: &[u8; 32], envelope: &[u8]) -> Vec<Multiaddr> {
     out
 }
 
-/// Période minimale entre deux recherches du Nœud sur le réseau local.
+/// Période des recherches de Nœuds à configurer sur le réseau local.
 pub const LAN_SEARCH_PERIOD_S: u64 = 120;
+
+/// Recherche permanente, toutes les [`LAN_SEARCH_PERIOD_S`] : Nœuds du
+/// réseau local du même réseau S3m (`network.bootstrap#reseau-local`), puis
+/// Nœuds proposés (`network.decouverte-noeuds`) ; le tableau de bord propose
+/// de configurer les Nœuds temporaires.
+fn spawn_lan_search(sh: Arc<Shared>) {
+    spawn_tracked(&sh.clone(), async move {
+        loop {
+            if let Ok(found) = crate::lan::scan(Duration::from_secs(4)).await {
+                *sh.lan_to_configure.lock().unwrap() =
+                    found.iter().filter(|n| n.to_configure).cloned().collect();
+                *sh.lan_found.lock().unwrap() = found;
+            }
+            let lan = sh.lan_found.lock().unwrap().clone();
+            let proposed = crate::discovery::discover(sh.dht.get(), &sh.pub_user, &lan).await;
+            *sh.proposed.lock().unwrap() = proposed;
+            tokio::time::sleep(Duration::from_secs(LAN_SEARCH_PERIOD_S)).await;
+        }
+    });
+}
+
+/// Nœuds proposés (section du tableau de bord), pour « Changer de Nœud ».
+fn proposed_status(sh: &Shared) -> Value {
+    let found = sh.proposed.lock().unwrap().clone();
+    if found.is_empty() {
+        return json!("aucun");
+    }
+    Value::Array(
+        found
+            .iter()
+            .map(|n| {
+                let state = if n.node_id == sh.pub_node {
+                    json!("votre Nœud")
+                } else if n.accepting_users {
+                    json!("accepte de nouveaux utilisateurs")
+                } else {
+                    json!({ "_texte": "prêt", "_badge": "Fermé au rattachement automatique" })
+                };
+                json!({
+                    "nœud": s3m_protocol::pseudo::display(&[n.name.as_deref()], &n.node_id),
+                    "adresse": n.addr,
+                    "trouvé par": n.origin.label(),
+                    "état": state,
+                })
+            })
+            .collect(),
+    )
+}
+
+/// Nœuds à configurer trouvés sur le réseau local (section du tableau de
+/// bord) : appairage par le code affiché sur le Nœud.
+fn lan_to_configure_status(sh: &Shared) -> Value {
+    let found = sh.lan_to_configure.lock().unwrap().clone();
+    if found.is_empty() {
+        return json!("aucun");
+    }
+    Value::Array(
+        found
+            .iter()
+            .map(|n| {
+                json!({
+                    "nœud": format!("{}…", &hex::encode(n.node_id)[..16]),
+                    "adresse": n.addr,
+                    "état": "à configurer (code d'appairage)",
+                    "_actions": [{ "nom": "configure_node", "libellé": "Ouvrir son assistant",
+                                   "champs": ["code d'appairage"],
+                                   "valeurs": { "adresse": n.addr } }],
+                })
+            })
+            .collect(),
+    )
+}
+
+/// Configure un Nœud temporaire du réseau local : appairage par son code,
+/// puis ouverture de son assistant (`deploiement.appairage-admin`). Appelée
+/// depuis un fil bloquant (API locale).
+pub fn configure_node(sh: &Shared, v: &Value) -> Result<Value, String> {
+    let addr = v.get("adresse").and_then(|x| x.as_str()).unwrap_or_default().trim().to_string();
+    let code = v.get("code d'appairage").and_then(|x| x.as_str()).unwrap_or_default().to_string();
+    let known = sh.lan_to_configure.lock().unwrap().iter().any(|n| n.addr == addr);
+    if !known {
+        return Err("numéro hors de la liste".into());
+    }
+    let addr: Multiaddr = addr.parse().map_err(|e| format!("adresse : {e}"))?;
+    tokio::runtime::Handle::current().block_on(async move {
+        let client = crate::admin_client::AdminClient::start()?;
+        let session = client.pair(&addr, &code).await?;
+        let url = crate::remote::serve_remote(session).await?;
+        Ok(json!({ "ok": true, "message": "Nœud appairé : son assistant s'ouvre", "ouvrir": url }))
+    })
+}
 const LEARNED_ADDR_FILE: &str = "node.addr";
 
 /// Adresse du Nœud apprise sur le réseau local, si elle désigne le même
@@ -3520,51 +3723,32 @@ pub async fn watch_once(sh: &Shared) {
         }
     }
     // Toujours injoignable : le Nœud a peut-être changé d'adresse sur le
-    // réseau local (box, DHCP) — recherche mDNS par son identité, au plus
-    // toutes les 2 minutes (`network.bootstrap` § Découverte sur le réseau local).
+    // réseau local (box, DHCP) — annonce mDNS de son identité, d'après la
+    // recherche permanente (`network.bootstrap#reseau-local`) ; l'adresse
+    // qui répond est retenue pour ce réseau S3m.
     if matches!(probe, Err(ExchangeError::Network(_))) {
-        let due = {
-            let mut last = sh.last_lan_search.lock().unwrap();
-            let due = last.is_none_or(|t| now.saturating_sub(t) >= LAN_SEARCH_PERIOD_S);
-            if due {
-                *last = Some(now);
+        let current = sh.session.node_addr();
+        let lan: Vec<Multiaddr> = sh
+            .lan_found
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|n| n.node_id == sh.pub_node && !n.to_configure)
+            .filter_map(|n| n.addr.parse().ok())
+            .collect();
+        for a in lan {
+            if a == current {
+                continue;
             }
-            due
-        };
-        if due {
-            let current = sh.session.node_addr();
-            let found = crate::lan::scan(Duration::from_secs(4))
-                .await
-                .unwrap_or_default();
-            // Autres Nœuds du réseau local : points d'entrée de l'annuaire.
-            if let Some(dht) = sh.dht.get() {
-                let addrs = found
-                    .iter()
-                    .filter(|n| !n.to_configure)
-                    .filter_map(|n| n.addr.parse().ok())
-                    .collect();
-                let _ = dht.add_peers(addrs).await;
-            }
-            for n in found
-                .iter()
-                .filter(|n| n.node_id == sh.pub_node && !n.to_configure)
-            {
-                let Ok(a) = n.addr.parse::<Multiaddr>() else {
-                    continue;
-                };
-                if a == current {
-                    continue;
+            sh.session.set_node_addr(a.clone());
+            probe = sh.session.probe().await;
+            if !matches!(probe, Err(ExchangeError::Network(_))) {
+                if let Err(e) = save_learned_node_addr(&sh.config.data_dir, &a) {
+                    eprintln!("adresse du Nœud : {e}");
                 }
-                sh.session.set_node_addr(a.clone());
-                probe = sh.session.probe().await;
-                if !matches!(probe, Err(ExchangeError::Network(_))) {
-                    if let Err(e) = save_learned_node_addr(&sh.config.data_dir, &a) {
-                        eprintln!("adresse du Nœud : {e}");
-                    }
-                    break;
-                }
-                sh.session.set_node_addr(current.clone());
+                break;
             }
+            sh.session.set_node_addr(current.clone());
         }
     }
     let ok = matches!(probe, Err(ExchangeError::Refused(Refusal::NotFound)));
@@ -3610,6 +3794,7 @@ pub async fn watch_once(sh: &Shared) {
         }
     }
     channel_tick(sh, now, ok).await;
+    crate::local_storage::tick(sh, ok, now).await;
     if ok {
         unsent_tick(sh).await;
         // Mode lecteur : éléments gardés hors connexion, nouveautés copiées.
@@ -3642,10 +3827,10 @@ pub async fn watch_once(sh: &Shared) {
         }
         // Lecture du quota et de l'occupation : validation sans changement
         // de racine (`base = new`).
-        let root = sh
-            .drive
-            .as_ref()
-            .map_or([0; 32], |d| d.lock().unwrap().root_hash());
+        let root = match sh.drive.as_ref() {
+            Some(d) => with_drive(d, |g| g.root_hash()).await,
+            None => [0; 32],
+        };
         // Racine dont le Nœud n'a pas le bloc : ne pas la lui transmettre.
         let missing = root != [0; 32]
             && matches!(
@@ -3680,7 +3865,7 @@ fn state_dir(c: &Config) -> Result<(), DaemonError> {
     Ok(())
 }
 
-const ASSETS: &[Asset] = &[
+pub const ASSETS: &[Asset] = &[
     // Décodeur de QR code jsQR 1.4.0 (Apache-2.0, github.com/cozmo/jsQR).
     (
         "jsqr.js",
@@ -3717,14 +3902,60 @@ const ASSETS: &[Asset] = &[
         "text/javascript; charset=utf-8",
         include_bytes!("../dashboard/i18n.js"),
     ),
+    (
+        "bip39.js",
+        "text/javascript; charset=utf-8",
+        include_bytes!("../dashboard/bip39.js"),
+    ),
 ];
 
 /// Démarre le Connecteur ; rend le contexte et l'URL du dashboard.
+/// Retire `--net <réseau>` (ou `--net=<réseau>`) des arguments et fixe le
+/// réseau du processus (`network.reseaux#executables`) ; mainnet sans option.
+pub fn take_network(args: &mut Vec<String>) -> Result<s3m_protocol::network::Network, String> {
+    let mut net = s3m_protocol::network::Network::Mainnet;
+    let mut i = 0;
+    while i < args.len() {
+        if let Some(v) = args[i].strip_prefix("--net=") {
+            net = v.parse()?;
+            args.remove(i);
+        } else if args[i] == "--net" {
+            let v = args.get(i + 1).ok_or("--net : réseau attendu (mainnet ou testnet)")?;
+            net = v.parse()?;
+            args.drain(i..i + 2);
+        } else {
+            i += 1;
+        }
+    }
+    s3m_protocol::network::set_current(net);
+    Ok(net)
+}
+
+/// Réseau des données (`network.reseaux#stockage`) : fichier `network` du
+/// dossier de données, écrit au premier démarrage ; des données d'un autre
+/// réseau font refuser le démarrage.
+pub fn check_network(data_dir: &Path, n: s3m_protocol::network::Network) -> Result<(), DaemonError> {
+    let marker = data_dir.join("network");
+    match std::fs::read_to_string(&marker) {
+        Ok(s) if s.trim() == n.name() => Ok(()),
+        Ok(s) => Err(DaemonError::Config(format!(
+            "données du réseau {net} : lancez le Connecteur avec --net {net}",
+            net = s.trim()
+        ))),
+        Err(_) => {
+            std::fs::create_dir_all(data_dir).map_err(|e| DaemonError::Config(e.to_string()))?;
+            std::fs::write(&marker, n.name()).map_err(|e| DaemonError::Config(e.to_string()))?;
+            Ok(())
+        }
+    }
+}
+
 pub async fn start(
     config: Config,
     clock: Arc<dyn Fn() -> u64 + Send + Sync>,
 ) -> Result<(Arc<Shared>, String), DaemonError> {
     state_dir(&config)?;
+    check_network(&config.data_dir, s3m_protocol::network::current())?;
     let mnemonic = s3m_protocol::vault::read(&config.seed_file).map_err(|e| DaemonError::Config(e.to_string()))?;
     let (priv_user, pub_user) = user_keys(&mnemonic, config.identity_index)?;
     // Après une rotation : version courante et anciennes clés du trousseau.
@@ -3747,7 +3978,7 @@ pub async fn start(
     // ses appareils (alerte de nouvel appareil) sans pouvoir les relier à
     // ceux vus par un autre Nœud.
     let device = device_key(&config.data_dir)?;
-    let mut seed = b"s3m/appareil-libp2p".to_vec();
+    let mut seed = s3m_protocol::network::tag_bytes(b"s3m/appareil-libp2p");
     seed.extend_from_slice(&device);
     seed.extend_from_slice(&pub_node);
     let keypair = libp2p::identity::Keypair::ed25519_from_bytes(s3m_core::symmetric_suite::hash_sha256(&seed))
@@ -3755,7 +3986,7 @@ pub async fn start(
     let client = BlockClient::start_with(keypair)?;
     let session = NodeSession::new(client, addr, &priv_user, &pub_user, &pub_node, &salt)?;
     let device_id: [u8; 16] = {
-        let mut s = b"s3m/appareil-id".to_vec();
+        let mut s = s3m_protocol::network::tag_bytes(b"s3m/appareil-id");
         s.extend_from_slice(&device);
         s3m_core::symmetric_suite::hash_sha256(&s)[..16].try_into().unwrap()
     };
@@ -3775,17 +4006,22 @@ pub async fn start(
     let drive = match config.mount_point.is_some() || config.access.as_deref() == Some("dossier") {
         false => None,
         true => Some(Arc::new(Mutex::new(
-            Drive::open(
-                Arc::new(NodeIo {
-                    session: session.clone(),
-                    runtime: tokio::runtime::Handle::current(),
-                    rescue: Some(rescue.clone()),
-                    unsent: Some(unsent.clone()),
-                }),
-                master,
-                config.data_dir.join("workspace"),
-                clock.clone(),
-            )
+            crate::block_cache::BlockCache::open(&crate::local_storage::cache_dir(&config), config.cache_max_bytes)
+                .map_err(crate::drive::DriveError::from)
+                .and_then(|cache| {
+                    Drive::open_with_cache(
+                        Arc::new(NodeIo {
+                            session: session.clone(),
+                            runtime: tokio::runtime::Handle::current(),
+                            rescue: Some(rescue.clone()),
+                            unsent: Some(unsent.clone()),
+                        }),
+                        master,
+                        config.data_dir.join("workspace"),
+                        clock.clone(),
+                        Arc::new(cache),
+                    )
+                })
             .map(|mut d| {
                 // Historique gardé par défaut, aligné ensuite sur le Nœud
                 // (`protocols.historique-versions`).
@@ -3809,6 +4045,8 @@ pub async fn start(
         history: Mutex::new(None),
         unsent: Some(unsent),
         twofa_setup: Mutex::new(None),
+        local_storage: Mutex::new(Default::default()),
+        phrase_proof: Mutex::new(load_proof(&config.data_dir)),
         security: Mutex::new(None),
         device_seen: Mutex::new(std::collections::HashMap::new()),
         migration_offer: Mutex::new((crate::bootstrap::Migration::None, 0)),
@@ -3816,6 +4054,7 @@ pub async fn start(
         devices: Mutex::new(devices),
         device_id,
         syncing: Default::default(),
+        sync_requested: Default::default(),
         user_entry: Mutex::new(UserEntryState::default()),
         attach: Mutex::new(AttachState::default()),
         dht: std::sync::OnceLock::new(),
@@ -3830,7 +4069,9 @@ pub async fn start(
         tasks: Mutex::new(Vec::new()),
         stoppers: Mutex::new(Vec::new()),
         node_entry_read_at: Mutex::new(0),
-        last_lan_search: Mutex::new(None),
+        lan_to_configure: Mutex::new(Vec::new()),
+        lan_found: Mutex::new(Vec::new()),
+        proposed: Mutex::new(Vec::new()),
         change_node: Default::default(),
         restart_identity: Default::default(),
         free_after_s: Arc::new(config.free_after_days.saturating_mul(86_400).into()),
@@ -3876,6 +4117,9 @@ pub async fn start(
             if let Some(r) = crate::share_ops::action(&sh, name, &v) {
                 return r;
             }
+            if let Some(r) = crate::local_storage::action(&sh, name, &v) {
+                return r;
+            }
             match name {
                 "set_mount_point" => set_mount_point(&sh, &v),
                 "set_access" => set_access(&sh, &v),
@@ -3908,6 +4152,7 @@ pub async fn start(
                     Ok(json!({ "ok": true, "message": "Synchronisation reprise" }))
                 }
                 "admin_node" => admin_node(&sh.config.node.addr, &sh.config.data_dir, &v),
+                "configure_node" => configure_node(&sh, &v),
                 "send_node_message"
                 | "mark_message_read"
                 | "mark_all_read"
@@ -3948,6 +4193,7 @@ pub async fn start(
     if !config.dht_bootstrap.is_empty() {
         spawn_user_entry(shared.clone(), priv_user, pub_node, salt.clone());
     }
+    spawn_lan_search(shared.clone());
     if shared.drive.is_some() {
         adopt_known_root(&shared).await;
         ensure_keys(&shared);
@@ -3968,10 +4214,10 @@ pub async fn start(
                     .unwrap()
                     .take_due((sh.clock)())
                     .is_empty();
-                let pending = sh
-                    .drive
-                    .as_ref()
-                    .is_some_and(|d| d.lock().unwrap().pending() > 0);
+                let pending = match sh.drive.as_ref() {
+                    Some(d) => with_drive(d, |g| g.pending() > 0).await,
+                    None => false,
+                };
                 let retry = pending && sh.drive_status.lock().unwrap().last_sync_error.is_some();
                 if due || retry {
                     let s2 = sh.clone();
@@ -4092,8 +4338,8 @@ pub fn access_mode(c: &Config) -> &'static str {
 }
 
 /// Emplacement du dossier synchronisé.
-/// Par défaut `%USERPROFILE%\S3m`, ou `%USERPROFILE%\S3m <n>` pour une
-/// identité ajoutée (`…\identites\<n>\connector.json`) : Windows refuse
+/// Par défaut `%USERPROFILE%\S3m` pour l'identité n° 1, ou
+/// `%USERPROFILE%\S3m <n>` pour les autres (`…\identites\<n>\connector.json`) : Windows refuse
 /// un dossier synchronisé dans un autre (`deploiement.packaging#plusieurs-identites`).
 pub fn folder_path(c: &Config) -> PathBuf {
     c.folder.clone().unwrap_or_else(|| {
@@ -4101,6 +4347,7 @@ pub fn folder_path(c: &Config) -> PathBuf {
             .source
             .as_deref()
             .and_then(identity_number)
+            .filter(|n| *n > 1)
             .map(|n| format!("S3m {n}"))
             .unwrap_or_else(|| "S3m".into());
         std::env::var_os("USERPROFILE")
@@ -4110,8 +4357,9 @@ pub fn folder_path(c: &Config) -> PathBuf {
     })
 }
 
-/// Numéro d'une identité ajoutée d'après le chemin de sa configuration
-/// (`…\identites\<n>\connector.json`) ; `None` pour l'identité d'origine.
+/// Numéro d'une identité d'après le chemin de sa configuration
+/// (`…\identites\<n>\connector.json`) ; `None` pour une identité d'origine
+/// encore à la racine (pas encore rangée).
 pub fn identity_number(config_file: &Path) -> Option<u32> {
     let dir = config_file.parent()?;
     (dir.parent()?.file_name()? == "identites")
@@ -4489,7 +4737,7 @@ pub fn drive_free(sh: &Shared, v: &Value) -> Result<Value, String> {
 
 /// Écrit une clé de `connector.json`.
 #[cfg_attr(not(all(windows, feature = "folder")), allow(dead_code))]
-fn write_config_key(sh: &Shared, key: &str, value: Value) -> Result<(), String> {
+pub(crate) fn write_config_key(sh: &Shared, key: &str, value: Value) -> Result<(), String> {
     let path = sh
         .config
         .source
@@ -4558,7 +4806,10 @@ async fn always_free_tick(sh: &Shared) {
         return;
     }
     let undispersed = sh.unsent.as_ref().is_some_and(|u| u.usage().0 > 0);
-    let pending = sh.drive.as_ref().is_some_and(|d| d.lock().unwrap().pending() > 0);
+    let pending = match sh.drive.as_ref() {
+        Some(d) => with_drive(d, |g| g.pending() > 0).await,
+        None => false,
+    };
     if undispersed || pending {
         return;
     }
@@ -4826,7 +5077,7 @@ pub async fn emergency_tick(sh: &Arc<Shared>) {
     sh.emergency.lock().unwrap().last_attempt = Some(now);
     match deposit(sh, &build, now).await {
         Ok(seq) => {
-            if let Err(e) = drive.lock().unwrap().emergency_confirm(&build) {
+            if let Err(e) = with_drive(&drive, move |g| g.emergency_confirm(&build)).await {
                 sh.emergency.lock().unwrap().last_error = Some(e.to_string());
             } else {
                 let mut e = sh.emergency.lock().unwrap();
@@ -4979,10 +5230,7 @@ fn record_deposit(sh: &Shared, c: &crate::emergency::Candidate, hash: &[u8; 32])
 /// Nœud revenu : réconcilie un dépôt fait par un autre Connecteur, puis
 /// libère les partenaires une fois les modifications validées.
 async fn reconcile_emergency(sh: &Arc<Shared>, drive: &Arc<Mutex<Drive>>, now: u64) {
-    let (pending, current) = {
-        let d = drive.lock().unwrap();
-        (d.pending(), d.emergency_current())
-    };
+    let (pending, current) = with_drive(drive, |d| (d.pending(), d.emergency_current())).await;
     // Dépôt d'un autre Connecteur, construit sur notre racine.
     if pending == 0 {
         adopt_from_manifest(sh, drive, now).await;
@@ -5041,7 +5289,7 @@ async fn adopt_from_manifest(sh: &Arc<Shared>, drive: &Arc<Mutex<Drive>>, now: u
     let Ok((_, m)) = open_emergency_entry(&k, &env) else {
         return;
     };
-    let root = drive.lock().unwrap().root_hash();
+    let root = with_drive(drive, |g| g.root_hash()).await;
     let Some(change) = m.pending_root(&root).copied() else {
         return;
     };
@@ -5077,14 +5325,12 @@ async fn adopt_from_manifest(sh: &Arc<Shared>, drive: &Arc<Mutex<Drive>>, now: u
     if !committed && current != change.new_root.to_vec() {
         return;
     }
-    let adopted = drive.lock().unwrap().advance_root(
-        &root,
-        Root {
-            fs_root_hash: change.new_root,
-            encryption_salt: change.encryption_salt,
-            key_version: change.key_version,
-        },
-    );
+    let next_root = Root {
+        fs_root_hash: change.new_root,
+        encryption_salt: change.encryption_salt,
+        key_version: change.key_version,
+    };
+    let adopted = with_drive(drive, move |g| g.advance_root(&root, next_root)).await;
     if !matches!(adopted, Ok(true)) {
         return;
     }

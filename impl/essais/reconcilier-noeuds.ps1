@@ -18,14 +18,17 @@
 param(
     [string]$Racine = "D:\nodes",
     [switch]$SansRelance,
+    # Réseau des Nœuds d'essai (network.reseaux) : testnet par défaut.
+    [ValidateSet("mainnet", "testnet")]
+    [string]$Net = "testnet",
     [string]$Exe = (Join-Path $PSScriptRoot "..\dist\windows\s3m-node.exe")
 )
 $ErrorActionPreference = "Stop"
 
 $Exe = (Resolve-Path $Exe).Path
 & (Join-Path $PSScriptRoot "arreter-noeuds.ps1") -Racine $Racine -Exe $Exe
-& $Exe essais-reconcilier $Racine
+& $Exe --net $Net essais-reconcilier $Racine
 if ($LASTEXITCODE -ne 0) { throw "échec de la réconciliation" }
 if (-not $SansRelance) {
-    & (Join-Path $PSScriptRoot "lancer-noeuds.ps1") -Racine $Racine -Exe $Exe
+    & (Join-Path $PSScriptRoot "lancer-noeuds.ps1") -Racine $Racine -Exe $Exe -Net $Net
 }

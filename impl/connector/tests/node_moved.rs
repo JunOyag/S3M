@@ -1,9 +1,9 @@
-//! Le Nœud change d'adresse sur le réseau local : le Connecteur le retrouve
-//! par mDNS grâce à son identité et retient la nouvelle adresse
-//! (`network.bootstrap` § Découverte sur le réseau local) ; « Changer de
-//! Nœud » met l'ancienne configuration de côté (`deploiement.packaging`).
+//! « Changer de Nœud » met l'ancienne configuration de côté
+//! (`deploiement.packaging`). Un Nœud qui change d'adresse sur le réseau
+//! local est retrouvé par son annonce mDNS (`network.bootstrap` § Découverte
+//! sur le réseau local) ; l'adresse est retenue pour le réseau S3m courant.
 
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use libp2p::Multiaddr;
 use s3m_connector::daemon::*;
@@ -44,12 +44,13 @@ async fn connector_finds_its_node_again_after_an_address_change() {
         },
     );
     let node = node_start(NetConfig {
+        network: s3m_protocol::network::Network::Mainnet,
         node_seed: NODE,
         listen: vec!["/ip4/0.0.0.0/tcp/0".parse().unwrap()],
         bootstrap: vec![],
         vdf: Arc::new(|_, _| Ok(true)),
         clock: Arc::new(|| 1),
-        service: Arc::new(Mutex::new(ns)),
+        service: Arc::new(s3m_node::service_lock::ServiceLock::new(ns)),
         upnp: false,
         relay_server: false,
         relay_limits: RelayLimits::default(),
@@ -90,17 +91,19 @@ async fn connector_finds_its_node_again_after_an_address_change() {
         free_after_days: 0,
         always_free: false,
         keep_offline: vec![],
+        cache_dir: None,
+        cache_max_bytes: s3m_connector::block_cache::DEFAULT_MAX_BYTES,
         source: None,
     };
     let (shared, _) = start(config, Arc::new(|| 1_000_000)).await.unwrap();
-    // L'annonce mDNS d'un Nœud tout juste démarré peut manquer une recherche :
-    // comme en production (nouvelle recherche toutes les 2 min), on réessaie.
-    for _ in 0..4 {
+    // Recherche permanente sur le réseau local (au démarrage puis toutes les
+    // 2 min) : le Nœud annoncé par mDNS est retrouvé par son identité.
+    for _ in 0..30 {
         watch_once(&shared).await;
         if shared.health.lock().unwrap().reachable == Some(true) {
             break;
         }
-        *shared.last_lan_search.lock().unwrap() = None;
+        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
     }
     assert_eq!(
         shared.health.lock().unwrap().reachable,

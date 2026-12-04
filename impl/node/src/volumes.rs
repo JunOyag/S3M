@@ -7,7 +7,7 @@ use std::collections::HashSet;
 use std::fs;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use ed25519_dalek::{Signer, SigningKey, Verifier, VerifyingKey};
 use s3m_core::symmetric_suite::{canonical_encode, hash_sha256};
@@ -36,7 +36,7 @@ pub struct Marker {
 }
 
 fn marker_message(node_id: &[u8; 32], volume_id: u32) -> Vec<u8> {
-    let mut m = canonical_encode(&[MARKER_LABEL.as_bytes()]);
+    let mut m = canonical_encode(&[s3m_protocol::network::tag(MARKER_LABEL).as_bytes()]);
     m.extend_from_slice(node_id);
     m.extend_from_slice(&volume_id.to_be_bytes());
     m
@@ -340,7 +340,7 @@ pub struct ImportCounts {
 /// Un tour d'import des blocs mis de côté sur `mount`. Rend vrai quand tout
 /// est traité. Un partenaire injoignable laisse son conteneur pour plus tard.
 pub async fn import_step<F: Fabric + ?Sized>(
-    service: &Arc<Mutex<NodeService>>,
+    service: &Arc<crate::service_lock::ServiceLock<NodeService>>,
     dispersal: &tokio::sync::Mutex<DispersalState>,
     fabric: &F,
     mount: &Path,
@@ -363,7 +363,7 @@ pub async fn import_step<F: Fabric + ?Sized>(
 }
 
 async fn import_file<F: Fabric + ?Sized>(
-    service: &Arc<Mutex<NodeService>>,
+    service: &Arc<crate::service_lock::ServiceLock<NodeService>>,
     dispersal: &tokio::sync::Mutex<DispersalState>,
     fabric: &F,
     file: &ImportFile,

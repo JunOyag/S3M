@@ -118,6 +118,48 @@ pub fn chain_hashes(
     Ok(out)
 }
 
+/// Blocs d'un fichier présents d'affilée depuis `first` (la chaîne s'arrête
+/// au premier bloc absent ou illisible) ; `complete` si toute la chaîne y est.
+pub fn file_chain_prefix(
+    first: &BlockHash,
+    k_elem: &[u8; 32],
+    get: &dyn Fn(&BlockHash) -> Option<Vec<u8>>,
+) -> (Vec<BlockHash>, bool) {
+    let mut out = Vec::new();
+    let mut cursor = Some(*first);
+    while let Some(h) = cursor {
+        let Some(frame) = get(&h) else { return (out, false) };
+        let next = derive_k_block_from_elem(k_elem, out.len() as u32)
+            .ok()
+            .and_then(|k| open_block(&k, &BLOCK_HEADER, &frame).ok())
+            .and_then(|clear| {
+                let b = flatbuffers::root::<fs::FileBlock>(&clear).ok()?;
+                next_hash_of(b.next_hash()).ok()
+            });
+        let Some(next) = next else { return (out, false) };
+        out.push(h);
+        cursor = next;
+    }
+    (out, true)
+}
+
+/// Données du bloc n° `index` d'un fichier (hash vérifié).
+pub fn read_file_block(
+    hash: &BlockHash,
+    index: u32,
+    k_elem: &[u8; 32],
+    get: &dyn Fn(&BlockHash) -> Option<Vec<u8>>,
+) -> Result<Vec<u8>, FsError> {
+    let frame = get(hash).ok_or(FsError::MissingBlock)?;
+    if hash_sha256(&frame) != *hash {
+        return Err(FsError::HashMismatch);
+    }
+    let k = derive_k_block_from_elem(k_elem, index)?;
+    let clear = open_block(&k, &BLOCK_HEADER, &frame)?;
+    let b = flatbuffers::root::<fs::FileBlock>(&clear).map_err(|_| FsError::Format("FileBlock"))?;
+    Ok(b.data().map(|d| d.bytes().to_vec()).unwrap_or_default())
+}
+
 /// Lit et déchiffre la chaîne qui commence à `first` ; `next(clear)` rend le
 /// `next_hash` du bloc déchiffré.
 fn open_chain(

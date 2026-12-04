@@ -1,6 +1,6 @@
 //! Page « Explorateur » du dashboard Connecteur : actions sur l'espace.
 
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use s3m_connector::daemon::*;
 use s3m_node::exchange::{BlockServer, NodeService, UserAccount};
@@ -37,7 +37,7 @@ async fn explorer_creates_uploads_reads_moves_and_deletes() {
     // Sans historique : les blocs remplacés sont libérés aussitôt.
     ns.history_retention_s = 0;
     let clock: Arc<dyn Fn() -> u64 + Send + Sync> = Arc::new(|| 1_000_000);
-    let service = Arc::new(Mutex::new(ns));
+    let service = Arc::new(s3m_node::service_lock::ServiceLock::new(ns));
     let node = BlockServer::start(
         NODE,
         "/ip4/127.0.0.1/tcp/0".parse().unwrap(),
@@ -70,6 +70,8 @@ async fn explorer_creates_uploads_reads_moves_and_deletes() {
         free_after_days: 0,
         always_free: false,
         keep_offline: vec![],
+        cache_dir: None,
+        cache_max_bytes: s3m_connector::block_cache::DEFAULT_MAX_BYTES,
         source: None,
     };
     let (sh, _) = start(config, clock).await.unwrap();
@@ -185,7 +187,7 @@ async fn explorer_creates_uploads_reads_moves_and_deletes() {
     assert_eq!(l["entrées"].as_array().unwrap().iter().find(|e| e["nom"] == "loin.txt").unwrap()["indisponible"], true);
     sh.health.lock().unwrap().reachable = Some(true);
     act("explorer_delete", json!({ "chemin": "/loin.txt" })).unwrap();
-    let used = |s: &Arc<Mutex<NodeService>>| s.lock().unwrap().users[&pub_user].used_bytes;
+    let used = |s: &Arc<s3m_node::service_lock::ServiceLock<NodeService>>| s.lock().unwrap().users[&pub_user].used_bytes;
     let before = used(&service);
     assert!(before > 0);
     act("explorer_delete", json!({ "chemin": "/Photos" })).unwrap();

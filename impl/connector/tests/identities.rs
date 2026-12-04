@@ -14,8 +14,10 @@ fn app(name: &str) -> std::path::PathBuf {
 #[test]
 fn identities_are_listed_added_and_set_aside() {
     let a = app("list");
-    // Premier lancement : l'origine seule, même non configurée (assistant).
-    assert_eq!(list(&a), vec![(1, a.clone())]);
+    // Premier lancement : `identites\1`, même non configurée (assistant).
+    assert_eq!(list(&a), vec![(1, a.join("identites").join("1"))]);
+    // Identité d'origine encore à la racine (rangement pas encore fait) :
+    // numéro 1, les suivantes à partir de 2.
     std::fs::write(a.join("connector.json"), "{}").unwrap();
     std::fs::write(a.join("user.seed"), "mots").unwrap();
     std::fs::create_dir_all(a.join("logs")).unwrap();
@@ -67,6 +69,49 @@ fn identities_are_listed_added_and_set_aside() {
     let solo = app("solo");
     std::fs::write(solo.join("connector.json"), "{}").unwrap();
     assert!(set_aside(&solo, &solo, 1).is_err());
+}
+
+/// Rangement de l'identité d'origine dans `identites\1` (2026-12-02) :
+/// ses fichiers quittent la racine, ceux de l'application y restent.
+#[test]
+fn the_origin_identity_is_moved_into_identites_1() {
+    // Premier lancement : `identites\1` créé pour l'assistant.
+    let a = app("arrange-new");
+    assert_eq!(arrange(&a).unwrap(), None);
+    assert!(a.join("identites").join("1").is_dir());
+    assert_eq!(list(&a), vec![(1, a.join("identites").join("1"))]);
+    assert_eq!(next_dir(&a).unwrap().0, 1, "assistant pas terminé : même numéro");
+    // Installation d'avant : identité à la racine, une autre en n° 2.
+    let b = app("arrange-old");
+    std::fs::write(b.join("connector.json"), "{}").unwrap();
+    std::fs::write(b.join("user.seed"), "mots").unwrap();
+    std::fs::create_dir_all(b.join("data").join("workspace")).unwrap();
+    std::fs::write(b.join("data").join("workspace").join("journal.json"), "{}").unwrap();
+    std::fs::create_dir_all(b.join("logs")).unwrap();
+    std::fs::write(b.join("logs").join("s3m.log"), "x").unwrap();
+    std::fs::write(b.join("s3m.lock"), "").unwrap();
+    std::fs::write(b.join("setup.url"), "u").unwrap();
+    let (_, d2) = next_dir(&b).unwrap();
+    std::fs::write(d2.join("connector.json"), "{}").unwrap();
+    let to = arrange(&b).unwrap().expect("déplacée");
+    assert_eq!(to, b.join("identites").join("1"));
+    assert!(to.join("connector.json").exists() && to.join("user.seed").exists());
+    assert!(to.join("data").join("workspace").join("journal.json").exists());
+    assert!(!b.join("connector.json").exists() && !b.join("data").exists());
+    assert!(b.join("logs").join("s3m.log").exists() && b.join("s3m.lock").exists() && b.join("setup.url").exists());
+    assert_eq!(list(&b), vec![(1, to.clone()), (2, d2.clone())]);
+    assert_eq!(arrange(&b).unwrap(), None, "déjà rangée");
+    assert_eq!(next_dir(&b).unwrap().0, 3);
+    // Archivée puis réactivée : premier numéro libre à partir de 1.
+    let ar = set_aside(&b, &to, 9).unwrap();
+    assert!(ar.ends_with("1.retiree-9"));
+    assert!(set_aside(&b, &d2, 10).is_ok());
+    let solo = app("arrange-solo");
+    std::fs::write(solo.join("connector.json"), "{}").unwrap();
+    let one = arrange(&solo).unwrap().unwrap();
+    assert!(set_aside(&solo, &one, 1).is_err(), "la seule identité ne se retire pas");
+    let (n, _) = restore(&b, &ar).unwrap();
+    assert_eq!(n, 1);
 }
 
 #[test]
@@ -132,10 +177,13 @@ fn each_identity_gets_its_own_synced_folder() {
         c
     };
     let first = cfg(a.join("connector.json"));
+    let ranged = cfg(a.join("identites").join("1").join("connector.json"));
     let second = cfg(a.join("identites").join("2").join("connector.json"));
     assert_eq!(identity_number(first.source.as_ref().unwrap()), None);
+    assert_eq!(identity_number(ranged.source.as_ref().unwrap()), Some(1));
     assert_eq!(identity_number(second.source.as_ref().unwrap()), Some(2));
     assert!(folder_path(&first).ends_with("S3m"));
+    assert!(folder_path(&ranged).ends_with("S3m"), "n° 1 rangée : même dossier qu'avant");
     assert!(folder_path(&second).ends_with("S3m 2"));
 }
 

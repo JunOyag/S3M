@@ -67,6 +67,12 @@ pub fn match_fingerprint(fp: &str, candidates: &[Id]) -> Option<Id> {
 /// identités de ce poste (`dht_peers.json`).
 pub fn entry_points(app_dir: &Path, lan: &[String]) -> Vec<Multiaddr> {
     let mut out: Vec<Multiaddr> = lan.iter().filter_map(|a| a.parse().ok()).collect();
+    // Liste d'amorçage de confiance du réseau sélectionné (`network.reseaux`).
+    out.extend(
+        s3m_protocol::network::bootstrap(s3m_protocol::network::current())
+            .iter()
+            .filter_map(|a| a.parse::<Multiaddr>().ok()),
+    );
     let mut files = vec![app_dir.join("data").join("dht_peers.json")];
     if let Ok(rd) = std::fs::read_dir(app_dir.join("identites")) {
         files.extend(rd.flatten().map(|e| e.path().join("data").join("dht_peers.json")));

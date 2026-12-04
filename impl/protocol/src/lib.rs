@@ -26,6 +26,8 @@ mod generated;
 pub use generated::s3m as fb;
 
 pub mod admin;
+pub mod boot_mainnet;
+pub mod boot_testnet;
 pub mod dht;
 pub mod dispersal;
 pub mod emergency;
@@ -38,6 +40,8 @@ pub mod layout;
 pub mod local_api;
 pub mod local_fs;
 pub mod message;
+pub mod network;
+pub mod phrase_proof;
 pub mod pseudo;
 pub mod share;
 pub mod snapshot;

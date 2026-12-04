@@ -714,3 +714,119 @@ quota, quelle que soit la taille réelle de ses fichiers.
 effacement physique après 24 h et seulement quand tout le stripe est
 libéré ; rattrapage manuel par `ListBlocks`. Spécifié dans
 `docs/04-protocols/echange-blocs.md` § Libération des blocs.
+
+## network.traversee-nat / network.bootstrap — Adresses publiées, mDNS et amorçage du Nœud
+
+**Constat** (2026-11-30) : les adresses directes et via relais d'un Nœud
+reprenaient l'IP de son Nœud d'amorçage (adresse observée par un pair du
+même réseau local, relais d'adresse privée) ; les adresses de réseau local
+étaient publiées dans l'annuaire (ajout du 2026-11-22) ; tout Nœud
+configuré s'annonçait par mDNS.
+
+**Résolution** (utilisateur, 2026-11-30) :
+1. Configuration initiale d'un Nœud à configurer : UPnP désactivé, mDNS
+   activé ; dès l'identité fixée dans l'assistant : UPnP activé, mDNS
+   désactivé, `node.json` sauvegardé. `s3m-node init --identite` et les
+   Nœuds existants gardent leur configuration.
+2. Seul un Nœud à configurer s'annonce sur le réseau local ; il ne publie
+   rien. Plus de détection de jumeau par mDNS (relecture de l'annuaire
+   seule).
+3. Publication : adresse/port publics paramétrés, sinon adresse publique de
+   la box et port ouverts par UPnP, sinon aucune adresse directe ; relais
+   d'adresse publique gardés ; jamais d'adresse de réseau local, sans
+   exception (essais compris).
+4. Adresses d'amorçage : uniquement pour rejoindre le réseau (Kademlia de
+   proche en proche, entrées locales remplacées par les plus récentes de
+   l'annuaire), jamais comme adresses du Nœud.
+
+Spécifié dans `network.traversee-nat` § Annonce des adresses,
+`network.bootstrap` § Découverte sur le réseau local et § Amorçage d'un
+Nœud, `deploiement.appairage-admin` § Identité temporaire.
+
+## network.bootstrap (connector) — Point d'entrée d'un Connecteur neuf
+
+**Constat** (2026-11-30) : conséquence du point 2 ci-dessus. L'assistant de
+premier lancement du Connecteur prenait comme points d'entrée de l'annuaire
+les Nœuds configurés du réseau local ; ils ne s'annoncent plus. Sur un poste
+neuf (aucune autre identité, donc aucun `dht_peers.json`), seule une adresse
+saisie à la main permet de joindre l'annuaire. La recherche d'un Nœud par
+son identité sur le réseau local (`find_node`, fichier `node.addr`) ne
+trouve plus rien.
+
+**Question** : faut-il une liste d'amorçage par défaut livrée avec le
+Connecteur (Nœuds publics connus), ou l'adresse saisie suffit-elle ? Faut-il
+retirer du Connecteur la recherche mDNS de Nœuds configurés, devenue inutile ?
+
+**Impact si non résolu** : contournable — saisie de l'adresse du Nœud dans
+l'assistant.
+
+**Résolution** (utilisateur, 2026-11-30) : le Connecteur neuf doit détecter
+un Nœud temporaire du même réseau. La recherche mDNS du Connecteur est
+donc gardée : elle trouve les Nœuds à configurer, confirmés par le `hello`
+du canal d'administration, lié au réseau (un Nœud temporaire de l'autre
+réseau est écarté). Pour un Nœud configuré, la liste d'amorçage de confiance
+inscrite dans le code (`network.reseaux`) donne l'accès à l'annuaire ; une
+adresse saisie reste possible. Test : `lan_setup::a_new_connector_finds_a_temporary_node_of_its_own_network_only`.
+Précision (utilisateur, 2026-11-30) : la recherche des Nœuds temporaires est
+**permanente**, y compris pour un Connecteur configuré et en marche (toutes
+les 2 min, avec « Ouvrir son assistant » dans son tableau de bord), en plus
+de l'annuaire joint par la liste de confiance du réseau sélectionné.
+
+## network.reseaux — Réseaux mainnet et testnet hermétiques
+
+**Arbitrage** (utilisateur, 2026-11-30) : deux réseaux, `mainnet` (défaut)
+et `testnet`, choisis par `--net`. Identité distincte par réseau (indice
+dans le chemin de dérivation) ; **les deux réseaux marqués explicitement**
+(toute chaîne `s3m/…` devient `s3m/<réseau>/…`) — toutes les identités,
+entrées et données antérieures deviennent invalides ; transport isolé par
+prologue Noise et protocoles préfixés, QUIC gardé. Listes d'amorçage en dur
+(`boot_mainnet.rs`, `boot_testnet.rs`). Spécifié dans `network.reseaux`.
+
+## network.reseaux — PeerId du Nœud d'amorçage testnet
+
+**Constat** (2026-11-30) : les deux adresses d'amorçage fournies portent le
+même `PeerId` (`12D3KooWR7WE…`). Avec une identité distincte par réseau, un
+même Nœud a deux `PeerId` différents ; et le chemin de dérivation changeant,
+le `PeerId` mainnet changera lui aussi.
+
+**Question** : quels `PeerId` inscrire, une fois le Nœud d'amorçage relancé
+sur chaque réseau avec les nouveaux formats ?
+
+**Impact si non résolu** : bloquant pour l'amorçage automatique (le pair ne
+présente pas le `PeerId` attendu, connexion refusée) ; contournable par une
+adresse `bootstrap` dans la configuration.
+
+**Résolution partielle** (utilisateur, 2026-11-30) : testnet —
+`12D3KooWCtudj9sVgBHZg3hgxh3qvAnEKojWLurU87ELeMBANL4Q` (Nœud relancé sur
+testnet), inscrit dans `boot_testnet.rs`. Mainnet : `PeerId` encore à fournir
+(l'ancien `12D3KooWR7WE…` date d'avant le marquage des réseaux).
+
+## network.reseaux — Protocoles libp2p standard sur QUIC
+
+**Constat** (2026-11-30) : sur QUIC (sans Noise), les protocoles libp2p
+standard (relais circuit v2, AutoNAT, DCUtR) ont des noms fixes, non
+préfixables par le réseau. Règle retenue : fermeture des connexions sans
+Identify du même réseau (10 s), aucune requête relais/AutoNAT servie avant.
+
+**Question** : la fenêtre avant Identify suffit-elle, ou faut-il un filtrage
+en amont (comportement libp2p dédié qui refuse les flux standard des pairs
+non identifiés) ? À trancher à l'implémentation de la partie node.
+
+**Impact si non résolu** : contournable — fenêtre courte, aucune donnée S3m
+échangée (protocoles S3m préfixés).
+
+## network.decouverte-noeuds — Découverte de Nœuds ; mDNS des Nœuds configurés rétabli
+
+**Arbitrage** (utilisateur, 2026-11-30) : le Connecteur propose les Nœuds
+du réseau local, de la même adresse IP publique (fournisseurs Kademlia sur
+`SHA-256("s3m/<réseau>/ip-publique/v1" ‖ IP)`, vérifiés par l'entrée Node)
+et les 20 plus proches de `pub_user` ; dans l'assistant et le tableau de
+bord ; Nœud de la même box joint par adresse locale (mDNS), puis publique,
+puis relais. **Révision de l'arbitrage « adresses publiées, mDNS » du même
+jour** : l'annonce mDNS d'un Nœud configuré est rétablie, réglable
+(`mdns`, activé par défaut, plus coupé à la confirmation de l'identité),
+confinée au réseau local (jamais dans l'annuaire ni dans la table de
+routage) ; recherche du Nœud par son identité sur le réseau local et
+détection de jumeau au démarrage rétablies. Spécifié dans
+`network.decouverte-noeuds`, `network.bootstrap`, `deploiement.appairage-admin`,
+`securite.incidents-compromissions`.

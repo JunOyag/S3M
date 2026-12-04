@@ -15,6 +15,9 @@
 param(
     [string]$Racine = "D:\nodes",
     [int]$IntervalleSecondes = 3,
+    # Réseau des Nœuds d'essai (network.reseaux) : testnet par défaut.
+    [ValidateSet("mainnet", "testnet")]
+    [string]$Net = "testnet",
     [string]$Exe = (Join-Path $PSScriptRoot "..\dist\windows\s3m-node.exe")
 )
 $ErrorActionPreference = "Stop"
@@ -41,7 +44,7 @@ foreach ($d in $dirs) {
         Write-Host "$($d.Name) : déjà lancé"
         continue
     }
-    $p = Start-Process -FilePath $Exe -ArgumentList "`"$(Join-Path $d.FullName 'node.json')`"" `
+    $p = Start-Process -FilePath $Exe -ArgumentList "--net $Net `"$(Join-Path $d.FullName 'node.json')`"" `
         -WorkingDirectory $d.FullName -WindowStyle Hidden -PassThru `
         -RedirectStandardOutput (Join-Path $d.FullName "node.out.log") `
         -RedirectStandardError (Join-Path $d.FullName "node.err.log")

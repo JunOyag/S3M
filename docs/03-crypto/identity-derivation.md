@@ -32,6 +32,11 @@ besoin y renvoie ([`crypto.key-hierarchy`](key-hierarchy.md),
 m/0x703270'/<role>'/<index>'
 ```
 
+**Réseau** (ajout du 2026-11-30, [`network.reseaux`](../01-network-dht/reseaux.md#couches)) : le
+chemin effectif porte l'indice de réseau après le `purpose`,
+`m/0x703270'/<n>'/<role>'/<index>'` ; les chemins de cette page s'entendent
+sous cet indice.
+
 `purpose' = 0x703270'` — « p2p » en ASCII (7 352 944 en décimal, indice
 écrit en hexadécimal par choix : c'est une convention applicative, pas un
 type de pièce ; l'indice durci sérialisé vaut `0x80703270`).

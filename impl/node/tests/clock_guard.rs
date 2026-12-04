@@ -1,6 +1,5 @@
 //! Garde-fou d'horloge (`deploiement.packaging#horloge`).
 
-use std::sync::Mutex;
 
 use s3m_node::clock_guard::*;
 use s3m_node::dispersal_engine::DispersalState;
@@ -29,7 +28,7 @@ fn a_frozen_clock_deletes_nothing_until_confirmed() {
     let h = s3m_core::symmetric_suite::hash_sha256(&f);
     s.store.put(s3m_node::chunk_store::Space::Fragment, &[2; 32], &h, &f).unwrap();
     s.clock_freeze = Some(Freeze { at: NOW, jump_s: 365 * DAY_S as i64, reason: "test".into() });
-    let service = Mutex::new(s);
+    let service = s3m_node::service_lock::ServiceLock::new(s);
     let mut state = DispersalState::default();
     assert!(purge_expired(&service, &mut state, NOW).is_empty());
     assert_eq!(service.lock().unwrap().purge_silent_partners(NOW), 0);

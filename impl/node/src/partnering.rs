@@ -276,7 +276,7 @@ fn holds_fragments(state: &DispersalState, node: &str) -> bool {
 
 /// Un cycle de partenariats automatiques.
 pub async fn run_partnering(
-    service: &Mutex<NodeService>,
+    service: &crate::service_lock::ServiceLock<NodeService>,
     state: &mut DispersalState,
     net: &Net<'_>,
     cfg: &PartneringConfig,
@@ -638,7 +638,7 @@ pub async fn run_partnering(
 
 /// Réhabilite les partenaires en retrait (manquements effacés) : ils
 /// gardent leurs fragments et redeviennent partenaires. Rend leur nombre.
-pub fn rehabilitate(state: &mut DispersalState, service: &std::sync::Mutex<NodeService>) -> usize {
+pub fn rehabilitate(state: &mut DispersalState, service: &crate::service_lock::ServiceLock<NodeService>) -> usize {
     let mut n = 0;
     for (name, p) in state.partnering.peers.iter_mut() {
         if p.status != "retrait" {
