@@ -319,6 +319,9 @@ pub struct NodeService {
     /// Partenaires qui refusent un vrai fragment à quota atteint : du
     /// remplissage y sera libéré.
     pub need_room: std::collections::HashSet<Id>,
+    /// Stripes dispersés depuis le début du cycle en cours (avancement
+    /// affiché par le dashboard).
+    pub cycle_stripes: usize,
     /// Maintenance après la perte d'un volume : dépôts des partenaires
     /// refusés, fragments perdus signalés `Maintenance`
     /// (`securite.integrite-autoreparation#maintenance`).
@@ -427,6 +430,7 @@ impl NodeService {
             revoked_shares: Default::default(),
             subnets: HashMap::new(),
             need_room: Default::default(),
+            cycle_stripes: 0,
             maintenance: false,
             restoring: Default::default(),
             rebuild: Default::default(),

@@ -804,6 +804,7 @@ async fn disperse_pending(
         u.stripes.push(rec);
         u.dirty = true;
         report.stripes_dispersed += 1;
+        service.lock().unwrap().cycle_stripes += 1;
     }
 }
 
