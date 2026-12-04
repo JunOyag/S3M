@@ -516,5 +516,14 @@ async fn partners_stay_online_in_the_dashboard_during_a_cycle() {
     assert!(during.to_string().contains("dispersion-utilisateurs"), "panneau de la dispersion gardé");
     assert!(!during.to_string().contains("cycle en cours"), "aucune section vidée");
     assert_eq!(candidates(&map_points(&sh)), 1, "carte : candidats gardés pendant un cycle");
+    // Cycle signalé, avec son avancement.
+    *sh.cycle_since.lock().unwrap() = Some(now - 60);
+    sh.service.lock().unwrap().cycle_stripes = 7;
+    let marked = status(&sh, now);
+    assert_eq!(marked["dispersion"]["cycle en cours depuis"], now - 60);
+    assert_eq!(marked["dispersion"]["groupes de blocs dispersés pendant le cycle"], 7);
+    assert_eq!(marked["contrôles et réparation"]["cycle en cours depuis"], now - 60);
+    *sh.cycle_since.lock().unwrap() = None;
     drop(cycle);
+    assert!(status(&sh, now)["dispersion"].get("cycle en cours depuis").is_none(), "fin du cycle : plus signalé");
 }

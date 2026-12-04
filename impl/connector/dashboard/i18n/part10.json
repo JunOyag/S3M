@@ -23,5 +23,8 @@
 ["msg.proof_refused_node", "preuve de la phrase refusée (2FA du Nœud)", "recovery phrase check refused (Node 2FA)", "문구 확인 거부(노드 2FA)"],
 ["label.proof_help", "Pour continuer, saisissez les mots demandés de votre phrase secrète (les autres cases restent fermées). Dès la 2e lettre, une liste propose les mots possibles ; 4 lettres suffisent.", "To continue, enter the requested words of your secret phrase (the other boxes stay closed). From the 2nd letter, a list suggests the possible words; 4 letters are enough.", "계속하려면 비밀 문구에서 요청된 단어를 입력하세요(다른 칸은 닫혀 있습니다). 두 번째 글자부터 가능한 단어 목록이 나오며, 4글자면 충분합니다."],
 ["label.import_running", "Import en cours dans « Mes fichiers » (cliquez pour y revenir)", "Import running in “My files” (click to go back)", "“내 파일”에서 가져오는 중(클릭하면 돌아갑니다)"],
-["label.import_field", "Import", "Import", "가져오기"]
+["label.import_field", "Import", "Import", "가져오기"],
+["label.cycle_in_progress_since", "cycle en cours depuis", "cycle in progress since", "진행 중인 주기 시작"],
+["label.stripes_dispersed_during_cycle", "groupes de blocs dispersés pendant le cycle", "block groups dispersed during the cycle", "주기 동안 분산된 블록 그룹"],
+["msg.figures_from_before_cycle", "Chiffres d'avant le cycle en cours, mis à jour à sa fin.", "Figures from before the current cycle, updated when it ends.", "진행 중인 주기 이전의 수치이며, 주기가 끝나면 갱신됩니다."]
 ]

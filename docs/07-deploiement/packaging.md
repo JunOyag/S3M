@@ -75,7 +75,9 @@ Pendant un cycle de recherche de partenaires ou de contrôles (ajout du
 2026-12-04), la liste des partenaires, la carte, les contrôles, le snapshot
 et le journal affichent le dernier état lu avant le cycle. Ils ne se vident
 pas et n'affichent pas « en ligne : ? » ; ils se mettent à jour à la fin du
-cycle.
+cycle. Le cycle en cours y est signalé : « cycle en cours depuis » (heure de
+début) et, pour la dispersion, les groupes de blocs déjà dispersés pendant
+le cycle.
 
 ### Configuration depuis le dashboard {: #configuration }
 

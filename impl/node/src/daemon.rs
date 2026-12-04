@@ -830,6 +830,8 @@ pub struct Shared {
     /// que lues avant le cycle en cours (même rôle).
     pub users_dispersal_view: Mutex<Option<Value>>,
     pub users_republish_view: Mutex<Vec<(String, u64, u64)>>,
+    /// Début du cycle en cours (état de dispersion verrouillé), sinon `None`.
+    pub cycle_since: Mutex<Option<u64>>,
     /// Dernier taux de redondance calculé `(global, plus faible stripe)`,
     /// gardé pendant un cycle de dispersion.
     pub last_redundancy: Mutex<Option<(f64, f64)>>,
@@ -913,6 +915,7 @@ pub fn status(sh: &Shared, now: u64) -> Value {
         "fichier": sh.config.source.as_ref().map(|p| p.display().to_string()),
         "en attente de redémarrage": if pending.is_empty() { json!("rien") } else { json!(pending) },
     });
+    mark_cycle(sh, &mut v);
     v["résumé"] = node_summary(&v);
     // Défaillances matérielles des volumes : alerte à l'opérateur.
     let faults = disk_alerts(sh);
@@ -1419,6 +1422,42 @@ fn set_config(sh: &Shared, v: &Value) -> Result<Value, String> {
         )
     };
     Ok(json!({ "ok": true, "message": message }))
+}
+
+/// Cycle en cours, de sa prise de l'état de dispersion à sa fin.
+struct CycleMark<'a>(&'a Shared);
+
+impl<'a> CycleMark<'a> {
+    fn start(sh: &'a Shared, now: u64) -> Self {
+        *sh.cycle_since.lock().unwrap() = Some(now);
+        sh.service.lock().unwrap().cycle_stripes = 0;
+        Self(sh)
+    }
+}
+
+impl Drop for CycleMark<'_> {
+    fn drop(&mut self) {
+        *self.0.cycle_since.lock().unwrap() = None;
+    }
+}
+
+/// Cycle en cours : signalé dans les sections qui montrent l'état d'avant
+/// le cycle ([`dispersal_view`]), avec l'avancement de la dispersion.
+fn mark_cycle(sh: &Shared, v: &mut Value) {
+    let Some(since) = *sh.cycle_since.lock().unwrap() else { return };
+    let stripes = sh.service.lock().unwrap().cycle_stripes;
+    let note = "Chiffres d'avant le cycle en cours, mis à jour à sa fin.";
+    for k in ["recherche de partenaires", "dispersion", "contrôles et réparation", "snapshot du nœud"] {
+        if let Some(o) = v.get_mut(k).and_then(Value::as_object_mut) {
+            o.insert("cycle en cours depuis".into(), json!(since));
+            if k == "dispersion" {
+                o.insert("groupes de blocs dispersés pendant le cycle".into(), json!(stripes));
+            }
+            if !o.contains_key("_note") {
+                o.insert("_note".into(), json!(note));
+            }
+        }
+    }
 }
 
 /// État vu par le dashboard : partenaires, contrôles, snapshot.
@@ -3380,6 +3419,7 @@ pub async fn start_with(
         dispersal_view: Default::default(),
         users_dispersal_view: Default::default(),
         users_republish_view: Default::default(),
+        cycle_since: Default::default(),
         last_redundancy: Mutex::new(None),
         last_upkeep: Mutex::new(None),
         alert_cfg: Mutex::new(config.alerts.clone()),
@@ -3607,6 +3647,7 @@ pub async fn start_with(
                 }
                 alert_tick(&sh, now).await;
                 let mut d = sh.dispersal.lock().await;
+                let _cycle = CycleMark::start(&sh, now);
                 restore_tick(&sh, &fabric, &mut d, now).await;
                 if frozen(&sh) {
                     if let Err(e) = save_dispersal(&sh.config, &d) {
