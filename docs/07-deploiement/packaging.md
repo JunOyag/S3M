@@ -433,6 +433,16 @@ par un clic droit sur la ligne (ajout du 2026-11-24) ; en mode dossier, il
 propose aussi « Libérer l'espace » (fichier ou dossier non gardé : contenu
 déjà envoyé au Nœud retiré du disque, comme « Libérer de l'espace »).
 
+**Import de fichiers et d'arborescences** (ajout du 2026-12-04) : pendant
+un import, chaque fichier est seulement noté ; une seule synchronisation
+part à la fin (pas une par fichier). Un fichier que le navigateur ne peut
+pas lire (souvent « en ligne uniquement » dans OneDrive ou Google Drive)
+est ignoré et l'import continue ; la fin de l'import les liste avec la
+marche à suivre (« Toujours conserver sur cet appareil »). Un fichier à
+moitié envoyé est retiré. L'import continue pendant la visite d'une autre
+page du dashboard (rappel « Import en cours » en tête, un clic pour
+revenir) ; fermer l'onglet demande confirmation.
+
 ### Contacts {: #contacts }
 
 Ajout du 2026-11-23 : page « Contacts » du dashboard Connecteur. Un contact

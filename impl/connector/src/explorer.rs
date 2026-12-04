@@ -40,11 +40,21 @@ fn writable(p: &str) -> Result<(), String> {
 
 /// Modification enregistrée : synchronisation avec le Nœud.
 fn changed(sh: &Arc<Shared>, path: &str, size: u64) {
+    noted(sh, path, size);
+    crate::daemon::sync_now(sh);
+}
+
+/// Modification notée sans synchroniser : import en cours (`"import": true`),
+/// une seule synchronisation à la fin (`sync_now`), pas une par fichier.
+fn noted(sh: &Arc<Shared>, path: &str, size: u64) {
     sh.scheduler
         .lock()
         .unwrap()
         .on_write(path, size, (sh.clock)());
-    crate::daemon::sync_now(sh);
+}
+
+fn importing(v: &Value) -> bool {
+    v.get("import").and_then(Value::as_bool).unwrap_or(false)
 }
 
 /// Favori de l'Explorateur (`deploiement.packaging#favoris`).
@@ -500,7 +510,11 @@ pub fn action(sh: &Arc<Shared>, name: &str, v: &Value) -> Option<Result<Value, S
                 .unwrap()
                 .create(&p, true)
                 .map_err(|e| e.to_string())?;
-            changed(sh, &p, 0);
+            if importing(v) {
+                noted(sh, &p, 0);
+            } else {
+                changed(sh, &p, 0);
+            }
             Ok(json!({ "ok": true, "message": format!("Dossier {p} créé") }))
         }
         "explorer_write" => {
@@ -524,7 +538,11 @@ pub fn action(sh: &Arc<Shared>, name: &str, v: &Value) -> Option<Result<Value, S
             drop(d);
             let size = offset + data.len() as u64;
             if last {
-                changed(sh, &p, size);
+                if importing(v) {
+                    noted(sh, &p, size);
+                } else {
+                    changed(sh, &p, size);
+                }
                 note_recent(sh, &p, "envoyé");
             }
             Ok(json!({ "ok": true, "taille": size }))

@@ -21,5 +21,7 @@
 ["msg.cache_path_absolute", "emplacement du cache : chemin complet attendu (ex. D:\\S3m\\cache)", "cache location: full path expected (e.g. D:\\S3m\\cache)", "캐시 위치: 전체 경로가 필요합니다(예: D:\\S3m\\cache)"],
 ["msg.proof_no_question", "aucune question en cours : rafraîchissez la page", "no question in progress: refresh the page", "진행 중인 질문이 없습니다. 페이지를 새로 고치세요"],
 ["msg.proof_refused_node", "preuve de la phrase refusée (2FA du Nœud)", "recovery phrase check refused (Node 2FA)", "문구 확인 거부(노드 2FA)"],
-["label.proof_help", "Pour continuer, saisissez les mots demandés de votre phrase secrète (les autres cases restent fermées). Dès la 2e lettre, une liste propose les mots possibles ; 4 lettres suffisent.", "To continue, enter the requested words of your secret phrase (the other boxes stay closed). From the 2nd letter, a list suggests the possible words; 4 letters are enough.", "계속하려면 비밀 문구에서 요청된 단어를 입력하세요(다른 칸은 닫혀 있습니다). 두 번째 글자부터 가능한 단어 목록이 나오며, 4글자면 충분합니다."]
+["label.proof_help", "Pour continuer, saisissez les mots demandés de votre phrase secrète (les autres cases restent fermées). Dès la 2e lettre, une liste propose les mots possibles ; 4 lettres suffisent.", "To continue, enter the requested words of your secret phrase (the other boxes stay closed). From the 2nd letter, a list suggests the possible words; 4 letters are enough.", "계속하려면 비밀 문구에서 요청된 단어를 입력하세요(다른 칸은 닫혀 있습니다). 두 번째 글자부터 가능한 단어 목록이 나오며, 4글자면 충분합니다."],
+["label.import_running", "Import en cours dans « Mes fichiers » (cliquez pour y revenir)", "Import running in “My files” (click to go back)", "“내 파일”에서 가져오는 중(클릭하면 돌아갑니다)"],
+["label.import_field", "Import", "Import", "가져오기"]
 ]

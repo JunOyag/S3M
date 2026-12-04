@@ -1111,6 +1111,15 @@ const PAGE_SIZES = [10, 50, 100];
 const tableState = {};
 const HIDDEN_COLS = new Set(["_actions", "_ouvrir", "_gras", "_explorer"]);
 // `_explorer` : dossier ouvert dans l'Explorateur au clic sur la ligne.
+// Import en cours dans ce cadre (Explorateur) ?
+function frameImporting(f) {
+  try {
+    return !!(f && f.contentWindow && f.contentWindow.s3mImporting && f.contentWindow.s3mImporting());
+  } catch (_) {
+    return false;
+  }
+}
+
 function openExplorer(path) {
   try {
     sessionStorage.setItem("s3m-explorer", path);
@@ -1118,7 +1127,9 @@ function openExplorer(path) {
     /* sans effet */
   }
   const f = document.getElementById("frame");
-  if (f) f.remove();
+  // Import en cours : le cadre reste (l'envoi s'arrêterait), le dossier
+  // demandé n'est pas ouvert.
+  if (f && !frameImporting(f)) f.remove();
   go("explorateur");
 }
 
@@ -2027,14 +2038,42 @@ function show(status) {
   // Écran intégré (`cadre`, ex. la carte) : gardé entre deux rafraîchissements
   // (zoom et position conservés).
   let frame = document.getElementById("frame");
+  // Cadre dont un import est en cours (Explorateur) : caché, pas supprimé,
+  // pendant la visite d'une autre page ; repris au retour (jamais déplacé :
+  // un cadre déplacé se recharge).
   if (frame && frame.dataset.page !== page) {
-    frame.remove();
+    if (frameImporting(frame)) {
+      frame.hidden = true;
+      frame.id = "frame-parked";
+    } else {
+      frame.remove();
+    }
     frame = null;
   }
-  [...main.children].forEach((c) => c !== keep && c !== frame && c.remove());
+  let parked = document.getElementById("frame-parked");
+  if (parked && parked.dataset.page === page && !frame) {
+    parked.hidden = false;
+    parked.id = "frame";
+    frame = parked;
+    parked = null;
+  }
+  [...main.children].forEach((c) => c !== keep && c !== frame && c !== parked && c.remove());
   const frag = document.createDocumentFragment();
   // `bandeau` : un objet, ou une liste de bandeaux.
   [].concat(status["bandeau"] || []).forEach((b) => frag.appendChild(bannerNode(b)));
+  // Import en cours dans un cadre caché : avancement, retour d'un clic.
+  if (parked && frameImporting(parked)) {
+    let text = "";
+    try {
+      const st = parked.contentDocument.getElementById("status");
+      text = st ? st.textContent : "";
+    } catch (_) {
+      /* sans effet */
+    }
+    const b = el("p", T("label.import_running") + (text ? " — " + text : ""), "callout import-running");
+    b.addEventListener("click", () => go(parked.dataset.page));
+    frag.appendChild(b);
+  }
   if (pages.length > 1) frag.appendChild(el("h2", p.titre, "page-title"));
   if (highlighted.length) {
     const b = el("section", undefined, "callout");
