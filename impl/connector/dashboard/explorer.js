@@ -37,6 +37,16 @@ let cwd = "/";
 let folderMode = false;
 let readOnly = false;
 let busy = 0;
+// Import en cours : lu par le tableau de bord (cadre gardé pendant la visite
+// d'une autre page) ; fermer l'onglet demande confirmation.
+let importing = 0;
+window.s3mImporting = () => importing > 0;
+window.addEventListener("beforeunload", (ev) => {
+  if (importing > 0) {
+    ev.preventDefault();
+    ev.returnValue = "";
+  }
+});
 let contacts = [];
 let entries = [];
 // Sélection : chemins choisis et ancre du shift+clic.
@@ -1231,7 +1241,7 @@ async function upload(file, dir) {
       const slice = new Uint8Array(await file.slice(off, off + CHUNK).arrayBuffer());
       const last = off + slice.length >= file.size;
       status(T("explorer.uploading_pct", { name: file.name, p: file.size ? Math.round((100 * off) / file.size) : 0 }));
-      await call("explorer_write", { chemin: path, offset: off, "données": toHex(slice), fin: last });
+      await call("explorer_write", { chemin: path, offset: off, "données": toHex(slice), fin: last, import: true });
       wrote = true;
       off += slice.length;
     } while (off < file.size);
@@ -1246,7 +1256,7 @@ async function ensureDir(path, made) {
   if (path === "/" || made.has(path)) return;
   await ensureDir(parent(path), made);
   try {
-    await call("explorer_mkdir", { chemin: path });
+    await call("explorer_mkdir", { chemin: path, import: true });
   } catch (_) {
     // Déjà présent.
   }
@@ -1261,6 +1271,7 @@ async function ensureDir(path, made) {
 async function sendAll(items, dir) {
   if (!items.length) return;
   busy++;
+  importing++;
   const made = new Set();
   const unreadable = [];
   let done = 0;
@@ -1292,6 +1303,9 @@ async function sendAll(items, dir) {
   } catch (e) {
     status(T("explorer.import_stopped", { n: done, e: e.message }), true);
   } finally {
+    // Une seule synchronisation pour tout l'import.
+    if (done) call("sync_now").catch(() => {});
+    importing--;
     busy--;
     load(cwd);
   }

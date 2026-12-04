@@ -599,6 +599,8 @@ pub static EXACT: &[(&str, &str)] = &[
     ("Identité reprise : recherche de votre Nœud dans l'annuaire…", "label.identity_restored_looking_for_your_node_in"),
     ("Ignorer cette annonce", "label.ignore_this_announcement"),
     ("Ils servent à une seule chose : si ce Nœud est un jour compromis, ils permettent d'envoyer à vos utilisateurs une alerte qu'un attaquant ne peut ni forger ni bloquer (page Messages, « Alerte : ce Nœud est compromis »).", "label.they_serve_one_purpose_only_if_this"),
+    ("Import", "label.import_field"),
+    ("Import en cours dans « Mes fichiers » (cliquez pour y revenir)", "label.import_running"),
     ("Import interrompu après", "label.import_interrupted_after"),
     ("Important", "label.important"),
     ("Importer", "label.import"),
