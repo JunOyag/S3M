@@ -295,6 +295,7 @@ entries:
       - block_cache::the_old_decrypted_cache_is_wiped_and_directory_blocks_are_taken_over
       - local_storage::old_configurations_are_deleted_unless_they_hold_unsent_changes
       - identities::the_origin_identity_is_moved_into_identites_1
+      - sync_flood::importing_many_files_never_deadlocks_the_connector
     notes: >-
       2026-12-02 : cache de blocs bruts du Connecteur (chiffrés, plage lue
       seule déchiffrée, chemin et taille maximale réglables, éviction LRU,

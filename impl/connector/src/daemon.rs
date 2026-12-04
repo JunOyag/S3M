@@ -767,6 +767,9 @@ pub struct Shared {
     pub wake: tokio::sync::Notify,
     /// Synchronisation en cours.
     pub syncing: std::sync::atomic::AtomicBool,
+    /// Synchronisation demandée par [`sync_now`] : une tâche tourne déjà, elle
+    /// refera un tour (jamais une tâche par fichier).
+    pub sync_requested: std::sync::atomic::AtomicBool,
     pub user_entry: Mutex<UserEntryState>,
     pub attach: Mutex<AttachState>,
     /// Client DHT (si `dht_bootstrap`), pour relire l'entrée du Nœud.
@@ -1978,13 +1981,35 @@ fn spawn_user_entry(sh: Arc<Shared>, priv_user: [u8; 32], pub_node: [u8; 32], sa
 /// Surveillance puis synchronisation immédiates (menu, dashboard), même si
 /// la synchronisation automatique est suspendue.
 pub fn sync_now(sh: &Arc<Shared>) {
+    use std::sync::atomic::Ordering::SeqCst;
     let sh = sh.clone();
     sh.scheduler.lock().unwrap().sync_now();
+    // Une seule tâche à la fois : les demandes reçues pendant un tour (un
+    // dossier importé en fait une par fichier) en font faire un de plus.
+    if sh.sync_requested.swap(true, SeqCst) {
+        return;
+    }
     spawn_tracked(&sh.clone(), async move {
-        watch_once(&sh).await;
-        let s2 = sh.clone();
-        let _ = tokio::task::spawn_blocking(move || sync_drive(&s2)).await;
+        while sh.sync_requested.swap(false, SeqCst) {
+            watch_once(&sh).await;
+            let s2 = sh.clone();
+            let _ = tokio::task::spawn_blocking(move || sync_drive(&s2)).await;
+        }
     });
+}
+
+/// Espace local depuis du code asynchrone : toujours hors des fils du
+/// runtime. Une synchronisation garde l'espace en attendant le réseau ;
+/// attendre l'espace sur un fil du runtime peut priver le réseau de fils
+/// et tout bloquer.
+pub async fn with_drive<R: Send + 'static>(
+    d: &Arc<Mutex<Drive>>,
+    f: impl FnOnce(&mut Drive) -> R + Send + 'static,
+) -> R {
+    let d = d.clone();
+    tokio::task::spawn_blocking(move || f(&mut d.lock().unwrap()))
+        .await
+        .expect("tâche de l'espace local")
 }
 
 /// État résumé pour l'icône de la barre des tâches.
@@ -2564,11 +2589,8 @@ fn release_old_versions(sh: &Shared) -> Result<Value, String> {
 /// défaut, l'entrée User de l'annuaire la donnera.
 async fn adopt_known_root(sh: &Shared) {
     let Some(d) = &sh.drive else { return };
-    {
-        let g = d.lock().unwrap();
-        if g.root().fs_root_hash != [0u8; 32] || g.pending() > 0 {
-            return;
-        }
+    if with_drive(d, |g| g.root().fs_root_hash != [0u8; 32] || g.pending() > 0).await {
+        return;
     }
     // CommitRoot neutre : lit la racine courante sans rien changer.
     let read = sh.session.commit_root(&[0u8; 32], &[0u8; 32]);
@@ -2584,7 +2606,7 @@ async fn adopt_known_root(sh: &Shared) {
     // Descripteur gardé par le Nœud d'abord : la phrase de récupération
     // suffit (`crypto.k-self#k-root`).
     if let Some(root) = root_from_node(sh, cur).or_else(|| root_from_set_aside(sh, cur)) {
-        if d.lock().unwrap().adopt_root(root).unwrap_or(false) {
+        if with_drive(d, move |g| g.adopt_root(root).unwrap_or(false)).await {
             eprintln!("version des fichiers reprise");
         }
     }
@@ -3785,10 +3807,10 @@ pub async fn watch_once(sh: &Shared) {
         }
         // Lecture du quota et de l'occupation : validation sans changement
         // de racine (`base = new`).
-        let root = sh
-            .drive
-            .as_ref()
-            .map_or([0; 32], |d| d.lock().unwrap().root_hash());
+        let root = match sh.drive.as_ref() {
+            Some(d) => with_drive(d, |g| g.root_hash()).await,
+            None => [0; 32],
+        };
         // Racine dont le Nœud n'a pas le bloc : ne pas la lui transmettre.
         let missing = root != [0; 32]
             && matches!(
@@ -4012,6 +4034,7 @@ pub async fn start(
         devices: Mutex::new(devices),
         device_id,
         syncing: Default::default(),
+        sync_requested: Default::default(),
         user_entry: Mutex::new(UserEntryState::default()),
         attach: Mutex::new(AttachState::default()),
         dht: std::sync::OnceLock::new(),
@@ -4171,10 +4194,10 @@ pub async fn start(
                     .unwrap()
                     .take_due((sh.clock)())
                     .is_empty();
-                let pending = sh
-                    .drive
-                    .as_ref()
-                    .is_some_and(|d| d.lock().unwrap().pending() > 0);
+                let pending = match sh.drive.as_ref() {
+                    Some(d) => with_drive(d, |g| g.pending() > 0).await,
+                    None => false,
+                };
                 let retry = pending && sh.drive_status.lock().unwrap().last_sync_error.is_some();
                 if due || retry {
                     let s2 = sh.clone();
@@ -4763,7 +4786,10 @@ async fn always_free_tick(sh: &Shared) {
         return;
     }
     let undispersed = sh.unsent.as_ref().is_some_and(|u| u.usage().0 > 0);
-    let pending = sh.drive.as_ref().is_some_and(|d| d.lock().unwrap().pending() > 0);
+    let pending = match sh.drive.as_ref() {
+        Some(d) => with_drive(d, |g| g.pending() > 0).await,
+        None => false,
+    };
     if undispersed || pending {
         return;
     }
@@ -5031,7 +5057,7 @@ pub async fn emergency_tick(sh: &Arc<Shared>) {
     sh.emergency.lock().unwrap().last_attempt = Some(now);
     match deposit(sh, &build, now).await {
         Ok(seq) => {
-            if let Err(e) = drive.lock().unwrap().emergency_confirm(&build) {
+            if let Err(e) = with_drive(&drive, move |g| g.emergency_confirm(&build)).await {
                 sh.emergency.lock().unwrap().last_error = Some(e.to_string());
             } else {
                 let mut e = sh.emergency.lock().unwrap();
@@ -5184,10 +5210,7 @@ fn record_deposit(sh: &Shared, c: &crate::emergency::Candidate, hash: &[u8; 32])
 /// Nœud revenu : réconcilie un dépôt fait par un autre Connecteur, puis
 /// libère les partenaires une fois les modifications validées.
 async fn reconcile_emergency(sh: &Arc<Shared>, drive: &Arc<Mutex<Drive>>, now: u64) {
-    let (pending, current) = {
-        let d = drive.lock().unwrap();
-        (d.pending(), d.emergency_current())
-    };
+    let (pending, current) = with_drive(drive, |d| (d.pending(), d.emergency_current())).await;
     // Dépôt d'un autre Connecteur, construit sur notre racine.
     if pending == 0 {
         adopt_from_manifest(sh, drive, now).await;
@@ -5246,7 +5269,7 @@ async fn adopt_from_manifest(sh: &Arc<Shared>, drive: &Arc<Mutex<Drive>>, now: u
     let Ok((_, m)) = open_emergency_entry(&k, &env) else {
         return;
     };
-    let root = drive.lock().unwrap().root_hash();
+    let root = with_drive(drive, |g| g.root_hash()).await;
     let Some(change) = m.pending_root(&root).copied() else {
         return;
     };
@@ -5282,14 +5305,12 @@ async fn adopt_from_manifest(sh: &Arc<Shared>, drive: &Arc<Mutex<Drive>>, now: u
     if !committed && current != change.new_root.to_vec() {
         return;
     }
-    let adopted = drive.lock().unwrap().advance_root(
-        &root,
-        Root {
-            fs_root_hash: change.new_root,
-            encryption_salt: change.encryption_salt,
-            key_version: change.key_version,
-        },
-    );
+    let next_root = Root {
+        fs_root_hash: change.new_root,
+        encryption_salt: change.encryption_salt,
+        key_version: change.key_version,
+    };
+    let adopted = with_drive(drive, move |g| g.advance_root(&root, next_root)).await;
     if !matches!(adopted, Ok(true)) {
         return;
     }
