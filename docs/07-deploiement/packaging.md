@@ -71,6 +71,12 @@ Ajout du 2026-11-20 ([`protocols.partenariat-automatique`](../04-protocols/parte
   adresses inconnues, ou privées sans adresse publique connue, comptées
   « non localisées ».
 
+Pendant un cycle de recherche de partenaires ou de contrôles (ajout du
+2026-12-04), la liste des partenaires, la carte, les contrôles, le snapshot
+et le journal affichent le dernier état lu avant le cycle. Ils ne se vident
+pas et n'affichent pas « en ligne : ? » ; ils se mettent à jour à la fin du
+cycle.
+
 ### Configuration depuis le dashboard {: #configuration }
 
 Ajout du 2026-11-20 : les réglages de `node.json` sont modifiables par

@@ -823,6 +823,9 @@ pub struct Shared {
     pub dispersal: tokio::sync::Mutex<DispersalState>,
     /// Dernier cycle de dispersion : `(instant, bilan)`.
     pub last_cycle: Mutex<Option<(u64, CycleReport)>>,
+    /// Dernier état lu (partenaires, contrôles, snapshot), gardé pendant un
+    /// cycle (état de dispersion verrouillé) : voir [`dispersal_view`].
+    pub dispersal_view: Mutex<DispersalView>,
     /// Dernier taux de redondance calculé `(global, plus faible stripe)`,
     /// gardé pendant un cycle de dispersion.
     pub last_redundancy: Mutex<Option<(f64, f64)>>,
@@ -1414,29 +1417,40 @@ fn set_config(sh: &Shared, v: &Value) -> Result<Value, String> {
     Ok(json!({ "ok": true, "message": message }))
 }
 
+/// État vu par le dashboard : partenaires, contrôles, snapshot.
+#[derive(Debug, Clone, Default)]
+pub struct DispersalView {
+    pub partnering: crate::partnering::PartneringState,
+    pub upkeep: crate::upkeep::UpkeepState,
+    pub snapshot: crate::dispersal_engine::SnapshotRec,
+}
+
+/// État relu s'il est libre, sinon le dernier lu : un cycle le garde
+/// verrouillé, et le dashboard ne doit pas changer pendant ce temps (sans
+/// cela, partenaires « ? » et carte vidée de ses candidats à chaque cycle).
+pub fn dispersal_view(sh: &Shared) -> DispersalView {
+    match sh.dispersal.try_lock() {
+        Ok(d) => {
+            let v = DispersalView {
+                partnering: d.partnering.clone(),
+                upkeep: d.upkeep.clone(),
+                snapshot: d.snapshot.clone(),
+            };
+            drop(d);
+            *sh.dispersal_view.lock().unwrap() = v.clone();
+            v
+        }
+        Err(_) => sh.dispersal_view.lock().unwrap().clone(),
+    }
+}
+
 fn status_base(sh: &Shared, now: u64) -> Value {
+    let view = dispersal_view(sh);
     let s = sh.service.lock().unwrap();
     let addrs = sh.addrs.lock().unwrap();
-    let d = sh.dispersal.try_lock().ok();
-    let peers = d
-        .as_ref()
-        .map(|d| d.partnering.peers.clone())
-        .unwrap_or_default();
-    let pos = d
-        .as_ref()
-        .map(|d| {
-            (
-                d.upkeep.pos_ok.clone(),
-                d.upkeep.pos_fail.clone(),
-                d.upkeep.last_seen.clone(),
-            )
-        })
-        .unwrap_or_default();
-    let fillers = d
-        .as_ref()
-        .map(|d| d.upkeep.fillers.clone())
-        .unwrap_or_default();
-    drop(d);
+    let peers = view.partnering.peers;
+    let pos = (view.upkeep.pos_ok, view.upkeep.pos_fail, view.upkeep.last_seen);
+    let fillers = view.upkeep.fillers;
     let country = |ip: Option<&String>| {
         ip.and_then(|i| sh.geo.read().unwrap().locate(i))
             .map(|p| p.country)
@@ -1792,10 +1806,7 @@ fn dispersal_status(sh: &Shared, labels: &HashMap<[u8; 32], String>) -> Value {
 
 fn upkeep_status(sh: &Shared) -> Value {
     let last = sh.last_upkeep.lock().unwrap().clone();
-    let up = match sh.dispersal.try_lock() {
-        Err(_) => return json!({ "état": "cycle en cours" }),
-        Ok(d) => d.upkeep.clone(),
-    };
+    let up = dispersal_view(sh).upkeep;
     let blacklist: Vec<Value> = up
         .blacklist
         .iter()
@@ -1999,10 +2010,7 @@ fn node_entry_status(sh: &Shared) -> Value {
 }
 
 fn snapshot_status(sh: &Shared) -> Value {
-    let snap = match sh.dispersal.try_lock() {
-        Err(_) => return json!({ "état": "cycle en cours" }),
-        Ok(d) => d.snapshot.clone(),
-    };
+    let snap = dispersal_view(sh).snapshot;
     json!({
         "dernier snapshot": if snap.last_at == 0 { Value::Null } else { json!(snap.last_at) },
         "fragments placés": snap.stripe.as_ref().map(|s| s.parity.len()),
@@ -2031,17 +2039,10 @@ pub fn map_points(sh: &Shared) -> Value {
                 .filter(|i| public(i))
                 .or_else(|| n.public_ip.clone())
         });
+    let view = dispersal_view(sh);
     let s = sh.service.lock().unwrap();
-    let d = sh.dispersal.try_lock().ok();
-    let peers = d
-        .as_ref()
-        .map(|d| d.partnering.peers.clone())
-        .unwrap_or_default();
-    let black: std::collections::BTreeMap<String, (u64, String)> = d
-        .as_ref()
-        .map(|d| d.upkeep.blacklist.clone())
-        .unwrap_or_default();
-    drop(d);
+    let peers = view.partnering.peers;
+    let black = view.upkeep.blacklist;
     let addrs = sh.addrs.lock().unwrap();
     let mut points = Vec::new();
     let mut unlocated: std::collections::BTreeMap<&str, u64> = Default::default();
@@ -3357,6 +3358,7 @@ pub async fn start_with(
         last_partnering: Mutex::new(None),
         dispersal: tokio::sync::Mutex::new(dispersal),
         last_cycle: Mutex::new(None),
+        dispersal_view: Default::default(),
         last_redundancy: Mutex::new(None),
         last_upkeep: Mutex::new(None),
         alert_cfg: Mutex::new(config.alerts.clone()),
@@ -3789,7 +3791,8 @@ fn journal_rows(sh: &Shared) -> Value {
         .iter()
         .map(|(t, m)| (*t, "Nœud", m.clone()))
         .collect();
-    if let Ok(d) = sh.dispersal.try_lock() {
+    {
+        let d = dispersal_view(sh);
         rows.extend(d.upkeep.events.iter().map(|e| {
             let (t, m) = split_event(e);
             (t, "contrôles", m)

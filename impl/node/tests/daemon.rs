@@ -482,3 +482,36 @@ fn only_configured_or_upnp_public_addresses_are_published() {
         assert_eq!(announced_direct(&c, &upnp), Some(("203.0.113.9".into(), 24001)), "{ip}");
     }
 }
+
+/// Pendant un cycle (état de dispersion verrouillé), la page Partenaires
+/// garde le dernier état lu : un partenaire sondé reste « en ligne », pas
+/// « ? », et la carte garde ses candidats (`deploiement.packaging`).
+#[tokio::test(flavor = "multi_thread")]
+async fn partners_stay_online_in_the_dashboard_during_a_cycle() {
+    let dir = temp_dir("partners-view");
+    let (sh, _url) = start(config(&dir)).await.unwrap();
+    let now = 2_000_000_000;
+    let id = [0x42u8; 32];
+    sh.service.lock().unwrap().partners.insert(id, PartnerState::default());
+    {
+        let mut d = sh.dispersal.lock().await;
+        let p = d.partnering.peers.entry(hex::encode(id)).or_default();
+        p.status = "partenaire".into();
+        p.last_probe = now - 10;
+        p.last_answer = now - 10;
+        let c = d.partnering.peers.entry(hex::encode([0x43u8; 32])).or_default();
+        c.status = "candidat".into();
+        c.ip = "8.8.8.8".into();
+    }
+    let online = |v: &serde_json::Value| v.to_string().contains('✔');
+    let candidates = |v: &serde_json::Value| {
+        v["points"].as_array().unwrap().iter().filter(|p| p["kind"] == "candidat").count() as u64
+            + v["non_localises"]["candidat"].as_u64().unwrap_or(0)
+    };
+    assert!(online(&status(&sh, now)), "partenaire sondé : en ligne");
+    assert_eq!(candidates(&map_points(&sh)), 1);
+    let cycle = sh.dispersal.lock().await;
+    assert!(online(&status(&sh, now)), "pendant un cycle : dernier état gardé");
+    assert_eq!(candidates(&map_points(&sh)), 1, "carte : candidats gardés pendant un cycle");
+    drop(cycle);
+}

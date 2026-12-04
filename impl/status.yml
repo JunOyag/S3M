@@ -297,6 +297,7 @@ entries:
       - identities::the_origin_identity_is_moved_into_identites_1
       - sync_flood::importing_many_files_never_deadlocks_the_connector
       - drive::presealed_content_is_reused_and_superseded_content_released
+      - daemon::partners_stay_online_in_the_dashboard_during_a_cycle
     notes: >-
       2026-12-02 : cache de blocs bruts du Connecteur (chiffrés, plage lue
       seule déchiffrée, chemin et taille maximale réglables, éviction LRU,
