@@ -1,7 +1,7 @@
 //! `protocols.echange-blocs` (partie connector) : bout en bout sur TCP
 //! local avec un vrai Nœud et un vrai partenaire.
 
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use s3m_connector::exchange::*;
 use s3m_connector::integrity::BlockSource;
@@ -37,7 +37,7 @@ async fn server(seed: [u8; 32], service: NodeService) -> (BlockServer, libp2p::M
     let s = BlockServer::start(
         seed,
         "/ip4/127.0.0.1/tcp/0".parse().unwrap(),
-        Arc::new(Mutex::new(service)),
+        Arc::new(s3m_node::service_lock::ServiceLock::new(service)),
         clock,
     )
     .await
@@ -177,7 +177,7 @@ async fn delegation_reaches_the_new_node_which_reads_old_fragments() {
 
     let mut nn = NodeService::new(NEW_NODE);
     nn.users.insert(pk(&USER), account());
-    let shared = Arc::new(Mutex::new(nn));
+    let shared = Arc::new(s3m_node::service_lock::ServiceLock::new(nn));
     let clock: Arc<dyn Fn() -> u64 + Send + Sync> = Arc::new(|| NOW);
     let new_node = BlockServer::start(
         NEW_NODE,

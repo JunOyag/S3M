@@ -3,7 +3,6 @@
 //! aucun Connecteur ne s'est adressé au Nœud depuis sa durée d'inactivité
 //! est supprimé définitivement ; 0 jour : éternel.
 
-use std::sync::Mutex;
 
 use s3m_protocol::dispersal::Id;
 
@@ -67,7 +66,7 @@ pub fn credit_downtime(s: &mut NodeService, saved_at: u64, now: u64) {
 /// partenaires (fragments à purger) et leur fiche de dispersion n'est plus
 /// republiée. Rend les Utilisateurs supprimés.
 pub fn purge_expired(
-    service: &Mutex<NodeService>,
+    service: &crate::service_lock::ServiceLock<NodeService>,
     state: &mut DispersalState,
     now: u64,
 ) -> Vec<Id> {

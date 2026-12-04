@@ -22,7 +22,6 @@
 //!    reconstruit depuis la parité des partenaires puis réécrit.
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
-use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use s3m_core::erasure::{encode_parity, padding_block, reconstruct_data};
@@ -136,7 +135,7 @@ pub const REASON_MASS: &str = "altération massive";
 
 /// Série d'altérations récentes : maintenance et relecture complète
 /// (`securite.integrite-autoreparation#alteration-massive`).
-fn detect_mass_corruption(service: &Mutex<NodeService>, up: &mut UpkeepState, now: u64) {
+fn detect_mass_corruption(service: &crate::service_lock::ServiceLock<NodeService>, up: &mut UpkeepState, now: u64) {
     let mut s = service.lock().unwrap();
     s.corruption_events
         .retain(|t| t.saturating_add(MASS_WINDOW_S) > now);
@@ -233,7 +232,7 @@ fn random32() -> [u8; 32] {
 }
 
 /// k blocs de données locaux d'un stripe (padding = zéros).
-fn local_data(service: &Mutex<NodeService>, user: &Id, rec: &StripeRec) -> Option<Vec<Vec<u8>>> {
+fn local_data(service: &crate::service_lock::ServiceLock<NodeService>, user: &Id, rec: &StripeRec) -> Option<Vec<Vec<u8>>> {
     let s = service.lock().unwrap();
     rec.data
         .iter()
@@ -258,7 +257,7 @@ fn parity_of(data: &[Vec<u8>], coef: usize) -> Option<Vec<Vec<u8>>> {
 /// Replace les fragments `indices` d'un stripe chez de nouveaux partenaires.
 #[allow(clippy::too_many_arguments)]
 async fn replace_fragments(
-    service: &Mutex<NodeService>,
+    service: &crate::service_lock::ServiceLock<NodeService>,
     fabric: &dyn Fabric,
     cfg: &EngineConfig,
     up: &UpkeepState,
@@ -341,7 +340,7 @@ fn known_fragments(state: &DispersalState, up: &UpkeepState) -> BTreeMap<String,
 /// recalé sur celui du partenaire. Une fois par jour et par partenaire, plus
 /// souvent tant que des orphelins attendent.
 async fn reconcile(
-    service: &Mutex<NodeService>,
+    service: &crate::service_lock::ServiceLock<NodeService>,
     fabric: &dyn Fabric,
     state: &mut DispersalState,
     up: &mut UpkeepState,
@@ -432,7 +431,7 @@ async fn reconcile(
 /// et en contrôle quelques-uns.
 #[allow(clippy::too_many_arguments)]
 async fn fillers(
-    service: &Mutex<NodeService>,
+    service: &crate::service_lock::ServiceLock<NodeService>,
     fabric: &dyn Fabric,
     up: &mut UpkeepState,
     last_tombstone: &mut BTreeMap<String, u64>,
@@ -592,7 +591,7 @@ async fn fillers(
 }
 
 /// Rupture avec un partenaire fraudeur.
-fn rupture(service: &Mutex<NodeService>, up: &mut UpkeepState, partner: &Id, now: u64) {
+fn rupture(service: &crate::service_lock::ServiceLock<NodeService>, up: &mut UpkeepState, partner: &Id, now: u64) {
     let mut s = service.lock().unwrap();
     s.store.remove_owner(Space::Fragment, partner);
     s.partners.remove(partner);
@@ -608,7 +607,7 @@ fn rupture(service: &Mutex<NodeService>, up: &mut UpkeepState, partner: &Id, now
 
 /// Un cycle de contrôle et de réparation.
 pub async fn run_upkeep(
-    service: &Mutex<NodeService>,
+    service: &crate::service_lock::ServiceLock<NodeService>,
     state: &mut DispersalState,
     fabric: &dyn Fabric,
     cfg: &EngineConfig,
@@ -971,7 +970,7 @@ pub async fn run_upkeep(
 
 /// Fichiers de conteneurs disparus : conteneurs oubliés, soldes des
 /// partenaires corrigés, passage en maintenance et message aux Utilisateurs.
-fn detect_loss(service: &Mutex<NodeService>, up: &mut UpkeepState, now: u64) {
+fn detect_loss(service: &crate::service_lock::ServiceLock<NodeService>, up: &mut UpkeepState, now: u64) {
     let mut s = service.lock().unwrap();
     let Some(phys) = s.store.physical() else {
         return;
@@ -1038,7 +1037,7 @@ fn detect_loss(service: &Mutex<NodeService>, up: &mut UpkeepState, now: u64) {
 /// Fin d'un passage de reconstruction : sortie de maintenance quand tout
 /// est reconstruit, ou après `MAINTENANCE_PASSES` passages.
 fn end_pass(
-    service: &Mutex<NodeService>,
+    service: &crate::service_lock::ServiceLock<NodeService>,
     up: &mut UpkeepState,
     repaired: usize,
     failed: usize,
@@ -1087,7 +1086,7 @@ fn end_pass(
 /// Reconstruit le bloc de données `pos` d'un stripe depuis la parité et le
 /// réécrit localement.
 async fn heal_local(
-    service: &Mutex<NodeService>,
+    service: &crate::service_lock::ServiceLock<NodeService>,
     fabric: &dyn Fabric,
     cfg: &EngineConfig,
     user: &Id,

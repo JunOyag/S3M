@@ -31,7 +31,7 @@ async fn node(
         bootstrap,
         vdf: Arc::new(|_, _| Ok(true)),
         clock,
-        service: Arc::new(Mutex::new(NodeService::new([seed; 32]))),
+        service: Arc::new(s3m_node::service_lock::ServiceLock::new(NodeService::new([seed; 32]))),
         upnp: false,
         relay_server: true,
         relay_limits: limits,

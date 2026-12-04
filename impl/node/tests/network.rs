@@ -1,7 +1,7 @@
 //! Réseaux mainnet et testnet hermétiques (`network.reseaux`), partie node :
 //! transport (prologue Noise, protocoles), stockage local par réseau.
 
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::Duration;
 
 use libp2p::multiaddr::Protocol;
@@ -20,7 +20,7 @@ async fn node(seed: u8, network: Network) -> NodeNet {
         bootstrap: vec![],
         vdf: Arc::new(|_, _| Ok(true)),
         clock,
-        service: Arc::new(Mutex::new(NodeService::new([seed; 32]))),
+        service: Arc::new(s3m_node::service_lock::ServiceLock::new(NodeService::new([seed; 32]))),
         upnp: false,
         relay_server: false,
         relay_limits: RelayLimits::default(),

@@ -1,7 +1,7 @@
 //! Partition puis réunion de l'annuaire (cahier de tests DHT-05), sur la
 //! pile réseau de production (`crate::net` : Kademlia + identify).
 
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::Duration;
 
 use flatbuffers::FlatBufferBuilder;
@@ -30,7 +30,7 @@ async fn node_with(
         bootstrap,
         vdf: Arc::new(|_, _| Ok(true)),
         clock,
-        service: Arc::new(Mutex::new(NodeService::new([seed; 32]))),
+        service: Arc::new(s3m_node::service_lock::ServiceLock::new(NodeService::new([seed; 32]))),
         upnp: false,
         relay_server: false,
         relay_limits: RelayLimits::default(),

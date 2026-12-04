@@ -8,7 +8,6 @@
 //! un stripe complet, nouveau `NodeSnapshotPointer` (publié par l'entrée
 //! DHT Node), purge de l'ancien stripe après le délai de grâce.
 
-use std::sync::Mutex;
 
 use s3m_core::symmetric_suite::hash_sha256;
 use s3m_protocol::dispersal::Id;
@@ -30,7 +29,7 @@ fn random<const N: usize>() -> [u8; N] {
 
 /// Contenu courant du snapshot.
 pub fn current_desc(
-    service: &Mutex<NodeService>,
+    service: &crate::service_lock::ServiceLock<NodeService>,
     state: &DispersalState,
     now: u64,
 ) -> SnapshotDesc {
@@ -105,7 +104,7 @@ fn digest(d: &SnapshotDesc) -> String {
 /// Disperse un nouveau snapshot si nécessaire ; rend vrai si le pointeur a
 /// changé.
 pub async fn run_snapshot(
-    service: &Mutex<NodeService>,
+    service: &crate::service_lock::ServiceLock<NodeService>,
     state: &mut DispersalState,
     fabric: &dyn Fabric,
     cfg: &EngineConfig,

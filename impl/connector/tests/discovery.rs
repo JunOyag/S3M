@@ -4,7 +4,7 @@
 //! Nœuds réels (pile réseau de production, boucle locale).
 
 use std::net::IpAddr;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::Duration;
 
 use libp2p::Multiaddr;
@@ -33,7 +33,7 @@ async fn node(seed: u8, bootstrap: Vec<Multiaddr>) -> NodeNet {
         bootstrap,
         vdf: Arc::new(|_, _| Ok(true)),
         clock,
-        service: Arc::new(Mutex::new(NodeService::new([seed; 32]))),
+        service: Arc::new(s3m_node::service_lock::ServiceLock::new(NodeService::new([seed; 32]))),
         upnp: false,
         relay_server: false,
         relay_limits: RelayLimits::default(),

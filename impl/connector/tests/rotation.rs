@@ -3,7 +3,7 @@
 //! anciens fichiers lisibles, rechiffrement, appareil neuf.
 
 use std::path::Path;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use s3m_connector::daemon::*;
 use s3m_node::exchange::{BlockServer, NodeService, UserAccount};
@@ -80,7 +80,7 @@ async fn a_compromised_phrase_is_replaced_without_losing_files() {
             root: [0; 32],
         },
     );
-    let service = Arc::new(Mutex::new(ns));
+    let service = Arc::new(s3m_node::service_lock::ServiceLock::new(ns));
     let clock: Arc<dyn Fn() -> u64 + Send + Sync> = Arc::new(|| 1_000_000);
     let node = BlockServer::start(NODE, "/ip4/127.0.0.1/tcp/0".parse().unwrap(), service.clone(), clock)
         .await
@@ -245,7 +245,7 @@ async fn without_2fa_the_rotation_is_deferred_then_applied() {
     let salt = [7u8; 16];
     let mut ns = NodeService::new(NODE);
     ns.users.insert(old_user, UserAccount { salt: salt.to_vec(), quota_bytes: 1 << 30, used_bytes: 0, root: [0; 32] });
-    let service = Arc::new(Mutex::new(ns));
+    let service = Arc::new(s3m_node::service_lock::ServiceLock::new(ns));
     let clock: Arc<dyn Fn() -> u64 + Send + Sync> = Arc::new(|| 1_000_000);
     let node = BlockServer::start(NODE, "/ip4/127.0.0.1/tcp/0".parse().unwrap(), service.clone(), clock).await.unwrap();
     let addr = node.listen_addr().await.unwrap().to_string();
@@ -280,7 +280,7 @@ async fn a_restarted_connector_is_the_same_device_for_its_node() {
     let salt = [7u8; 16];
     let mut ns = NodeService::new(NODE);
     ns.users.insert(user, UserAccount { salt: salt.to_vec(), quota_bytes: 1 << 30, used_bytes: 0, root: [0; 32] });
-    let service = Arc::new(Mutex::new(ns));
+    let service = Arc::new(s3m_node::service_lock::ServiceLock::new(ns));
     let clock: Arc<dyn Fn() -> u64 + Send + Sync> = Arc::new(|| 1_000_000);
     let node = BlockServer::start(NODE, "/ip4/127.0.0.1/tcp/0".parse().unwrap(), service.clone(), clock).await.unwrap();
     let addr = node.listen_addr().await.unwrap().to_string();

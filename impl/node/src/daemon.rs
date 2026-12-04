@@ -818,7 +818,7 @@ impl VolumesUi {
 
 /// Contexte partagé par le dashboard et les tâches.
 pub struct Shared {
-    pub service: Arc<Mutex<NodeService>>,
+    pub service: Arc<crate::service_lock::ServiceLock<NodeService>>,
     pub addrs: Arc<Mutex<HashMap<[u8; 32], String>>>,
     pub dispersal: tokio::sync::Mutex<DispersalState>,
     /// Dernier cycle de dispersion : `(instant, bilan)`.
@@ -3246,7 +3246,7 @@ pub async fn start_with(
         }
     }
     service.rebuild_emergency(system_clock()());
-    let service = Arc::new(Mutex::new(service));
+    let service = Arc::new(crate::service_lock::ServiceLock::new(service));
     let fresh = !state_path(&config).exists() && !dispersal_path(&config).exists();
     let mut dispersal: DispersalState = match std::fs::read(dispersal_path(&config)) {
         Ok(b) => serde_json::from_slice(&b).map_err(|e| DaemonError::Config(e.to_string()))?,
@@ -3382,6 +3382,14 @@ pub async fn start_with(
         journal: Mutex::new(Vec::new()),
         emergency_ui: Mutex::new(EmergencyUi::default()),
     });
+    // Verrou gardé longtemps, requêtes lentes : au journal du Nœud.
+    {
+        let weak = Arc::downgrade(&shared);
+        crate::service_lock::set_report(move |m| match weak.upgrade() {
+            Some(sh) => note(&sh, m),
+            None => eprintln!("{m}"),
+        });
+    }
     {
         let weak = Arc::downgrade(&shared);
         shared.service.lock().unwrap().locate = Some(Arc::new(move |ip: &str| {

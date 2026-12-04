@@ -1,7 +1,6 @@
 //! Durée d'inactivité des Utilisateurs
 //! (`protocols.partenariat-automatique#inactivite`).
 
-use std::sync::Mutex;
 
 use s3m_core::symmetric_suite::hash_sha256;
 use s3m_node::chunk_store::Space;
@@ -72,7 +71,7 @@ fn an_expired_user_is_deleted_with_its_blocks_and_fragments() {
     s.root_seals.insert(AUTO, vec![1; 47]);
     s.last_active.insert(AUTO, NOW - 180 * DAY_S);
     s.last_active.insert(MANUAL, NOW - 1_000 * DAY_S);
-    let service = Mutex::new(s);
+    let service = s3m_node::service_lock::ServiceLock::new(s);
     let mut state = DispersalState::default();
     state.users.insert(
         hex::encode(AUTO),

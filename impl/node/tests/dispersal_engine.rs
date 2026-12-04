@@ -35,7 +35,7 @@ fn block(seed: u8) -> Vec<u8> {
         .collect()
 }
 
-type Partners = Vec<Arc<Mutex<NodeService>>>;
+type Partners = Vec<Arc<s3m_node::service_lock::ServiceLock<NodeService>>>;
 
 /// Reconstruit les k blocs de données d'un stripe depuis la parité seule.
 fn rebuild(stripe: &StripeDesc, partners: &Partners, coef: usize) -> Vec<Vec<u8>> {
@@ -85,7 +85,7 @@ async fn node_disperses_publishes_and_data_survives_total_node_loss() {
                 ..Default::default()
             },
         );
-        let ps = Arc::new(Mutex::new(ps));
+        let ps = Arc::new(s3m_node::service_lock::ServiceLock::new(ps));
         let s = BlockServer::start(seed, listen.clone(), ps.clone(), clock.clone())
             .await
             .unwrap();
@@ -103,7 +103,7 @@ async fn node_disperses_publishes_and_data_survives_total_node_loss() {
             root: [0; 32],
         },
     );
-    let service = Arc::new(Mutex::new(service));
+    let service = Arc::new(s3m_node::service_lock::ServiceLock::new(service));
     let originals: Vec<Vec<u8>> = (1..=4).map(block).collect();
     let put = |b: &Vec<u8>| {
         let mut s = service.lock().unwrap();

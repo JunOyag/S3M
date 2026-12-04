@@ -1238,6 +1238,7 @@ entries:
     status: done
     owner: claude-code
     tests:
+      - service_lock::a_held_lock_neither_freezes_the_network_nor_goes_unreported
       - fuzz::random_and_mutated_messages_never_panic
       - release::released_blocks_refund_quota_and_are_erased_after_the_grace_period
       - release::released_blocks_outlive_the_history_unless_it_is_purged

@@ -95,7 +95,7 @@ pub struct NetConfig {
     pub bootstrap: Vec<Multiaddr>,
     pub vdf: SharedVdfVerifier,
     pub clock: Arc<dyn Fn() -> u64 + Send + Sync>,
-    pub service: Arc<Mutex<NodeService>>,
+    pub service: Arc<crate::service_lock::ServiceLock<NodeService>>,
     pub upnp: bool,
     pub relay_server: bool,
     pub relay_limits: RelayLimits,
@@ -496,6 +496,8 @@ async fn run(
         network,
         declared,
     } = opts;
+    // Réponses servies hors de cette boucle (`ExchangeLoop::on_done`).
+    let mut done = el.take_done();
     // Pairs identifiés sur ce réseau, en attente d'Identify, refusés.
     let mut identified: HashSet<PeerId> = HashSet::new();
     let mut awaiting: HashMap<PeerId, std::time::Instant> = HashMap::new();
@@ -523,6 +525,7 @@ async fn run(
                 None => return,
                 Some(c) => el.on_cmd(&mut swarm, c),
             },
+            Some(d) = done.recv() => el.on_done(&mut swarm, d),
             Some(a) = urx.recv() => {
                 // Adresse de la box ouverte par UPnP : publiée à défaut
                 // d'adresse publique paramétrée.

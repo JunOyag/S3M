@@ -2,7 +2,7 @@
 //! l'espace rétabli à une version ; ancienne version imposée par le Nœud
 //! refusée.
 
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use s3m_connector::daemon::*;
 use s3m_node::exchange::{BlockServer, NodeService, UserAccount};
@@ -36,7 +36,7 @@ async fn the_whole_space_goes_back_and_a_node_rollback_is_refused() {
             root: [0; 32],
         },
     );
-    let service = Arc::new(Mutex::new(ns));
+    let service = Arc::new(s3m_node::service_lock::ServiceLock::new(ns));
     let clock: Arc<dyn Fn() -> u64 + Send + Sync> = Arc::new(|| 1_000_000);
     let node = BlockServer::start(
         NODE,

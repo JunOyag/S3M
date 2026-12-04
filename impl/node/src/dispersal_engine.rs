@@ -303,7 +303,7 @@ fn random<const N: usize>() -> [u8; N] {
 /// refus passe au tour suivant. Rend `(index, hash, partenaire)` des
 /// fragments dont le reçu est valide ; le grand livre est mis à jour.
 pub(crate) async fn place(
-    service: &Mutex<NodeService>,
+    service: &crate::service_lock::ServiceLock<NodeService>,
     fabric: &dyn Fabric,
     frags: Vec<(u16, Vec<u8>)>,
     candidates: &[Id],
@@ -351,7 +351,7 @@ pub(crate) async fn place(
 /// comptes des deux Nœuds peuvent diverger, ex. fragments orphelins après
 /// une restauration) ; le partenaire est compté plein et du remplissage y
 /// sera libéré (`node.PartnerAccount#manquements`).
-pub(crate) fn refused(service: &Mutex<NodeService>, p: &Id, _now: u64) {
+pub(crate) fn refused(service: &crate::service_lock::ServiceLock<NodeService>, p: &Id, _now: u64) {
     let mut s = service.lock().unwrap();
     let Some(st) = s.partners.get(p).copied() else {
         return;
@@ -366,7 +366,7 @@ pub(crate) fn refused(service: &Mutex<NodeService>, p: &Id, _now: u64) {
 /// Disperse un stripe de k blocs de 65 536 o.
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn disperse(
-    service: &Mutex<NodeService>,
+    service: &crate::service_lock::ServiceLock<NodeService>,
     fabric: &dyn Fabric,
     cfg: &EngineConfig,
     data: &[Vec<u8>],
@@ -471,7 +471,7 @@ pub const RELEASE_GRACE_S: u64 = 86_400;
 /// retiré, parité purgée chez les partenaires). Un stripe partiellement
 /// libéré garde ses blocs (les contrôles PoS en recalculent la parité).
 /// Rend le nombre de blocs effacés.
-pub fn purge_released(service: &Mutex<NodeService>, state: &mut DispersalState, now: u64) -> usize {
+pub fn purge_released(service: &crate::service_lock::ServiceLock<NodeService>, state: &mut DispersalState, now: u64) -> usize {
     if service.lock().unwrap().clock_freeze.is_some() {
         return 0;
     }
@@ -628,7 +628,7 @@ fn index_blocks(frame: Vec<u8>, k: usize) -> (Vec<Vec<u8>>, Vec<bool>) {
 /// Réémet l'arbre d'index et publie l'entrée DHT.
 #[allow(clippy::too_many_arguments)]
 async fn publish_tree(
-    service: &Mutex<NodeService>,
+    service: &crate::service_lock::ServiceLock<NodeService>,
     fabric: &dyn Fabric,
     cfg: &EngineConfig,
     user: &Id,
@@ -743,7 +743,7 @@ async fn publish(
 
 /// Forme et disperse les stripes de données en attente.
 async fn disperse_pending(
-    service: &Mutex<NodeService>,
+    service: &crate::service_lock::ServiceLock<NodeService>,
     fabric: &dyn Fabric,
     cfg: &EngineConfig,
     user: &Id,
@@ -809,7 +809,7 @@ async fn disperse_pending(
 
 /// Purge les fragments orphelins dont le délai de grâce est échu.
 async fn purge(
-    service: &Mutex<NodeService>,
+    service: &crate::service_lock::ServiceLock<NodeService>,
     fabric: &dyn Fabric,
     cfg: &EngineConfig,
     state: &mut DispersalState,
@@ -858,7 +858,7 @@ async fn purge(
 
 /// Un cycle de dispersion pour tous les Utilisateurs rattachés.
 pub async fn run_cycle(
-    service: &Mutex<NodeService>,
+    service: &crate::service_lock::ServiceLock<NodeService>,
     state: &mut DispersalState,
     fabric: &dyn Fabric,
     cfg: &EngineConfig,
@@ -947,7 +947,7 @@ pub async fn run_cycle(
 
 /// Remet en attente les blocs d'Utilisateurs absents de l'état (reprise
 /// après arrêt brutal entre réception et cycle).
-pub fn reconcile(service: &Mutex<NodeService>, state: &mut DispersalState, now: u64) -> usize {
+pub fn reconcile(service: &crate::service_lock::ServiceLock<NodeService>, state: &mut DispersalState, now: u64) -> usize {
     let s = service.lock().unwrap();
     let mut added = 0;
     for user in s.users.keys() {
@@ -972,7 +972,7 @@ pub fn reconcile(service: &Mutex<NodeService>, state: &mut DispersalState, now: 
 pub struct NetFabric {
     pub server: std::sync::Arc<crate::exchange::BlockServer>,
     pub dht: std::sync::Arc<crate::dht_directory::DhtNode>,
-    pub service: std::sync::Arc<Mutex<NodeService>>,
+    pub service: std::sync::Arc<crate::service_lock::ServiceLock<NodeService>>,
     /// Adresses `/ip4/…/tcp/…/p2p/<PeerId>` des partenaires.
     pub addrs: std::sync::Arc<Mutex<HashMap<Id, String>>>,
     /// Partenaires exclus des nouveaux placements (score bas, retrait).
