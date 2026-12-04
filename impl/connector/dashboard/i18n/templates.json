@@ -156,6 +156,7 @@
 ["explorer.history_of", "Historique des versions de « {name} »", "Version history of “{name}”", "“{name}” 버전 기록"],
 ["explorer.import_stopped", "Import interrompu après {n} fichier(s) : {e}", "Import stopped after {n} file(s): {e}", "파일 {n}개 후 가져오기 중단: {e}"],
 ["explorer.imported_n", "{n} fichier(s) importé(s) ; synchronisation avec votre Nœud en cours", "{n} file(s) imported; syncing with your Node", "파일 {n}개 가져옴, 노드와 동기화 중"],
+["explorer.import_unreadable", "{n} fichier(s) importé(s) ; {k} illisible(s) depuis cet ordinateur ({names}). Ce sont souvent des fichiers « en ligne uniquement » (OneDrive, Google Drive…) : faites un clic droit sur le dossier d'origine, « Toujours conserver sur cet appareil », attendez la fin du téléchargement, puis importez-le de nouveau.", "{n} file(s) imported; {k} could not be read on this computer ({names}). These are often “online-only” files (OneDrive, Google Drive…): right-click the source folder, choose “Always keep on this device”, wait for the download to finish, then import it again.", "파일 {n}개 가져옴, {k}개는 이 컴퓨터에서 읽을 수 없음({names}). 흔히 “온라인 전용” 파일(OneDrive, Google Drive 등)입니다. 원본 폴더를 마우스 오른쪽 단추로 클릭해 “이 장치에 항상 유지”를 선택하고 다운로드가 끝나면 다시 가져오세요."],
 ["dashboard.open_settings_tab", "Ouvrir les réglages : onglet « {tab} »", "Open settings: “{tab}” tab", "설정 열기: “{tab}” 탭"],
 ["explorer.share_one", "Partager « {name} »", "Share “{name}”", "“{name}” 공유"],
 ["explorer.shares_of", "Partages de « {name} »", "Shares of “{name}”", "“{name}”의 공유"],
