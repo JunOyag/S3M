@@ -655,12 +655,18 @@ function refreshPanel(status) {
   if (!livePanel || !livePanel.d.open) return (livePanel = null);
   const p = findPanel(status, livePanel.key);
   if (!p) {
+    // Absent un instant (cycle du Nœud…) : gardé ; fermé après 30 s.
+    livePanel.missing = livePanel.missing || Date.now();
+    if (Date.now() - livePanel.missing < 30000) return;
     livePanel.close();
     livePanel = null;
     return;
   }
+  livePanel.missing = 0;
   const json = JSON.stringify([p["contenu"], p["message"]]);
   if (json === livePanel.json) return;
+  // Saisie ou liste déroulante ouverte dans le panneau : plus tard.
+  if (busy(livePanel.body, true)) return;
   livePanel.json = json;
   const body = panelBody(p);
   livePanel.body.replaceWith(body);
@@ -1969,6 +1975,68 @@ function cards(list) {
   return box;
 }
 
+// --------------------------------------------------- mise à jour des pages
+
+// Mise à jour remise à plus tard : un bloc changé était en cours
+// d'utilisation (saisie, liste déroulante ouverte) ; refaite à la sortie.
+let deferred = false;
+
+// Bloc en cours d'utilisation : le focus est dans un de ses champs (le
+// filtre d'un tableau, lui, est rendu avec son curseur après reconstruction,
+// sauf `strict`).
+function busy(node, strict) {
+  const a = document.activeElement;
+  if (!a || !node || !node.contains(a) || !/^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName)) return false;
+  return strict || !a.classList.contains("table-filter");
+}
+
+// Enfants de `parent` mis en conformité avec `blocks` ({ key, sig, build }) :
+// bloc inchangé gardé tel quel (jamais déplacé s'il est déjà à sa place),
+// bloc changé reconstruit en place, bloc disparu retiré.
+function reconcile(parent, blocks) {
+  const old = new Map();
+  [...parent.children].forEach((c) => {
+    if (c.dataset.block !== undefined) old.set(c.dataset.block, c);
+  });
+  let prev = null;
+  blocks.forEach((b) => {
+    let n = old.get(b.key);
+    old.delete(b.key);
+    if (n && n.dataset.sig !== b.sig) {
+      if (busy(n)) {
+        deferred = true;
+      } else {
+        const fresh = b.build();
+        fresh.dataset.block = b.key;
+        fresh.dataset.sig = b.sig;
+        n.replaceWith(fresh);
+        n = fresh;
+      }
+    } else if (!n) {
+      n = b.build();
+      n.dataset.block = b.key;
+      n.dataset.sig = b.sig;
+    }
+    const ref = prev ? prev.nextElementSibling : parent.firstElementChild;
+    if (ref !== n) parent.insertBefore(n, ref);
+    prev = n;
+  });
+  old.forEach((n) => n.remove());
+}
+
+function pickSectionTab(n) {
+  tabState[page + "#sections"] = n;
+  const bar = [...main.children].find((c) => c.classList.contains("section-tabs"));
+  if (bar) [...bar.children].forEach((b, j) => b.setAttribute("aria-selected", String(j === n)));
+  [...main.children].filter((c) => c.dataset.pane !== undefined).forEach((x) => (x.hidden = Number(x.dataset.pane) !== n));
+}
+
+document.addEventListener("focusout", () =>
+  setTimeout(() => {
+    if (deferred && lastStatus) show(lastStatus);
+  }, 0),
+);
+
 function show(status) {
   lastStatus = status;
   modeSwitch(status);
@@ -2024,16 +2092,22 @@ function show(status) {
   // Défilement horizontal des sections conservé d'un rafraîchissement à l'autre.
   const scrolls = {};
   main.querySelectorAll("[data-scroll-key]").forEach((x) => (scrolls[x.dataset.scrollKey] = x.scrollLeft));
-  // Défilement vertical : la page ne remonte pas pendant le redessin.
+  // Défilement vertical : la page ne remonte pas pendant la mise à jour.
   const pageY = window.scrollY;
   main.style.minHeight = main.offsetHeight + "px";
+  deferred = false;
   // Les formulaires ne sont reconstruits que s'ils changent, et restent dans
-  // la page entre deux rafraîchissements : saisie et focus préservés.
+  // la page entre deux rafraîchissements : saisie et focus préservés ; en
+  // cours de saisie, ils attendent la fin de la saisie.
   const key = page + JSON.stringify(actions);
   let keep = document.getElementById("actions");
   if (keep && key !== actionsKey) {
-    keep.remove();
-    keep = null;
+    if (keep.dataset.page === page && busy(keep)) {
+      deferred = true;
+    } else {
+      keep.remove();
+      keep = null;
+    }
   }
   // Écran intégré (`cadre`, ex. la carte) : gardé entre deux rafraîchissements
   // (zoom et position conservés).
@@ -2057,10 +2131,15 @@ function show(status) {
     frame = parked;
     parked = null;
   }
-  [...main.children].forEach((c) => c !== keep && c !== frame && c !== parked && c.remove());
-  const frag = document.createDocumentFragment();
+  // Mise à jour chirurgicale : chaque bloc (bandeau, cartes, section…) a une
+  // clé et la signature des données qu'il affiche ; seuls les blocs dont les
+  // données changent sont reconstruits, en place.
+  [...main.children].forEach((c) => c !== keep && c !== frame && c !== parked && c.dataset.block === undefined && c.remove());
+  const salt = JSON.stringify([page, expert]);
+  const blocks = [];
+  const add = (k, data, build) => blocks.push({ key: page + "\u0000" + k, sig: salt + JSON.stringify(data === undefined ? null : data), build });
   // `bandeau` : un objet, ou une liste de bandeaux.
-  [].concat(status["bandeau"] || []).forEach((b) => frag.appendChild(bannerNode(b)));
+  [].concat(status["bandeau"] || []).forEach((b, i) => add("bandeau:" + i, b, () => bannerNode(b)));
   // Import en cours dans un cadre caché : avancement, retour d'un clic.
   if (parked && frameImporting(parked)) {
     let text = "";
@@ -2070,28 +2149,35 @@ function show(status) {
     } catch (_) {
       /* sans effet */
     }
-    const b = el("p", T("label.import_running") + (text ? " — " + text : ""), "callout import-running");
-    b.addEventListener("click", () => go(parked.dataset.page));
-    frag.appendChild(b);
+    const target = parked.dataset.page;
+    add("import", [text, target], () => {
+      const b = el("p", T("label.import_running") + (text ? " — " + text : ""), "callout import-running");
+      b.addEventListener("click", () => go(target));
+      return b;
+    });
   }
-  if (pages.length > 1) frag.appendChild(el("h2", p.titre, "page-title"));
+  if (pages.length > 1) add("titre", p.titre, () => el("h2", p.titre, "page-title"));
   if (highlighted.length) {
-    const b = el("section", undefined, "callout");
-    const row = el("div", undefined, "callout-forms");
-    highlighted.forEach((a) => row.appendChild(actionForm(a)));
-    b.appendChild(row);
-    frag.appendChild(b);
+    add("mise en avant", highlighted, () => {
+      const b = el("section", undefined, "callout");
+      const row = el("div", undefined, "callout-forms");
+      highlighted.forEach((a) => row.appendChild(actionForm(a)));
+      b.appendChild(row);
+      return b;
+    });
   }
-  if (p["résumé"] && Array.isArray(status["résumé"])) frag.appendChild(cards(status["résumé"]));
+  if (p["résumé"] && Array.isArray(status["résumé"])) add("résumé", status["résumé"], () => cards(status["résumé"]));
   const mapPage = pages.find((x) => x["cadre"] === "map.html");
   if (status["carte"] && p.carte) {
-    const s = el("section");
-    const b = el("button", "Ouvrir la carte du monde");
-    b.addEventListener("click", () =>
-      mapPage ? go(mapPage.id) : window.open("map.html#token=" + encodeURIComponent(token), "_blank", "noopener"),
-    );
-    s.appendChild(b);
-    frag.appendChild(s);
+    add("carte", mapPage ? mapPage.id : null, () => {
+      const s = el("section");
+      const b = el("button", "Ouvrir la carte du monde");
+      b.addEventListener("click", () =>
+        mapPage ? go(mapPage.id) : window.open("map.html#token=" + encodeURIComponent(token), "_blank", "noopener"),
+      );
+      s.appendChild(b);
+      return s;
+    });
   }
   if (p["cadre"] && !frame) {
     frame = el("iframe", undefined, "frame");
@@ -2102,78 +2188,90 @@ function show(status) {
     main.appendChild(frame);
   }
   if (p["cadre"]) {
-    const full = el("a", "Ouvrir en plein écran", "frame-link");
-    full.href = p["cadre"] + "#token=" + encodeURIComponent(token);
-    full.target = "_blank";
-    full.rel = "noopener";
-    frag.appendChild(full);
+    add("plein écran", p["cadre"], () => {
+      const full = el("a", "Ouvrir en plein écran", "frame-link");
+      full.href = p["cadre"] + "#token=" + encodeURIComponent(token);
+      full.target = "_blank";
+      full.rel = "noopener";
+      return full;
+    });
   }
   formCacheNext = new Map();
-  const section = (k, into) => {
-    if (!(k in status)) return;
-    const s = el("section");
-    s.dataset.scrollKey = page + "/" + k;
-    const v = status[k];
-    if (v && typeof v === "object" && v["_repliable"]) {
-      // Section repliable ; l'état est retenu dans ce navigateur.
-      const d = el("details", undefined, "foldable");
-      const sum = el("summary");
-      sum.appendChild(labelEl("span", k));
-      d.appendChild(sum);
-      let open = true;
-      try {
-        open = localStorage.getItem("s3m-fold:" + k) !== "0";
-      } catch (e) {
-        /* ouvert */
-      }
-      d.open = open;
-      d.addEventListener("toggle", () => {
+  const section = (k) => ({
+    key: page + "\u0000s:" + k,
+    sig: salt + JSON.stringify([status[k], (p["configurer"] || {})[k] || null, status["page des réglages"] || null]),
+    build: () => {
+      const s = el("section");
+      s.dataset.scrollKey = page + "/" + k;
+      const v = status[k];
+      if (v && typeof v === "object" && v["_repliable"]) {
+        // Section repliable ; l'état est retenu dans ce navigateur.
+        const d = el("details", undefined, "foldable");
+        const sum = el("summary");
+        sum.appendChild(labelEl("span", k));
+        d.appendChild(sum);
+        let open = true;
         try {
-          localStorage.setItem("s3m-fold:" + k, d.open ? "1" : "0");
+          open = localStorage.getItem("s3m-fold:" + k) !== "0";
         } catch (e) {
-          /* sans effet */
+          /* ouvert */
         }
-      });
-      d.appendChild(render(v, k));
-      s.appendChild(d);
-    } else {
-      s.appendChild(labelEl("h2", k));
-      s.appendChild(render(v, k));
-    }
-    // `configurer` : { section: onglet } — bouton vers la page des réglages.
-    const tab = (p["configurer"] || {})[k];
-    if (tab) s.appendChild(goButton("Configurer", status["page des réglages"] || "configuration", tab, "secondary small configure"));
-    into.appendChild(s);
-  };
-  p.sections.forEach((k) => section(k, frag));
-  // Onglets de sections ; l'onglet ouvert est retenu.
+        d.open = open;
+        d.addEventListener("toggle", () => {
+          try {
+            localStorage.setItem("s3m-fold:" + k, d.open ? "1" : "0");
+          } catch (e) {
+            /* sans effet */
+          }
+        });
+        d.appendChild(render(v, k));
+        s.appendChild(d);
+      } else {
+        s.appendChild(labelEl("h2", k));
+        s.appendChild(render(v, k));
+      }
+      // `configurer` : { section: onglet } — bouton vers la page des réglages.
+      const tab = (p["configurer"] || {})[k];
+      if (tab) s.appendChild(goButton("Configurer", status["page des réglages"] || "configuration", tab, "secondary small configure"));
+      return s;
+    },
+  });
+  p.sections.filter((k) => k in status).forEach((k) => blocks.push(section(k)));
+  // Onglets de sections ; l'onglet ouvert est retenu. Chaque volet garde
+  // ses sections d'un rafraîchissement à l'autre.
   const groups = p["onglets de sections"] || [];
   if (groups.length) {
-    const tabs = el("div", undefined, "tabs");
-    tabs.setAttribute("role", "tablist");
-    const panes = groups.map((g) => {
-      const pane = el("div");
-      (g.sections || []).forEach((k) => section(k, pane));
-      return pane;
+    add("onglets", groups.map((g) => g.titre), () => {
+      const tabs = el("div", undefined, "tabs section-tabs");
+      tabs.setAttribute("role", "tablist");
+      groups.forEach((g, n) => {
+        const b = el("button", g.titre, "tab");
+        b.type = "button";
+        b.setAttribute("role", "tab");
+        b.addEventListener("click", () => pickSectionTab(n));
+        tabs.appendChild(b);
+      });
+      return tabs;
     });
-    const pick = (n) => {
-      tabState[page + "#sections"] = n;
-      [...tabs.children].forEach((b, j) => b.setAttribute("aria-selected", String(j === n)));
-      panes.forEach((x, j) => (x.hidden = j !== n));
-    };
-    groups.forEach((g, n) => {
-      const b = el("button", g.titre, "tab");
-      b.type = "button";
-      b.setAttribute("role", "tab");
-      b.addEventListener("click", () => pick(n));
-      tabs.appendChild(b);
-    });
-    frag.appendChild(tabs);
-    panes.forEach((x) => frag.appendChild(x));
-    pick(Math.min(tabState[page + "#sections"] || 0, groups.length - 1));
+    groups.forEach((g, n) =>
+      add("volet:" + n, g.titre, () => {
+        const pane = el("div");
+        pane.dataset.pane = String(n);
+        return pane;
+      }),
+    );
   }
+  reconcile(main, blocks);
+  groups.forEach((g, n) => {
+    const pane = [...main.children].find((c) => c.dataset.block === page + "\u0000volet:" + n);
+    if (pane) reconcile(pane, (g.sections || []).filter((k) => k in status).map(section));
+  });
+  if (groups.length) pickSectionTab(Math.min(tabState[page + "#sections"] || 0, groups.length - 1));
+  // Formulaires des sections gardées telles quelles : toujours en cache.
+  formCache.forEach((f, k) => {
+    if (!formCacheNext.has(k) && main.contains(f)) formCacheNext.set(k, f);
+  });
   formCache = formCacheNext;
-  main.insertBefore(frag, frame || keep);
   main.querySelectorAll("[data-scroll-key]").forEach((x) => {
     if (scrolls[x.dataset.scrollKey]) x.scrollLeft = scrolls[x.dataset.scrollKey];
   });
@@ -2183,6 +2281,7 @@ function show(status) {
   if (!keep && actions.length) {
     const s = el("section");
     s.id = "actions";
+    s.dataset.page = page;
     s.appendChild(el("h2", "Actions"));
     if (p["onglets"] && actions.length > 1) {
       // Une sous-section par onglet ; l'onglet ouvert est retenu.
