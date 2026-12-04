@@ -826,6 +826,10 @@ pub struct Shared {
     /// Dernier état lu (partenaires, contrôles, snapshot), gardé pendant un
     /// cycle (état de dispersion verrouillé) : voir [`dispersal_view`].
     pub dispersal_view: Mutex<DispersalView>,
+    /// Dispersion par utilisateur et entrées DHT des utilisateurs, telles
+    /// que lues avant le cycle en cours (même rôle).
+    pub users_dispersal_view: Mutex<Option<Value>>,
+    pub users_republish_view: Mutex<Vec<(String, u64, u64)>>,
     /// Dernier taux de redondance calculé `(global, plus faible stripe)`,
     /// gardé pendant un cycle de dispersion.
     pub last_redundancy: Mutex<Option<(f64, f64)>>,
@@ -1745,7 +1749,13 @@ fn emergency_status(sh: &Shared, s: &NodeService) -> Value {
 fn dispersal_status(sh: &Shared, labels: &HashMap<[u8; 32], String>) -> Value {
     let cycle = sh.last_cycle.lock().unwrap().clone();
     let users: Value = match sh.dispersal.try_lock() {
-        Err(_) => json!({ "état": "cycle en cours" }),
+        // Cycle en cours : dernier état lu (le panneau ouvert reste).
+        Err(_) => sh
+            .users_dispersal_view
+            .lock()
+            .unwrap()
+            .clone()
+            .unwrap_or_else(|| json!({ "état": "cycle en cours" })),
         Ok(d) => {
             *sh.last_redundancy.lock().unwrap() =
                 crate::dispersal_engine::redundancy(&d, sh.config.dispersal.k);
@@ -1771,7 +1781,7 @@ fn dispersal_status(sh: &Shared, labels: &HashMap<[u8; 32], String>) -> Value {
             };
             let last = d.users.values().map(|x| x.published_at).max().filter(|t| *t > 0);
             let errors: Vec<&String> = d.users.values().filter_map(|x| x.last_error.as_ref()).collect();
-            json!({
+            let v = json!({
                 "utilisateurs": d.users.len(),
                 "stripes": sum(|x| x.stripes.len()),
                 "blocs en attente": sum(|x| x.pending.len()),
@@ -1783,7 +1793,9 @@ fn dispersal_status(sh: &Shared, labels: &HashMap<[u8; 32], String>) -> Value {
                 "dernière erreur": errors.first(),
                 "_détails": { "libellé": "Détails", "titre": "Dispersion par utilisateur",
                               "clé": "dispersion-utilisateurs", "large": true, "contenu": rows },
-            })
+            });
+            *sh.users_dispersal_view.lock().unwrap() = Some(v.clone());
+            v
         }
     };
     let red = *sh.last_redundancy.lock().unwrap();
@@ -1965,19 +1977,26 @@ fn republication_status(sh: &Shared) -> Value {
             n.next_republish,
         ));
     }
+    // Cycle en cours : entrées des utilisateurs lues avant.
     match sh.dispersal.try_lock() {
         Ok(d) => {
-            for (u, x) in &d.users {
-                if x.pointer.is_some() || x.published_at > 0 {
-                    entries.push((
+            let users: Vec<(String, u64, u64)> = d
+                .users
+                .iter()
+                .filter(|(_, x)| x.pointer.is_some() || x.published_at > 0)
+                .map(|(u, x)| {
+                    (
                         format!("DispersalManifest {}…", &u[..12.min(u.len())]),
                         x.published_at,
                         x.next_republish,
-                    ));
-                }
-            }
+                    )
+                })
+                .collect();
+            drop(d);
+            *sh.users_republish_view.lock().unwrap() = users.clone();
+            entries.extend(users);
         }
-        Err(_) => return json!({ "état": "cycle en cours" }),
+        Err(_) => entries.extend(sh.users_republish_view.lock().unwrap().iter().cloned()),
     }
     let on_time = |p: u64| p > 0 && now < p + REPUBLISH_PERIOD_S + REPUBLISH_GRACE_S;
     let ok = entries.iter().filter(|e| on_time(e.1)).count();
@@ -3359,6 +3378,8 @@ pub async fn start_with(
         dispersal: tokio::sync::Mutex::new(dispersal),
         last_cycle: Mutex::new(None),
         dispersal_view: Default::default(),
+        users_dispersal_view: Default::default(),
+        users_republish_view: Default::default(),
         last_redundancy: Mutex::new(None),
         last_upkeep: Mutex::new(None),
         alert_cfg: Mutex::new(config.alerts.clone()),

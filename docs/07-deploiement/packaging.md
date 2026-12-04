@@ -128,6 +128,14 @@ tableaux sont écrites en clair. L'espace offert aux partenaires se règle en
 Mio. Les cases à cocher sont des interrupteurs ; le logo a un fond blanc
 (thème foncé). Une saisie en cours garde le focus malgré le rafraîchissement
 périodique ; les formulaires de même nom sont réunis dans un seul onglet.
+Le rafraîchissement est chirurgical (ajout du 2026-12-04) : seuls les blocs
+(bandeau, cartes, section, formulaires) dont les données changent sont
+reconstruits, sur place. Les autres ne sont pas touchés : la position de
+défilement, les sections repliées et l'onglet ouvert restent tels quels. Un
+bloc en cours d'utilisation (champ en saisie, liste déroulante ouverte) est
+mis à jour quand on en sort. Un panneau ouvert reste ouvert : son contenu
+n'est pas redessiné pendant une saisie, et s'il disparaît un instant (cycle du
+Nœud), il n'est fermé qu'après 30 s d'absence.
 Une durée qui n'est pas un nombre entier de l'unité du champ (« 2s » pour
 un champ en jours) est refusée avec un message, jamais arrondie. Les
 messages de retour restent 15 s à l'écran et se ferment d'un clic.

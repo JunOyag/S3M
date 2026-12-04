@@ -511,7 +511,10 @@ async fn partners_stay_online_in_the_dashboard_during_a_cycle() {
     assert!(online(&status(&sh, now)), "partenaire sondé : en ligne");
     assert_eq!(candidates(&map_points(&sh)), 1);
     let cycle = sh.dispersal.lock().await;
-    assert!(online(&status(&sh, now)), "pendant un cycle : dernier état gardé");
+    let during = status(&sh, now);
+    assert!(online(&during), "pendant un cycle : dernier état gardé");
+    assert!(during.to_string().contains("dispersion-utilisateurs"), "panneau de la dispersion gardé");
+    assert!(!during.to_string().contains("cycle en cours"), "aucune section vidée");
     assert_eq!(candidates(&map_points(&sh)), 1, "carte : candidats gardés pendant un cycle");
     drop(cycle);
 }
