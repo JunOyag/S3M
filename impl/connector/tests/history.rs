@@ -70,6 +70,7 @@ async fn a_past_version_is_browsed_restored_then_purged() {
         keep_offline: vec![],
         cache_dir: None,
         cache_max_bytes: s3m_connector::block_cache::DEFAULT_MAX_BYTES,
+        audit: Default::default(),
         source: None,
     };
     let (sh, _) = start(config, clock).await.unwrap();

@@ -833,6 +833,35 @@ impl GrantKeeper {
         }
     }
 
+    /// Challenge d'un fragment chez un partenaire de son Nœud
+    /// (`securite.audit-dispersion`) : `SHA-256(fragment ‖ nonce)` rendu.
+    pub async fn challenge_fragment(
+        &self,
+        client: &BlockClient,
+        partner_addr: Multiaddr,
+        hash: &BlockHash,
+        nonce: &[u8; 32],
+    ) -> Result<Vec<u8>, ExchangeError> {
+        let grant = self.grant.clone().ok_or(Refusal::Unauthorized)?;
+        let partner = peer_of(&partner_addr).ok_or(ExchangeError::NoPeerId)?;
+        let proof = rescue_session_proof(
+            &self.grant_priv,
+            &client.peer_id().to_bytes(),
+            &partner.to_bytes(),
+        );
+        let req = Request {
+            credential: Some(Credential::Rescue { grant, proof }),
+            body: Body::Challenge {
+                hash: hash.to_vec(),
+                nonce: nonce.to_vec(),
+            },
+        };
+        match client.request(partner_addr, req).await? {
+            Response::ChallengeResponse(r) => Ok(r),
+            _ => Err(ExchangeError::Unexpected),
+        }
+    }
+
     /// Délégation au nouveau Nœud `new_node_id` (perte de l'ancien).
     pub fn delegate_to(&self, new_node_id: &Id, expires_at: u64) -> Result<Delegation, Refusal> {
         let grant = self.grant.clone().ok_or(Refusal::Unauthorized)?;

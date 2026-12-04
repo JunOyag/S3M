@@ -72,6 +72,7 @@ async fn explorer_creates_uploads_reads_moves_and_deletes() {
         keep_offline: vec![],
         cache_dir: None,
         cache_max_bytes: s3m_connector::block_cache::DEFAULT_MAX_BYTES,
+        audit: Default::default(),
         source: None,
     };
     let (sh, _) = start(config, clock).await.unwrap();

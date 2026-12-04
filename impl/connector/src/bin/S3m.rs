@@ -909,6 +909,10 @@ fn main() {
                         {
                             say(id, s3m_connector::daemon::MASS_CHANGE_TEXT);
                         }
+                        // Audit de la dispersion non fiable (`securite.audit-dispersion`).
+                        if v.audit_alert && prev.as_ref().is_none_or(|p| !p.audit_alert) {
+                            say(id, s3m_connector::audit::ALERT_TEXT);
+                        }
                         if v.files_missing && prev.as_ref().is_none_or(|p| !p.files_missing) {
                             say(id, s3m_connector::daemon::FILES_MISSING);
                         }

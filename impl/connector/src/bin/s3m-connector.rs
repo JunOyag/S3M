@@ -50,6 +50,7 @@ fn init(dir: &Path) -> Result<(), Box<dyn std::error::Error>> {
         keep_offline: vec![],
         cache_dir: None,
         cache_max_bytes: s3m_connector::block_cache::DEFAULT_MAX_BYTES,
+        audit: Default::default(),
         source: None,
     };
     let cfg = dir.join("connector.json");

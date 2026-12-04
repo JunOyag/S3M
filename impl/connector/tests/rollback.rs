@@ -71,6 +71,7 @@ async fn the_whole_space_goes_back_and_a_node_rollback_is_refused() {
         keep_offline: vec![],
         cache_dir: None,
         cache_max_bytes: s3m_connector::block_cache::DEFAULT_MAX_BYTES,
+        audit: Default::default(),
         source: None,
     };
     let (sh, _) = start(config, clock).await.unwrap();

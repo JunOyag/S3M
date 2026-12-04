@@ -95,6 +95,7 @@ async fn connector_watches_its_node_keeps_a_rescue_grant_and_serves_its_dashboar
         keep_offline: vec![],
         cache_dir: None,
         cache_max_bytes: s3m_connector::block_cache::DEFAULT_MAX_BYTES,
+        audit: Default::default(),
         source: None,
     };
     let (shared, url) = start(config, clock).await.unwrap();
@@ -239,6 +240,7 @@ async fn a_new_identity_explains_its_setup_steps() {
         keep_offline: vec![],
         cache_dir: None,
         cache_max_bytes: s3m_connector::block_cache::DEFAULT_MAX_BYTES,
+        audit: Default::default(),
         source: None,
     };
     let clock: Arc<dyn Fn() -> u64 + Send + Sync> = Arc::new(|| NOW);

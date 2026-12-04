@@ -1336,6 +1336,27 @@ entries:
       enrichie, carte du monde (dashboard/map.*, geo.rs, base DB-IP City Lite
       par geoip-update). connector : rattachement automatique avec preuve VDF.
       Essai réel : carte géolocalisée et regroupée vérifiée par capture.
+  securite.audit-dispersion:
+    kind: narrative
+    status: done
+    owner: claude-code
+    tests:
+      - exchange::connector_audit_challenges_a_partner_under_its_rescue_grant
+      - audit::connector_recomputes_a_fragment_and_challenges_the_listed_partner
+      - audit::malformed_stripes_are_counted
+      - audit::coverage_counts_blocks_old_enough_and_still_present
+      - audit::version_in_force_at_a_given_time
+      - audit::verdict_levels
+      - audit::samples_are_distinct_parity_fragments
+      - audit::durations_are_read_and_written_in_the_dashboard_form
+    notes: >
+      Ajout du 2026-12-04. Nœud (partenaire) : `Challenge` accepté sous
+      `RescueCredential` (mêmes contrôles et même débit que `FetchFragment`).
+      Connecteur : connector/src/audit.rs (catalogue entièrement parcouru via
+      rescue::catalog, couverture d'après l'historique des versions, fragments
+      recalculés par Reed-Solomon puis challengés), section « audit de la
+      dispersion », onglet Paramètres « Audit », bandeau et notification si
+      non fiable. Pas encore essayé sur le réseau de test.
   network.decouverte-noeuds:
     kind: narrative
     status: done

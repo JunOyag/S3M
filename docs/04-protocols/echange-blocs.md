@@ -36,14 +36,14 @@ la spec décrivait *ce qui* circule — voir
 - QoS : les `Challenge` ne sont jamais soumis au bridage de bande passante
   ([`securite.pos-challenges`](../05-securite/pos-challenges.md)).
 
-## Qui envoie quoi
+## Qui envoie quoi {: #qui-envoie-quoi }
 
 | Émetteur → destinataire | Requêtes | Identifiant (`credential`) |
 |---|---|---|
 | Connecteur → son Nœud | `GetBlock`, `PutBlock`, `CommitRoot`, `ReportIncident`, `RenewGrant` | `UserCredential` |
 | Connecteur → nouveau Nœud | `Delegate` | `UserCredential` (attachement au nouveau Nœud) |
 | Nœud → partenaire | `StoreFragment`, `Challenge`, `FetchFragment`, `Tombstone` | aucun : identité Noise du Nœud |
-| Connecteur → partenaire (Nœud injoignable) | `FetchFragment` seulement | `RescueCredential` |
+| Connecteur → partenaire de son Nœud | `FetchFragment` (Nœud injoignable), `Challenge` (audit, [`securite.audit-dispersion`](../05-securite/audit-dispersion.md)) | `RescueCredential` |
 | Nouveau Nœud → partenaire de l'ancien | `FetchFragment` seulement | `DelegatedCredential` |
 | Connecteur → partenaire de secours | `EmergencyPut` | `EmergencyCredential` |
 | Tout pair → partenaire de secours | `EmergencyGet`, `EmergencyRelease` | aucun (voir [`protocols.espace-secours`](espace-secours.md#depot)) |
@@ -143,7 +143,7 @@ partenaires à n'importe qui, le Nœud lui délivre une
 --8<-- "network/RescueCredential.table.md"
 ```
 
-**Débit** : au plus **64 `FetchFragment` par seconde et par `grant_pub`**
+**Débit** : au plus **64 `FetchFragment` ou `Challenge` par seconde et par `grant_pub`**
 (rafale 256), sinon `RateLimited` ; une autorisation non vérifiable est
 rejetée par une simple vérification de signature, avant tout accès disque.
 Les fragments étant chiffrés et indexés par Nœud et non par Utilisateur,

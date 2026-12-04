@@ -1,4 +1,12 @@
 [
+["audit.running", "{0} (contrôle en cours)", "{0} (check in progress)", "{0}(확인 중)"],
+["audit.catalog_unreadable", "catalogue de dispersion illisible : {0}", "dispersal catalog unreadable: {0}", "분산 카탈로그를 읽을 수 없음: {0}"],
+["audit.malformed", "{0} stripe(s) mal formé(s) dans le catalogue", "{0} malformed stripe(s) in the catalog", "카탈로그의 잘못된 스트라이프 {0}개"],
+["audit.old_missing", "{0} bloc(s) ancien(s) absent(s) du catalogue, sur {1}", "{0} old block(s) missing from the catalog, out of {1}", "오래된 블록 {1}개 중 {0}개가 카탈로그에 없음"],
+["audit.fake", "le catalogue ne correspond pas à vos données : {0} fragment(s) au hash faux", "the catalog does not match your data: {0} fragment(s) with a wrong hash", "카탈로그가 데이터와 맞지 않음: 해시가 틀린 조각 {0}개"],
+["audit.fraud", "{0} réponse(s) fausse(s) de partenaires à un challenge", "{0} wrong answer(s) from partners to a challenge", "검증에 대한 파트너의 틀린 응답 {0}개"],
+["audit.absent", "{0} fragment(s) absent(s) chez les partenaires indiqués, sur {1}", "{0} fragment(s) missing at the listed partners, out of {1}", "표시된 파트너에게 조각 {1}개 중 {0}개가 없음"],
+["audit.unreachable", "{0} partenaire(s) injoignable(s) pendant le contrôle", "{0} partner(s) unreachable during the check", "확인 중 연결할 수 없는 파트너 {0}개"],
 ["tray.could_not_start", "S3m n'a pas pu démarrer : {0}", "S3m could not start: {0}", "S3m을 시작할 수 없습니다: {0}"],
 ["tray.cannot_add_identity", "Impossible d'ajouter une identité : {0}", "Cannot add an identity: {0}", "신원을 추가할 수 없습니다: {0}"],
 ["tray.restore_impossible", "Restauration impossible : {0}", "Restore impossible: {0}", "복원할 수 없습니다: {0}"],

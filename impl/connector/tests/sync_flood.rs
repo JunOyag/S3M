@@ -61,6 +61,7 @@ async fn importing_many_files_never_deadlocks_the_connector() {
         keep_offline: vec![],
         cache_dir: None,
         cache_max_bytes: s3m_connector::block_cache::DEFAULT_MAX_BYTES,
+        audit: Default::default(),
         source: None,
     };
     let (sh, _) = start(config, clock).await.unwrap();

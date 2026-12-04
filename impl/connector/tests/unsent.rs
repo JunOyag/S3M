@@ -69,6 +69,7 @@ async fn a_block_lost_before_dispersal_is_sent_again() {
         keep_offline: vec![],
         cache_dir: None,
         cache_max_bytes: s3m_connector::block_cache::DEFAULT_MAX_BYTES,
+        audit: Default::default(),
         source: None,
     };
     let (sh, _) = start(config, clock).await.unwrap();
