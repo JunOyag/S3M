@@ -71,7 +71,7 @@ pub fn new_alerts(current: &[Alert], sent: &mut BTreeMap<String, u64>, now: u64)
 pub fn dispatch(cfg: &AlertConfig, node: &str, title: &str, text: &str) -> Vec<String> {
     let mut errors = Vec::new();
     if let Some(url) = cfg.webhook.as_deref().filter(|u| !u.trim().is_empty()) {
-        let body = json!({ "nœud": node, "alerte": title, "détail": text });
+        let body = json!({ "node": node, "alert": title, "detail": text });
         if let Err(e) = ureq::post(url.trim())
             .timeout(std::time::Duration::from_secs(10))
             .set("Content-Type", "application/json")
@@ -151,5 +151,5 @@ fn popup(title: &str, text: &str) {
 
 #[cfg(not(windows))]
 fn popup(title: &str, text: &str) {
-    eprintln!("{title} : {text}");
+    eprintln!("{}: {}", s3m_protocol::i18n::english(title), s3m_protocol::i18n::english(text));
 }

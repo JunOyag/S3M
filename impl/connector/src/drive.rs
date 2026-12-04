@@ -85,6 +85,8 @@ pub enum DriveError {
     Conflict,
     #[error("en lecture seule (partage reçu)")]
     ReadOnly,
+    #[error("« .shared » est réservé aux partages reçus : choisissez un autre nom")]
+    Reserved,
     #[error("Nœud : {0}")]
     Node(String),
     #[error(transparent)]
@@ -317,8 +319,10 @@ fn is_under(path: &str, ancestor: &str) -> bool {
 // ------------------------------------------------------------------ lecteur
 
 /// Lecteur : vue fusionnée (distant + modifications locales).
-/// Dossier virtuel des partages reçus (`protocols.partage#connecteur`).
-pub const SHARED_DIR: &str = "/Partagés avec moi";
+/// Dossier virtuel des partages reçus (`protocols.partage#connecteur`) :
+/// toujours `.shared`, nom réservé à la racine (ni créé, ni importé, ni
+/// renommé par l'utilisateur).
+pub const SHARED_DIR: &str = "/.shared";
 
 /// Source des partages reçus, en lecture seule ; chemins relatifs à
 /// [`SHARED_DIR`] (`/` : sa racine).
@@ -352,6 +356,16 @@ fn shared_rel(p: &str) -> Option<String> {
     p.strip_prefix(SHARED_DIR)
         .filter(|r| r.starts_with('/'))
         .map(str::to_string)
+}
+
+/// Écriture refusée sous [`SHARED_DIR`] : le nom lui-même est réservé,
+/// son contenu en lecture seule, que des partages soient montés ou non.
+fn reserved(p: &str) -> Result<(), DriveError> {
+    match shared_rel(p) {
+        Some(r) if r == "/" => Err(DriveError::Reserved),
+        Some(_) => Err(DriveError::ReadOnly),
+        None => Ok(()),
+    }
 }
 
 pub struct Drive {
@@ -1360,9 +1374,7 @@ impl Drive {
     /// Écrit `data` à `offset` (plage d'octets) ; rend la nouvelle taille.
     pub fn write(&mut self, path: &str, offset: u64, data: &[u8]) -> Result<u64, DriveError> {
         let p = norm(path);
-        if shared_rel(&p).is_some() && self.shared.is_some() {
-            return Err(DriveError::ReadOnly);
-        }
+        reserved(&p)?;
         let local = self.ensure_local(&p)?;
         let mut f = OpenOptions::new().write(true).open(local)?;
         f.seek(SeekFrom::Start(offset))?;
@@ -1376,9 +1388,7 @@ impl Drive {
     /// Fixe la taille du fichier.
     pub fn set_size(&mut self, path: &str, size: u64) -> Result<(), DriveError> {
         let p = norm(path);
-        if shared_rel(&p).is_some() && self.shared.is_some() {
-            return Err(DriveError::ReadOnly);
-        }
+        reserved(&p)?;
         let local = self.ensure_local(&p)?;
         OpenOptions::new().write(true).open(local)?.set_len(size)?;
         self.touch(&p);
@@ -1388,9 +1398,7 @@ impl Drive {
     /// Crée un fichier vide ou un répertoire.
     pub fn create(&mut self, path: &str, is_dir: bool) -> Result<(), DriveError> {
         let p = norm(path);
-        if shared_rel(&p).is_some() && self.shared.is_some() {
-            return Err(DriveError::ReadOnly);
-        }
+        reserved(&p)?;
         if p == "/" || self.stat(&p)?.is_some() {
             return Err(DriveError::Exists);
         }
@@ -1450,9 +1458,8 @@ impl Drive {
 
     /// Déplace / renomme `from` vers `to` (`replace` : écrase la cible).
     pub fn rename(&mut self, from: &str, to: &str, replace: bool) -> Result<(), DriveError> {
-        if self.shared.is_some()
-            && (shared_rel(&norm(from)).is_some() || shared_rel(&norm(to)).is_some())
-        {
+        reserved(&norm(to))?;
+        if self.shared.is_some() && shared_rel(&norm(from)).is_some() {
             return Err(DriveError::ReadOnly);
         }
         let (f, t) = (norm(from), norm(to));

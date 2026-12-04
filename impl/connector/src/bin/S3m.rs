@@ -27,6 +27,11 @@ const RUN_VALUE: &str = "S3m";
 
 static LOG: Mutex<Option<std::fs::File>> = Mutex::new(None);
 
+/// Journal toujours en anglais : texte français du catalogue traduit.
+fn en(s: &str) -> String {
+    s3m_protocol::i18n::english(s)
+}
+
 fn log(msg: &str) {
     if let Some(f) = LOG.lock().unwrap().as_mut() {
         let now = std::time::SystemTime::now()
@@ -55,7 +60,7 @@ fn headless() -> bool {
 }
 
 fn notify(text: &str) {
-    log(&format!("notification : {text}"));
+    log(&format!("notification: {}", en(text)));
     if headless() {
         return;
     }
@@ -371,7 +376,7 @@ fn begin_unmount(
         let (pending, msg) = tokio::task::spawn_blocking(move || daemon::prepare_unmount(&s2))
             .await
             .unwrap_or_default();
-        log(&format!("démontage : {msg}"));
+        log(&format!("unmount: {}", en(&msg)));
         daemon::stop(sh).await;
         let _ = proxy.send_event(UserEvent::Unmounted(i, pending));
     });
@@ -512,8 +517,8 @@ fn remove_identity(app: &Path, dir: &Path) {
         }
     }
     match s3m_connector::identities::set_aside(app, dir, clock()) {
-        Ok(to) => log(&format!("identité archivée : {}", to.display())),
-        Err(e) => log(&format!("archivage d'identité : {e}")),
+        Ok(to) => log(&format!("identity archived: {}", to.display())),
+        Err(e) => log(&format!("identity archiving: {}", en(&e.to_string()))),
     }
 }
 
@@ -531,7 +536,7 @@ fn main() {
         .append(true)
         .open(dir.join("logs").join("s3m.log"))
         .ok();
-    std::panic::set_hook(Box::new(|p| log(&format!("panique : {p}"))));
+    std::panic::set_hook(Box::new(|p| log(&format!("panic: {p}"))));
     // Journal : lignes au-delà de la conservation retirées au démarrage,
     // puis chaque jour.
     let logs = dir.join("logs");
@@ -572,14 +577,11 @@ fn main() {
         notify("S3m est déjà lancé (icône dans la barre des tâches).");
         return;
     };
-    log("démarrage");
+    log("starting");
     if let Some(d) = &changing {
         match s3m_connector::setup::set_aside_config(d, clock()) {
-            Ok(()) => log(&format!(
-                "changement de Nœud ({}) : ancienne configuration mise de côté",
-                d.display()
-            )),
-            Err(e) => log(&format!("changement de Nœud : {e}")),
+            Ok(()) => log(&format!("node change ({}): previous configuration set aside", d.display())),
+            Err(e) => log(&format!("node change: {}", en(&e.to_string()))),
         }
     }
     if let Some(d) = &removing {
@@ -587,9 +589,9 @@ fn main() {
     }
     // Identité d'origine rangée dans `identites` comme les autres.
     match s3m_connector::identities::arrange(&dir) {
-        Ok(Some(to)) => log(&format!("identité d'origine rangée dans {}", to.display())),
+        Ok(Some(to)) => log(&format!("original identity moved to {}", to.display())),
         Ok(None) => {}
-        Err(e) => log(&format!("rangement de l'identité d'origine reporté au prochain démarrage : {e}")),
+        Err(e) => log(&format!("moving the original identity postponed to the next start: {}", en(&e.to_string()))),
     }
     let rt = tokio::runtime::Runtime::new().expect("runtime tokio");
 
@@ -671,7 +673,7 @@ fn main() {
             }
             Event::UserEvent(UserEvent::Setup(i, url)) => {
                 let id = &mut idents[i];
-                log(&format!("assistant de configuration (identité {})", id.num));
+                log(&format!("setup wizard (identity {})", id.num));
                 id.status.set_text("Configuration initiale à terminer");
                 id.dash.set_text("Ouvrir l'assistant de configuration");
                 id.dash.set_enabled(true);
@@ -681,7 +683,7 @@ fn main() {
             }
             Event::UserEvent(UserEvent::ConfigReady(i, path)) => {
                 let id = &mut idents[i];
-                log(&format!("configuration écrite (identité {})", id.num));
+                log(&format!("configuration written (identity {})", id.num));
                 id.dash.set_text("Ouvrir le tableau de bord");
                 id.after_setup = true;
                 start_connector(&rt, i, path, proxy.clone());
@@ -702,28 +704,28 @@ fn main() {
                 id.shared = Some(sh);
                 id.failed = false;
                 id.sub.set_text(id.name());
-                log(&format!("Connecteur démarré (identité {} : {})", id.num, id.name()));
+                log(&format!("connector started (identity {}: {})", id.num, id.name()));
                 for item in [&id.dash, &id.sync, &id.pause] {
                     item.set_enabled(true);
                 }
             }
             Event::UserEvent(UserEvent::Relaunch(i)) => {
                 let id = &idents[i];
-                log(&format!("accès aux fichiers changé : redémarrage (identité {})", id.num));
+                log(&format!("file access changed: restarting (identity {})", id.num));
                 start_connector(&rt, i, config_path(&id.dir), proxy.clone());
             }
             Event::UserEvent(UserEvent::Restarted(i, r)) => {
                 let id = &mut idents[i];
                 match r {
                     Ok(()) => {
-                        log(&format!("changement de Nœud : configuration mise de côté (identité {})", id.num));
+                        log(&format!("node change: configuration set aside (identity {})", id.num));
                         id.change.set_enabled(true);
                         launch(&rt, i, id.dir.clone(), proxy.clone());
                     }
                     Err(e) => {
                         // Fichiers encore ouverts : redémarrage complet, qui
                         // achève la mise de côté.
-                        log(&format!("changement de Nœud sans redémarrage impossible (identité {}) : {e}", id.num));
+                        log(&format!("node change without restart impossible (identity {}): {}", id.num, en(&e.to_string())));
                         restart_with(CHANGE_NODE_ENV, &id.dir);
                         *flow = ControlFlow::Exit;
                     }
@@ -732,7 +734,7 @@ fn main() {
             Event::UserEvent(UserEvent::Unmounted(i, pending)) => {
                 let id = &mut idents[i];
                 id.show_unmounted();
-                log(&format!("identité {} démontée", id.num));
+                log(&format!("identity {} unmounted", id.num));
                 say(id, &if pending > 0 {
                     format!("Identité démontée. {pending} modification(s) pas encore envoyée(s) restent sur cet ordinateur : elles partiront au prochain montage.")
                 } else {
@@ -741,7 +743,7 @@ fn main() {
             }
             Event::UserEvent(UserEvent::Failed(i, e)) => {
                 let id = &mut idents[i];
-                log(&format!("échec (identité {}) : {e}", id.num));
+                log(&format!("failure (identity {}): {}", id.num, en(&e.to_string())));
                 id.failed = true;
                 id.status.set_text("Erreur au démarrage (voir les journaux)");
                 say(id, &format!("S3m n'a pas pu démarrer : {e}"));
@@ -753,7 +755,7 @@ fn main() {
             }
             Event::UserEvent(UserEvent::Menu(e)) => {
                 if e.id == quit.id() {
-                    log("arrêt demandé");
+                    log("stop requested");
                     *flow = ControlFlow::Exit;
                     return;
                 } else if e.id == logs.id() {
@@ -761,12 +763,12 @@ fn main() {
                     return;
                 } else if e.id == autostart.id() {
                     set_autostart(autostart.is_checked());
-                    log(&format!("démarrage avec Windows : {}", autostart.is_checked()));
+                    log(&format!("start with Windows: {}", autostart.is_checked()));
                     return;
                 } else if e.id == add.id() {
                     match s3m_connector::identities::next_dir(&dir) {
                         Ok((n, d)) => {
-                            log(&format!("ajout de l'identité {n}"));
+                            log(&format!("adding identity {n}"));
                             let id = Ident::new(n, d.clone());
                             let _ = menu.insert(&id.sub, 2 + idents.len());
                             idents.push(id);
@@ -781,7 +783,7 @@ fn main() {
                     let ar = archives[k].ar.clone();
                     match s3m_connector::identities::restore(&dir, &ar.dir) {
                         Ok((n, d)) => {
-                            log(&format!("identité restaurée : {} → {}", ar.dir.display(), d.display()));
+                            log(&format!("identity restored: {} -> {}", ar.dir.display(), d.display()));
                             notify(&format!("{} restaurée (identité {n}).", ar.label().split(" — ").next().unwrap_or("Identité")));
                             let id = Ident::new(n, d.clone());
                             let _ = menu.insert(&id.sub, 2 + idents.len());
@@ -799,7 +801,7 @@ fn main() {
                         return;
                     }
                     match s3m_connector::identities::purge(&dir, &ar.dir) {
-                        Ok(()) => log(&format!("identité archivée supprimée : {}", ar.dir.display())),
+                        Ok(()) => log(&format!("archived identity deleted: {}", ar.dir.display())),
                         Err(e) => notify(&format!("Suppression impossible : {e}")),
                     }
                     fill_archives(&archive_menu, &mut archives, &dir);
@@ -816,10 +818,10 @@ fn main() {
                 let id = &mut idents[i];
                 if e.id == *id.mount.id() {
                     if id.mounted {
-                        log(&format!("démontage demandé (identité {})", id.num));
+                        log(&format!("unmount requested (identity {})", id.num));
                         begin_unmount(&rt, i, id, proxy.clone());
                     } else {
-                        log(&format!("montage demandé (identité {})", id.num));
+                        log(&format!("mount requested (identity {})", id.num));
                         let _ = s3m_connector::identities::set_mounted(&id.dir, true);
                         id.mounted = true;
                         id.mount.set_text(UNMOUNT_TEXT);
@@ -828,11 +830,11 @@ fn main() {
                         launch(&rt, i, id.dir.clone(), proxy.clone());
                     }
                 } else if e.id == *id.change.id() {
-                    log(&format!("changement de Nœud demandé (identité {})", id.num));
+                    log(&format!("node change requested (identity {})", id.num));
                     say(id, "Changement de Nœud : cette identité s'arrête puis l'assistant s'ouvre ; votre identité est conservée, les autres continuent.");
                     begin_change(&rt, i, id, proxy.clone());
                 } else if id.remove.as_ref().is_some_and(|r| r.id() == &e.id) {
-                    log(&format!("archivage demandé (identité {})", id.num));
+                    log(&format!("archiving requested (identity {})", id.num));
                     say(id, "Identité archivée : S3m redémarre sans elle. Rien n'est effacé ; menu « Identités archivées » pour la réactiver.");
                     restart_with(REMOVE_ENV, &id.dir);
                     *flow = ControlFlow::Exit;
@@ -852,7 +854,7 @@ fn main() {
                         let now = !sh.paused.load(Ordering::Relaxed);
                         sh.paused.store(now, Ordering::Relaxed);
                         id.pause.set_text(if now { "Reprendre la synchronisation" } else { "Suspendre la synchronisation" });
-                        log(if now { "synchronisation suspendue" } else { "synchronisation reprise" });
+                        log(if now { "sync paused" } else { "sync resumed" });
                     }
                 }
             }
@@ -871,7 +873,7 @@ fn main() {
                         id.label = name;
                     }
                     if sh.change_node.load(Ordering::SeqCst) {
-                        log(&format!("changement de Nœud demandé (tableau de bord, identité {})", id.num));
+                        log(&format!("node change requested (dashboard, identity {})", id.num));
                         drop(sh);
                         begin_change(&rt, i, id, proxy.clone());
                         continue;
@@ -931,7 +933,7 @@ fn main() {
                             id.offline_notified = false;
                             say(id, "Votre Nœud est de nouveau joignable.");
                         }
-                        log(&format!("état (identité {}) : {}", id.num, v.text));
+                        log(&format!("state (identity {}): {}", id.num, en(&v.text)));
                         id.last = Some(v.clone());
                     }
                     if let (Some(since), false) = (v.offline_since, id.offline_notified) {

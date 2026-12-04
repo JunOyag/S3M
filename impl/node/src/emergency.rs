@@ -26,7 +26,7 @@ const GIB: u64 = 1 << 30;
 /// Erreurs d'admission.
 #[derive(Debug, PartialEq, Eq, thiserror::Error)]
 pub enum ReservationError {
-    #[error("capacité d'accueil U_backup atteinte")]
+    #[error("capacité d'accueil atteinte")]
     TooManyUsers,
     #[error("espace réservé au secours épuisé")]
     NoSpace,

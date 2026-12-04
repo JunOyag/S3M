@@ -1,6 +1,6 @@
 //! Partages côté Connecteur (`protocols.partage#connecteur`) : partages
 //! donnés (publication du pointeur, retrait) et reçus (dossier virtuel
-//! « Partagés avec moi », en lecture seule). Les appels réseau sont faits
+//! « .shared », en lecture seule). Les appels réseau sont faits
 //! par le démon ; ce module tient l'état et la lecture.
 
 use std::collections::HashMap;
@@ -131,7 +131,7 @@ pub struct ReceivedShare {
     pub pointer: Option<CachedPointer>,
     pub refreshed_at: u64,
     pub last_error: Option<String>,
-    /// Nom du dossier dans « Partagés avec moi », fixé à la première
+    /// Nom du dossier dans « .shared », fixé à la première
     /// lecture du pointeur : un changement de pseudo du propriétaire ne le
     /// renomme pas (vide : calculé).
     #[serde(default)]
@@ -227,7 +227,7 @@ pub enum FetchError {
     Unavailable,
 }
 
-/// Dossier « Partagés avec moi » : lecture seule, blocs lus chez le Nœud
+/// Dossier « .shared » : lecture seule, blocs lus chez le Nœud
 /// du propriétaire et vérifiés comme les siens.
 pub struct ReceivedTree {
     pub store: Arc<Mutex<ShareStore>>,

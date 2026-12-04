@@ -1,5 +1,5 @@
 //! Partages côté Connecteur (`protocols.partage#connecteur`) : élément à
-//! confier, dossier « Partagés avec moi » en lecture seule, publication due.
+//! confier, dossier « .shared » en lecture seule, publication due.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -105,7 +105,7 @@ fn shared_folder_is_readable_by_the_recipient_and_read_only() {
             .map(|(n, _)| n)
             .collect::<Vec<_>>()
     };
-    assert!(names(&mut bob, "/").contains(&"Partagés avec moi".to_string()));
+    assert!(names(&mut bob, "/").contains(&".shared".to_string()));
     assert_eq!(
         names(&mut bob, SHARED_DIR),
         vec!["Alice — Photos".to_string()]
@@ -136,6 +136,15 @@ fn shared_folder_is_readable_by_the_recipient_and_read_only() {
         bob.create(&format!("{root}/nouveau.txt"), false),
         Err(DriveError::ReadOnly)
     ));
+    // « .shared » : nom réservé à la racine, partages montés ou non.
+    assert!(matches!(bob.create(SHARED_DIR, true), Err(DriveError::Reserved)));
+    let sh = bob.shared.take();
+    assert!(matches!(bob.create(SHARED_DIR, true), Err(DriveError::Reserved)));
+    assert!(matches!(bob.create(&format!("{SHARED_DIR}/x.txt"), false), Err(DriveError::ReadOnly)));
+    bob.create("/Photos", true).unwrap();
+    assert!(matches!(bob.rename("/Photos", SHARED_DIR, false), Err(DriveError::Reserved)));
+    bob.remove("/Photos").unwrap();
+    bob.shared = sh;
     assert!(matches!(
         bob.remove(&format!("{root}/vacances.txt")),
         Err(DriveError::ReadOnly)

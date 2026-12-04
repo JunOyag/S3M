@@ -126,10 +126,10 @@ pub async fn tick(sh: &Shared, connected: bool, now: u64) {
         if let Some((dir, _)) = dirs(&sh.config) {
             let (n, bytes, kept) = purge_set_aside(&dir);
             if n > 0 {
-                eprintln!("anciennes configurations effacées : {n} ({})", human_bytes(bytes));
+                eprintln!("old configurations erased: {n} ({})", human_bytes(bytes));
             }
             if kept > 0 {
-                eprintln!("anciennes configurations gardées (modifications pas encore envoyées) : {kept}");
+                eprintln!("old configurations kept (changes not sent yet): {kept}");
             }
         }
     }

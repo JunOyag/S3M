@@ -1660,7 +1660,7 @@ fn status_base(sh: &Shared) -> Value {
         "configuration": {
             "budget hors ligne (octets)": sh.config.q_max_bytes,
             "intervalle de surveillance (s)": sh.config.watch_interval_s,
-            "accès aux fichiers": access_mode(&sh.config),
+            "accès aux fichiers": access_label(access_mode(&sh.config)),
             // Selon le mode : lettre du lecteur, ou dossier synchronisé.
             "lecteur monté": (access_mode(&sh.config) != "dossier").then(|| drive_letter(sh)).flatten(),
             "dossier synchronisé": (access_mode(&sh.config) == "dossier").then(|| folder_path(&sh.config).display().to_string()),
@@ -2236,7 +2236,7 @@ pub fn health_status(sh: &Shared) -> Value {
             "conflit": view.conflict,
         },
         "accès aux fichiers": {
-            "mode": access_mode(&sh.config),
+            "mode": access_label(access_mode(&sh.config)),
             "connecté": ds.mounted,
             "emplacement": ds.folder.clone().or_else(|| view.mount_point.clone()),
             "erreur": ds.mount_error,
@@ -2607,7 +2607,7 @@ async fn adopt_known_root(sh: &Shared) {
     // suffit (`crypto.k-self#k-root`).
     if let Some(root) = root_from_node(sh, cur).or_else(|| root_from_set_aside(sh, cur)) {
         if with_drive(d, move |g| g.adopt_root(root).unwrap_or(false)).await {
-            eprintln!("version des fichiers reprise");
+            eprintln!("file version recovered");
         }
     }
 }
@@ -2659,7 +2659,7 @@ pub fn ensure_keys(sh: &Shared) {
     keys.insert(v, master);
     drive.set_keys(keys.clone(), v);
     let Ok(b) = drive.read(crate::keychain::TREE_PATH, 0, usize::MAX) else {
-        eprintln!("trousseau introuvable dans l'espace : anciens fichiers illisibles");
+        eprintln!("keyring not found in the space: old files unreadable");
         return;
     };
     let Some(kc) = crate::keychain::Keychain::decode(&b) else { return };
@@ -2667,9 +2667,9 @@ pub fn ensure_keys(sh: &Shared) {
         Ok(all) => {
             drive.set_keys(all, kc.version.max(v));
             let _ = kc.save(&sh.config.data_dir);
-            eprintln!("trousseau repris de l'espace : {} ancienne(s) clé(s)", kc.chain.len());
+            eprintln!("keyring recovered from the space: {} old key(s)", kc.chain.len());
         }
-        Err(e) => eprintln!("{e}"),
+        Err(e) => eprintln!("{}", s3m_protocol::i18n::english(&e.to_string())),
     }
 }
 
@@ -3125,7 +3125,7 @@ pub async fn rotation_tick(sh: &Shared) {
         Ok((_, ops)) => {
             if !ops.iter().any(|o| o.id == pending.id) {
                 let _ = std::fs::remove_file(&p);
-                eprintln!("changement d'identité programmé annulé");
+                eprintln!("scheduled identity change cancelled");
             }
         }
         Err(crate::exchange::ExchangeError::Refused(s3m_protocol::exchange::Refusal::Unauthorized)) => {
@@ -3134,10 +3134,10 @@ pub async fn rotation_tick(sh: &Shared) {
             let r = tokio::task::block_in_place(|| apply_rotation(sh, &pending.words, &salt, None));
             match r {
                 Ok(()) => {
-                    eprintln!("changement d'identité exécuté par le Nœud : nouvelle identité appliquée");
+                    eprintln!("identity change executed by the node: new identity applied");
                     sh.restart_identity.store(true, std::sync::atomic::Ordering::SeqCst);
                 }
-                Err(e) => eprintln!("changement d'identité : {e}"),
+                Err(e) => eprintln!("identity change: {}", s3m_protocol::i18n::english(&e.to_string())),
             }
         }
         Err(_) => {}
@@ -3162,7 +3162,7 @@ pub fn ensure_tree_keychain(sh: &Shared) {
         return;
     }
     if d.create(p, false).is_ok() && d.write(p, 0, &kc.encode()).is_ok() {
-        eprintln!("trousseau réécrit dans l'espace");
+        eprintln!("keyring rewritten in the space");
     }
 }
 
@@ -3413,7 +3413,7 @@ pub fn sync_drive(sh: &Shared) -> Option<Result<usize, DriveError>> {
         if !sh.mass_change.load(Relaxed) && drive.modified_existing(MASS_CHANGE) >= MASS_CHANGE {
             sh.mass_change.store(true, Relaxed);
             sh.paused.store(true, Relaxed);
-            eprintln!("modification massive : synchronisation suspendue");
+            eprintln!("mass change: sync paused");
             return Some(Ok(0));
         }
     }
@@ -3448,7 +3448,7 @@ pub fn sync_drive(sh: &Shared) -> Option<Result<usize, DriveError>> {
     if matches!(r, Err(DriveError::Conflict)) {
         if let Some(copies) = resolve_conflict(sh, &mut drive) {
             if !copies.is_empty() {
-                eprintln!("conflit résolu, copies gardées : {}", copies.join(", "));
+                eprintln!("conflict resolved, copies kept: {}", copies.join(", "));
                 sh.drive_status.lock().unwrap().conflict_copies = copies;
             }
             r = drive.sync();
@@ -3522,7 +3522,7 @@ fn adopt_attach_salt(sh: &Shared, salt: &[u8]) -> Result<(), String> {
     if let Some(dir) = path.parent() {
         let _ = std::fs::write(dir.join("attach.salt"), hex::encode(salt));
     }
-    eprintln!("sel du rattachement antérieur repris : l'identité redémarre");
+    eprintln!("previous attachment salt recovered: the identity restarts");
     sh.restart_identity
         .store(true, std::sync::atomic::Ordering::SeqCst);
     Ok(())
@@ -3744,7 +3744,7 @@ pub async fn watch_once(sh: &Shared) {
             probe = sh.session.probe().await;
             if !matches!(probe, Err(ExchangeError::Network(_))) {
                 if let Err(e) = save_learned_node_addr(&sh.config.data_dir, &a) {
-                    eprintln!("adresse du Nœud : {e}");
+                    eprintln!("node address: {}", s3m_protocol::i18n::english(&e.to_string()));
                 }
                 break;
             }
@@ -4337,6 +4337,17 @@ pub fn access_mode(c: &Config) -> &'static str {
     }
 }
 
+/// Libellé affiché d'un mode d'accès (comme « accès choisi »).
+pub fn access_label(mode: &str) -> &'static str {
+    if mode == "dossier" {
+        "dossier synchronisé"
+    } else if cfg!(windows) {
+        "périphérique (lettre de lecteur)"
+    } else {
+        "périphérique (point de montage)"
+    }
+}
+
 /// Emplacement du dossier synchronisé.
 /// Par défaut `%USERPROFILE%\S3m` pour l'identité n° 1, ou
 /// `%USERPROFILE%\S3m <n>` pour les autres (`…\identites\<n>\connector.json`) : Windows refuse
@@ -4541,9 +4552,9 @@ fn retire_stale_folders(sh: &Shared) {
     if let Some(dir) = sh.config.source.as_deref().and_then(Path::parent) {
         for old in stale_folders(dir, &folders_in_use(&sh.config)) {
             match crate::cloud_folder::retire(&old) {
-                Ok(true) => eprintln!("ancien dossier synchronisé retiré : {}", old.display()),
+                Ok(true) => eprintln!("old synced folder removed: {}", old.display()),
                 Ok(false) => {}
-                Err(e) => eprintln!("ancien dossier {} : {e}", old.display()),
+                Err(e) => eprintln!("old folder {}: {}", old.display(), s3m_protocol::i18n::english(&e.to_string())),
             }
         }
     }
@@ -4983,7 +4994,7 @@ fn mount_drive(sh: &Arc<Shared>) {
         return;
     }
     sh.drive_status.lock().unwrap().mount_error =
-        Some("exécutable compilé sans la feature `mount` (WinFsp)".into());
+        Some("exécutable compilé sans la prise en charge du lecteur".into());
 }
 
 /// Ouvre le dashboard du Nœud à distance (code 2FA) —

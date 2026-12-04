@@ -132,7 +132,7 @@ const LABELS = {
   "nœuds trouvés sur le réseau local": ["Nœuds trouvés sur le réseau local", "Nœuds S3m annoncés sur votre réseau ; « Se rattacher » choisit le vôtre."],
   "j'ai déjà une identité S3m": ["J'ai déjà une identité S3m", "Reprendre une identité existante avec sa phrase de 24 mots."],
   "dossier synchronisé": ["Dossier synchronisé", "Dossier où vos fichiers apparaissent, comme avec OneDrive ou Google Drive : ils ne sont téléchargés qu'à l'ouverture."],
-  "accès aux fichiers": ["Accès aux fichiers", "« lecteur » : une lettre de lecteur (WinFsp requis) ; « dossier » : un dossier synchronisé, sans rien à installer."],
+  "accès aux fichiers": ["Accès aux fichiers", ""],
   "accès": ["Accès", "« lecteur » ou « dossier » ; pris en compte au prochain lancement de S3m."],
   "dossier": ["Dossier", "Emplacement du dossier synchronisé, sur un disque local."],
   "remplacement de la clé d'alerte": ["Remplacement de la clé d'alerte", "Demande de votre Nœud, à accepter seulement après confirmation de son opérateur par un autre moyen."],
@@ -147,7 +147,7 @@ const LABELS = {
   "non lus": ["Non lus", "Messages pas encore ouverts ; ouvrir la conversation les marque lus."],
   "lu": ["Lu", "Ouvrir le message le marque lu."],
   "partages donnés": ["Partages donnés", "Vos fichiers et dossiers confiés en lecture à un utilisateur S3m ou par un lien."],
-  "partages reçus": ["Partages reçus", "Partages ajoutés avec leur lien ou leur invitation ; visibles dans le dossier « Partagés avec moi »."],
+  "partages reçus": ["Partages reçus", "Partages ajoutés avec leur lien ou leur invitation ; visibles dans le dossier « .shared »."],
   "élément": ["Élément", "Fichier ou dossier de votre espace S3m."],
   "destinataire": ["Destinataire", "Identifiant de l'utilisateur S3m ; vide pour un lien."],
   "expiration (jours)": ["Expiration (jours)", "Vide ou 0 : sans expiration."],
@@ -363,6 +363,7 @@ const LABELS = {
   "alerte dans l'annuaire": ["Alerte dans l'annuaire", "Copie de la dernière alerte, lisible même si ce Nœud est éteint."],
   "sorte": ["Sorte", "Information (signée par le Nœud) ou alerte (signée par la clé d'annonce)."],
   "envoyé le": ["Envoyé le", ""],
+  "le": ["Date", ""],
   "reçu le": ["Reçu le", ""],
   "émise le": ["Émise le", ""],
   "message": ["Message", ""],
@@ -1154,6 +1155,61 @@ function download(name, text) {
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
 
+// Date et heure d'un filtre : saisie jj/mm/aaaa hh:mm (dd/mm/yyyy hors
+// français) et calendrier du navigateur ; valeur au format `datetime-local`.
+function dateTimeField(value, onChange) {
+  const box = el("span", undefined, "date-field");
+  const i = el("input", undefined, "table-filter date-text");
+  i.type = "text";
+  i.placeholder = T("label.date_placeholder");
+  const pick = el("input", undefined, "date-picker");
+  pick.type = "datetime-local";
+  pick.tabIndex = -1;
+  pick.setAttribute("aria-hidden", "true");
+  const two = (n) => String(n).padStart(2, "0");
+  const put = (v) => {
+    const m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})/.exec(v || "");
+    i.value = m ? `${m[3]}/${m[2]}/${m[1]} ${m[4]}:${m[5]}` : "";
+    pick.value = v || "";
+    i.classList.remove("invalid");
+    i.title = "";
+  };
+  put(value);
+  const b = el("button", "📅", "small secondary date-button");
+  b.type = "button";
+  b.title = T("label.pick_a_date");
+  b.addEventListener("click", () => {
+    try {
+      pick.showPicker();
+    } catch (_) {
+      pick.focus();
+    }
+  });
+  pick.addEventListener("change", () => {
+    put(pick.value);
+    onChange(pick.value);
+  });
+  i.addEventListener("change", () => {
+    const t = i.value.trim();
+    if (!t) {
+      put("");
+      return onChange("");
+    }
+    const m = /^(\d{1,2})\/(\d{1,2})\/(\d{4})(?:[ T]+(\d{1,2})(?::(\d{2}))?)?$/.exec(t);
+    const d = m && new Date(+m[3], +m[2] - 1, +m[1], +(m[4] || 0), +(m[5] || 0));
+    if (!d || d.getDate() !== +m[1] || d.getMonth() !== +m[2] - 1 || +(m[4] || 0) > 23 || +(m[5] || 0) > 59) {
+      i.classList.add("invalid");
+      i.title = T("label.unrecognized_date");
+      return;
+    }
+    const v = `${m[3]}-${two(m[2])}-${two(m[1])}T${two(m[4] || 0)}:${two(m[5] || 0)}`;
+    put(v);
+    onChange(v);
+  });
+  box.append(i, b, pick);
+  return { box, input: i };
+}
+
 function render(value, key) {
   if (Array.isArray(value)) {
     if (value.length === 0) return el("p", "Aucun", "empty");
@@ -1188,12 +1244,9 @@ function render(value, key) {
       const range = (label, prop) => {
         const l = el("label", undefined, "date-filter");
         l.appendChild(el("span", label));
-        const i = el("input", undefined, "table-filter");
-        i.type = "datetime-local";
-        i.value = st[prop] || "";
-        i.dataset.filterKey = (key || "") + ":" + prop;
-        i.addEventListener("change", () => { st[prop] = i.value; st.page = 0; fill(); });
-        l.appendChild(i);
+        const { box, input } = dateTimeField(st[prop] || "", (v) => { st[prop] = v; st.page = 0; fill(); });
+        input.dataset.filterKey = (key || "") + ":" + prop;
+        l.appendChild(box);
         tools.appendChild(l);
       };
       range("Du", "from");
@@ -1280,6 +1333,8 @@ function render(value, key) {
           const v = o[c];
           if ((v !== null && typeof v === "object" && "_badge" in v) || copyable(c, v)) td.appendChild(valueNode(v, c));
           else td.textContent = text;
+          // Journal : toujours en anglais, jamais traduit.
+          if (c === "événement" || c === "source") td.translate = false;
           r.appendChild(td);
         });
         if (withActions) r.appendChild(rowActions(o["_actions"]));
@@ -1549,7 +1604,7 @@ function actionForm(a, done) {
       if (tip) l.firstChild.appendChild(el("span", " ⓘ", "tip"));
     }
     if (tip) l.title = tip;
-    if (type === "durée") l.title = (tip ? tip + " " : "") + DUR_HELP;
+    if (type === "durée") l.title = (tip ? tip + "\n" : "") + DUR_HELP;
     f.appendChild(l);
     return i;
   });
@@ -1629,7 +1684,7 @@ function actionForm(a, done) {
     bar.append(info, cancel);
     f.appendChild(bar);
     let left = delay;
-    const tick = () => (info.textContent = `Envoi dans ${left} s…`);
+    const tick = () => (info.textContent = T("msg.sending_in_s", { 0: left }));
     tick();
     const timer = setInterval(() => {
       left -= 1;
@@ -1669,7 +1724,7 @@ function cachedForm(a) {
 function spaceText(e) {
   if (!e || !e["total (octets)"]) return "";
   const t = e["total (octets)"], f = e["disponible (octets)"];
-  return `Espace : ${bytes(f)} disponibles sur ${bytes(t)} (${Math.round((f * 100) / t)} % restant)`;
+  return T("space.available_of", { free: bytes(f), total: bytes(t), pct: Math.round((f * 100) / t) });
 }
 
 // Choix d'un dossier : racines (disques, points de montage), dossier parent,

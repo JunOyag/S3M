@@ -651,7 +651,7 @@ impl Folder {
     /// distant.
     fn refresh(&self) {
         let mut dirs: Vec<String> = self.populated.lock().unwrap().iter().cloned().collect();
-        // « Partagés avec moi » est toujours suivi : ouvert vide avant
+        // « .shared » est toujours suivi : ouvert vide avant
         // l'arrivée d'un partage, Windows ne redemanderait pas son contenu.
         if self.drive.lock().unwrap().shared.is_some()
             && !dirs.iter().any(|d| d == crate::drive::SHARED_DIR)
@@ -659,7 +659,7 @@ impl Folder {
             dirs.push(crate::drive::SHARED_DIR.to_string());
         }
         for dir in dirs {
-            // « Partagés avec moi » est en lecture seule : rien de local à
+            // « .shared » est en lecture seule : rien de local à
             // préserver, une entrée disparue (partage retiré, renommé) part.
             let read_only = dir == crate::drive::SHARED_DIR
                 || dir.starts_with(&format!("{}/", crate::drive::SHARED_DIR));

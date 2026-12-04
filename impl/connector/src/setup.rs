@@ -172,7 +172,7 @@ pub fn parse_access(v: &Value) -> Result<AccessChoice, String> {
         "lecteur" => {
             if !drive_possible() {
                 return Err(
-                    "WinFsp n'est pas installé sur cet ordinateur : choisissez « Dossier »".into(),
+                    "Le pilote de lecteur n'est pas installé sur cet ordinateur : choisissez « Dossier »".into(),
                 );
             }
             let mount = if cfg!(windows) {
@@ -717,7 +717,7 @@ pub fn access_form(c: &AccessChoice, dir: &Path) -> Value {
         "aide": { "accès": if drive_possible() {
                       "Dossier synchronisé : vos fichiers dans un dossier de l'Explorateur, comme OneDrive ou Google Drive ; ils ne sont téléchargés qu'à l'ouverture, rien à installer. Périphérique : un lecteur à part dans l'Explorateur. Modifiable ensuite dans le tableau de bord."
                   } else {
-                      "WinFsp n'est pas installé : seul le dossier synchronisé (fichiers dans un dossier de l'Explorateur, comme OneDrive ou Google Drive) est possible sur cet ordinateur."
+                      "Le pilote de lecteur n'est pas installé : seul le dossier synchronisé (fichiers dans un dossier de l'Explorateur, comme OneDrive ou Google Drive) est possible sur cet ordinateur."
                   },
                   "dossier": "Choisissez avec « Parcourir… » un dossier vide, ou créez-en un (par exemple « S3m » dans votre dossier personnel), sur un disque local (NTFS sous Windows)",
                   "lettre": "Lettre libre, par exemple P:",

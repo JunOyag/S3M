@@ -53,9 +53,9 @@ impl Geo {
     /// Précision disponible.
     pub fn mode(&self) -> &'static str {
         match (&self.0, &self.1) {
-            (Some(_), _) => "ville (DB-IP)",
-            (None, Some(_)) => "pays seulement (registres Internet, repli)",
-            (None, None) => "absente (carte sans positions)",
+            (Some(_), _) => "Ville (DB-IP)",
+            (None, Some(_)) => "Pays seulement (registres Internet, repli)",
+            (None, None) => "Absente (carte sans positions)",
         }
     }
 
