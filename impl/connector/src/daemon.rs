@@ -3406,16 +3406,36 @@ fn send_releases(sh: &Shared, drive: &mut crate::drive::Drive) {
 
 pub fn sync_drive(sh: &Shared) -> Option<Result<usize, DriveError>> {
     let d = sh.drive.as_ref()?;
-    let mut drive = d.lock().unwrap();
     use std::sync::atomic::Ordering::Relaxed;
-    // Garde-fou : modification massive de fichiers existants (rançongiciel ?).
-    if !sh.mass_change.load(Relaxed) && drive.modified_existing(MASS_CHANGE) >= MASS_CHANGE {
-        sh.mass_change.store(true, Relaxed);
-        sh.paused.store(true, Relaxed);
-        eprintln!("modification massive : synchronisation suspendue");
-        return Some(Ok(0));
+    {
+        let mut drive = d.lock().unwrap();
+        // Garde-fou : modification massive de fichiers existants (rançongiciel ?).
+        if !sh.mass_change.load(Relaxed) && drive.modified_existing(MASS_CHANGE) >= MASS_CHANGE {
+            sh.mass_change.store(true, Relaxed);
+            sh.paused.store(true, Relaxed);
+            eprintln!("modification massive : synchronisation suspendue");
+            return Some(Ok(0));
+        }
     }
     sh.syncing.store(true, Relaxed);
+    // Contenu des fichiers envoyé d'avance, un fichier à la fois, l'espace
+    // libre pendant chaque envoi : l'Explorateur et le lecteur restent
+    // utilisables pendant un gros import. Échec : la synchronisation
+    // ci-dessous réessaie et rapporte l'erreur.
+    loop {
+        let (job, io) = {
+            let mut g = d.lock().unwrap();
+            match g.preseal_next() {
+                Ok(Some(j)) => (j, g.io()),
+                _ => break,
+            }
+        };
+        if job.upload(&*io).is_err() {
+            break;
+        }
+        d.lock().unwrap().preseal_done(job);
+    }
+    let mut drive = d.lock().unwrap();
     history_tick(sh, &mut drive, false);
     // Libérations en attente d'abord : elles rendent du quota.
     send_releases(sh, &mut drive);
