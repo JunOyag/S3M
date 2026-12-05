@@ -42,6 +42,7 @@ const CFG: EngineConfig = EngineConfig {
     idle_timeout_s: 100,
     grace_s: 0,
     min_confirmations: 0,
+    publish_interval_s: 0,
 };
 const UCFG: UpkeepConfig = UpkeepConfig {
     challenges_per_cycle: 64,

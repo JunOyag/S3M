@@ -16,6 +16,7 @@ pub mod user2fa;
 pub mod chunk_store;
 pub mod daemon;
 pub mod dht_directory;
+pub mod dispersal_db;
 pub mod dispersal_engine;
 pub mod dispersion;
 pub mod emergency;

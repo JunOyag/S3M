@@ -207,10 +207,10 @@ async fn run(path: &Path) -> Result<(), Box<dyn std::error::Error>> {
         tokio::time::sleep(std::time::Duration::from_millis(800)).await;
     }
     let _ = s3m_node::daemon::save(&shared);
-    if let Ok(d) =
+    if let Ok(mut d) =
         tokio::time::timeout(std::time::Duration::from_secs(20), shared.dispersal.lock()).await
     {
-        let _ = s3m_node::daemon::save_dispersal(&shared.config, &d);
+        let _ = s3m_node::daemon::save_dispersal(&shared.config, &mut d);
     }
     if restart {
         relaunch(path)?;
@@ -253,15 +253,13 @@ fn relaunch(config: &Path) -> Result<(), Box<dyn std::error::Error>> {
 /// état par-dessus).
 fn blacklist_clear(config: &Path) -> Result<(), Box<dyn std::error::Error>> {
     let c = load_config(config)?;
-    let path = c.data_dir.join("dispersal.json");
-    if !path.exists() {
+    if !s3m_node::dispersal_db::exists(&c.data_dir) {
         println!("Blacklist empty (no dispersal state).");
         return Ok(());
     }
-    let mut st: s3m_node::dispersal_engine::DispersalState =
-        serde_json::from_slice(&std::fs::read(&path)?)?;
+    let mut st = s3m_node::daemon::load_dispersal(&c)?;
     let n = st.clear_blacklist();
-    s3m_node::daemon::save_dispersal(&c, &st)?;
+    s3m_node::daemon::save_dispersal(&c, &mut st)?;
     println!("{n} node(s) removed from the blacklist.");
     Ok(())
 }
@@ -320,11 +318,10 @@ fn reconcile(root: &Path) -> Result<(), Box<dyn std::error::Error>> {
         held.insert(n.id.clone(), set);
     }
     for n in &nodes {
-        let path = n.config.data_dir.join("dispersal.json");
-        let Ok(bytes) = std::fs::read(&path) else {
+        if !s3m_node::dispersal_db::exists(&n.config.data_dir) {
             continue;
-        };
-        let mut st: DispersalState = serde_json::from_slice(&bytes)?;
+        }
+        let mut st: DispersalState = s3m_node::daemon::load_dispersal(&n.config)?;
         let mut forgotten = 0;
         let stripes = st
             .users
@@ -341,7 +338,7 @@ fn reconcile(root: &Path) -> Result<(), Box<dyn std::error::Error>> {
             forgotten += before - s.parity.len();
         }
         let cleared = st.clear_blacklist();
-        s3m_node::daemon::save_dispersal(&n.config, &st)?;
+        s3m_node::daemon::save_dispersal(&n.config, &mut st)?;
         println!(
             "{}: {forgotten} missing fragment(s) forgotten, {cleared} node(s) removed from the blacklist",
             n.name

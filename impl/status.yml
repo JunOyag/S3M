@@ -737,7 +737,7 @@ entries:
       prévoit la page.
   protocols.dispersion-transactionnelle:
     kind: narrative
-    status: in_progress
+    status: done
     owner: claude-code
     tests:
       - dispersion::parent_waits_for_k_plus_2_confirmations_on_every_child
@@ -749,8 +749,11 @@ entries:
       - dispersal_engine::node_disperses_publishes_and_data_survives_total_node_loss
       - dispersal::dispersal_entry_is_accepted_by_the_dht_and_opens_under_k_attach
       - dispersal::full_index_nodes_fit_in_one_block
+      - dispersal_engine::only_touched_index_nodes_are_reemitted_and_publication_is_batched
+      - dispersal_db::dispersal_state_round_trips_through_sqlite_with_removals
+      - dispersal_db::legacy_json_state_is_migrated_once
     notes: >-
-      RÉVISION 2026-12-05 (à implémenter) : publications regroupées au plus toutes les dispersal.publish_interval_s (600 s, 60 au moins) ; « pas encore dispersé » (BlockStatus) vaut jusqu'à la présence dans un catalogue publié ; état de dispersion du Nœud dans store.sqlite (migration de dispersal.json au démarrage, renommé dispersal.json.migre).
+      Révision du 2026-12-05 : publications regroupées (dispersal.publish_interval_s, 600 s, 60 au moins au chargement de node.json) ; « pas encore dispersé » (BlockStatus) jusqu'à la présence dans un catalogue publié (UserDispersal.unpublished) ; état de dispersion dans store.sqlite (impl/node/src/dispersal_db.rs : une ligne par stripe, stripe d'index et nœud d'arbre, seules les lignes modifiées sont écrites ; dispersal.json migré puis renommé dispersal.json.migre).
       impl/node/src/dispersion.rs : dispersion ascendante, seuil k+2
       confirmations de partenaires distincts avant le niveau parent, commit
       seulement après confirmation de la racine, journal rejouable de façon
@@ -838,7 +841,7 @@ entries:
       et l'envoi au Nœud relèvent de protocols.acces-applicatif / write-queue.
   protocols.index-adaptatif:
     kind: narrative
-    status: in_progress
+    status: done
     owner: claude-code
     tests:
       - index::branching_factor_is_measured_for_n16
@@ -846,8 +849,10 @@ entries:
       - index::depth_grows_only_when_needed
       - index::grouping_covers_every_item_once_and_ends_in_one_root
       - index::index_node_is_sealed_per_node_salt
+      - dispersal_engine::regroup_keeps_groups_stable_merges_and_appends
+      - dispersal_engine::only_touched_index_nodes_are_reemitted_and_publication_is_batched
     notes: >-
-      RÉVISION 2026-12-05 (à implémenter, impl/node/src/dispersal_engine.rs publish_tree) : réémission partielle (#copy-on-write) — feuilles = groupes persistants, fusion de voisines sous F/2, partner_id stables jamais réattribués, seuls les nœuds touchés et leurs ancêtres réémis.
+      Révision du 2026-12-05 (impl/node/src/dispersal_engine.rs publish_tree / emit_tree, IndexTree, regroup) : réémission partielle (#copy-on-write) — feuilles = groupes persistants, fusion de voisines sous F/2, nœud réémis si l'empreinte de son contenu en clair change ou si l'entretien le juge fragile (IndexTree.force), partner_id stables jamais réattribués (table remise à zéro près de u16::MAX), arbre entier réémis à un changement de K_attach ; la restauration reprend les groupes publiés (recovery.rs).
       impl/protocol/src/index.rs (partie commune Nœud/Connecteur) : facteur de
       branchement mesuré sur les types générés (F = 68 et non 75 estimé ; 1
       TiO tient toujours en 3 niveaux, page mise à jour), forme de l'arbre à

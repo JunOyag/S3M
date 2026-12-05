@@ -226,6 +226,9 @@ impl Config {
         for v in &mut c.volumes {
             abs(&mut v.mount_path);
         }
+        // Publications du catalogue : 60 s au moins
+        // (`protocols.dispersion-transactionnelle#orchestration`).
+        c.dispersal.publish_interval_s = c.dispersal.publish_interval_s.max(60);
         c.source = Some(path.to_path_buf());
         Ok(c)
     }
@@ -2185,16 +2188,17 @@ pub fn map_points(sh: &Shared) -> Value {
     json!({ "points": points, "non_localises": unlocated, "geoip": sh.geo.read().unwrap().available(), "attribution": sh.geo.read().unwrap().source() })
 }
 
-fn dispersal_path(c: &Config) -> PathBuf {
-    c.data_dir.join("dispersal.json")
+/// Sauvegarde l'état de dispersion (`store.sqlite`, lignes modifiées
+/// seulement).
+pub fn save_dispersal(c: &Config, st: &mut DispersalState) -> Result<(), DaemonError> {
+    crate::dispersal_db::save(&c.data_dir, st).map_err(DaemonError::Config)
 }
 
-/// Sauvegarde l'état de dispersion.
-pub fn save_dispersal(c: &Config, st: &DispersalState) -> Result<(), DaemonError> {
-    let tmp = dispersal_path(c).with_extension("json.tmp");
-    std::fs::write(&tmp, serde_json::to_vec_pretty(st).expect("sérialisable"))?;
-    std::fs::rename(&tmp, dispersal_path(c))?;
-    Ok(())
+/// Lit l'état de dispersion ; migre l'ancien `dispersal.json`.
+pub fn load_dispersal(c: &Config) -> Result<DispersalState, DaemonError> {
+    Ok(crate::dispersal_db::load(&c.data_dir)
+        .map_err(DaemonError::Config)?
+        .unwrap_or_default())
 }
 
 fn field<'a>(v: &'a Value, k: &str) -> Result<&'a str, String> {
@@ -2647,7 +2651,7 @@ fn act_inner(sh: &Shared, name: &str, v: Value) -> Result<Value, String> {
                 if !d.unblacklist(&n) {
                     return Err("ce Nœud n'est pas en liste noire".into());
                 }
-                let _ = save_dispersal(&sh.config, &d);
+                let _ = save_dispersal(&sh.config, &mut d);
                 "Nœud retiré de la liste noire"
             }
             Err(_) => {
@@ -3306,11 +3310,8 @@ pub async fn start_with(
     }
     service.rebuild_emergency(system_clock()());
     let service = Arc::new(crate::service_lock::ServiceLock::new(service));
-    let fresh = !state_path(&config).exists() && !dispersal_path(&config).exists();
-    let mut dispersal: DispersalState = match std::fs::read(dispersal_path(&config)) {
-        Ok(b) => serde_json::from_slice(&b).map_err(|e| DaemonError::Config(e.to_string()))?,
-        Err(_) => DispersalState::default(),
-    };
+    let fresh = !state_path(&config).exists() && !crate::dispersal_db::exists(&config.data_dir);
+    let mut dispersal = load_dispersal(&config)?;
     reconcile(&service, &mut dispersal, system_clock()());
 
     let parse = |s: &str| {
@@ -3650,7 +3651,7 @@ pub async fn start_with(
                 let _cycle = CycleMark::start(&sh, now);
                 restore_tick(&sh, &fabric, &mut d, now).await;
                 if frozen(&sh) {
-                    if let Err(e) = save_dispersal(&sh.config, &d) {
+                    if let Err(e) = save_dispersal(&sh.config, &mut d) {
                         eprintln!("saving dispersal state: {e}");
                     }
                 } else {
@@ -3730,7 +3731,7 @@ pub async fn start_with(
                             .as_deref()
                             .and_then(|p| hex::decode(p).ok());
                     }
-                    if let Err(e) = save_dispersal(&sh.config, &d) {
+                    if let Err(e) = save_dispersal(&sh.config, &mut d) {
                         eprintln!("saving dispersal state: {e}");
                     }
                     *sh.last_cycle.lock().unwrap() = Some((now, report));
