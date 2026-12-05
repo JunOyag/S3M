@@ -55,6 +55,7 @@ fn init(dir: &Path, identity: bool) -> Result<(), Box<dyn std::error::Error>> {
         record_user_ips: true,
         history_days: 30,
         alerts: Default::default(),
+        store_check: Default::default(),
         journal_days: 90,
         // Configuration initiale (`deploiement.appairage-admin#temporaire`) :
         // pas d'UPnP (activé dès l'identité fixée par l'assistant), annonce
@@ -210,7 +211,12 @@ async fn run(path: &Path) -> Result<(), Box<dyn std::error::Error>> {
     if let Ok(mut d) =
         tokio::time::timeout(std::time::Duration::from_secs(20), shared.dispersal.lock()).await
     {
-        let _ = s3m_node::daemon::save_dispersal(&shared.config, &mut d);
+        // Base en échec : copie de secours de l'état exact (`#copie-secours`).
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|t| t.as_secs())
+            .unwrap_or(0);
+        s3m_node::daemon::persist_dispersal(&shared, &mut d, now, true);
     }
     if restart {
         relaunch(path)?;

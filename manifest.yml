@@ -872,6 +872,7 @@ pages:
     section: "§3.7"
     refs: [dispersal.Stripe, dispersal.DispersalManifest, protocols.tombstones, protocols.index-adaptatif, deploiement.disaster-recovery, securite.integrite-autoreparation, securite.blacklist-fraude, node.PartnerAccount]
     verified_by:
+      - dispersal_db::backup_copy_is_written_on_failure_preferred_at_start_and_removed_on_success
       - dispersal_engine::only_touched_index_nodes_are_reemitted_and_publication_is_batched
       - dispersal_db::dispersal_state_round_trips_through_sqlite_with_removals
       - dispersion::parent_waits_for_k_plus_2_confirmations_on_every_child
@@ -1157,6 +1158,8 @@ pages:
     section: "§4.4 (ajout post-V2)"
     refs: [deploiement.packaging, protocols.dispersion-transactionnelle]
     verified_by:
+      - dispersal_db::quick_check_reports_a_corrupt_database
+      - dispersal_db::flagged_database_is_set_aside_at_the_next_start
       - tests::layout_limits_and_bitmap_mapping_are_exact
       - tests::allocator_checks_containers_by_sequence_before_slot_index
       - tests::writes_fixed_sparse_container_and_persists_location

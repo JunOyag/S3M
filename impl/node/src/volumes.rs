@@ -171,8 +171,18 @@ pub fn open_or_rebuild(
     now: u64,
 ) -> Result<(crate::PhysicalStore, Option<String>), crate::StorageError> {
     let had_db = db.exists();
+    // Corruption constatée par le contrôle quotidien
+    // (`protocols.stockage-physique#surveillance-base`) : base mise de côté.
+    let marker = PathBuf::from(format!("{}.corrompue", db.display()));
+    let flagged = marker.exists();
+    let _ = fs::remove_file(&marker);
     let reason = if had_db {
-        match crate::PhysicalStore::open(db, volumes.clone()) {
+        let opened = if flagged {
+            Err(crate::StorageError::Io(std::io::Error::other("signalée corrompue par le contrôle quotidien")))
+        } else {
+            crate::PhysicalStore::open(db, volumes.clone())
+        };
+        match opened {
             Ok(s) => return Ok((s, None)),
             Err(e) => {
                 for ext in ["", "-wal", "-shm"] {
