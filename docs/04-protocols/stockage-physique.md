@@ -197,6 +197,27 @@ appartenance vérifiés
 nouvel index est créé ; jamais un conteneur existant n'est écrasé par un
 nouveau de même numéro. Le journal du Nœud le signale.
 
+## Surveillance de la base {: #surveillance-base }
+
+Ajout du 2026-12-05. La base peut se corrompre, ou le disque se remplir,
+pendant que le Nœud tourne ; l'état de dispersion, rangé dans la même base
+([`protocols.dispersion-transactionnelle`](dispersion-transactionnelle.md#copie-secours)),
+reste alors exact en mémoire seulement.
+
+- **Sauvegarde impossible** : des sauvegardes de l'état de dispersion en
+  échec depuis plus de 5 min lèvent l'alerte « sauvegarde de l'état
+  impossible » ([alertes](../07-deploiement/packaging.md#alertes)), qui
+  précise si la copie de secours a pu être écrite. Elle disparaît à la
+  première sauvegarde réussie.
+- **Contrôle quotidien** : une fois par jour, `PRAGMA quick_check` sur une
+  connexion en lecture seule. En cas d'échec, le Nœud écrit aussitôt la
+  copie de secours de l'état de dispersion, puis lève l'alerte « base du
+  stockage corrompue ». Au redémarrage, la base est mise de côté et
+  l'index reconstruit ([ci-dessus](#reconstruction-index)). Réglage
+  `store_check.auto_restart` (non par défaut) : l'opérateur choisit entre
+  l'alerte seule, et redémarrer lui-même, ou un redémarrage automatique du
+  Nœud après l'alerte.
+
 <!-- GENERATED:BACKLINKS:START (ne pas éditer, voir gen_docs.py) -->
 
 ## Référencé par
