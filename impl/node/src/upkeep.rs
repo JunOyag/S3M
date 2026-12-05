@@ -518,12 +518,10 @@ async fn fillers(
             }
         }
     }
-    // Contrôle, à tour de rôle.
-    let all: Vec<(String, u64, String)> = up
-        .fillers
-        .iter()
-        .flat_map(|(p, v)| v.iter().map(move |(i, h)| (p.clone(), *i, h.clone())))
-        .collect();
+    // Contrôle, à tour de rôle par partenaire : un fragment de chacun, puis
+    // le suivant de chacun… Un nouveau partenaire est contrôlé dès les
+    // premiers cycles, pas après tout le remplissage des précédents.
+    let all = interleaved(&up.fillers);
     if all.is_empty() {
         return;
     }
@@ -589,6 +587,19 @@ async fn fillers(
         }
     }
     up.filler_cursor = (up.filler_cursor + n) % all.len();
+}
+
+/// Fragments de remplissage dans l'ordre de contrôle : le 1er de chaque
+/// partenaire, puis le 2e de chaque partenaire, etc.
+pub fn interleaved(fillers: &BTreeMap<String, Vec<(u64, String)>>) -> Vec<(String, u64, String)> {
+    let rounds = fillers.values().map(Vec::len).max().unwrap_or(0);
+    (0..rounds)
+        .flat_map(|r| {
+            fillers
+                .iter()
+                .filter_map(move |(p, v)| v.get(r).map(|(i, h)| (p.clone(), *i, h.clone())))
+        })
+        .collect()
 }
 
 /// Rupture avec un partenaire fraudeur.

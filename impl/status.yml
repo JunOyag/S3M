@@ -1088,6 +1088,7 @@ entries:
       - pos::timeout_follows_measured_mean_latency
       - pos::pos_messages_are_never_throttled
       - upkeep::fraud_absence_and_local_corruption_are_repaired_automatically
+      - upkeep::filler_challenges_alternate_between_partners
     notes: >-
       impl/node/src/pos.rs : réponse SHA-256(fragment || nonce), référence
       recalculée en local par Reed-Solomon depuis les k blocs, verdicts Passed
