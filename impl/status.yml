@@ -739,7 +739,7 @@ entries:
       prévoit la page.
   protocols.dispersion-transactionnelle:
     kind: narrative
-    status: done
+    status: in_progress
     owner: claude-code
     tests:
       - dispersion::parent_waits_for_k_plus_2_confirmations_on_every_child
@@ -755,6 +755,7 @@ entries:
       - dispersal_db::dispersal_state_round_trips_through_sqlite_with_removals
       - dispersal_db::legacy_json_state_is_migrated_once
     notes: >-
+      RÉVISION 2026-12-05 ter (à implémenter) : #copie-secours — dispersal.json écrit au premier échec de sauvegarde, puis au plus toutes les 10 min et à l'arrêt ; effacé à la première sauvegarde réussie ; démarrage : base, sinon copie, sinon reprise DHT.
       Révision du 2026-12-05 bis : #reprise-catalogue (daemon.rs resume_tick, recovery.rs resume_user / resume_snapshot, DispersalState.resume gardé avec l'état) — état de dispersion absent au démarrage, state.json présent et utilisateurs rattachés : stripes repris du catalogue seul (record_desc), groupes de l'arbre, blocs hors catalogue laissés en attente, liste noire et sauvegarde du Nœud relues ; utilisateurs en restauration pendant la reprise ; repli sur la redispersion sans catalogue ou au bout de 10 min ; puis première réconciliation avec chaque partenaire.
       Révision du 2026-12-05 : publications regroupées (dispersal.publish_interval_s, 600 s, 60 au moins au chargement de node.json) ; « pas encore dispersé » (BlockStatus) jusqu'à la présence dans un catalogue publié (UserDispersal.unpublished) ; état de dispersion dans store.sqlite (impl/node/src/dispersal_db.rs : une ligne par stripe, stripe d'index et nœud d'arbre, seules les lignes modifiées sont écrites ; dispersal.json migré puis renommé dispersal.json.migre).
       impl/node/src/dispersion.rs : dispersion ascendante, seuil k+2

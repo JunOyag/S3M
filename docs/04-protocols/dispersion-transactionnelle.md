@@ -141,6 +141,18 @@ publiés :
 Catalogue absent, illisible, ou pas relu en **10 min** : l'Utilisateur est
 redispersé entièrement (comportement antérieur), et le journal le signale.
 
+### Copie de secours de l'état {: #copie-secours }
+
+Ajout du 2026-12-05. L'état de dispersion est gardé dans la base du
+stockage ([`protocols.stockage-physique`](stockage-physique.md#surveillance-base)).
+Quand une sauvegarde y échoue, le Nœud écrit son état exact, en mémoire,
+dans `dispersal.json` : au premier échec, puis au plus toutes les 10 min
+tant que l'échec dure, et à l'arrêt. Cette copie est effacée à la première
+sauvegarde réussie dans la base (une copie périmée ferait repartir le Nœud
+d'un état plus ancien que son catalogue publié). Au démarrage, l'état est
+pris dans la base, sinon dans la copie de secours, sinon repris depuis les
+catalogues publiés (ci-dessus).
+
 ## Cas d'usage de ce protocole
 
 Ce protocole "standard" est le mécanisme sous-jacent de plusieurs scénarios
