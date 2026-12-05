@@ -837,7 +837,7 @@ entries:
       et l'envoi au Nœud relèvent de protocols.acces-applicatif / write-queue.
   protocols.index-adaptatif:
     kind: narrative
-    status: done
+    status: in_progress
     owner: claude-code
     tests:
       - index::branching_factor_is_measured_for_n16
@@ -846,6 +846,7 @@ entries:
       - index::grouping_covers_every_item_once_and_ends_in_one_root
       - index::index_node_is_sealed_per_node_salt
     notes: >-
+      RÉVISION 2026-12-05 (à implémenter, impl/node/src/dispersal_engine.rs publish_tree) : réémission partielle (#copy-on-write) — feuilles = groupes persistants, fusion de voisines sous F/2, partner_id stables jamais réattribués, seuls les nœuds touchés et leurs ancêtres réémis.
       impl/protocol/src/index.rs (partie commune Nœud/Connecteur) : facteur de
       branchement mesuré sur les types générés (F = 68 et non 75 estimé ; 1
       TiO tient toujours en 3 niveaux, page mise à jour), forme de l'arbre à

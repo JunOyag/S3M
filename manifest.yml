@@ -854,7 +854,7 @@ pages:
     path: 04-protocols/index-adaptatif.md
     title: "Arbre d'Index Adaptatif"
     section: "§3.6"
-    refs: [dispersal.IndexNode, dispersal.Stripe]
+    refs: [dispersal.IndexNode, dispersal.Stripe, dispersal.Partner, crypto.k-dispersal]
     verified_by:
       - index::branching_factor_is_measured_for_n16
       - index::one_tib_needs_three_indirection_levels
@@ -1109,7 +1109,7 @@ pages:
     path: 04-protocols/volatilite-reparation.md
     title: "Gestion de la Volatilité & Sur-redondance"
     section: "§4.2"
-    refs: [protocols.erasure-coding]
+    refs: [protocols.erasure-coding, protocols.index-adaptatif]
     verified_by:
       - volatility::repair_triggers_when_available_parity_drops_below_k_plus_2
       - volatility::partners_offline_more_than_six_months_are_purged
