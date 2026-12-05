@@ -737,7 +737,7 @@ entries:
       prévoit la page.
   protocols.dispersion-transactionnelle:
     kind: narrative
-    status: done
+    status: in_progress
     owner: claude-code
     tests:
       - dispersion::parent_waits_for_k_plus_2_confirmations_on_every_child
@@ -750,6 +750,7 @@ entries:
       - dispersal::dispersal_entry_is_accepted_by_the_dht_and_opens_under_k_attach
       - dispersal::full_index_nodes_fit_in_one_block
     notes: >-
+      RÉVISION 2026-12-05 (à implémenter) : publications regroupées au plus toutes les dispersal.publish_interval_s (600 s, 60 au moins) ; « pas encore dispersé » (BlockStatus) vaut jusqu'à la présence dans un catalogue publié ; état de dispersion du Nœud dans store.sqlite (migration de dispersal.json au démarrage, renommé dispersal.json.migre).
       impl/node/src/dispersion.rs : dispersion ascendante, seuil k+2
       confirmations de partenaires distincts avant le niveau parent, commit
       seulement après confirmation de la racine, journal rejouable de façon
