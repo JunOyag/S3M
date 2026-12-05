@@ -869,7 +869,7 @@ pages:
     path: 04-protocols/dispersion-transactionnelle.md
     title: "Protocole Transactionnel de Dispersion"
     section: "§3.7"
-    refs: [dispersal.Stripe, dispersal.DispersalManifest, protocols.tombstones, protocols.index-adaptatif]
+    refs: [dispersal.Stripe, dispersal.DispersalManifest, protocols.tombstones, protocols.index-adaptatif, deploiement.disaster-recovery, securite.integrite-autoreparation, securite.blacklist-fraude, node.PartnerAccount]
     verified_by:
       - dispersal_engine::only_touched_index_nodes_are_reemitted_and_publication_is_batched
       - dispersal_db::dispersal_state_round_trips_through_sqlite_with_removals
