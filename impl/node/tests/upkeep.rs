@@ -541,5 +541,18 @@ async fn orphan_fragments_are_reconciled_and_full_partners_are_not_failures() {
     assert_eq!(left.len(), known, "orphelin libéré au second passage");
     assert!(!left.contains(&oh));
     assert_eq!(service.lock().unwrap().partners[&holder].ledger.hosted_for_partner, known as u64);
+
+    // Première passe après une reprise : aussitôt, même sans sauvegarde du
+    // Nœud ; un fragment référencé que le partenaire ne garde pas (déplacé
+    // après la dernière publication) est oublié sans manquement.
+    state.snapshot.stripe = None;
+    let me = hex::encode(pk(&USER));
+    let stale = (9u16, hex::encode([0xEE; 32]), hex::encode(holder));
+    state.users.get_mut(&me).unwrap().stripes[0].parity.push(stale.clone());
+    state.upkeep.first_pass.insert(hex::encode(holder));
+    run_upkeep(&service, &mut state, &fabric, &cfg, &ucfg, 1_110).await;
+    assert!(!state.users[&me].stripes[0].parity.contains(&stale), "référence périmée oubliée");
+    assert!(state.upkeep.first_pass.is_empty());
+    assert_eq!(service.lock().unwrap().partners[&holder].failures, 0, "sans manquement");
     drop(servers);
 }
