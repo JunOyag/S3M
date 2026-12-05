@@ -424,6 +424,23 @@ async fn filler_fills_the_quota_is_checked_and_released_on_demand() {
     assert_eq!(held(&p0), 4, "compté plein");
 }
 
+/// Le remplissage est contrôlé à tour de rôle par partenaire : un nouveau
+/// partenaire est contrôlé dès le premier cycle, même si un ancien garde
+/// des centaines de fragments.
+#[test]
+fn filler_challenges_alternate_between_partners() {
+    let mut fillers = std::collections::BTreeMap::new();
+    fillers.insert("aa".to_string(), (0..624u64).map(|i| (i, format!("a{i}"))).collect::<Vec<_>>());
+    fillers.insert("bb".to_string(), vec![(1000, "b0".to_string()), (1001, "b1".to_string())]);
+    fillers.insert("cc".to_string(), vec![]);
+    let all = interleaved(&fillers);
+    assert_eq!(all.len(), 626);
+    let first: Vec<&str> = all.iter().take(4).map(|(p, _, _)| p.as_str()).collect();
+    assert_eq!(first, ["aa", "bb", "aa", "bb"]);
+    assert_eq!((all[1].1, all[3].1), (1000, 1001));
+    assert!(all[4..].iter().all(|(p, _, _)| p == "aa"));
+}
+
 /// Partenaires mis en retrait à tort : réhabilités, manquements effacés.
 #[test]
 fn retired_partners_can_be_rehabilitated() {
