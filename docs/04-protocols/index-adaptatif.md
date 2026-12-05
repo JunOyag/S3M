@@ -46,6 +46,34 @@ d'un partenaire ne casse donc jamais un sous-arbre entier. Chiffrement de
 chaque `IndexNode` enfant : voir
 [`crypto.k-dispersal`](../03-crypto/k-dispersal.md).
 
+## Réémission partielle {: #copy-on-write }
+
+Ajout du 2026-12-05 (catalogues d'un million de fichiers). Une publication
+ne réémet que les **feuilles dont un stripe a changé** (ajout, retrait,
+fragment réparé), leurs ancêtres et la racine. Les autres nœuds sont repris
+tels quels : même bloc, même sel, mêmes fragments
+([`crypto.k-dispersal`](../03-crypto/k-dispersal.md)). Ajouter un stripe à
+un catalogue de 262 000 stripes réémet ainsi 4 nœuds (≈ 3 Mio de fragments)
+au lieu de l'arbre entier (≈ 3 Gio).
+
+- **Feuilles stables** : une feuille est un groupe persistant de stripes,
+  pas une tranche calculée par position. Les nouveaux stripes complètent la
+  dernière feuille ; une feuille pleine (F stripes ; 60 dans
+  l'implémentation, marge sur les 68 mesurés) en ouvre une nouvelle. Un
+  stripe retiré fait réémettre sa feuille sans lui ; une feuille vide est
+  retirée de son parent ; deux feuilles voisines qui tiennent ensemble
+  dans F/2 stripes sont fusionnées. La même règle vaut à chaque niveau
+  intermédiaire.
+- **Numéros de partenaires stables** : un `partner_id`
+  ([`dispersal.Partner`](../02-schemas/dispersal/Partner.md)) est attribué
+  une fois et jamais réattribué ; son entrée reste dans la table tant
+  qu'un nœud de l'arbre le cite. La table est portée par la racine, réémise
+  à chaque publication : les adresses y sont toujours à jour.
+- **Changement de `K_attach`** (rattachement, migration) : l'arbre entier
+  est réémis.
+- Après une restauration, le Nœud reprend les groupes tels qu'il les lit
+  dans l'arbre publié.
+
 <!-- GENERATED:BACKLINKS:START (ne pas éditer, voir gen_docs.py) -->
 
 ## Référencé par

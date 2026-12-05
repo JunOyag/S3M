@@ -47,6 +47,15 @@ pub enum DaemonError {
     Start(String),
 }
 
+/// Réglages de la surveillance de la base du stockage.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct StoreCheck {
+    /// Redémarrer le Nœud après l'alerte « base du stockage corrompue »
+    /// (sinon : alerte seule, l'opérateur redémarre).
+    #[serde(default)]
+    pub auto_restart: bool,
+}
+
 /// Volume de stockage déclaré.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct VolumeSpec {
@@ -125,6 +134,10 @@ pub struct Config {
     /// Alertes critiques hors tableau de bord (`deploiement.packaging#alertes`).
     #[serde(default)]
     pub alerts: crate::alerts::AlertConfig,
+    /// Surveillance de la base du stockage
+    /// (`protocols.stockage-physique#surveillance-base`).
+    #[serde(default)]
+    pub store_check: StoreCheck,
     /// Ouverture automatique du port sur la box (UPnP). Désactivée dans la
     /// configuration initiale, activée dès l'identité fixée
     /// (`crate::setup::on_identity_fixed`).
@@ -226,6 +239,9 @@ impl Config {
         for v in &mut c.volumes {
             abs(&mut v.mount_path);
         }
+        // Publications du catalogue : 60 s au moins
+        // (`protocols.dispersion-transactionnelle#orchestration`).
+        c.dispersal.publish_interval_s = c.dispersal.publish_interval_s.max(60);
         c.source = Some(path.to_path_buf());
         Ok(c)
     }
@@ -839,6 +855,11 @@ pub struct Shared {
     pub last_upkeep: Mutex<Option<(u64, UpkeepReport)>>,
     /// Canaux d'alerte (modifiables à chaud) et alertes déjà envoyées.
     pub alert_cfg: Mutex<crate::alerts::AlertConfig>,
+    /// Santé des sauvegardes de l'état de dispersion et de la base
+    /// (`protocols.stockage-physique#surveillance-base`).
+    pub save_health: Mutex<crate::dispersal_db::SaveHealth>,
+    /// `store_check.auto_restart`, modifiable à chaud.
+    pub store_auto_restart: std::sync::atomic::AtomicBool,
     pub alerts_sent: Mutex<std::collections::BTreeMap<String, u64>>,
     /// Entrée DHT Node.
     pub node_entry: Arc<Mutex<NodeEntryState>>,
@@ -1009,6 +1030,7 @@ pub fn status(sh: &Shared, now: u64) -> Value {
     ]);
     node2fa_status(sh, &mut v);
     balance_status(sh, &mut v);
+    store_status(sh, &mut v);
     simple_pages(&mut v);
     users_buttons(&mut v);
     v
@@ -1413,6 +1435,7 @@ fn set_config(sh: &Shared, v: &Value) -> Result<Value, String> {
         s.history_retention_s = a.config.history_days * 86_400;
     }
     *sh.alert_cfg.lock().unwrap() = a.config.alerts.clone();
+    sh.store_auto_restart.store(a.config.store_check.auto_restart, std::sync::atomic::Ordering::SeqCst);
     let message = if a.restart.is_empty() {
         "Configuration enregistrée et appliquée".to_string()
     } else {
@@ -1900,7 +1923,69 @@ pub fn critical_alerts(sh: &Shared) -> Vec<crate::alerts::Alert> {
             out.push((format!("disque:{}:{:?}", f.volume_id, f.kind), f.title(), format!("{} — {}", f.error, f.advice())));
         }
     }
+    drop(s);
+    let (title, text) = (store_alert_title, store_alert_text);
+    if let Some(b) = store_banner(sh, unix_now()) {
+        out.push((b.0, title(&b.1), text(&b.1)));
+    }
     out
+}
+
+/// Alerte de la base du stockage : sauvegarde impossible ou base corrompue.
+enum StoreAlert {
+    SaveFailing { minutes: u64, error: String, backup: Option<bool> },
+    Corrupt { error: String, auto_restart: bool },
+}
+
+fn store_banner(sh: &Shared, now: u64) -> Option<(String, StoreAlert)> {
+    let h = sh.save_health.lock().unwrap();
+    if let Some((_, e)) = &h.corrupt {
+        return Some((
+            "base-corrompue".into(),
+            StoreAlert::Corrupt { error: e.clone(), auto_restart: sh.store_auto_restart.load(std::sync::atomic::Ordering::SeqCst) },
+        ));
+    }
+    if h.save_alert(now) {
+        let since = h.failing_since.unwrap_or(now);
+        return Some((
+            "sauvegarde-etat".into(),
+            StoreAlert::SaveFailing { minutes: now.saturating_sub(since) / 60, error: h.last_error.clone(), backup: h.fallback_ok },
+        ));
+    }
+    None
+}
+
+fn store_alert_title(a: &StoreAlert) -> String {
+    match a {
+        StoreAlert::SaveFailing { .. } => "Sauvegarde de l'état impossible".into(),
+        StoreAlert::Corrupt { .. } => "Base du stockage corrompue".into(),
+    }
+}
+
+fn store_alert_lines(a: &StoreAlert) -> Vec<String> {
+    match a {
+        StoreAlert::SaveFailing { minutes, error, backup } => vec![
+            format!("Depuis {minutes} min, l'état de dispersion ne peut plus être enregistré dans la base du stockage : {error}"),
+            match backup {
+                Some(true) => "Une copie de secours est écrite dans dispersal.json : le Nœud repartira de son état exact.".into(),
+                _ => "La copie de secours n'a pas pu être écrite non plus : n'arrêtez pas le Nœud avant d'avoir libéré de la place.".into(),
+            },
+            "Vérifiez la place libre et l'état du disque du Nœud.".into(),
+        ],
+        StoreAlert::Corrupt { error, auto_restart } => vec![
+            format!("Le contrôle quotidien a trouvé la base du stockage corrompue : {error}"),
+            "L'état de dispersion est gardé dans dispersal.json ; au redémarrage, la base est mise de côté et l'index reconstruit depuis les volumes.".into(),
+            if *auto_restart {
+                "Le Nœud redémarre automatiquement.".into()
+            } else {
+                "Redémarrez le Nœud (Vue d'ensemble, « Redémarrer le Nœud »).".into()
+            },
+        ],
+    }
+}
+
+fn store_alert_text(a: &StoreAlert) -> String {
+    store_alert_lines(a).join(" ")
 }
 
 /// Envoie les alertes apparues depuis le dernier cycle.
@@ -2185,16 +2270,59 @@ pub fn map_points(sh: &Shared) -> Value {
     json!({ "points": points, "non_localises": unlocated, "geoip": sh.geo.read().unwrap().available(), "attribution": sh.geo.read().unwrap().source() })
 }
 
-fn dispersal_path(c: &Config) -> PathBuf {
-    c.data_dir.join("dispersal.json")
+/// Sauvegarde l'état de dispersion (`store.sqlite`, lignes modifiées
+/// seulement).
+pub fn save_dispersal(c: &Config, st: &mut DispersalState) -> Result<(), DaemonError> {
+    crate::dispersal_db::save(&c.data_dir, st).map_err(DaemonError::Config)
 }
 
-/// Sauvegarde l'état de dispersion.
-pub fn save_dispersal(c: &Config, st: &DispersalState) -> Result<(), DaemonError> {
-    let tmp = dispersal_path(c).with_extension("json.tmp");
-    std::fs::write(&tmp, serde_json::to_vec_pretty(st).expect("sérialisable"))?;
-    std::fs::rename(&tmp, dispersal_path(c))?;
-    Ok(())
+/// Sauvegarde l'état de dispersion ; copie de secours si la base le refuse
+/// (`protocols.dispersion-transactionnelle#copie-secours`).
+pub fn persist_dispersal(sh: &Shared, d: &mut DispersalState, now: u64, force: bool) {
+    let mut h = sh.save_health.lock().unwrap();
+    let was = h.failing_since.is_some();
+    crate::dispersal_db::persist(&sh.config.data_dir, d, &mut h, now, force);
+    match (was, h.failing_since.is_some()) {
+        (false, true) => eprintln!("saving dispersal state: {}", h.last_error),
+        (true, false) => {
+            drop(h);
+            note(sh, "dispersal state saved again in the storage database; backup copy removed");
+        }
+        _ => {}
+    }
+}
+
+/// Contrôle quotidien de la base (`protocols.stockage-physique#surveillance-base`).
+async fn store_check_tick(sh: &Arc<Shared>, d: &mut DispersalState, now: u64) {
+    {
+        let h = sh.save_health.lock().unwrap();
+        if h.corrupt.is_some() || now < h.last_check + 86_400 {
+            return;
+        }
+    }
+    sh.save_health.lock().unwrap().last_check = now;
+    let dir = sh.config.data_dir.clone();
+    let res = tokio::task::spawn_blocking(move || crate::dispersal_db::quick_check(&dir))
+        .await
+        .unwrap_or_else(|e| Err(e.to_string()));
+    let Err(e) = res else { return };
+    // État exact gardé tout de suite ; plus aucune écriture dans la base.
+    sh.save_health.lock().unwrap().corrupt = Some((now, e.clone()));
+    persist_dispersal(sh, d, now, true);
+    let _ = std::fs::write(crate::dispersal_db::corrupt_marker(&sh.config.data_dir), e.as_bytes());
+    note(sh, format!("storage database corrupt ({e}): backup copy of the dispersal state written; the database will be set aside at the next start"));
+    alert_tick(sh, now).await;
+    if sh.store_auto_restart.load(std::sync::atomic::Ordering::SeqCst) {
+        note(sh, "automatic restart after the storage database corruption");
+        sh.restart.notify_one();
+    }
+}
+
+/// Lit l'état de dispersion ; migre l'ancien `dispersal.json`.
+pub fn load_dispersal(c: &Config) -> Result<DispersalState, DaemonError> {
+    Ok(crate::dispersal_db::load(&c.data_dir)
+        .map_err(DaemonError::Config)?
+        .unwrap_or_default())
 }
 
 fn field<'a>(v: &'a Value, k: &str) -> Result<&'a str, String> {
@@ -2324,6 +2452,17 @@ fn balance_status(sh: &Shared, v: &mut Value) {
                 "Réduisez l'espace offert aux partenaires, réactivez « espace offert automatique », ajoutez des disques, ou réduisez les quotas des utilisateurs.".to_string(),
             ],
             "page": "configuration", "page simple": "configuration", "onglet": "Partenaires", "bouton": "Configurer l'espace offert",
+        }));
+    }
+}
+
+/// Bandeau de la base du stockage (`protocols.stockage-physique#surveillance-base`).
+fn store_status(sh: &Shared, v: &mut Value) {
+    if let Some((_, a)) = store_banner(sh, unix_now()) {
+        push_banner(v, json!({
+            "texte": format!("Stockage : {}", store_alert_title(&a).to_lowercase()),
+            "détail": store_alert_lines(&a),
+            "page": "accueil", "page simple": "accueil",
         }));
     }
 }
@@ -2647,7 +2786,7 @@ fn act_inner(sh: &Shared, name: &str, v: Value) -> Result<Value, String> {
                 if !d.unblacklist(&n) {
                     return Err("ce Nœud n'est pas en liste noire".into());
                 }
-                let _ = save_dispersal(&sh.config, &d);
+                persist_dispersal(sh, &mut d, unix_now(), false);
                 "Nœud retiré de la liste noire"
             }
             Err(_) => {
@@ -2906,6 +3045,73 @@ fn frozen(sh: &Shared) -> bool {
 /// § Restauration automatique) : reprises à la reconnexion, Nœuds joints,
 /// sauvegarde du Nœud, copie locale de chaque Utilisateur. Enregistré à
 /// chaque tour ; reprend après un redémarrage.
+/// Reprise de l'état de dispersion depuis les catalogues publiés
+/// (`protocols.dispersion-transactionnelle#reprise-catalogue`).
+async fn resume_tick(sh: &Shared, fabric: &NetFabric, d: &mut DispersalState, now: u64) {
+    use crate::recovery::{resume_snapshot, resume_user, Net, RESUME_TIMEOUT_S};
+    let Some(mut r) = d.resume.clone() else { return };
+    let net = Net {
+        server: &fabric.server,
+        dht: &fabric.dht,
+        cfg: &sh.config.dispersal,
+        addrs: &sh.addrs,
+    };
+    let late = now >= r.started_at + RESUME_TIMEOUT_S;
+    if !r.announced {
+        r.announced = true;
+        note(sh, format!("dispersal state missing: resuming it from the published catalogs of {} user(s)", r.users.len()));
+    }
+    if !r.snapshot_done {
+        match resume_snapshot(&sh.service, d, &net, now).await {
+            Ok(found) => {
+                r.snapshot_done = true;
+                if found {
+                    note(sh, format!("node backup read again: {} blacklisted node(s) restored", d.upkeep.blacklist.len()));
+                }
+            }
+            Err(e) if late => {
+                r.snapshot_done = true;
+                note(sh, format!("node backup unreadable ({e}): blacklist not restored"));
+            }
+            Err(_) => {}
+        }
+    }
+    for u in r.users.clone() {
+        let Some(id) = hex::decode(&u).ok().and_then(|b| <[u8; 32]>::try_from(b).ok()) else {
+            r.users.retain(|x| *x != u);
+            continue;
+        };
+        let Some(salt) = sh.service.lock().unwrap().users.get(&id).map(|a| a.salt.clone()) else {
+            r.users.retain(|x| *x != u);
+            sh.service.lock().unwrap().restoring.remove(&id);
+            continue;
+        };
+        let outcome = match resume_user(&sh.service, d, &net, id, &salt, now).await {
+            Ok(Some(n)) => {
+                r.stripes += n;
+                Some(format!("user {}...: {n} stripe(s) resumed from the published catalog", &u[..16]))
+            }
+            Ok(None) => Some(format!("user {}...: no published catalog, files dispersed again", &u[..16])),
+            Err(e) if late => Some(format!("user {}...: catalog not read within 10 min ({e}), files dispersed again", &u[..16])),
+            Err(_) => None,
+        };
+        if let Some(msg) = outcome {
+            r.users.retain(|x| *x != u);
+            sh.service.lock().unwrap().restoring.remove(&id);
+            note(sh, msg);
+        }
+    }
+    if r.users.is_empty() && r.snapshot_done {
+        d.resume = None;
+        // Première réconciliation, aussitôt (`node.PartnerAccount#reconciliation`).
+        d.upkeep.reconciled.clear();
+        d.upkeep.first_pass = sh.service.lock().unwrap().partners.keys().map(hex::encode).collect();
+        note(sh, format!("dispersal state resumed: {} stripe(s); reconciliation with every partner", r.stripes));
+    } else {
+        d.resume = Some(r);
+    }
+}
+
 async fn restore_tick(sh: &Shared, fabric: &NetFabric, d: &mut DispersalState, now: u64) {
     use crate::recovery::{restore_snapshot, restore_user, was_attached, Net, ABSENT_AFTER_S};
     let net = Net {
@@ -3306,11 +3512,27 @@ pub async fn start_with(
     }
     service.rebuild_emergency(system_clock()());
     let service = Arc::new(crate::service_lock::ServiceLock::new(service));
-    let fresh = !state_path(&config).exists() && !dispersal_path(&config).exists();
-    let mut dispersal: DispersalState = match std::fs::read(dispersal_path(&config)) {
-        Ok(b) => serde_json::from_slice(&b).map_err(|e| DaemonError::Config(e.to_string()))?,
-        Err(_) => DispersalState::default(),
-    };
+    let had_dispersal = crate::dispersal_db::exists(&config.data_dir);
+    let fresh = !state_path(&config).exists() && !had_dispersal;
+    let mut dispersal = load_dispersal(&config)?;
+    // État de dispersion perdu, Nœud intact : reprise depuis les catalogues
+    // publiés (`protocols.dispersion-transactionnelle#reprise-catalogue`).
+    if state_path(&config).exists() && !had_dispersal && dispersal.resume.is_none() {
+        let users: Vec<String> = service.lock().unwrap().users.keys().map(hex::encode).collect();
+        if !users.is_empty() {
+            dispersal.resume = Some(crate::recovery::ResumeState {
+                started_at: system_clock()(),
+                users,
+                ..Default::default()
+            });
+        }
+    }
+    if let Some(r) = &dispersal.resume {
+        let mut s = service.lock().unwrap();
+        for u in r.users.iter().filter_map(|u| hex::decode(u).ok()?.try_into().ok()) {
+            s.restoring.insert(u);
+        }
+    }
     reconcile(&service, &mut dispersal, system_clock()());
 
     let parse = |s: &str| {
@@ -3423,6 +3645,8 @@ pub async fn start_with(
         last_redundancy: Mutex::new(None),
         last_upkeep: Mutex::new(None),
         alert_cfg: Mutex::new(config.alerts.clone()),
+        save_health: Mutex::new(crate::dispersal_db::SaveHealth { last_check: system_clock()(), ..Default::default() }),
+        store_auto_restart: std::sync::atomic::AtomicBool::new(config.store_check.auto_restart),
         alerts_sent: Mutex::new(Default::default()),
         node_entry: Arc::new(Mutex::new(NodeEntryState::default())),
         snapshot_pointer: Mutex::new(initial_pointer),
@@ -3647,12 +3871,12 @@ pub async fn start_with(
                 }
                 alert_tick(&sh, now).await;
                 let mut d = sh.dispersal.lock().await;
+                store_check_tick(&sh, &mut d, now).await;
                 let _cycle = CycleMark::start(&sh, now);
                 restore_tick(&sh, &fabric, &mut d, now).await;
+                resume_tick(&sh, &fabric, &mut d, now).await;
                 if frozen(&sh) {
-                    if let Err(e) = save_dispersal(&sh.config, &d) {
-                        eprintln!("saving dispersal state: {e}");
-                    }
+                    persist_dispersal(&sh, &mut d, now, false);
                 } else {
                     // Retraits de liste noire demandés pendant un cycle.
                     let pending = std::mem::take(&mut *sh.unblacklist.lock().unwrap());
@@ -3730,9 +3954,7 @@ pub async fn start_with(
                             .as_deref()
                             .and_then(|p| hex::decode(p).ok());
                     }
-                    if let Err(e) = save_dispersal(&sh.config, &d) {
-                        eprintln!("saving dispersal state: {e}");
-                    }
+                    persist_dispersal(&sh, &mut d, now, false);
                     *sh.last_cycle.lock().unwrap() = Some((now, report));
                 }
             }

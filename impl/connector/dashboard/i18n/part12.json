@@ -43,5 +43,20 @@
 ["audit.err_tolerance", "délai de dispersion toléré : 1h au moins", "tolerated dispersal delay: at least 1h", "허용 분산 지연: 최소 1h"],
 ["audit.saved", "Réglages de l'audit enregistrés", "Audit settings saved", "감사 설정 저장됨"],
 ["audit.timeout", "délai dépassé", "timed out", "시간 초과"],
-["audit.space_unreadable", "espace illisible pendant l'audit", "space unreadable during the audit", "감사 중 공간을 읽을 수 없음"]
+["audit.space_unreadable", "espace illisible pendant l'audit", "space unreadable during the audit", "감사 중 공간을 읽을 수 없음"],
+["store.save_failing_title", "Sauvegarde de l'état impossible", "State cannot be saved", "상태를 저장할 수 없음"],
+["store.corrupt_title", "Base du stockage corrompue", "Storage database corrupt", "저장소 데이터베이스 손상"],
+["store.banner_save_failing", "Stockage : sauvegarde de l'état impossible", "Storage: state cannot be saved", "저장소: 상태를 저장할 수 없음"],
+["store.banner_corrupt", "Stockage : base du stockage corrompue", "Storage: storage database corrupt", "저장소: 저장소 데이터베이스 손상"],
+["store.backup_written", "Une copie de secours est écrite dans dispersal.json : le Nœud repartira de son état exact.", "A backup copy is written to dispersal.json: the Node will restart from its exact state.", "백업 사본이 dispersal.json에 기록됩니다. 노드는 정확한 상태에서 다시 시작합니다."],
+["store.backup_failed", "La copie de secours n'a pas pu être écrite non plus : n'arrêtez pas le Nœud avant d'avoir libéré de la place.", "The backup copy could not be written either: do not stop the Node before freeing up space.", "백업 사본도 기록할 수 없습니다. 공간을 확보하기 전에는 노드를 중지하지 마세요."],
+["store.check_disk", "Vérifiez la place libre et l'état du disque du Nœud.", "Check the free space and the health of the Node's disk.", "노드 디스크의 여유 공간과 상태를 확인하세요."],
+["store.corrupt_kept", "L'état de dispersion est gardé dans dispersal.json ; au redémarrage, la base est mise de côté et l'index reconstruit depuis les volumes.", "The dispersal state is kept in dispersal.json; at restart, the database is set aside and the index rebuilt from the volumes.", "분산 상태는 dispersal.json에 보관됩니다. 다시 시작하면 데이터베이스를 따로 두고 볼륨에서 인덱스를 다시 만듭니다."],
+["store.auto_restarting", "Le Nœud redémarre automatiquement.", "The Node restarts automatically.", "노드가 자동으로 다시 시작합니다."],
+["store.restart_it", "Redémarrez le Nœud (Vue d'ensemble, « Redémarrer le Nœud »).", "Restart the Node (Overview, “Restart the Node”).", "노드를 다시 시작하세요(개요, “노드 다시 시작”)."],
+["store.corrupt_error", "base du stockage corrompue", "storage database corrupt", "저장소 데이터베이스 손상"],
+["store.flagged_corrupt", "signalée corrompue par le contrôle quotidien", "flagged as corrupt by the daily check", "일일 점검에서 손상으로 표시됨"],
+["store.auto_restart_label", "redémarrage automatique si la base est corrompue", "automatic restart if the database is corrupt", "데이터베이스가 손상되면 자동으로 다시 시작"],
+["store.auto_restart_help", "Après l'alerte « base du stockage corrompue », le Nœud redémarre seul : la base est mise de côté et l'index reconstruit en relisant les volumes (long sur de gros disques). Sinon, alerte seule : vous redémarrez quand vous le choisissez.", "After the “storage database corrupt” alert, the Node restarts on its own: the database is set aside and the index rebuilt by rereading the volumes (long on large disks). Otherwise, alert only: you restart when you choose.", "“저장소 데이터베이스 손상” 경고 후 노드가 스스로 다시 시작합니다. 데이터베이스를 따로 두고 볼륨을 다시 읽어 인덱스를 만듭니다(큰 디스크에서는 오래 걸림). 그렇지 않으면 경고만 표시되며, 원하는 때에 다시 시작합니다."],
+["recovery.catalog_without_root", "catalogue sans racine", "catalog without a root", "루트가 없는 카탈로그"]
 ]

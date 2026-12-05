@@ -29,7 +29,7 @@ use s3m_core::symmetric_suite::hash_sha256;
 use s3m_core::version::CURRENT_HEADER;
 use s3m_protocol::dht::dispersal_dht_key;
 use s3m_protocol::dispersal::{
-    decode_index_node, decode_manifest, encode_root_pointer, open_dispersal_entry, Id, PartnerDesc,
+    decode_index_node, decode_manifest, encode_index_node, IndexNodeDesc, encode_root_pointer, open_dispersal_entry, Id, PartnerDesc,
     StripeDesc,
 };
 use s3m_protocol::exchange::{Body, Request, Response};
@@ -170,6 +170,18 @@ impl Fetcher<'_> {
 }
 
 /// Enregistrement d'état d'un stripe relu.
+/// Stripe repris du catalogue seul : hashes des blocs de données lus dans
+/// le descripteur.
+fn record_desc(s: &StripeDesc, table: &[PartnerDesc]) -> StripeRec {
+    let k = s.k as usize;
+    let mut rec = record(s, table, &[]);
+    rec.data = vec![String::new(); k];
+    for b in s.blocks.iter().filter(|b| (b.index as usize) < k) {
+        rec.data[b.index as usize] = hx(&b.hash);
+    }
+    rec
+}
+
 fn record(s: &StripeDesc, table: &[PartnerDesc], data: &[Vec<u8>]) -> StripeRec {
     let k = s.k as usize;
     let node_of = |pid: u16| {
@@ -314,8 +326,9 @@ pub async fn restore_snapshot(
     state.snapshot.stripe = Some(rec);
     state.snapshot.last_at = now;
     // Fragments d'avant la perte inconnus du moteur : réconciliation
-    // avec chaque partenaire dès le prochain entretien.
+    // avec chaque partenaire dès le prochain entretien (première passe).
     state.upkeep.reconciled.clear();
+    state.upkeep.first_pass = manifest.partners.iter().map(|p| hx(&p.node_id)).collect();
     Ok(Some((
         manifest
             .users
@@ -355,7 +368,7 @@ pub async fn restore_user(
 ) -> Result<(usize, usize), String> {
     let priv_node = service.lock().unwrap().priv_node();
     let f = net.fetcher();
-    let (mut d, blocks) = recover_user(service, &f, &priv_node, user, salt, now).await?;
+    let (mut d, blocks) = recover_user(service, &f, &priv_node, user, salt, true, now).await?;
     // Adresses des partenaires des catalogues (entrée DHT, sinon tables).
     let seen: Vec<PartnerDesc> = f.seen.lock().unwrap().values().cloned().collect();
     for p in &seen {
@@ -370,6 +383,91 @@ pub async fn restore_user(
     let stripes = d.stripes.len();
     state.users.insert(hx(&user), d);
     Ok((stripes, blocks))
+}
+
+/// Reprise de l'état de dispersion en cours
+/// (`protocols.dispersion-transactionnelle#reprise-catalogue`), gardée avec
+/// l'état pour survivre à un redémarrage.
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct ResumeState {
+    pub started_at: u64,
+    /// Utilisateurs (hex) restant à reprendre.
+    pub users: Vec<String>,
+    /// Liste noire et sauvegarde du Nœud reprises (ou absentes).
+    pub snapshot_done: bool,
+    pub stripes: usize,
+    /// Début signalé au journal.
+    pub announced: bool,
+}
+
+/// Délai au-delà duquel un Utilisateur non repris est redispersé.
+pub const RESUME_TIMEOUT_S: u64 = 600;
+
+/// Reprend la dispersion d'un Utilisateur depuis son catalogue publié,
+/// blocs déjà sur place : stripes et arbre du catalogue, blocs hors
+/// catalogue laissés en attente. Rend le nombre de stripes repris (`None` :
+/// aucun catalogue publié).
+pub async fn resume_user(
+    service: &crate::service_lock::ServiceLock<NodeService>,
+    state: &mut DispersalState,
+    net: &Net<'_>,
+    user: Id,
+    salt: &[u8],
+    now: u64,
+) -> Result<Option<usize>, String> {
+    let priv_node = service.lock().unwrap().priv_node();
+    let f = net.fetcher();
+    let res = recover_user(service, &f, &priv_node, user, salt, false, now).await;
+    service.lock().unwrap().rebuild.remove(&user);
+    let (mut d, _) = res?;
+    if d.pointer.is_none() {
+        return Ok(None); // aucun catalogue publié
+    }
+    let seen: Vec<PartnerDesc> = f.seen.lock().unwrap().values().cloned().collect();
+    for p in &seen {
+        f.addr(&p.node_id, Some(p)).await;
+    }
+    let known: std::collections::HashSet<&String> = d.stripes.iter().flat_map(|s| s.data.iter()).collect();
+    if let Some(old) = state.users.remove(&hx(&user)) {
+        d.pending = old.pending.into_iter().filter(|h| !known.contains(h)).collect();
+        d.pending_since = old.pending_since;
+    }
+    let stripes = d.stripes.len();
+    state.users.insert(hx(&user), d);
+    Ok(Some(stripes))
+}
+
+/// Reprise : liste noire et sauvegarde du Nœud depuis la DHT. `false` :
+/// aucune sauvegarde publiée.
+pub async fn resume_snapshot(
+    service: &crate::service_lock::ServiceLock<NodeService>,
+    state: &mut DispersalState,
+    net: &Net<'_>,
+    now: u64,
+) -> Result<bool, String> {
+    let (priv_node, pub_node) = {
+        let s = service.lock().unwrap();
+        (s.priv_node(), s.node_id())
+    };
+    let Some(env) = net.dht.get(pub_node.to_vec()).await.map_err(|e| e.to_string())? else {
+        return Ok(false);
+    };
+    let Some(pointer) = open_node_entry_pointer(&priv_node, &env).map_err(|e| e.to_string())? else {
+        return Ok(false);
+    };
+    let f = net.fetcher();
+    let frames = f.data(&pointer.stripe, &pointer.partners).await?;
+    let manifest = decode_snapshot(
+        &open_snapshot(&priv_node, &pointer.salt, &frames).map_err(|e| e.to_string())?,
+    )
+    .map_err(|e| e.to_string())?;
+    for (n, at, why) in &manifest.blacklist {
+        state.upkeep.blacklist.insert(hx(n), (*at, why.clone()));
+    }
+    state.snapshot.pointer = Some(hx(&encode_pointer(&pointer)));
+    state.snapshot.stripe = Some(record(&pointer.stripe, &pointer.partners, &frames));
+    state.snapshot.last_at = now;
+    Ok(true)
 }
 
 /// Reprise à la reconnexion : vrai si une fiche de dispersion existe pour
@@ -552,12 +650,14 @@ fn wall() -> u64 {
         .unwrap_or(0)
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn recover_user(
     service: &crate::service_lock::ServiceLock<NodeService>,
     f: &Fetcher<'_>,
     priv_node: &[u8; 32],
     user: Id,
     salt: &[u8],
+    fetch_data: bool,
     now: u64,
 ) -> Result<(UserDispersal, usize), String> {
     let k_attach = derive_k_attach_as_node(priv_node, &user, salt).map_err(|e| e.to_string())?;
@@ -585,31 +685,85 @@ async fn recover_user(
         Rebuild { started: wall(), reading_index: true, ..Default::default() },
     );
     // 1. Index d'abord (peu de stripes) : le total est alors connu.
+    // Lecture niveau par niveau : l'arbre persistant reprend les groupes
+    // tels qu'ils sont publiés (`protocols.index-adaptatif#copy-on-write`).
+    let digest = |n: &IndexNodeDesc| hx(&hash_sha256(&encode_index_node(n)));
+    let mut tree = crate::dispersal_engine::IndexTree {
+        partner_ids: table.iter().map(|p| (hx(&p.node_id), p.partner_id)).collect(),
+        next_partner_id: table.iter().map(|p| p.partner_id).max().unwrap_or(0),
+        ..Default::default()
+    };
+    // `(nœud, uid, stripe qui le porte)` ; la racine n'a ni uid ni stripe.
+    let mut frontier: Vec<(IndexNodeDesc, u64, String)> = Vec::new();
+    let mut top_down: Vec<Vec<crate::dispersal_engine::TreeNode>> = Vec::new();
     let mut leaves = Vec::new();
-    while let Some(node) = level.pop() {
-        for s in node.entries {
-            if node.is_leaf {
-                leaves.push(s);
-                continue;
+    let root_node = level.pop().ok_or("catalogue sans racine")?;
+    let mut current = vec![(root_node, 0u64, String::new())];
+    loop {
+        if current.iter().all(|(n, _, _)| n.is_leaf) {
+            let mut seen: HashMap<String, usize> = HashMap::new();
+            let mut nodes = Vec::new();
+            for (n, uid, stripe) in current {
+                let dg = digest(&n);
+                let mut members = Vec::new();
+                for s in n.entries {
+                    let sid = hx(&s.stripe_id);
+                    let c = seen.entry(sid.clone()).or_default();
+                    *c += 1;
+                    members.push(if *c == 1 { sid } else { format!("{sid}#{c}") });
+                    leaves.push(s);
+                }
+                if uid != 0 {
+                    nodes.push(crate::dispersal_engine::TreeNode { uid, members, digest: dg, stripe });
+                }
             }
-            let data = f.data(&s, &table).await?;
-            let salt = s.encryption_salt.ok_or("stripe d'index sans sel")?;
-            let clear = open_index_node(&kdc, &salt, &CURRENT_HEADER, &data[0])
-                .map_err(|e| e.to_string())?;
-            index.push(record(&s, &table, &data));
-            level.push(decode_index_node(&clear).map_err(|e| e.to_string())?);
-            if let Some(r) = service.lock().unwrap().rebuild.get_mut(&user) {
-                r.index_read += 1;
+            if !nodes.is_empty() {
+                top_down.push(nodes);
+            }
+            break;
+        }
+        let mut nodes = Vec::new();
+        for (n, uid, stripe) in current {
+            let dg = digest(&n);
+            let mut members = Vec::new();
+            for s in n.entries {
+                let data = f.data(&s, &table).await?;
+                let salt = s.encryption_salt.ok_or("stripe d'index sans sel")?;
+                let clear = open_index_node(&kdc, &salt, &CURRENT_HEADER, &data[0])
+                    .map_err(|e| e.to_string())?;
+                let rec = record(&s, &table, &data);
+                tree.next_uid += 1;
+                members.push(tree.next_uid.to_string());
+                frontier.push((decode_index_node(&clear).map_err(|e| e.to_string())?, tree.next_uid, rec.id.clone()));
+                index.push(rec);
+                if let Some(r) = service.lock().unwrap().rebuild.get_mut(&user) {
+                    r.index_read += 1;
+                }
+            }
+            if uid != 0 {
+                nodes.push(crate::dispersal_engine::TreeNode { uid, members, digest: dg, stripe });
             }
         }
+        if !nodes.is_empty() {
+            top_down.push(nodes);
+        }
+        current = std::mem::take(&mut frontier);
     }
+    top_down.reverse();
+    tree.levels = top_down;
+    d.tree = tree;
     if let Some(r) = service.lock().unwrap().rebuild.get_mut(&user) {
         r.total = leaves.len();
         r.reading_index = false;
     }
-    // 2. Données, stripe par stripe.
+    // 2. Données, stripe par stripe (reprise : blocs déjà sur place,
+    // stripes repris du catalogue seul).
     {
         for s in leaves {
+            if !fetch_data {
+                d.stripes.push(record_desc(&s, &table));
+                continue;
+            }
             let data = f.data(&s, &table).await?;
             {
                 for (i, b) in data.iter().enumerate() {

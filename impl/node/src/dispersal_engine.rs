@@ -65,6 +65,15 @@ pub struct EngineConfig {
     /// (`protocols.dispersion-transactionnelle`).
     #[serde(default)]
     pub min_confirmations: usize,
+    /// Intervalle minimal entre deux publications du catalogue, en secondes
+    /// (`protocols.dispersion-transactionnelle#orchestration` : 600 par
+    /// défaut, 60 au moins hors essais).
+    #[serde(default = "default_publish_interval")]
+    pub publish_interval_s: u64,
+}
+
+fn default_publish_interval() -> u64 {
+    600
 }
 
 impl EngineConfig {
@@ -85,6 +94,7 @@ impl Default for EngineConfig {
             idle_timeout_s: 60,
             grace_s: 3_600,
             min_confirmations: 0,
+            publish_interval_s: 600,
         }
     }
 }
@@ -177,6 +187,81 @@ pub struct UserDispersal {
     /// Catalogue modifié depuis la dernière publication.
     pub dirty: bool,
     pub last_error: Option<String>,
+    /// Arbre d'index persistant (`protocols.index-adaptatif#copy-on-write`).
+    #[serde(default)]
+    pub tree: IndexTree,
+    /// Blocs dispersés qui ne figurent pas encore dans un catalogue publié :
+    /// « pas encore dispersés » pour `BlockStatus`.
+    #[serde(default)]
+    pub unpublished: Vec<String>,
+}
+
+/// Arbre d'index persistant : seuls les nœuds touchés sont réémis
+/// (`protocols.index-adaptatif#copy-on-write`).
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct IndexTree {
+    /// Niveaux sous la racine, des feuilles vers le haut.
+    pub levels: Vec<Vec<TreeNode>>,
+    /// Table `Partner` stable : `node_id` (hex) → `partner_id`.
+    pub partner_ids: BTreeMap<String, u16>,
+    /// Dernier `partner_id` attribué (jamais réattribué).
+    pub next_partner_id: u16,
+    pub next_uid: u64,
+    /// Stripes d'index à réémettre même inchangés (trop peu de fragments
+    /// sûrs).
+    pub force: Vec<String>,
+}
+
+/// Nœud d'index sous la racine.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct TreeNode {
+    pub uid: u64,
+    /// Enfants : id de stripe (feuille) ou `uid` du nœud enfant.
+    pub members: Vec<String>,
+    /// SHA-256 (hex) du nœud encodé en clair lors de sa dernière émission.
+    pub digest: String,
+    /// Stripe d'index qui porte ce nœud.
+    pub stripe: String,
+}
+
+/// Regroupe `keys` dans des nœuds stables : les membres disparus sont
+/// retirés, les nœuds vides supprimés, deux voisins qui tiennent ensemble
+/// dans `fanout / 2` fusionnés, les nouvelles clés ajoutées en fin.
+pub fn regroup(groups: &mut Vec<TreeNode>, keys: &[String], fanout: usize, next_uid: &mut u64) {
+    let present: std::collections::HashSet<&str> = keys.iter().map(String::as_str).collect();
+    let mut assigned: std::collections::HashSet<String> = std::collections::HashSet::new();
+    for g in groups.iter_mut() {
+        let before = g.members.len();
+        g.members
+            .retain(|k| present.contains(k.as_str()) && assigned.insert(k.clone()));
+        if g.members.len() != before {
+            g.digest.clear();
+        }
+    }
+    groups.retain(|g| !g.members.is_empty());
+    let mut i = 0;
+    while i + 1 < groups.len() {
+        if groups[i].members.len() + groups[i + 1].members.len() <= fanout / 2 {
+            let next = groups.remove(i + 1);
+            groups[i].members.extend(next.members);
+            groups[i].digest.clear();
+        } else {
+            i += 1;
+        }
+    }
+    for k in keys {
+        if assigned.contains(k) {
+            continue;
+        }
+        if groups.last().is_none_or(|g| g.members.len() >= fanout) {
+            *next_uid += 1;
+            groups.push(TreeNode { uid: *next_uid, ..Default::default() });
+        }
+        let g = groups.last_mut().unwrap();
+        g.members.push(k.clone());
+        g.digest.clear();
+        assigned.insert(k.clone());
+    }
 }
 
 /// État de dispersion du Nœud (persisté en JSON).
@@ -194,6 +279,10 @@ pub struct DispersalState {
     /// Partenariats automatiques (`crate::partnering`).
     #[serde(default)]
     pub partnering: crate::partnering::PartneringState,
+    /// Reprise depuis les catalogues publiés en cours
+    /// (`protocols.dispersion-transactionnelle#reprise-catalogue`).
+    #[serde(default)]
+    pub resume: Option<crate::recovery::ResumeState>,
 }
 
 /// Snapshot du NodeManifest dispersé.
@@ -558,14 +647,36 @@ pub(crate) fn retire(rec: &StripeRec, retired: &mut Vec<Retired>, now: u64) {
 pub(crate) struct PartnerTable {
     ids: HashMap<Id, u16>,
     pub(crate) list: Vec<PartnerDesc>,
+    /// Numéros déjà attribués (arbre persistant) et dernier attribué.
+    known: HashMap<Id, u16>,
+    next: u16,
 }
 
 impl PartnerTable {
+    /// Table aux numéros stables de l'arbre persistant.
+    pub(crate) fn stable(tree: &IndexTree) -> Self {
+        PartnerTable {
+            known: tree
+                .partner_ids
+                .iter()
+                .filter_map(|(n, i)| Some((id_of(n)?, *i)))
+                .collect(),
+            next: tree.next_partner_id,
+            ..Default::default()
+        }
+    }
+
     pub(crate) fn id_of(&mut self, node: &Id, reach: &[Reachable]) -> u16 {
         if let Some(i) = self.ids.get(node) {
             return *i;
         }
-        let i = self.list.len() as u16 + 1;
+        let i = match self.known.get(node) {
+            Some(i) => *i,
+            None => {
+                self.next += 1;
+                self.next
+            }
+        };
         let r = reach.iter().find(|r| r.node_id == *node);
         self.list.push(PartnerDesc {
             partner_id: i,
@@ -625,7 +736,8 @@ fn index_blocks(frame: Vec<u8>, k: usize) -> (Vec<Vec<u8>>, Vec<bool>) {
     (data, pad)
 }
 
-/// Réémet l'arbre d'index et publie l'entrée DHT.
+/// Réémet les nœuds d'index touchés, la racine, et publie l'entrée DHT
+/// (`protocols.index-adaptatif#copy-on-write`).
 #[allow(clippy::too_many_arguments)]
 async fn publish_tree(
     service: &crate::service_lock::ServiceLock<NodeService>,
@@ -637,46 +749,114 @@ async fn publish_tree(
     now: u64,
 ) -> Result<(), String> {
     let kdc = derive_k_dispersal_content(k_attach).map_err(|e| e.to_string())?;
+    // Numéros de partenaires presque épuisés : arbre entièrement réémis.
+    if u.tree.next_partner_id > u16::MAX - 1_024 {
+        u.tree = IndexTree::default();
+    }
+    let saved = u.tree.clone();
+    let mut emitted: Vec<StripeRec> = Vec::new();
+    let result = emit_tree(service, fabric, cfg, user, k_attach, &kdc, u, &mut emitted, now).await;
+    match result {
+        Ok(new_index) => {
+            // Commit : les stripes d'index remplacés deviennent orphelins.
+            let kept: std::collections::HashSet<&str> =
+                new_index.iter().map(|r| r.id.as_str()).collect();
+            let old = std::mem::take(&mut u.index);
+            for r in old.iter().filter(|r| !kept.contains(r.id.as_str())) {
+                retire(r, &mut u.retired, now);
+            }
+            u.index = new_index;
+            u.unpublished.clear();
+            u.dirty = false;
+            Ok(())
+        }
+        Err(e) => {
+            // Rien de publié : l'arbre reste l'ancien, les stripes émis pour
+            // rien sont purgés après le délai de grâce.
+            u.tree = saved;
+            for r in &emitted {
+                retire(r, &mut u.retired, now);
+            }
+            Err(e)
+        }
+    }
+}
+
+/// Émet l'arbre (nœuds touchés seulement) et publie ; rend les stripes
+/// d'index en vigueur, racine en dernier.
+#[allow(clippy::too_many_arguments)]
+async fn emit_tree(
+    service: &crate::service_lock::ServiceLock<NodeService>,
+    fabric: &dyn Fabric,
+    cfg: &EngineConfig,
+    user: &Id,
+    k_attach: &[u8; 32],
+    kdc: &[u8; 32],
+    u: &mut UserDispersal,
+    emitted: &mut Vec<StripeRec>,
+    now: u64,
+) -> Result<Vec<StripeRec>, String> {
     let reach = fabric.partners();
-    let mut table = PartnerTable::default();
-    let mut new_index: Vec<StripeRec> = Vec::new();
-    let mut level: Vec<StripeDesc> = u
-        .stripes
-        .iter()
-        .map(|s| table.desc(s, cfg.k, &reach))
-        .collect();
-    let mut is_leaf = true;
+    let mut table = PartnerTable::stable(&u.tree);
+    let force: std::collections::HashSet<String> = std::mem::take(&mut u.tree.force).into_iter().collect();
+    let old: HashMap<String, StripeRec> = u.index.iter().map(|r| (r.id.clone(), r.clone())).collect();
     let seal = |salt: &[u8; 16], bytes: &[u8]| {
-        seal_index_node(&kdc, salt, &CURRENT_HEADER, &random::<12>(), bytes)
+        seal_index_node(kdc, salt, &CURRENT_HEADER, &random::<12>(), bytes)
             .map_err(|e| e.to_string())
     };
+    // Clés uniques, même pour deux stripes identiques.
+    let mut seen: HashMap<String, usize> = HashMap::new();
+    let mut items: Vec<(String, StripeDesc)> = u
+        .stripes
+        .iter()
+        .map(|s| {
+            let n = seen.entry(s.id.clone()).or_default();
+            *n += 1;
+            let key = if *n == 1 { s.id.clone() } else { format!("{}#{n}", s.id) };
+            (key, table.desc(s, cfg.k, &reach))
+        })
+        .collect();
+    let mut new_index: Vec<StripeRec> = Vec::new();
+    let mut is_leaf = true;
+    let mut lvl = 0;
     // Niveaux intermédiaires, de bas en haut, jusqu'à tenir dans la racine.
-    while level.len() > INDEX_FANOUT {
+    while items.len() > INDEX_FANOUT {
+        if u.tree.levels.len() <= lvl {
+            u.tree.levels.push(Vec::new());
+        }
+        let keys: Vec<String> = items.iter().map(|(k, _)| k.clone()).collect();
+        let mut next_uid = u.tree.next_uid;
+        regroup(&mut u.tree.levels[lvl], &keys, INDEX_FANOUT, &mut next_uid);
+        u.tree.next_uid = next_uid;
+        let by_key: HashMap<&str, &StripeDesc> = items.iter().map(|(k, d)| (k.as_str(), d)).collect();
         let mut parents = Vec::new();
-        for chunk in level.chunks(INDEX_FANOUT) {
+        for g in u.tree.levels[lvl].iter_mut() {
             let node = IndexNodeDesc {
                 is_leaf,
-                entries: chunk.to_vec(),
+                entries: g.members.iter().map(|k| by_key[k.as_str()].clone()).collect(),
             };
-            let salt = random::<16>();
-            let (data, pad) = index_blocks(seal(&salt, &encode_index_node(&node))?, cfg.k);
-            let rec = disperse(
-                service,
-                fabric,
-                cfg,
-                &data,
-                &pad,
-                Some(salt),
-                &mut u.retired,
-                now,
-            )
-            .await?;
-            parents.push(table.desc(&rec, cfg.k, &reach));
+            let bytes = encode_index_node(&node);
+            let digest = hx(&hash_sha256(&bytes));
+            let rec = match old.get(&g.stripe) {
+                Some(r) if g.digest == digest && !force.contains(&g.stripe) => r.clone(),
+                _ => {
+                    let salt = random::<16>();
+                    let (data, pad) = index_blocks(seal(&salt, &bytes)?, cfg.k);
+                    let rec = disperse(service, fabric, cfg, &data, &pad, Some(salt), &mut u.retired, now).await?;
+                    emitted.push(rec.clone());
+                    g.digest = digest;
+                    g.stripe = rec.id.clone();
+                    rec
+                }
+            };
+            parents.push((g.uid.to_string(), table.desc(&rec, cfg.k, &reach)));
             new_index.push(rec);
         }
-        level = parents;
+        items = parents;
         is_leaf = false;
+        lvl += 1;
     }
+    u.tree.levels.truncate(lvl);
     let node_id = service.lock().unwrap().node_id();
     let manifest = ManifestDesc {
         user_id: *user,
@@ -684,7 +864,7 @@ async fn publish_tree(
         partners: table.list.clone(),
         root: IndexNodeDesc {
             is_leaf,
-            entries: level,
+            entries: items.into_iter().map(|(_, d)| d).collect(),
         },
         timestamp: now,
     };
@@ -692,17 +872,8 @@ async fn publish_tree(
     let frame = seal(&salt, &encode_manifest(&manifest))?;
     let root_hash = hash_sha256(&frame);
     let (data, pad) = index_blocks(frame, cfg.k);
-    let root = disperse(
-        service,
-        fabric,
-        cfg,
-        &data,
-        &pad,
-        Some(salt),
-        &mut u.retired,
-        now,
-    )
-    .await?;
+    let root = disperse(service, fabric, cfg, &data, &pad, Some(salt), &mut u.retired, now).await?;
+    emitted.push(root.clone());
     let mut root_table = PartnerTable::default();
     let root_stripe = root_table.desc(&root, cfg.k, &reach);
     let pointer = RootPointer {
@@ -713,12 +884,9 @@ async fn publish_tree(
     };
     new_index.push(root);
     publish(fabric, user, &node_id, k_attach, &pointer, u, now).await?;
-    // Commit : les anciens stripes d'index deviennent orphelins.
-    for old in std::mem::replace(&mut u.index, new_index) {
-        retire(&old, &mut u.retired, now);
-    }
-    u.dirty = false;
-    Ok(())
+    u.tree.partner_ids = table.ids.iter().map(|(n, i)| (hx(n), *i)).collect();
+    u.tree.next_partner_id = table.next;
+    Ok(new_index)
 }
 
 async fn publish(
@@ -801,6 +969,13 @@ async fn disperse_pending(
         let rec = disperse(service, fabric, cfg, &data, &pad, None, &mut u.retired, now).await?;
         u.pending.drain(..take);
         u.pending_since = now;
+        u.unpublished.extend(
+            rec.data
+                .iter()
+                .zip(&rec.padding)
+                .filter(|(_, p)| !**p)
+                .map(|(h, _)| h.clone()),
+        );
         u.stripes.push(rec);
         u.dirty = true;
         report.stripes_dispersed += 1;
@@ -881,6 +1056,9 @@ pub async fn run_cycle(
             if let Some(mut d) = state.users.remove(&hx(&old)) {
                 d.dirty = true;
                 d.pointer = None;
+                // Nouvelle `K_attach` : tout l'arbre est réémis, sans attendre.
+                d.tree = IndexTree::default();
+                d.published_at = 0;
                 state.users.insert(hx(&new), d);
             }
         }
@@ -910,7 +1088,9 @@ pub async fn run_cycle(
         let mut u = state.users.remove(&hx(&user)).unwrap_or_default();
         let mut result =
             disperse_pending(service, fabric, cfg, &user, &mut u, now, &mut report).await;
-        if result.is_ok() && u.dirty && !u.stripes.is_empty() {
+        // Publications regroupées (`protocols.dispersion-transactionnelle#orchestration`).
+        let due = u.published_at == 0 || now >= u.published_at + cfg.publish_interval_s;
+        if result.is_ok() && u.dirty && due && !u.stripes.is_empty() {
             result = publish_tree(service, fabric, cfg, &user, &k_attach, &mut u, now).await;
             if result.is_ok() {
                 report.published += 1;
@@ -939,8 +1119,8 @@ pub async fn run_cycle(
     let undispersed = state
         .users
         .iter()
-        .filter(|(_, d)| !d.pending.is_empty())
-        .map(|(u, d)| (id(u), d.pending.iter().map(|h| id(h)).collect()))
+        .filter(|(_, d)| !d.pending.is_empty() || !d.unpublished.is_empty())
+        .map(|(u, d)| (id(u), d.pending.iter().chain(&d.unpublished).map(|h| id(h)).collect()))
         .collect();
     service.lock().unwrap().undispersed = undispersed;
     report

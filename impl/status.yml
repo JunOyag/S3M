@@ -680,7 +680,9 @@ entries:
     owner: claude-code
     tests:
       - schemas::every_generated_table_builds_and_verifies
+      - upkeep::orphan_fragments_are_reconciled_and_full_partners_are_not_failures
     notes: >-
+      Révision du 2026-12-05 : #reconciliation, première passe (UpkeepState.first_pass, posée par la reprise et par la restauration depuis la seed) — aussitôt, même sans sauvegarde du Nœud ; fragments référencés absents chez le partenaire oubliés sans manquement (upkeep::forget) puis replacés ; pas de contrôle chez ce partenaire avant cette passe.
       Type Rust généré par flatc 23.5.26 dans impl/protocol/src/generated
       (bash impl/protocol/gen.sh), lié par le Nœud et le Connecteur.
   node.StripeRemoval:
@@ -749,7 +751,14 @@ entries:
       - dispersal_engine::node_disperses_publishes_and_data_survives_total_node_loss
       - dispersal::dispersal_entry_is_accepted_by_the_dht_and_opens_under_k_attach
       - dispersal::full_index_nodes_fit_in_one_block
+      - dispersal_engine::only_touched_index_nodes_are_reemitted_and_publication_is_batched
+      - dispersal_db::dispersal_state_round_trips_through_sqlite_with_removals
+      - dispersal_db::legacy_json_state_is_migrated_once
+      - dispersal_db::backup_copy_is_written_on_failure_preferred_at_start_and_removed_on_success
     notes: >-
+      Révision du 2026-12-05 ter : #copie-secours (dispersal_db::persist, daemon::persist_dispersal, arrêt dans s3m-node) — dispersal.json écrit au premier échec de sauvegarde, puis au plus toutes les 10 min, et à l'arrêt ; effacé à la première sauvegarde réussie ; au démarrage, la copie (plus récente) d'abord, puis la base, puis la reprise DHT.
+      Révision du 2026-12-05 bis : #reprise-catalogue (daemon.rs resume_tick, recovery.rs resume_user / resume_snapshot, DispersalState.resume gardé avec l'état) — état de dispersion absent au démarrage, state.json présent et utilisateurs rattachés : stripes repris du catalogue seul (record_desc), groupes de l'arbre, blocs hors catalogue laissés en attente, liste noire et sauvegarde du Nœud relues ; utilisateurs en restauration pendant la reprise ; repli sur la redispersion sans catalogue ou au bout de 10 min ; puis première réconciliation avec chaque partenaire.
+      Révision du 2026-12-05 : publications regroupées (dispersal.publish_interval_s, 600 s, 60 au moins au chargement de node.json) ; « pas encore dispersé » (BlockStatus) jusqu'à la présence dans un catalogue publié (UserDispersal.unpublished) ; état de dispersion dans store.sqlite (impl/node/src/dispersal_db.rs : une ligne par stripe, stripe d'index et nœud d'arbre, seules les lignes modifiées sont écrites ; dispersal.json migré puis renommé dispersal.json.migre).
       impl/node/src/dispersion.rs : dispersion ascendante, seuil k+2
       confirmations de partenaires distincts avant le niveau parent, commit
       seulement après confirmation de la racine, journal rejouable de façon
@@ -845,7 +854,10 @@ entries:
       - index::depth_grows_only_when_needed
       - index::grouping_covers_every_item_once_and_ends_in_one_root
       - index::index_node_is_sealed_per_node_salt
+      - dispersal_engine::regroup_keeps_groups_stable_merges_and_appends
+      - dispersal_engine::only_touched_index_nodes_are_reemitted_and_publication_is_batched
     notes: >-
+      Révision du 2026-12-05 (impl/node/src/dispersal_engine.rs publish_tree / emit_tree, IndexTree, regroup) : réémission partielle (#copy-on-write) — feuilles = groupes persistants, fusion de voisines sous F/2, nœud réémis si l'empreinte de son contenu en clair change ou si l'entretien le juge fragile (IndexTree.force), partner_id stables jamais réattribués (table remise à zéro près de u16::MAX), arbre entier réémis à un changement de K_attach ; la restauration reprend les groupes publiés (recovery.rs).
       impl/protocol/src/index.rs (partie commune Nœud/Connecteur) : facteur de
       branchement mesuré sur les types générés (F = 68 et non 75 estimé ; 1
       TiO tient toujours en 3 niveaux, page mise à jour), forme de l'arbre à
@@ -917,7 +929,10 @@ entries:
       - tests::validates_input_size_and_location_bitmap_on_restore
       - tests::compaction_snapshots_state_and_owner_purge_cleans_all_volumes
       - tests::allocates_slots_in_container_sequence_order
+      - dispersal_db::quick_check_reports_a_corrupt_database
+      - dispersal_db::flagged_database_is_set_aside_at_the_next_start
     notes: >-
+      Révision du 2026-12-05 : #surveillance-base (impl/node/src/dispersal_db.rs SaveHealth / persist / quick_check, daemon.rs store_check_tick / store_banner) — alerte « sauvegarde de l'état impossible » après 5 min d'échecs ; PRAGMA quick_check quotidien en lecture seule ; corruption : copie de secours, repère store.sqlite.corrompue (base mise de côté au démarrage suivant, volumes.rs), plus d'écriture dans la base, alerte « base du stockage corrompue », redémarrage automatique si store_check.auto_restart (réglage expert, à chaud).
       Convention bitmap arbitrée : LSB = slot d'indice inférieur.
       Tests Rust du composant node; validation cargo test, clippy, fmt et
       mkdocs build --strict réussies.
@@ -1088,6 +1103,7 @@ entries:
       - pos::timeout_follows_measured_mean_latency
       - pos::pos_messages_are_never_throttled
       - upkeep::fraud_absence_and_local_corruption_are_repaired_automatically
+      - upkeep::filler_challenges_alternate_between_partners
     notes: >-
       impl/node/src/pos.rs : réponse SHA-256(fragment || nonce), référence
       recalculée en local par Reed-Solomon depuis les k blocs, verdicts Passed
