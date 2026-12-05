@@ -166,6 +166,16 @@ sauvegarde du Nœud : les données des utilisateurs pas encore restaurés
 passeraient pour orphelines. Une restauration de la sauvegarde du Nœud
 relance la réconciliation de chaque partenaire.
 
+**Première passe après une reprise** (ajout du 2026-12-05) : après une
+restauration depuis la seed ou une
+[reprise de l'état de dispersion](../../04-protocols/dispersion-transactionnelle.md#reprise-catalogue),
+la réconciliation a lieu aussitôt avec chaque partenaire joignable, même
+sans sauvegarde du Nœud refaite. Un fragment que ce Nœud référence mais que
+P ne garde pas (déplacé par une réparation après la dernière publication du
+catalogue) est **oublié sans manquement**, puis replacé par la réparation.
+Hors de cette passe, un fragment perdu par P reste un manquement, constaté
+par les contrôles.
+
 ### Manquements {: #manquements }
 
 Constitue un **manquement** de P : ne plus détenir un fragment confié
