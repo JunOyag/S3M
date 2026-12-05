@@ -430,6 +430,7 @@ pages:
     fbs: "schemas/node/NodeManifest.fbs#PartnerAccount"
     refs: []
     verified_by:
+      - upkeep::orphan_fragments_are_reconciled_and_full_partners_are_not_failures
       - schemas::every_generated_table_builds_and_verifies
 
   - id: node.NodeConfig

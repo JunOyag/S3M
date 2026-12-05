@@ -108,6 +108,12 @@ pub struct UpkeepState {
     /// Dernière maintenance terminée (dashboard).
     #[serde(default)]
     pub last_maintenance: Option<Maintenance>,
+    /// Partenaires dont la première réconciliation après une reprise ou une
+    /// restauration reste à faire : aussitôt, et les fragments référencés
+    /// qu'ils ne gardent pas sont oubliés sans manquement
+    /// (`node.PartnerAccount#reconciliation`).
+    #[serde(default)]
+    pub first_pass: BTreeSet<String>,
 }
 
 /// Maintenance après la perte de fichiers de conteneurs
@@ -302,6 +308,25 @@ pub const RECONCILE_PERIOD_S: u64 = 86_400;
 
 /// Fragments de ce Nœud que le moteur connaît encore, par partenaire :
 /// stripes de données et d'index, snapshot, remplissage, fragments au rebut.
+/// Oublie les fragments `hashes` attendus chez `partner` (stripes de
+/// données et d'index, sauvegarde, remplissage, rebut).
+pub fn forget(state: &mut DispersalState, up: &mut UpkeepState, partner: &str, hashes: &HashSet<String>) {
+    let gone = |h: &String, p: &String| p == partner && hashes.contains(h);
+    for u in state.users.values_mut() {
+        for rec in u.stripes.iter_mut().chain(u.index.iter_mut()) {
+            rec.parity.retain(|(_, h, p)| !gone(h, p));
+        }
+        u.retired.retain(|r| !gone(&r.hash, &r.partner));
+    }
+    if let Some(rec) = state.snapshot.stripe.as_mut() {
+        rec.parity.retain(|(_, h, p)| !gone(h, p));
+    }
+    state.snapshot.retired.retain(|r| !gone(&r.hash, &r.partner));
+    if let Some(v) = up.fillers.get_mut(partner) {
+        v.retain(|(_, h)| !hashes.contains(h));
+    }
+}
+
 fn known_fragments(state: &DispersalState, up: &UpkeepState) -> BTreeMap<String, HashSet<String>> {
     let mut k: BTreeMap<String, HashSet<String>> = BTreeMap::new();
     let mut add = |p: &str, h: &str| {
@@ -352,7 +377,7 @@ async fn reconcile(
     // aucune sauvegarde du Nœud : rien ne peut être jugé orphelin.
     let (priv_node, partners) = {
         let s = service.lock().unwrap();
-        if !s.restoring.is_empty() || state.snapshot.stripe.is_none() {
+        if !s.restoring.is_empty() || (state.snapshot.stripe.is_none() && up.first_pass.is_empty()) {
             return;
         }
         (s.priv_node(), s.partners.keys().copied().collect::<Vec<Id>>())
@@ -364,6 +389,7 @@ async fn reconcile(
         let key = hx(&p);
         let waiting = up.orphans.get(&key).is_some_and(|v| !v.is_empty());
         let due = match up.reconciled.get(&key).copied() {
+            _ if up.first_pass.contains(&key) => true,
             None => true,
             Some(last) if waiting => now >= last + cfg.grace_s.max(60),
             Some(last) => now >= last + RECONCILE_PERIOD_S,
@@ -397,6 +423,20 @@ async fn reconcile(
         }
         up.reconciled.insert(key.clone(), now);
         let mine = known.get(&key).unwrap_or(&empty);
+        // Première passe : fragments référencés que P ne garde pas (déplacés
+        // après la dernière publication) oubliés sans manquement, puis
+        // replacés par la réparation.
+        if up.first_pass.remove(&key) {
+            let held_set: HashSet<&String> = held.iter().collect();
+            let missing: HashSet<String> = mine.iter().filter(|h| !held_set.contains(h)).cloned().collect();
+            if !missing.is_empty() {
+                forget(state, up, &key, &missing);
+                up.log(
+                    now,
+                    format!("reconciliation with {}...: {} fragment(s) no longer held forgotten, to be replaced", &key[..12.min(key.len())], missing.len()),
+                );
+            }
+        }
         let orphans: Vec<String> = held.iter().filter(|h| !mine.contains(*h)).cloned().collect();
         let before: HashSet<String> = up.orphans.remove(&key).unwrap_or_default().into_iter().collect();
         let (free, wait): (Vec<String>, Vec<String>) = orphans.into_iter().partition(|h| before.contains(h));
@@ -652,7 +692,9 @@ pub async fn run_upkeep(
         for j in 0..n {
             let (user, si, index, hash, partner) = &targets[(up.cursor + j) % targets.len()];
             let pid = id(partner);
-            if frauds.contains(&pid) || up.is_blacklisted(&pid) {
+            // Première réconciliation pas encore faite : la référence est peut-être
+            // périmée (`node.PartnerAccount#reconciliation`).
+            if frauds.contains(&pid) || up.is_blacklisted(&pid) || up.first_pass.contains(partner) {
                 continue;
             }
             let rec = &state.users[user].stripes[*si];
