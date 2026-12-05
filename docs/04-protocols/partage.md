@@ -106,9 +106,12 @@ que du chiffré : il ne sait ni ce qui est partagé ni avec qui.
   reçus (ajout d'une invitation ou d'un lien, retrait de la liste).
 - **Partages reçus** affichés dans le lecteur ou le dossier synchronisé
   ([`protocols.acces-applicatif`](acces-applicatif.md)), en lecture seule :
-  `Partagés avec moi\<pseudo du propriétaire> — <nom>`. Les blocs sont
+  `.shared\<pseudo du propriétaire> — <nom>`. Les blocs sont
   lus chez le Nœud du propriétaire et vérifiés comme les siens
-  ([`protocols.integrite-lecture`](integrite-lecture.md)).
+  ([`protocols.integrite-lecture`](integrite-lecture.md)). Le dossier
+  s'appelle toujours `.shared`, quelle que soit la langue (avant le
+  2026-12-04 : `Partagés avec moi`). Ce nom est réservé à la racine de
+  l'espace : y créer, importer ou renommer un élément `.shared` est refusé.
 
 ## Retrait {: #retrait }
 

@@ -809,7 +809,7 @@ impl VolumesUi {
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.as_secs())
             .unwrap_or(0);
-        self.events.push((now, e));
+        self.events.push((now, s3m_protocol::i18n::english(&e)));
         if self.events.len() > 1000 {
             self.events.remove(0);
         }
@@ -1341,18 +1341,18 @@ fn regenerate_totp(sh: &Shared) -> Result<Value, String> {
 fn geoip_status(sh: &Shared) -> Value {
     let g = sh.geoip.lock().unwrap();
     let state = match (&g.running, &g.last) {
-        (true, _) => "téléchargement en cours…".to_string(),
+        (true, _) => "Téléchargement en cours…".to_string(),
         (false, None) => "—".into(),
-        (false, Some(None)) => "réussie".into(),
-        (false, Some(Some(e))) => format!("échec : {e}"),
+        (false, Some(None)) => "Réussie".into(),
+        (false, Some(Some(e))) => format!("Échec : {e}"),
     };
     json!({
-        "précision": sh.geo.read().unwrap().mode(),
-        "dernière mise à jour": match (&g.note, state.as_str()) {
-            (Some(n), "réussie") => n.clone(),
+        "Précision": sh.geo.read().unwrap().mode(),
+        "Dernière mise à jour": match (&g.note, state.as_str()) {
+            (Some(n), "Réussie") => n.clone(),
             _ => state.clone(),
         },
-        "source": sh.geo.read().unwrap().source(),
+        "Source": sh.geo.read().unwrap().source(),
     })
 }
 
@@ -1740,7 +1740,7 @@ fn status_base(sh: &Shared, now: u64) -> Value {
               "valeurs": { "utilisateurs accueillis au plus": s.emergency.max_users,
                            "espace par utilisateur (Gio)": s.emergency.per_depositor_bytes as f64 / (1u64 << 30) as f64 },
               "types": { "utilisateurs accueillis au plus": "number", "espace par utilisateur (Gio)": "number" },
-              "aide": { "utilisateurs accueillis au plus": "U_backup : 0 pour ne rien accueillir",
+              "aide": { "utilisateurs accueillis au plus": "0 pour ne rien accueillir",
                         "espace par utilisateur (Gio)": "Espace réservé = utilisateurs au plus × espace par utilisateur" } }
         ]
     })
@@ -1919,7 +1919,7 @@ async fn alert_tick(sh: &Arc<Shared>, now: u64) {
     let _ = tokio::task::spawn_blocking(move || {
         for (_, title, text) in fresh {
             for e in crate::alerts::dispatch(&cfg, &node, &title, &text) {
-                note(&sh2, format!("alerte « {title} » non envoyée — {e}"));
+                note(&sh2, format!("alert \"{title}\" not sent: {e}"));
             }
         }
     })
@@ -2392,7 +2392,7 @@ fn twofa_gate(sh: &Shared, name: &str, v: &Value) -> Option<Result<Value, String
     let op = sh.node2fa.lock().unwrap().defer(name, values, label, now);
     twofa_save(sh);
     let when = format!("le {}", op.due_at);
-    note(sh, format!("action critique différée de 72 h (sans code 2FA) : {label}, exécutée {when} sauf annulation"));
+    note(sh, format!("critical action delayed by 72 h (no 2FA code): {label}, runs {when} unless cancelled"));
     let cfg = sh.alert_cfg.lock().unwrap().clone();
     let node = {
         let s = sh.service.lock().unwrap();
@@ -2419,7 +2419,7 @@ pub fn run_due_node_ops(sh: &Shared, now: u64) {
         if op.name == "volume_apply" {
             let draft = json!(sh.volumes_ui.lock().unwrap().draft.clone());
             if v.get("_brouillon") != Some(&draft) {
-                note(sh, format!("action différée abandonnée : {} (modifications de volumes changées depuis la demande)", op.label));
+                note(sh, format!("delayed action dropped: {} (volume changes modified since the request)", op.label));
                 continue;
             }
             if let Some(o) = v.as_object_mut() {
@@ -2427,8 +2427,8 @@ pub fn run_due_node_ops(sh: &Shared, now: u64) {
             }
         }
         match act_inner(sh, &op.name, v) {
-            Ok(_) => note(sh, format!("action différée exécutée : {}", op.label)),
-            Err(e) => note(sh, format!("action différée en échec : {} ({e})", op.label)),
+            Ok(_) => note(sh, format!("delayed action executed: {}", op.label)),
+            Err(e) => note(sh, format!("delayed action failed: {} ({e})", op.label)),
         }
     }
 }
@@ -2505,7 +2505,7 @@ fn check_phrase_proof(sh: &Shared, v: &mut Value) -> Result<(), String> {
     };
     s3m_protocol::phrase_proof::strip_answers(v);
     if let Err(e) = &r {
-        note(sh, "preuve de la phrase refusée (2FA du Nœud)");
+        note(sh, "recovery phrase proof refused (node 2FA)");
         return Err(e.to_string());
     }
     Ok(())
@@ -2524,7 +2524,7 @@ pub fn act(sh: &Shared, name: &str, v: Value) -> Result<Value, String> {
         sh.node2fa.lock().unwrap().enabled_serial = Some(serial);
         twofa_save(sh);
         *sh.admin_reveal_until.lock().unwrap() = None;
-        note(sh, "2FA du Nœud activé");
+        note(sh, "node 2FA enabled");
         return Ok(json!({ "ok": true, "message": "2FA du Nœud activé : les actions critiques demandent désormais un code (ou attendent 72 h)" }));
     }
     if name == "cancel_node_op" {
@@ -2535,7 +2535,7 @@ pub fn act(sh: &Shared, name: &str, v: Value) -> Result<Value, String> {
             st.pending.remove(pos).label
         };
         twofa_save(sh);
-        note(sh, format!("action différée annulée : {label}"));
+        note(sh, format!("delayed action cancelled: {label}"));
         return Ok(json!({ "ok": true, "message": format!("Annulée : {label}") }));
     }
     let mut v = v;
@@ -2555,7 +2555,7 @@ fn act_inner(sh: &Shared, name: &str, v: Value) -> Result<Value, String> {
     if name == "disable_node_2fa" {
         sh.node2fa.lock().unwrap().enabled_serial = None;
         twofa_save(sh);
-        note(sh, "2FA du Nœud désactivé");
+        note(sh, "node 2FA disabled");
         return Ok(json!({ "ok": true, "message": "2FA du Nœud désactivé" }));
     }
     if name == "set_config" {
@@ -2593,7 +2593,7 @@ fn act_inner(sh: &Shared, name: &str, v: Value) -> Result<Value, String> {
         return r;
     }
     if name == "restart_node" {
-        note(sh, "redémarrage demandé depuis le tableau de bord");
+        note(sh, "restart requested from the dashboard");
         sh.restart.notify_one();
         return Ok(json!({ "ok": true,
             "message": "Redémarrage en cours : le tableau de bord se reconnecte dans quelques secondes" }));
@@ -2615,7 +2615,7 @@ fn act_inner(sh: &Shared, name: &str, v: Value) -> Result<Value, String> {
     }
     if name == "clock_confirm" {
         sh.service.lock().unwrap().clock_freeze = None;
-        note(sh, "heure confirmée par l'opérateur : suppressions liées au temps reprises");
+        note(sh, "time confirmed by the operator: time-based deletions resumed");
         let _ = save(sh);
         return Ok(json!({ "ok": true, "message": "Heure confirmée" }));
     }
@@ -2624,7 +2624,7 @@ fn act_inner(sh: &Shared, name: &str, v: Value) -> Result<Value, String> {
         if let Some(p) = sh.service.lock().unwrap().store.physical() {
             p.clear_faults(vid);
         }
-        note(sh, format!("alertes du volume {vid} déclarées résolues"));
+        note(sh, format!("volume {vid} alerts marked as resolved"));
         return Ok(json!({ "ok": true, "message": format!("Alertes du volume {vid} effacées ; elles réapparaîtront si l'erreur se reproduit") }));
     }
     if name == "rehabilitate_partners" {
@@ -2987,7 +2987,7 @@ async fn restore_tick(sh: &Shared, fabric: &NetFabric, d: &mut DispersalState, n
                         s.restoring.insert(*u);
                     }
                     drop(s);
-                    note(sh, format!("sauvegarde du Nœud reprise : {} utilisateur(s), {partners} partenaire(s)", users.len()));
+                    note(sh, format!("node backup restored: {} user(s), {partners} partner(s)", users.len()));
                 }
                 Ok(None) => {
                     let since = *st.absent_since.get_or_insert(now);
@@ -3450,7 +3450,7 @@ pub async fn start_with(
         let weak = Arc::downgrade(&shared);
         crate::service_lock::set_report(move |m| match weak.upgrade() {
             Some(sh) => note(&sh, m),
-            None => eprintln!("{m}"),
+            None => eprintln!("{}", s3m_protocol::i18n::english(&m)),
         });
     }
     {
@@ -3511,7 +3511,7 @@ pub async fn start_with(
         .await
         {
             Ok(s) => *shared.admin.lock().unwrap() = Some(s),
-            Err(e) => eprintln!("administration à distance indisponible : {e}"),
+            Err(e) => eprintln!("remote administration unavailable: {e}"),
         }
     }
 
@@ -3651,7 +3651,7 @@ pub async fn start_with(
                 restore_tick(&sh, &fabric, &mut d, now).await;
                 if frozen(&sh) {
                     if let Err(e) = save_dispersal(&sh.config, &d) {
-                        eprintln!("sauvegarde de la dispersion : {e}");
+                        eprintln!("saving dispersal state: {e}");
                     }
                 } else {
                     // Retraits de liste noire demandés pendant un cycle.
@@ -3661,7 +3661,7 @@ pub async fn start_with(
                     }
                     if sh.rehabilitate.swap(false, std::sync::atomic::Ordering::SeqCst) {
                         let n = crate::partnering::rehabilitate(&mut d, &sh.service);
-                        note(&sh, format!("{n} partenaire(s) en retrait réhabilité(s)"));
+                        note(&sh, format!("{n} withdrawn partner(s) rehabilitated"));
                     }
                     // Partenariats automatiques, puis exclusions de placement.
                     sh.service.lock().unwrap().blacklisted = d
@@ -3706,12 +3706,12 @@ pub async fn start_with(
                     refresh_capacity(&sh);
                     let n = sh.service.lock().unwrap().run_due_ops(now);
                     if n > 0 {
-                        crate::daemon::note(&sh, format!("{n} opération(s) différée(s) exécutée(s)"));
+                        crate::daemon::note(&sh, format!("{n} delayed operation(s) executed"));
                     }
                     for u in crate::inactivity::purge_expired(&sh.service, &mut d, now) {
                         crate::daemon::note(
                             &sh,
-                            format!("utilisateur {}… supprimé définitivement (durée d'inactivité écoulée)", &hx(&u)[..16]),
+                            format!("user {}... permanently deleted (inactivity period elapsed)", &hx(&u)[..16]),
                         );
                     }
                     let report =
@@ -3720,7 +3720,7 @@ pub async fn start_with(
                     if erased > 0 {
                         crate::daemon::note(
                             &sh,
-                            format!("{erased} bloc(s) libéré(s) par leurs utilisateurs effacé(s)"),
+                            format!("{erased} block(s) released by their users erased"),
                         );
                     }
                     if run_snapshot(&sh.service, &mut d, &fabric, &sh.config.dispersal, now).await {
@@ -3731,7 +3731,7 @@ pub async fn start_with(
                             .and_then(|p| hex::decode(p).ok());
                     }
                     if let Err(e) = save_dispersal(&sh.config, &d) {
-                        eprintln!("sauvegarde de la dispersion : {e}");
+                        eprintln!("saving dispersal state: {e}");
                     }
                     *sh.last_cycle.lock().unwrap() = Some((now, report));
                 }
@@ -3769,12 +3769,12 @@ pub async fn start_with(
                 }
             }
             if let Err(e) = save(&sh) {
-                eprintln!("sauvegarde de l'état : {e}");
+                eprintln!("saving state: {e}");
             }
         }
     });
     load_journal(&shared, system_clock()());
-    note(&shared, "Nœud démarré");
+    note(&shared, "node started");
     if let Some(m) = store_note {
         note(&shared, m);
     }
@@ -3815,7 +3815,8 @@ pub fn note(sh: &Shared, msg: impl Into<String>) {
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs())
         .unwrap_or(0);
-    let msg = msg.into();
+    // Journal toujours en anglais.
+    let msg = s3m_protocol::i18n::english(&msg.into());
     {
         use std::io::Write;
         if let Ok(mut f) = std::fs::OpenOptions::new()
@@ -3851,17 +3852,17 @@ fn journal_rows(sh: &Shared) -> Value {
         .lock()
         .unwrap()
         .iter()
-        .map(|(t, m)| (*t, "Nœud", m.clone()))
+        .map(|(t, m)| (*t, "node", m.clone()))
         .collect();
     {
         let d = dispersal_view(sh);
         rows.extend(d.upkeep.events.iter().map(|e| {
             let (t, m) = split_event(e);
-            (t, "contrôles", m)
+            (t, "checks", m)
         }));
         rows.extend(d.partnering.events.iter().map(|e| {
             let (t, m) = split_event(e);
-            (t, "partenaires", m)
+            (t, "partners", m)
         }));
     }
     rows.extend(
@@ -3891,7 +3892,7 @@ fn journal_rows(sh: &Shared) -> Value {
             rows.extend(
                 lines[start..]
                     .iter()
-                    .map(|l| (mtime, "sortie d'erreur", l.to_string())),
+                    .map(|l| (mtime, "stderr", l.to_string())),
             );
         }
     }
@@ -4405,7 +4406,7 @@ async fn volumes_tick(sh: &Arc<Shared>, fabric: &NetFabric) {
                     sh.volumes_ui
                         .lock()
                         .unwrap()
-                        .log(format!("vidage du volume {} : {e}", u.volume_id));
+                        .log(format!("draining volume {}: {e}", u.volume_id));
                     break;
                 }
             }
@@ -4424,7 +4425,7 @@ async fn volumes_tick(sh: &Arc<Shared>, fabric: &NetFabric) {
                 sh.volumes_ui
                     .lock()
                     .unwrap()
-                    .log(format!("volume {} vidé et retiré", u.volume_id));
+                    .log(format!("volume {} drained and removed", u.volume_id));
             }
         }
     }
@@ -4452,7 +4453,7 @@ async fn volumes_tick(sh: &Arc<Shared>, fabric: &NetFabric) {
         ui.imports.insert(u.volume_id, counts.clone());
         if done {
             ui.log(format!(
-                "import du volume {} terminé : {} retenus, {} déjà présents, {} supprimés",
+                "import of volume {} finished: {} kept, {} already present, {} deleted",
                 u.volume_id, counts.kept, counts.already_present, counts.removed
             ));
         }

@@ -133,7 +133,7 @@
 ["label.import", "Importer", "Import", "가져오기"],
 ["label.import_files", "Importer des fichiers", "Import files", "파일 가져오기"],
 ["label.import_a_folder", "Importer un dossier", "Import a folder", "폴더 가져오기"],
-["label.cannot_move_into_shared_with_me", "Impossible de déplacer dans « Partagés avec moi ».", "Cannot move into “Shared with me”.", "“나와 공유됨”으로 이동할 수 없습니다."],
+["label.cannot_move_into_shared_with_me", "Impossible de déplacer dans « .shared ».", "Cannot move into “.shared”.", "“.shared”으로 이동할 수 없습니다."],
 ["label.integrity_incidents", "Incidents d'intégrité", "Integrity incidents", "무결성 사고"],
 ["label.unavailable_for_seconds", "Indisponible depuis (secondes)", "Unavailable for (seconds)", "사용 불가 기간(초)"],
 ["label.information_signed_by_the_node_or_alert", "Information (signée par le Nœud) ou alerte (signée par la clé d'annonce).", "Information (signed by the Node) or alert (signed by the announcement key).", "정보(노드 서명) 또는 경고(공지 키 서명)."],

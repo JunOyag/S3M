@@ -4,5 +4,5 @@
 
 /// Multiaddrs `/ip4/…/tcp/…/p2p/<PeerId>`.
 pub const TRUSTED: &[&str] = &[
-    "/ip4/82.236.27.159/tcp/20885/p2p/12D3KooWCtudj9sVgBHZg3hgxh3qvAnEKojWLurU87ELeMBANL4Q",
+    "/ip4/82.236.27.159/tcp/20885/p2p/12D3KooWJpb8WmZJRkWGhAYdDX7KJBESC32tC93wZZuKtiLL4yyy",
 ];

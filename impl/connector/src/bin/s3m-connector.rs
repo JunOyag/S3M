@@ -50,20 +50,21 @@ fn init(dir: &Path) -> Result<(), Box<dyn std::error::Error>> {
         keep_offline: vec![],
         cache_dir: None,
         cache_max_bytes: s3m_connector::block_cache::DEFAULT_MAX_BYTES,
+        audit: Default::default(),
         source: None,
     };
     let cfg = dir.join("connector.json");
     std::fs::write(&cfg, serde_json::to_string_pretty(&config)?)?;
     println!(
-        "Phrase de récupération écrite dans {} — recopiez-la hors de cette machine.",
+        "Recovery phrase written to {}: copy it somewhere off this machine.",
         seed.display()
     );
-    println!("Rattachement automatique activé : si le Nœud l'autorise, aucune action de son opérateur n'est nécessaire.");
-    println!("Sinon, à transmettre à l'opérateur du Nœud (action « Rattacher un utilisateur ») :");
-    println!("  user_id : {}", hex::encode(pub_user));
-    println!("  salt    : {salt}");
+    println!("Automatic attachment enabled: if the node allows it, its operator has nothing to do.");
+    println!("Otherwise, send this to the node operator (action \"Attach a user\"):");
+    println!("  user_id: {}", hex::encode(pub_user));
+    println!("  salt:    {salt}");
     println!(
-        "Puis renseignez l'adresse et le node_id du Nœud dans {}.",
+        "Then fill in the node address and node_id in {}.",
         cfg.display()
     );
     Ok(())
@@ -107,11 +108,11 @@ async fn main() {
     let net = match s3m_connector::daemon::take_network(&mut args) {
         Ok(n) => n,
         Err(e) => {
-            eprintln!("erreur : {e}");
+            eprintln!("error: {}", s3m_protocol::i18n::english(&e.to_string()));
             std::process::exit(2);
         }
     };
-    println!("Réseau : {net}");
+    println!("Network: {net}");
     let result: Result<(), Box<dyn std::error::Error>> = match args.as_slice() {
         [cmd, dir] if cmd == "init" => init(Path::new(dir)),
         [config] => match config_arg(config).map_err(DaemonError::Config).and_then(|p| Config::load(&p)) {
@@ -119,8 +120,8 @@ async fn main() {
             Ok(c) => match start_protected(c.for_network(net).with_trusted_bootstrap(net)).await {
                 Err(e) => Err(e.into()),
                 Ok((_shared, url)) => {
-                    println!("Connecteur démarré.");
-                    println!("Dashboard : {url}");
+                    println!("Connector started.");
+                    println!("Dashboard: {url}");
                     let _ = tokio::signal::ctrl_c().await;
                     Ok(())
                 }
@@ -129,7 +130,7 @@ async fn main() {
         _ => Err("usage : s3m-connector [--net mainnet|testnet] init <répertoire> | s3m-connector [--net mainnet|testnet] <config.json>".into()),
     };
     if let Err(e) = result {
-        eprintln!("erreur : {e}");
+        eprintln!("error: {}", s3m_protocol::i18n::english(&e.to_string()));
         std::process::exit(1);
     }
 }

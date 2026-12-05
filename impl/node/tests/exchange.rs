@@ -380,6 +380,46 @@ fn rescue_read_requires_a_grant_from_the_owner_and_is_rate_limited() {
     );
 }
 
+/// Audit du Connecteur (`securite.audit-dispersion`) : `Challenge` sous
+/// autorisation de secours, mêmes contrôles que `FetchFragment`.
+#[test]
+fn connector_audit_challenges_a_partner_under_its_rescue_grant() {
+    let (mut p, h) = partner_hosting_node_fragment();
+    let g = renew(&mut service_with_user(NODE, 0), &NODE, b"n");
+    let challenge = |g: &SignedGrant, hash: &Id, nonce: [u8; 32]| Request {
+        credential: Some(Credential::Rescue {
+            grant: g.clone(),
+            proof: rescue_session_proof(&DEVICE, b"c", b"p"),
+        }),
+        body: Body::Challenge { hash: hash.to_vec(), nonce: nonce.to_vec() },
+    };
+    assert_eq!(
+        p.handle(b"c", None, b"p", challenge(&g, &h, [9; 32]), NOW),
+        Response::ChallengeResponse(challenge_response(&[4; 32], &[9; 32]).to_vec())
+    );
+    // Fragment inconnu : absent.
+    assert_eq!(
+        p.handle(b"c", None, b"p", challenge(&g, &[1; 32], [9; 32]), NOW),
+        Response::Failure(Refusal::NotFound)
+    );
+    // Sans autorisation, ou autorisation d'un autre Nœud : refusé.
+    let anonymous = plain(Body::Challenge { hash: h.to_vec(), nonce: vec![9; 32] });
+    assert_eq!(
+        p.handle(b"c", None, b"p", anonymous, NOW),
+        Response::Failure(Refusal::Unauthorized)
+    );
+    let other = issue_grant(&NEW_NODE, &pk(&DEVICE), NOW, &[]);
+    assert_eq!(
+        p.handle(b"c", None, b"p", challenge(&other, &h, [9; 32]), NOW),
+        Response::Failure(Refusal::Unauthorized)
+    );
+    // Preuve de session reprise sur une autre connexion : refusée.
+    assert_eq!(
+        p.handle(b"x", None, b"p", challenge(&g, &h, [9; 32]), NOW),
+        Response::Failure(Refusal::Unauthorized)
+    );
+}
+
 /// Perte du Nœud et de sa seed : le nouveau Nœud lit par délégation.
 #[test]
 fn new_node_reads_old_fragments_by_delegation_after_total_loss() {

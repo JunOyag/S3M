@@ -10,7 +10,7 @@
 ["label.share_of_probes_the_node_answered", "Part des sondages auxquels le Nœud a répondu.", "Share of probes the Node answered.", "노드가 응답한 탐지 요청 비율."],
 ["label.share_of_quota_used", "Part du quota occupée.", "Share of quota used.", "사용된 할당량 비율."],
 ["label.share", "Partage", "Share", "공유"],
-["label.share_added_it_appears_in_shared_with", "Partage ajouté : il apparaît dans « Partagés avec moi » dès sa lecture dans l'annuaire", "Share added: it appears in “Shared with me” as soon as it is read from the directory", "공유 추가됨: 디렉터리에서 읽히는 즉시 “나와 공유됨”에 나타납니다"],
+["label.share_added_it_appears_in_shared_with", "Partage ajouté : il apparaît dans « .shared » dès sa lecture dans l'annuaire", "Share added: it appears in “.shared” as soon as it is read from the directory", "공유 추가됨: 디렉터리에서 읽히는 즉시 “.shared”에 나타납니다"],
 ["label.share_refused", "Partage refusé", "Share refused", "공유 거부됨"],
 ["label.share_removed_from_your_list", "Partage retiré de votre liste", "Share removed from your list", "목록에서 공유가 제거됨"],
 ["label.share_deleted_from_the_list", "Partage supprimé de la liste", "Share deleted from the list", "목록에서 공유가 삭제됨"],

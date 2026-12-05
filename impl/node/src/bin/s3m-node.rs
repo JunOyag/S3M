@@ -83,13 +83,13 @@ fn init(dir: &Path, identity: bool) -> Result<(), Box<dyn std::error::Error>> {
             b"",
         )?;
         println!(
-            "Identité neuve écrite dans {}",
+            "New identity written to {}",
             dir.join("node.seed").display()
         );
     } else {
-        println!("Au premier démarrage, le Nœud propose une nouvelle identité ou la restauration d'une identité existante.");
+        println!("On first start, the node offers a new identity or the restoration of an existing one.");
     }
-    println!("Configuration : {}", dir.join("node.json").display());
+    println!("Configuration: {}", dir.join("node.json").display());
     Ok(())
 }
 
@@ -164,7 +164,7 @@ async fn run(path: &Path) -> Result<(), Box<dyn std::error::Error>> {
             Err(e) => return Err(e.into()),
         }
     };
-    println!("Dashboard : {url}");
+    println!("Dashboard: {url}");
     // Coffre local (`deploiement.packaging#coffre-local`) : phrase en
     // clair rangée dans le coffre du système ; sous phrase de passe, le
     // Nœud attend d'être déverrouillé (ici ou à distance).
@@ -188,15 +188,15 @@ async fn run(path: &Path) -> Result<(), Box<dyn std::error::Error>> {
         Ok(s) => s,
         Err(e) => {
             // Le tableau de bord reste ouvert pour expliquer l'arrêt.
-            eprintln!("erreur : {e}");
-            eprintln!("Tableau de bord : {url} (Ctrl+C pour quitter)");
+            eprintln!("error: {}", s3m_protocol::i18n::english(&e.to_string()));
+            eprintln!("Dashboard: {url} (Ctrl+C to quit)");
             let _ = tokio::signal::ctrl_c().await;
             return Err(e.into());
         }
     };
-    println!("Nœud {} démarré.", shared.peer_id);
+    println!("Node {} started.", shared.peer_id);
     if let Some(a) = &shared.blocks_addr {
-        println!("Échange de blocs : {a}");
+        println!("Block exchange: {a}");
     }
     let restart = tokio::select! {
         _ = tokio::signal::ctrl_c() => false,
@@ -240,7 +240,7 @@ fn relaunch(config: &Path) -> Result<(), Box<dyn std::error::Error>> {
         use std::io::Write;
         let _ = writeln!(stdin, "{}", w.trim());
     }
-    println!("Redémarrage : nouveau processus {}", child.id());
+    println!("Restart: new process {}", child.id());
     if let Some(pid) = config.parent().map(|d| d.join("node.pid")) {
         if pid.exists() {
             let _ = std::fs::write(pid, child.id().to_string());
@@ -255,14 +255,14 @@ fn blacklist_clear(config: &Path) -> Result<(), Box<dyn std::error::Error>> {
     let c = load_config(config)?;
     let path = c.data_dir.join("dispersal.json");
     if !path.exists() {
-        println!("Liste noire vide (aucun état de dispersion).");
+        println!("Blacklist empty (no dispersal state).");
         return Ok(());
     }
     let mut st: s3m_node::dispersal_engine::DispersalState =
         serde_json::from_slice(&std::fs::read(&path)?)?;
     let n = st.clear_blacklist();
     s3m_node::daemon::save_dispersal(&c, &st)?;
-    println!("{n} Nœud(s) retiré(s) de la liste noire.");
+    println!("{n} node(s) removed from the blacklist.");
     Ok(())
 }
 
@@ -343,7 +343,7 @@ fn reconcile(root: &Path) -> Result<(), Box<dyn std::error::Error>> {
         let cleared = st.clear_blacklist();
         s3m_node::daemon::save_dispersal(&n.config, &st)?;
         println!(
-            "{} : {forgotten} fragment(s) introuvable(s) oublié(s), {cleared} Nœud(s) retiré(s) de la liste noire",
+            "{}: {forgotten} missing fragment(s) forgotten, {cleared} node(s) removed from the blacklist",
             n.name
         );
     }
@@ -354,10 +354,10 @@ fn reconcile(root: &Path) -> Result<(), Box<dyn std::error::Error>> {
 async fn main() {
     let mut args: Vec<String> = std::env::args().skip(1).collect();
     if let Err(e) = take_network(&mut args) {
-        eprintln!("erreur : {e}");
+        eprintln!("error: {}", s3m_protocol::i18n::english(&e.to_string()));
         std::process::exit(2);
     }
-    println!("Réseau : {}", s3m_protocol::network::current());
+    println!("Network: {}", s3m_protocol::network::current());
     let result: Result<(), Box<dyn std::error::Error>> = match args.as_slice() {
         [cmd, dir] if cmd == "init" => init(Path::new(dir), false),
         [cmd, dir, flag] if cmd == "init" && flag == "--identite" => init(Path::new(dir), true),
@@ -368,7 +368,7 @@ async fn main() {
                 .unwrap_or(0);
             match s3m_node::geo::update_with_fallback(Path::new(dir), now) {
                 Ok(m) => {
-                    println!("Géolocalisation : {m}");
+                    println!("Geolocation: {}", s3m_protocol::i18n::english(&m));
                     Ok(())
                 }
                 Err(e) => Err(e.into()),
@@ -388,7 +388,7 @@ async fn main() {
         ),
     };
     if let Err(e) = result {
-        eprintln!("erreur : {e}");
+        eprintln!("error: {}", s3m_protocol::i18n::english(&e.to_string()));
         std::process::exit(1);
     }
 }

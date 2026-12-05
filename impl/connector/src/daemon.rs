@@ -119,6 +119,9 @@ pub struct Config {
     pub cache_dir: Option<PathBuf>,
     #[serde(default = "default_cache_max")]
     pub cache_max_bytes: u64,
+    /// Audit de la dispersion (`securite.audit-dispersion`) : réglages.
+    #[serde(default)]
+    pub audit: crate::audit::Settings,
     /// Fichier d'où la configuration a été lue (modifications depuis le
     /// dashboard).
     #[serde(skip)]
@@ -754,6 +757,8 @@ pub struct Shared {
     pub twofa_setup: Mutex<Option<(Vec<u8>, Vec<String>)>>,
     /// Stockage local (`deploiement.packaging#stockage-local`).
     pub local_storage: Mutex<crate::local_storage::State>,
+    /// Audit de la dispersion (`securite.audit-dispersion`).
+    pub audit: Mutex<crate::audit::State>,
     /// Preuve de la phrase avant l'activation du 2FA
     /// (`securite.incidents-compromissions#preuve-phrase`).
     pub phrase_proof: Mutex<s3m_protocol::phrase_proof::State>,
@@ -876,9 +881,22 @@ pub fn status(sh: &Shared) -> Value {
                 a.extend(x);
             }
             a.extend(storage);
+            a.push(crate::audit::form(sh));
         }
     }
     v["stockage local"] = crate::local_storage::status(sh);
+    v["audit de la dispersion"] = crate::audit::status(sh);
+    // Audit non fiable : prioritaire sur les autres bandeaux.
+    if let Some(findings) = crate::audit::alert(sh) {
+        let mut detail = findings;
+        detail.push("Vos fichiers ne sont peut-être pas protégés comme prévu. Changez de Nœud (écran « Mon Nœud », « Changer de Nœud ») ; vos fichiers restent lisibles sur cet appareil et chez votre Nœud actuel.".into());
+        v["bandeau"] = json!({
+            "texte": "Votre Nœud ne disperse pas correctement vos fichiers",
+            "détail": detail,
+            "page": "noeud", "page simple": "compte",
+            "bouton": "Voir l'audit de la dispersion",
+        });
+    }
     v["santé"] = health_status(sh);
     contacts_status(sh, &mut v);
     if sh.drive.is_some() {
@@ -976,7 +994,7 @@ pub fn status(sh: &Shared) -> Value {
           "actions": ["sync_now", "release_old_versions"],
           "configurer": { "accès aux fichiers": "Fichiers", "libération d'espace": "Fichiers" } },
         { "id": "noeud", "titre": "Mon Nœud",
-          "sections": ["remplacement de mon nœud annoncé", "nœud rattaché", "clé d'annonce du nœud", "espace", "rattachement automatique", "nœuds à configurer sur le réseau local", "nœuds proposés"], "actions": ["admin_node", "change_node"],
+          "sections": ["remplacement de mon nœud annoncé", "nœud rattaché", "audit de la dispersion", "clé d'annonce du nœud", "espace", "rattachement automatique", "nœuds à configurer sur le réseau local", "nœuds proposés"], "actions": ["admin_node", "change_node"],
           "configurer": { "nœud rattaché": "Mon Nœud" } },
         { "id": "explorateur", "titre": "Mes fichiers", "cadre": "explorer.html", "sections": [], "actions": [] },
         { "id": "contacts", "titre": "Contacts", "sections": ["contacts", "mon identifiant"],
@@ -996,7 +1014,7 @@ pub fn status(sh: &Shared) -> Value {
                                   { "titre": "Avancé", "sections": ["journal"] }],
           "configurer": { "journal": "Journal" } },
         { "id": "parametres", "titre": "Paramètres", "sections": ["configuration", "stockage local"],
-          "actions": ["set_pseudo", "set_node_label", "set_access", "set_always_free", "set_auto_free", "set_log_retention", "set_cache", "clear_cache"], "onglets": true }
+          "actions": ["set_pseudo", "set_node_label", "set_access", "set_always_free", "set_auto_free", "set_log_retention", "set_cache", "clear_cache", "set_audit"], "onglets": true }
     ]);
     simple_pages(sh, &mut v, new_phrase.is_some(), setup.is_some());
     v
@@ -1093,7 +1111,7 @@ fn simple_pages(sh: &Shared, v: &mut Value, new_phrase: bool, setup: bool) {
                 "sections": ["partages donnés", "partages reçus", "contacts", "mon identifiant"],
                 "actions": [] }),
         json!({ "id": "compte", "titre": "Mon compte",
-                "sections": ["opérations de sécurité en attente", "2FA à réactiver", "utilisateur", "mes appareils", "sécurité renforcée (2FA)", "espace", "accès aux fichiers", "historique des versions"],
+                "sections": ["opérations de sécurité en attente", "2FA à réactiver", "utilisateur", "mes appareils", "sécurité renforcée (2FA)", "espace", "audit de la dispersion", "accès aux fichiers", "historique des versions"],
                 "actions": ["change_node", "rotate_identity"],
                 "configurer": { "utilisateur": "Identité", "accès aux fichiers": "Fichiers" } }),
     ];
@@ -1103,7 +1121,7 @@ fn simple_pages(sh: &Shared, v: &mut Value, new_phrase: bool, setup: bool) {
             "actions": ["mark_all_read"] }));
     }
     pages.push(json!({ "id": "parametres", "titre": "Paramètres", "sections": ["configuration", "stockage local"],
-          "actions": ["set_pseudo", "set_node_label", "set_access", "set_always_free", "set_auto_free", "set_log_retention", "set_cache", "clear_cache"], "onglets": true }));
+          "actions": ["set_pseudo", "set_node_label", "set_access", "set_always_free", "set_auto_free", "set_log_retention", "set_cache", "clear_cache", "set_audit"], "onglets": true }));
     v["pages simples"] = json!(pages);
 }
 
@@ -1660,7 +1678,7 @@ fn status_base(sh: &Shared) -> Value {
         "configuration": {
             "budget hors ligne (octets)": sh.config.q_max_bytes,
             "intervalle de surveillance (s)": sh.config.watch_interval_s,
-            "accès aux fichiers": access_mode(&sh.config),
+            "accès aux fichiers": access_label(access_mode(&sh.config)),
             // Selon le mode : lettre du lecteur, ou dossier synchronisé.
             "lecteur monté": (access_mode(&sh.config) != "dossier").then(|| drive_letter(sh)).flatten(),
             "dossier synchronisé": (access_mode(&sh.config) == "dossier").then(|| folder_path(&sh.config).display().to_string()),
@@ -2044,6 +2062,8 @@ pub struct TrayView {
     pub files_missing: bool,
     /// 2FA non activé (connu une fois le Nœud joint).
     pub twofa_missing: Option<bool>,
+    /// Audit de la dispersion non fiable (`securite.audit-dispersion`).
+    pub audit_alert: bool,
 }
 
 /// Page « Contacts » : liste, panneau d'édition, ajout.
@@ -2236,7 +2256,7 @@ pub fn health_status(sh: &Shared) -> Value {
             "conflit": view.conflict,
         },
         "accès aux fichiers": {
-            "mode": access_mode(&sh.config),
+            "mode": access_label(access_mode(&sh.config)),
             "connecté": ds.mounted,
             "emplacement": ds.folder.clone().or_else(|| view.mount_point.clone()),
             "erreur": ds.mount_error,
@@ -2442,6 +2462,7 @@ pub fn tray_view(sh: &Shared) -> TrayView {
             .unwrap()
             .as_ref()
             .map(|s| !s.0 && sh.twofa_setup.lock().unwrap().is_none()),
+        audit_alert: crate::audit::alert(sh).is_some(),
     }
 }
 
@@ -2607,7 +2628,7 @@ async fn adopt_known_root(sh: &Shared) {
     // suffit (`crypto.k-self#k-root`).
     if let Some(root) = root_from_node(sh, cur).or_else(|| root_from_set_aside(sh, cur)) {
         if with_drive(d, move |g| g.adopt_root(root).unwrap_or(false)).await {
-            eprintln!("version des fichiers reprise");
+            eprintln!("file version recovered");
         }
     }
 }
@@ -2659,7 +2680,7 @@ pub fn ensure_keys(sh: &Shared) {
     keys.insert(v, master);
     drive.set_keys(keys.clone(), v);
     let Ok(b) = drive.read(crate::keychain::TREE_PATH, 0, usize::MAX) else {
-        eprintln!("trousseau introuvable dans l'espace : anciens fichiers illisibles");
+        eprintln!("keyring not found in the space: old files unreadable");
         return;
     };
     let Some(kc) = crate::keychain::Keychain::decode(&b) else { return };
@@ -2667,9 +2688,9 @@ pub fn ensure_keys(sh: &Shared) {
         Ok(all) => {
             drive.set_keys(all, kc.version.max(v));
             let _ = kc.save(&sh.config.data_dir);
-            eprintln!("trousseau repris de l'espace : {} ancienne(s) clé(s)", kc.chain.len());
+            eprintln!("keyring recovered from the space: {} old key(s)", kc.chain.len());
         }
-        Err(e) => eprintln!("{e}"),
+        Err(e) => eprintln!("{}", s3m_protocol::i18n::english(&e.to_string())),
     }
 }
 
@@ -3125,7 +3146,7 @@ pub async fn rotation_tick(sh: &Shared) {
         Ok((_, ops)) => {
             if !ops.iter().any(|o| o.id == pending.id) {
                 let _ = std::fs::remove_file(&p);
-                eprintln!("changement d'identité programmé annulé");
+                eprintln!("scheduled identity change cancelled");
             }
         }
         Err(crate::exchange::ExchangeError::Refused(s3m_protocol::exchange::Refusal::Unauthorized)) => {
@@ -3134,10 +3155,10 @@ pub async fn rotation_tick(sh: &Shared) {
             let r = tokio::task::block_in_place(|| apply_rotation(sh, &pending.words, &salt, None));
             match r {
                 Ok(()) => {
-                    eprintln!("changement d'identité exécuté par le Nœud : nouvelle identité appliquée");
+                    eprintln!("identity change executed by the node: new identity applied");
                     sh.restart_identity.store(true, std::sync::atomic::Ordering::SeqCst);
                 }
-                Err(e) => eprintln!("changement d'identité : {e}"),
+                Err(e) => eprintln!("identity change: {}", s3m_protocol::i18n::english(&e.to_string())),
             }
         }
         Err(_) => {}
@@ -3162,7 +3183,7 @@ pub fn ensure_tree_keychain(sh: &Shared) {
         return;
     }
     if d.create(p, false).is_ok() && d.write(p, 0, &kc.encode()).is_ok() {
-        eprintln!("trousseau réécrit dans l'espace");
+        eprintln!("keyring rewritten in the space");
     }
 }
 
@@ -3413,7 +3434,7 @@ pub fn sync_drive(sh: &Shared) -> Option<Result<usize, DriveError>> {
         if !sh.mass_change.load(Relaxed) && drive.modified_existing(MASS_CHANGE) >= MASS_CHANGE {
             sh.mass_change.store(true, Relaxed);
             sh.paused.store(true, Relaxed);
-            eprintln!("modification massive : synchronisation suspendue");
+            eprintln!("mass change: sync paused");
             return Some(Ok(0));
         }
     }
@@ -3448,7 +3469,7 @@ pub fn sync_drive(sh: &Shared) -> Option<Result<usize, DriveError>> {
     if matches!(r, Err(DriveError::Conflict)) {
         if let Some(copies) = resolve_conflict(sh, &mut drive) {
             if !copies.is_empty() {
-                eprintln!("conflit résolu, copies gardées : {}", copies.join(", "));
+                eprintln!("conflict resolved, copies kept: {}", copies.join(", "));
                 sh.drive_status.lock().unwrap().conflict_copies = copies;
             }
             r = drive.sync();
@@ -3522,7 +3543,7 @@ fn adopt_attach_salt(sh: &Shared, salt: &[u8]) -> Result<(), String> {
     if let Some(dir) = path.parent() {
         let _ = std::fs::write(dir.join("attach.salt"), hex::encode(salt));
     }
-    eprintln!("sel du rattachement antérieur repris : l'identité redémarre");
+    eprintln!("previous attachment salt recovered: the identity restarts");
     sh.restart_identity
         .store(true, std::sync::atomic::Ordering::SeqCst);
     Ok(())
@@ -3744,7 +3765,7 @@ pub async fn watch_once(sh: &Shared) {
             probe = sh.session.probe().await;
             if !matches!(probe, Err(ExchangeError::Network(_))) {
                 if let Err(e) = save_learned_node_addr(&sh.config.data_dir, &a) {
-                    eprintln!("adresse du Nœud : {e}");
+                    eprintln!("node address: {}", s3m_protocol::i18n::english(&e.to_string()));
                 }
                 break;
             }
@@ -4046,6 +4067,7 @@ pub async fn start(
         unsent: Some(unsent),
         twofa_setup: Mutex::new(None),
         local_storage: Mutex::new(Default::default()),
+        audit: Mutex::new(crate::audit::load(&config.data_dir, config.audit)),
         phrase_proof: Mutex::new(load_proof(&config.data_dir)),
         security: Mutex::new(None),
         device_seen: Mutex::new(std::collections::HashMap::new()),
@@ -4118,6 +4140,9 @@ pub async fn start(
                 return r;
             }
             if let Some(r) = crate::local_storage::action(&sh, name, &v) {
+                return r;
+            }
+            if let Some(r) = crate::audit::action(&sh, name, &v) {
                 return r;
             }
             match name {
@@ -4238,6 +4263,15 @@ pub async fn start(
             }
         }
     });
+    // Audit de la dispersion : contrôles arrivés à échéance, vus chaque minute.
+    let sh = shared.clone();
+    spawn_tracked(&shared, async move {
+        let started = (sh.clock)();
+        loop {
+            tokio::time::sleep(Duration::from_secs(60)).await;
+            crate::audit::tick(&sh, started).await;
+        }
+    });
     // Sonde légère : le Nœud qui s'arrête ou revient est vu en quelques
     // secondes, et la surveillance complète repart aussitôt.
     let sh = shared.clone();
@@ -4334,6 +4368,17 @@ pub fn access_mode(c: &Config) -> &'static str {
         Some("lecteur") => "lecteur",
         _ if cfg!(windows) && !winfsp_installed() => "dossier",
         _ => "lecteur",
+    }
+}
+
+/// Libellé affiché d'un mode d'accès (comme « accès choisi »).
+pub fn access_label(mode: &str) -> &'static str {
+    if mode == "dossier" {
+        "dossier synchronisé"
+    } else if cfg!(windows) {
+        "périphérique (lettre de lecteur)"
+    } else {
+        "périphérique (point de montage)"
     }
 }
 
@@ -4541,9 +4586,9 @@ fn retire_stale_folders(sh: &Shared) {
     if let Some(dir) = sh.config.source.as_deref().and_then(Path::parent) {
         for old in stale_folders(dir, &folders_in_use(&sh.config)) {
             match crate::cloud_folder::retire(&old) {
-                Ok(true) => eprintln!("ancien dossier synchronisé retiré : {}", old.display()),
+                Ok(true) => eprintln!("old synced folder removed: {}", old.display()),
                 Ok(false) => {}
-                Err(e) => eprintln!("ancien dossier {} : {e}", old.display()),
+                Err(e) => eprintln!("old folder {}: {}", old.display(), s3m_protocol::i18n::english(&e.to_string())),
             }
         }
     }
@@ -4983,7 +5028,7 @@ fn mount_drive(sh: &Arc<Shared>) {
         return;
     }
     sh.drive_status.lock().unwrap().mount_error =
-        Some("exécutable compilé sans la feature `mount` (WinFsp)".into());
+        Some("exécutable compilé sans la prise en charge du lecteur".into());
 }
 
 /// Ouvre le dashboard du Nœud à distance (code 2FA) —

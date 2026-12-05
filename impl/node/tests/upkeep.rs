@@ -215,7 +215,7 @@ async fn fraud_absence_and_local_corruption_are_repaired_automatically() {
         .upkeep
         .events
         .iter()
-        .any(|e| e.contains("liste noire")));
+        .any(|e| e.contains("blacklisted")));
 }
 
 /// Fragments non placés faute de partenaires : complétés au cycle suivant

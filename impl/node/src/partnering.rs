@@ -104,8 +104,9 @@ pub struct PartneringState {
 const MAX_EVENTS: usize = 50;
 
 impl PartneringState {
+    /// Événement daté, toujours en anglais (`s3m_protocol::i18n::english`).
     fn log(&mut self, now: u64, msg: String) {
-        self.events.push(format!("{now} {msg}"));
+        self.events.push(format!("{now} {}", s3m_protocol::i18n::english(&msg)));
         let n = self.events.len();
         if n > MAX_EVENTS {
             self.events.drain(..n - MAX_EVENTS);
@@ -308,7 +309,7 @@ pub async fn run_partnering(
             p.first_seen = p.first_seen.max(1).min(now);
             st.log(
                 now,
-                format!("partenariat accepté (demande de {}…)", &hx(&n)[..12]),
+                format!("partnership accepted (request from {}...)", &hx(&n)[..12]),
             );
         }
     }
@@ -371,7 +372,7 @@ pub async fn run_partnering(
         if report.discovered > 0 {
             st.log(
                 now,
-                format!("{} candidat(s) découvert(s)", report.discovered),
+                format!("{} candidate(s) discovered", report.discovered),
             );
         }
     }
@@ -461,7 +462,7 @@ pub async fn run_partnering(
             p.status = "retrait".into();
             report.retiring += 1;
             state.upkeep.retiring.insert(n.clone());
-            st.log(now, format!("retrait de {}… ({failures} manquements)", &n[..12]));
+            st.log(now, format!("withdrawal of {}... ({failures} failures)", &n[..12]));
             continue;
         }
         let s = score(cfg, p, ok, fail).total;
@@ -481,7 +482,7 @@ pub async fn run_partnering(
             p.status = "retrait".into();
             report.retiring += 1;
             state.upkeep.retiring.insert(n.clone());
-            st.log(now, format!("retrait de {}… (score {s:.2})", &n[..12]));
+            st.log(now, format!("withdrawal of {}... (score {s:.2})", &n[..12]));
         }
     }
     for n in &names {
@@ -492,7 +493,7 @@ pub async fn run_partnering(
             state.upkeep.retiring.remove(n);
             st.peers.get_mut(n).unwrap().status = "terminé".into();
             report.ended += 1;
-            st.log(now, format!("fin du partenariat avec {}…", &n[..12]));
+            st.log(now, format!("end of partnership with {}...", &n[..12]));
         }
     }
 
@@ -589,7 +590,7 @@ pub async fn run_partnering(
                         net.addrs.lock().unwrap().insert(nid, p.addr.clone());
                         p.status = "partenaire".into();
                         report.accepted += 1;
-                        st.log(now, format!("nouveau partenaire {}…", &n[..12]));
+                        st.log(now, format!("new partner {}...", &n[..12]));
                     }
                 }
             }

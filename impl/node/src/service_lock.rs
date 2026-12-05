@@ -26,7 +26,7 @@ pub fn set_report(f: impl Fn(String) + Send + Sync + 'static) {
 pub(crate) fn report(msg: String) {
     match REPORT.get() {
         Some(f) => f(msg),
-        None => eprintln!("{msg}"),
+        None => eprintln!("{}", s3m_protocol::i18n::english(&msg)),
     }
 }
 

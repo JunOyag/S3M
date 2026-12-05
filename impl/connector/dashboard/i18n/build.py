@@ -43,6 +43,8 @@ rs = ["// Généré par connector/dashboard/i18n/build.py — ne pas éditer.",
 rs += [f"    ({lit(a)}, {lit(b)})," for a, b in exact]
 rs += ["];", "pub static TEMPLATES: &[(&str, &str)] = &["]
 rs += [f"    ({lit(a)}, {lit(b)})," for a, b in tpls]
+rs += ["];", "/// Texte anglais de chaque clé (journaux, toujours en anglais).", "pub static ENGLISH: &[(&str, &str)] = &["]
+rs += [f"    ({lit(k)}, {lit(cat[k][1])})," for k in sorted(cat, key=lambda x: x.encode("utf-8"))]
 rs += ["];", ""]
 (dash.parents[1] / "protocol" / "src" / "i18n_catalog.rs").write_text("\n".join(rs), encoding="utf-8", newline="\n")
 print(len(cat), "libellés,", len(tpls), "modèles")

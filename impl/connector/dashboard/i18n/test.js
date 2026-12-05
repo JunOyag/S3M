@@ -53,6 +53,20 @@ eq(en.T("unit.minutes", { n: 5 }), "5 minutes", "unité");
 eq(ko.T("unit.b"), "바이트", "octets en coréen");
 eq(en.s3mT('⟦space.used_of|{"0":"1,5 Gio","1":"10 Gio","2":"15"}⟧'), "1.5 GB used of 10 GB (15 %)", "tailles des moteurs");
 eq(en.s3mT("Périphérique"), "Device", "accès Périphérique");
+// Retours de la passe de traduction 3 (2026-12-04).
+eq(ko.s3mT("Disque défaillant, maintenance, horloge douteuse : une fenêtre s'ouvre sur le bureau de la machine du Nœud (Windows). (appliqué immédiatement)").includes("Disque"), false, "aide d'un champ dans un modèle : traduite aussi");
+eq(en.s3mT("📷 Scanner un QR code"), "📷 Scan a QR code", "pictogramme en tête");
+eq(en.s3mT("‹ Précédent"), "‹ Previous", "flèche en tête");
+eq(en.s3mT("Synchronisé : À jour").includes("day"), false, "« {n} jour » : nombres seulement");
+eq(en.s3mT("100.0 Gio"), "100.0 GB", "taille seule");
+eq(ko.s3mT("1.0 Gio / 1.0 Gio"), "1.0 GB / 1.0 GB", "tailles seules");
+eq(fr.s3mT("100.0 Gio"), "100.0 Gio", "taille en français inchangée");
+eq(en.s3mT("Inconnu (aucun catalogue de dispersion publié par le Nœud)"), "Unknown (no dispersal catalogue published by the Node)", "paramètre traduit");
+eq(ko.s3mT("Contient les partages reçus (lecture seule)"), "받은 공유가 들어 있습니다(읽기 전용)", "infobulle de .shared");
+eq(ko.s3mT(".shared"), ".shared", "dossier des partages reçus : jamais traduit");
+eq(en.s3mT("Configuration — Stockage local"), "Configuration — Local storage", "onglet Stockage local");
+eq(en.T("label.date_placeholder"), "dd/mm/yyyy hh:mm", "format de date hors français");
+eq(fr.T("label.date_placeholder"), "jj/mm/aaaa hh:mm", "format de date en français");
 // Catalogue : chaque modèle a les mêmes paramètres dans toutes les langues.
 const cat = vm.runInNewContext(src.slice(0, src.indexOf(";\n") + 1) + "; S3M_CATALOG");
 const P = /\{([A-Za-z0-9_]*)(?::[^}]*)?\}/g;
@@ -66,4 +80,11 @@ for (const [k, row] of Object.entries(cat)) {
   }
 }
 console.log(failed ? failed + " échec(s)" : "ok : " + Object.keys(cat).length + " libellés");
-process.exit(failed ? 1 : 0);
+process.exit(failed ? 1 : 0);// Journal : toujours en anglais, jamais pris pour du français.
+for (const l of ["node started", "volume 3 drained and removed", "repair: 6/6 fragment(s) replaced, stripe 55bf2f5a651a...",
+  "1796402315 repair: 6/6 fragment(s) replaced, stripe 55bf2f5a651a...", "maintenance finished: 3 block(s) rebuilt, 1 unrecoverable",
+  "import of volume 2 finished: 10 kept, 0 already present, 1 deleted", "new partner 55bf2f5a651a...", "4 candidate(s) discovered",
+  "1796402315 withdrawal of 55bf2f5a651a... (score 0.42)", "state (identity 1): Up to date", "sync paused", "starting"]) {
+  eq(ko.s3mT(l), l, "journal en anglais : " + l);
+}
+

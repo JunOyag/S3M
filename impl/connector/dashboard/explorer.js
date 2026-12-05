@@ -30,7 +30,8 @@ addEventListener("storage", (ev) => ev.key === "s3m-theme" && applyTheme());
 
 // Morceau envoyé ou lu (octets), comme `explorer::CHUNK`.
 const CHUNK = 512 * 1024;
-const SHARED = "/Partagés avec moi";
+// Dossier des partages reçus : toujours « .shared », nom réservé à la racine.
+const SHARED = "/.shared";
 const PRESETS = ["#e05a4f", "#f08c2e", "#e0b100", "#3fa34d", "#2a9d8f", "#3b7dd8", "#8a5cd0", "#d0549a"];
 
 let cwd = "/";
@@ -514,7 +515,11 @@ function rows() {
       name.appendChild(s);
     }
     name.appendChild(icon(e["dossier"] ? "folder" : "file", e["couleur"]));
-    name.appendChild(el("span", e["nom"], "label"));
+    const label = el("span", e["nom"], "label");
+    // Noms de fichiers : jamais traduits.
+    label.translate = false;
+    if (path === SHARED) label.title = T("label.shared_folder_tip");
+    name.appendChild(label);
     if (e["favori"]) name.appendChild(el("span", "★", "fav"));
     if (e["gardé"]) name.appendChild(el("span", "sur cet appareil", "tag"));
     if (e["indisponible"]) {
@@ -952,7 +957,7 @@ async function moveMany(list) {
       { label: "Déplacer ici", value: true },
     ],
     async () => {
-      if (inShared(at)) return "Impossible de déplacer dans « Partagés avec moi ».";
+      if (inShared(at)) return "Impossible de déplacer dans « .shared ».";
       if (list.every((p) => parent(p) === at)) return "Les éléments sont déjà dans ce dossier.";
       return null;
     },

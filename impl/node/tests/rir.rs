@@ -39,7 +39,7 @@ fn map_falls_back_to_the_country_without_dbip() {
     assert!(!g.available());
     Countries::parse(SAMPLE).save(&dir).unwrap();
     let g = s3m_node::geo::Geo::open_dir(&dir);
-    assert!(g.available() && g.mode().starts_with("pays"));
+    assert!(g.available() && g.mode().starts_with("Pays"));
     let p = g.locate("82.66.1.2").unwrap();
     assert_eq!((p.country.as_str(), p.city.as_str()), ("FR", ""));
     assert_eq!(Some((p.lat, p.lon)), centroid("FR"));
