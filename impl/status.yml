@@ -676,11 +676,12 @@ entries:
       (bash impl/protocol/gen.sh), lié par le Nœud et le Connecteur.
   node.PartnerAccount:
     kind: schema
-    status: done
+    status: in_progress
     owner: claude-code
     tests:
       - schemas::every_generated_table_builds_and_verifies
     notes: >-
+      RÉVISION 2026-12-05 (à implémenter) : #reconciliation, première passe après une reprise ou une restauration — aussitôt, même sans snapshot refait ; fragments référencés mais absents chez le partenaire oubliés sans manquement puis replacés.
       Type Rust généré par flatc 23.5.26 dans impl/protocol/src/generated
       (bash impl/protocol/gen.sh), lié par le Nœud et le Connecteur.
   node.StripeRemoval:
