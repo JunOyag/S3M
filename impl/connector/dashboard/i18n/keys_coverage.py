@@ -21,7 +21,7 @@ keys = set(re.findall(STR + r'\s*:\s', src))
 keys |= set(re.findall(r'v\[' + STR + r'\]\s*=', src))
 FR = re.compile(r'[a-zA-Zéèêàçùôîœ]')
 # Clés de structure des pages (jamais affichées).
-IGNORE = set(['Bandeau', 'Bouton', 'Cadre', 'Champs', 'Detail', 'Différer', 'Fixes', 'Formulaires', 'Id', 'K', 'Kind', 'Label', 'Large', 'Lat', 'Le', 'Libellé', 'Libellés', 'List', 'Lon', 'Mise_en_avant', 'N', 'Noeud', 'Non_localises', 'Ok', 'Onglet', 'Onglets', 'Onglets de sections', 'Options', 'Ouverture', 'Page des réglages', 'Page simple', 'Pages', 'Pages simples', 'Panneau', 'Parent', 'Points', 'Révéler', 'Scanner', 'Sections', 'Style', 'Séparateur', 'Titre', 'Token', 'Types', 'Unités', 'Valeurs', 'Visible_si'])
+IGNORE = set(['Alert', 'Bandeau', 'Bouton', 'Cadre', 'Champs', 'Detail', 'Différer', 'Fixes', 'Formulaires', 'Id', 'K', 'Kind', 'Label', 'Large', 'Lat', 'Le', 'Libellé', 'Libellés', 'List', 'Lon', 'Mise_en_avant', 'N', 'Node', 'Noeud', 'Non_localises', 'Ok', 'Onglet', 'Onglets', 'Onglets de sections', 'Options', 'Ouverture', 'Page des réglages', 'Page simple', 'Pages', 'Pages simples', 'Panneau', 'Parent', 'Points', 'Révéler', 'Scanner', 'Sections', 'Style', 'Séparateur', 'Titre', 'Token', 'Types', 'Unités', 'Valeurs', 'Visible_si'])
 miss = {}
 for k in sorted(keys):
     if not FR.search(k) or (k[0].upper() + k[1:]) in IGNORE or k.startswith('_') or '/' in k:

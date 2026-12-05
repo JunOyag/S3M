@@ -436,7 +436,7 @@ pub async fn start(cfg: NetConfig) -> Result<NodeNet, String> {
             (cfg.clock)(),
         );
         if n > 0 {
-            eprintln!("annuaire : {n} entrée(s) rechargée(s) depuis le disque");
+            eprintln!("directory: {n} entry(ies) reloaded from disk");
         }
     }
     let records = cfg.records_file.clone().map(|p| (p, cfg.clock.clone()));

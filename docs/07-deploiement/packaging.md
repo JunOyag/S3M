@@ -114,7 +114,7 @@ maintenance, horloge à vérifier (§ précédent) — sont envoyées à leur
 apparition, et de nouveau si elles disparaissent puis reviennent, sur les
 canaux de l'onglet « Alertes » de la configuration : fenêtre sur le bureau
 de la machine du Nœud (Windows, activée par défaut), appel HTTP POST
-`{"nœud", "alerte", "détail"}` (webhook), courriel (serveur SMTP, STARTTLS
+`{"node", "alert", "detail"}` (webhook), courriel (serveur SMTP, STARTTLS
 ou TLS, destinataires séparés par des virgules). Un envoi en échec est
 noté au journal ; « Envoyer une alerte d'essai » vérifie les canaux.
 
@@ -151,6 +151,16 @@ S3m — et purgé chaque jour au-delà de sa conservation (90 jours par
 défaut) : réglage « conservation du journal » de la configuration du Nœud,
 formulaire de l'onglet Journal du Connecteur (`logs/conservation-jours`,
 commun à toutes les identités du poste).
+
+**Toujours en anglais** (ajout du 2026-12-04) : les lignes du journal —
+fichiers sur disque, onglet Journal, « Événements récents » des contrôles,
+journal des volumes — sont écrites en anglais, quelle que soit la langue
+du tableau de bord (fichiers sans caractères accentués, lisibles par tout
+support). Un texte français du catalogue repris dans une ligne (erreur,
+état, notification) y est mis en anglais
+(`s3m_protocol::i18n::english`). Le tableau de bord ne traduit pas ces
+colonnes (`translate="no"`) ; la colonne « source » du Nœud vaut `node`,
+`checks`, `partners`, `volumes` ou `stderr`.
 
 **Lenteurs du Nœud** (ajout du 2026-12-04) : les requêtes des Connecteurs
 et des partenaires sont servies hors de la boucle réseau du Nœud, qui
@@ -443,7 +453,8 @@ glisser-déposer sur un dossier), suppression (dossier avec son contenu),
 partage ([`protocols.partage`](../04-protocols/partage.md)) et, en mode
 dossier, « garder sur cet appareil ». Les contenus transitent par morceaux
 de 512 Kio sur l'API locale ; chaque modification est synchronisée avec le
-Nœud. « Partagés avec moi » y est en lecture seule. Les actions d'un
+Nœud. `.shared` y est en lecture seule, et une infobulle sur son nom
+indique qu'il contient les partages reçus. Les actions d'un
 élément sont regroupées dans un menu « ⋯ » en bout de ligne, ouvert aussi
 par un clic droit sur la ligne (ajout du 2026-11-24) ; en mode dossier, il
 propose aussi « Libérer l'espace » (fichier ou dossier non gardé : contenu
@@ -492,7 +503,7 @@ caméra ou hors contexte sûr (tableau de bord ouvert en http distant).
 ### Partages {: #partages }
 
 Ajout du 2026-11-22 : page « Partages » du dashboard Connecteur et
-dossier `Partagés avec moi` du lecteur — voir
+dossier `.shared` du lecteur — voir
 [`protocols.partage`](../04-protocols/partage.md#connecteur).
 
 ### Plusieurs identités {: #plusieurs-identites }
@@ -781,6 +792,27 @@ navigateur et suivi par l'Explorateur.
   40 caractères au plus, sans quoi il avalerait une phrase entière. La
   règle est la même côté moteur et côté tableau de bord.
 - **Infobulles de plusieurs lignes** : traduites ligne par ligne.
+- **Règles de reconnaissance** (ajout du 2026-12-04), les mêmes côté moteur
+  et côté tableau de bord quand elles s'appliquent aux deux :
+  - un paramètre de modèle est lui-même traduit s'il est au catalogue (aide
+    d'un champ suivie de « (appliqué immédiatement) ») ;
+  - un modèle d'unité (« {n} jour ») n'accepte que des nombres : « À jour »
+    n'est pas une durée ;
+  - un modèle écrit en minuscule reconnaît aussi le texte affiché avec une
+    majuscule (« Inconnu (…) ») ;
+  - un pictogramme ou une flèche autour d'un libellé (« 📷 Scanner… »,
+    « ‹ Précédent ») ne l'empêche pas d'être traduit ;
+  - un événement daté (« <instant> réparation : … ») garde son instant en
+    tête et son texte est converti ;
+  - une taille seule (« 100.0 Gio ») prend l'unité de la langue ;
+  - un texte déjà traduit n'est jamais retraduit (« au » → « to », qu'on
+    aurait pris pour « To », téraoctet).
+  - **Non convertis** : la catégorie d'un point de la carte (`kind`), que
+    la carte compare.
+- **Carte du monde** : traduite comme le reste (`i18n.js`), dates comprises.
+- **Dates saisies** : les filtres de période des journaux se saisissent au
+  format jj/mm/aaaa hh:mm en français et dd/mm/yyyy hh:mm dans les autres
+  langues, avec un bouton qui ouvre le calendrier du navigateur.
 - **Police** : une pile de polices Unicode (Segoe UI, Noto Sans, Noto Sans
   KR, Malgun Gothic, puis Cascadia Mono, Consolas pour les chemins). En
   coréen, la barre oblique inverse `\` s'affiche donc bien, et non `₩`.

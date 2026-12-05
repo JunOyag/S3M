@@ -132,6 +132,7 @@ async fn running_connector(dir: &std::path::Path) -> std::sync::Arc<Shared> {
         keep_offline: vec![],
         cache_dir: None,
         cache_max_bytes: s3m_connector::block_cache::DEFAULT_MAX_BYTES,
+        audit: Default::default(),
         source: None,
     };
     start(config, std::sync::Arc::new(|| 1_000_000)).await.unwrap().0

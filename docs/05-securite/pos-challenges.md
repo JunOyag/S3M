@@ -26,6 +26,11 @@ voir [`securite.blacklist-fraude`](blacklist-fraude.md#fragment-introuvable-pert
 absence → analyse de
 [`protocols.volatilite-reparation`](../04-protocols/volatilite-reparation.md).
 
+**Contrôle par le Connecteur** (2026-12-04) : le Connecteur challenge lui
+aussi, sur échantillon, les partenaires indiqués par le catalogue de son
+Nœud, pour vérifier que ce dernier disperse vraiment — voir
+[`securite.audit-dispersion`](audit-dispersion.md).
+
 ## Calcul du challenge (reconstruction locale) {: #calcul-du-challenge }
 
 Le nœud calcule le hash de référence attendu **intégralement en local**, par

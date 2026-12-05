@@ -122,21 +122,34 @@ pub fn spawn(ports: Vec<u16>, nat: Arc<Mutex<NatState>>, tx: mpsc::Sender<Multia
                 }
             }
             if errors.is_empty() {
+                // Port externe différent : le port voulu est déjà pris sur la
+                // box. Message fait d'un modèle du catalogue (traduisible).
                 let shown: Vec<String> = opened
                     .iter()
                     .map(|(proto, port, ext_port)| {
                         if port == ext_port {
                             format!("{proto:?} {port}")
                         } else {
-                            format!("{proto:?} {port} (externe {ext_port}, le {port} est déjà pris sur la box)")
+                            format!("{proto:?} {port} → {ext_port}")
                         }
                     })
                     .collect();
-                set(format!(
-                    "port ouvert : {ext} — {} (box {})",
-                    shown.join(", "),
-                    gw.addr
-                ));
+                let mut taken: Vec<String> = opened
+                    .iter()
+                    .filter(|(_, port, ext_port)| port != ext_port)
+                    .map(|(_, port, _)| port.to_string())
+                    .collect();
+                taken.dedup();
+                set(if taken.is_empty() {
+                    format!("port ouvert : {ext} — {} (box {})", shown.join(", "), gw.addr)
+                } else {
+                    format!(
+                        "port ouvert : {ext} — {} (box {} ; {} déjà pris sur la box)",
+                        shown.join(", "),
+                        gw.addr,
+                        taken.join(", ")
+                    )
+                });
                 for (proto, _, ext_port) in &opened {
                     let a = Multiaddr::empty().with(Protocol::Ip4(ext));
                     let a = match proto {

@@ -103,7 +103,7 @@ async fn a_configured_node_is_administered_with_the_totp_code_only() {
         Mode::Node { secret, unlock: None },
         st,
         act,
-        Some(Arc::new(|| json!({ "points": [{ "type": "partenaire" }] }))),
+        Some(Arc::new(|| json!({ "points": [{ "kind": "partenaire" }] }))),
     )
     .await
     .unwrap();
@@ -124,7 +124,7 @@ async fn a_configured_node_is_administered_with_the_totp_code_only() {
     let v = session.status().await.unwrap();
     assert_eq!(v["carte"], true, "carte exposée à distance");
     assert_eq!(
-        session.map().await.unwrap()["points"][0]["type"],
+        session.map().await.unwrap()["points"][0]["kind"],
         "partenaire"
     );
     assert_eq!(

@@ -53,8 +53,9 @@ fn the_webhook_receives_the_alert_as_json() {
     let req = server.join().unwrap();
     assert!(req.starts_with("POST /hook"), "{req}");
     let body: serde_json::Value = serde_json::from_str(req.split("\r\n\r\n").nth(1).unwrap()).unwrap();
-    assert_eq!(body["alerte"], "Volume 3 introuvable");
-    assert_eq!(body["nœud"], "nœud-1");
+    assert_eq!(body["alert"], "Volume 3 introuvable");
+    assert_eq!(body["node"], "nœud-1");
+    assert_eq!(body["detail"], "Rebranchez le disque");
 }
 
 #[test]

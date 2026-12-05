@@ -7,7 +7,7 @@
 
 use serde_json::{Map, Value};
 
-use crate::i18n_catalog::{EXACT, TEMPLATES};
+use crate::i18n_catalog::{ENGLISH, EXACT, TEMPLATES};
 
 const OPEN: char = '⟦';
 const CLOSE: char = '⟧';
@@ -18,6 +18,10 @@ const SKIP: &[&str] = &[
     "onglet", "chemin", "id", "_id", "version", "sections", "actions", "explorateurs", "libellés_champs",
     "visible_si", "scanner", "fichier", "accepte", "style", "clé", "ouverture", "_explorer", "à copier",
     "24 mots", "QR code", "QR code 2FA", "pages", "pages simples", "configurer", "onglets de sections",
+    // Carte : catégorie d'un point, comparée par map.js.
+    "kind",
+    // Journal : toujours en anglais.
+    "événement", "source",
 ];
 
 fn exact(s: &str) -> Option<&'static str> {
@@ -121,8 +125,24 @@ pub fn keyify_str(s: &str) -> Option<String> {
         p.insert("0".into(), Value::String(n.into()));
         return Some(format!("{lead}{}{trail}", marker("date.on", Some(p))));
     }
+    // Événement daté (« <instant Unix> réparation : … ») : l'instant reste
+    // en tête, le texte est converti.
+    if let Some((n, rest)) = t.split_once(' ') {
+        if n.len() == 10 && n.bytes().all(|b| b.is_ascii_digit()) {
+            if let Some(k) = keyify_str(rest) {
+                return Some(format!("{lead}{n} {}{trail}", k.trim()));
+            }
+        }
+    }
     for (tpl, key) in TEMPLATES {
         if let Some(vals) = capture(tpl, t) {
+            // Unités (« {n} jour ») : paramètres numériques seulement, sinon
+            // toute phrase finissant par « jour » serait prise pour une durée.
+            if key.starts_with("unit.")
+                && !vals.iter().all(|(_, v)| !v.is_empty() && v.chars().all(|c| c.is_ascii_digit() || ".,  −-".contains(c)))
+            {
+                continue;
+            }
             // Modèle très court à plusieurs paramètres (« {0} sur {1} ») :
             // paramètres courts seulement, sinon il avalerait toute phrase.
             let (lits, _) = parse(tpl);
@@ -165,6 +185,17 @@ pub fn keyify(v: &mut Value) {
 /// Texte français d'un texte à clés (notifications du système, journaux
 /// locaux) : chaque `⟦clé|paramètres⟧` est remplacé par son modèle.
 pub fn render_fr(s: &str) -> String {
+    render(s, &|key| EXACT.iter().chain(TEMPLATES.iter()).find(|(_, k)| *k == key).map(|(f, _)| *f))
+}
+
+/// Texte anglais d'un texte français du catalogue (inchangé sinon) : les
+/// journaux sont toujours en anglais.
+pub fn english(s: &str) -> String {
+    render(&keyed(s), &|key| ENGLISH.binary_search_by(|(k, _)| k.cmp(&key)).ok().map(|i| ENGLISH[i].1))
+}
+
+/// Remplace chaque `⟦clé|paramètres⟧` par le modèle que rend `text`.
+fn render(s: &str, text: &dyn Fn(&str) -> Option<&'static str>) -> String {
     let mut out = String::new();
     let mut rest = s;
     while let Some(a) = rest.find(OPEN) {
@@ -193,13 +224,13 @@ pub fn render_fr(s: &str) -> String {
             Some((k, p)) => (k, serde_json::from_str::<Map<String, Value>>(p).unwrap_or_default()),
             None => (body, Map::new()),
         };
-        let fr = EXACT.iter().chain(TEMPLATES.iter()).find(|(_, k)| *k == key).map(|(f, _)| *f).unwrap_or(key);
-        let (lits, names) = parse(fr);
+        let t = text(key).unwrap_or(key);
+        let (lits, names) = parse(t);
         for (i, lit) in lits.iter().enumerate() {
             out.push_str(lit);
             if let Some(n) = names.get(i) {
                 let v = params.get(n).and_then(Value::as_str).unwrap_or("");
-                out.push_str(&render_fr(v));
+                out.push_str(&render(v, text));
             }
         }
         rest = &after[e + CLOSE.len_utf8()..];

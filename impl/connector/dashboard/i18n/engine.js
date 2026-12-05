@@ -43,7 +43,9 @@
     // Modèle très court à plusieurs paramètres (« {0} sur {1} ») : ses
     // paramètres restent courts, sans quoi il avalerait n'importe quelle phrase.
     const literal = row[0].replace(PARAM, "").replace(/\s+/g, "").length;
-    TPL.push([new RegExp(re), names, row[col], names.length > 1 && literal < 12]);
+    // Unités (« {n} jour ») : paramètres numériques seulement, sinon toute
+    // phrase finissant par « jour » serait prise pour une durée.
+    TPL.push([new RegExp(re), names, row[col], names.length > 1 && literal < 12, k.startsWith("unit.")]);
   }
   // Paramètres d'un modèle : `{nom}` ou `{0}` ; `{}` : par position.
   function fill(t, params) {
@@ -73,13 +75,36 @@
     const v = exact(k);
     if (v !== undefined) return v;
     if (!/[A-Za-zÀ-ÿ]{2}/.test(k)) return undefined;
-    for (const [re, names, target, short] of TPL) {
+    // Pictogramme ou ponctuation autour d'un libellé (« 📷 Scanner… »,
+    // « ‹ Précédent », « Suivant › ») : le libellé est traduit seul.
+    const pad = /^([^\p{L}\p{N}«“"(]*?)(\p{L}[\s\S]*?)([^\p{L}\p{N}.…)»”"]*)$/u.exec(k);
+    if (pad && (pad[1] || pad[3])) {
+      const inner = exact(pad[2]);
+      if (inner !== undefined) return pad[1] + inner + pad[3];
+    }
+    const v2 = template(k);
+    if (v2 !== undefined) return v2;
+    // Modèle en minuscule affiché avec une majuscule (« Inconnu (…) »).
+    const lo = k.charAt(0).toLowerCase() + k.slice(1);
+    if (lo === k) return undefined;
+    const v3 = template(lo);
+    return v3 === undefined ? undefined : v3.charAt(0).toUpperCase() + v3.slice(1);
+  }
+  function template(k) {
+    for (const [re, names, target, short, unit] of TPL) {
       const m = re.exec(k);
       if (m && short && m.slice(1).some((x) => x.length > 40)) continue;
+      if (m && unit && !m.slice(1).every((x) => /^[\d.,\s  −-]+$/.test(x))) continue;
       if (m) {
         const p = {};
+        // Paramètres eux-mêmes traduits s'ils sont au catalogue (aide d'un
+        // champ suivie de « (appliqué immédiatement) »…).
         names.forEach((n, j) => {
-          if (p[n] === undefined) p[n] = m[j + 1];
+          if (p[n] === undefined) {
+            const x = m[j + 1];
+            const t = x.trim() && x.trim() !== k ? lookup(x.trim()) : undefined;
+            p[n] = t === undefined ? x : x.replace(x.trim(), t);
+          }
         });
         return fill(target, p);
       }
@@ -169,21 +194,33 @@
     const k = s.trim();
     if (!k) return s;
     const v = lookup(k);
-    return v === undefined ? s : s.replace(k, v);
+    // Tailles écrites en français (« 100.0 Gio ») : unités de la langue.
+    return v === undefined ? sizes(s) : s.replace(k, v);
   }
   const ATTRS = ["title", "placeholder", "aria-label"];
+  // Textes déjà traduits : jamais retraduits (« au » → « to », que
+  // l'observateur reverrait et prendrait pour « To », téraoctet).
+  const done = new WeakMap();
   function translate(node) {
     if (node.nodeType === 3) {
+      if (done.get(node) === node.nodeValue) return;
+      if (node.parentElement && node.parentElement.closest('[translate="no"]')) return;
       const t = tr(node.nodeValue);
       if (t !== node.nodeValue) node.nodeValue = t;
+      done.set(node, t);
       return;
     }
     if (node.nodeType !== 1 || node.tagName === "SCRIPT" || node.tagName === "STYLE" || node.tagName === "TEXTAREA") return;
+    // `translate="no"` : contenu laissé tel quel (journal, en anglais).
+    if (node.closest('[translate="no"]')) return;
+    let mine = done.get(node);
     for (const a of ATTRS) {
       const x = node.getAttribute && node.getAttribute(a);
-      if (x) {
+      if (x && !(mine && mine[a] === x)) {
         const t = tr(x);
         if (t !== x) node.setAttribute(a, t);
+        if (!mine) done.set(node, (mine = {}));
+        mine[a] = t;
       }
     }
     if (node.tagName === "INPUT" && (node.type === "button" || node.type === "submit") && node.value) node.value = tr(node.value);

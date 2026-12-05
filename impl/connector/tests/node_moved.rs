@@ -93,6 +93,7 @@ async fn connector_finds_its_node_again_after_an_address_change() {
         keep_offline: vec![],
         cache_dir: None,
         cache_max_bytes: s3m_connector::block_cache::DEFAULT_MAX_BYTES,
+        audit: Default::default(),
         source: None,
     };
     let (shared, _) = start(config, Arc::new(|| 1_000_000)).await.unwrap();
