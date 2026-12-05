@@ -40,7 +40,8 @@ l'ancienne version reste intégralement valide et récupérable.
    l'ancienne version.
 5. **Reprise après crash** : chaque étape est journalisée
    ([`node.MutationLog`](../02-schemas/node/MutationLog.md)) ; adressage par
-   hash ⇒ reprise idempotente.
+   hash ⇒ reprise idempotente. État de dispersion entièrement perdu :
+   voir [reprise depuis le catalogue publié](#reprise-catalogue).
 
 ## Orchestration par le Nœud {: #orchestration }
 
@@ -108,6 +109,37 @@ de stripe, y compris pendant un cycle de dispersion, et pour tout bloc
 dispersé qui ne figure pas encore dans un catalogue publié (cadence
 ci-dessus) : jusque-là, le chemin de secours ne le retrouverait pas
 (révision du 2026-12-05).
+
+## Reprise depuis le catalogue publié {: #reprise-catalogue }
+
+Ajout du 2026-12-05. L'état de dispersion du Nœud peut être perdu alors que
+les blocs des Utilisateurs et l'état du Nœud sont intacts (base du stockage
+illisible, fichier effacé). Tout redisperser laisserait les anciens
+fragments chez les partenaires jusqu'à la réconciliation et doublerait le
+trafic. Au démarrage, si l'état de dispersion est absent alors que des
+Utilisateurs sont rattachés, le Nœud le reprend depuis ses catalogues
+publiés :
+
+1. L'Utilisateur passe en restauration : ni dispersion ni publication pour
+   lui pendant la reprise ; les blocs reçus entre-temps attendent.
+2. Le Nœud lit son catalogue en DHT et l'arbre d'index, comme la
+   [restauration automatique](../07-deploiement/disaster-recovery.md#automatique),
+   et reprend ses groupes ([`protocols.index-adaptatif`](index-adaptatif.md#copy-on-write)).
+3. Les stripes de données sont repris **depuis le catalogue seul**, sans
+   relire les données, puisque les blocs sont sur place. Un bloc absent
+   localement est laissé à l'auto-réparation
+   ([`securite.integrite-autoreparation`](../05-securite/integrite-autoreparation.md)).
+4. Les blocs locaux absents du catalogue (reçus après la dernière
+   publication) repassent en attente de dispersion.
+5. La liste noire ([`securite.blacklist-fraude`](../05-securite/blacklist-fraude.md))
+   est reprise de la sauvegarde du Nœud publiée en DHT
+   ([snapshot](../07-deploiement/disaster-recovery.md#snapshot)).
+6. Une réconciliation a lieu aussitôt avec chaque partenaire joignable
+   ([`node.PartnerAccount`](../02-schemas/node/PartnerAccount.md#reconciliation),
+   première passe après une reprise).
+
+Catalogue absent, illisible, ou pas relu en **10 min** : l'Utilisateur est
+redispersé entièrement (comportement antérieur), et le journal le signale.
 
 ## Cas d'usage de ce protocole
 
