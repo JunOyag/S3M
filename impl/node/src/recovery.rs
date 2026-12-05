@@ -29,7 +29,7 @@ use s3m_core::symmetric_suite::hash_sha256;
 use s3m_core::version::CURRENT_HEADER;
 use s3m_protocol::dht::dispersal_dht_key;
 use s3m_protocol::dispersal::{
-    decode_index_node, decode_manifest, encode_root_pointer, open_dispersal_entry, Id, PartnerDesc,
+    decode_index_node, decode_manifest, encode_index_node, IndexNodeDesc, encode_root_pointer, open_dispersal_entry, Id, PartnerDesc,
     StripeDesc,
 };
 use s3m_protocol::exchange::{Body, Request, Response};
@@ -585,24 +585,73 @@ async fn recover_user(
         Rebuild { started: wall(), reading_index: true, ..Default::default() },
     );
     // 1. Index d'abord (peu de stripes) : le total est alors connu.
+    // Lecture niveau par niveau : l'arbre persistant reprend les groupes
+    // tels qu'ils sont publiés (`protocols.index-adaptatif#copy-on-write`).
+    let digest = |n: &IndexNodeDesc| hx(&hash_sha256(&encode_index_node(n)));
+    let mut tree = crate::dispersal_engine::IndexTree {
+        partner_ids: table.iter().map(|p| (hx(&p.node_id), p.partner_id)).collect(),
+        next_partner_id: table.iter().map(|p| p.partner_id).max().unwrap_or(0),
+        ..Default::default()
+    };
+    // `(nœud, uid, stripe qui le porte)` ; la racine n'a ni uid ni stripe.
+    let mut frontier: Vec<(IndexNodeDesc, u64, String)> = Vec::new();
+    let mut top_down: Vec<Vec<crate::dispersal_engine::TreeNode>> = Vec::new();
     let mut leaves = Vec::new();
-    while let Some(node) = level.pop() {
-        for s in node.entries {
-            if node.is_leaf {
-                leaves.push(s);
-                continue;
+    let root_node = level.pop().ok_or("catalogue sans racine")?;
+    let mut current = vec![(root_node, 0u64, String::new())];
+    loop {
+        if current.iter().all(|(n, _, _)| n.is_leaf) {
+            let mut seen: HashMap<String, usize> = HashMap::new();
+            let mut nodes = Vec::new();
+            for (n, uid, stripe) in current {
+                let dg = digest(&n);
+                let mut members = Vec::new();
+                for s in n.entries {
+                    let sid = hx(&s.stripe_id);
+                    let c = seen.entry(sid.clone()).or_default();
+                    *c += 1;
+                    members.push(if *c == 1 { sid } else { format!("{sid}#{c}") });
+                    leaves.push(s);
+                }
+                if uid != 0 {
+                    nodes.push(crate::dispersal_engine::TreeNode { uid, members, digest: dg, stripe });
+                }
             }
-            let data = f.data(&s, &table).await?;
-            let salt = s.encryption_salt.ok_or("stripe d'index sans sel")?;
-            let clear = open_index_node(&kdc, &salt, &CURRENT_HEADER, &data[0])
-                .map_err(|e| e.to_string())?;
-            index.push(record(&s, &table, &data));
-            level.push(decode_index_node(&clear).map_err(|e| e.to_string())?);
-            if let Some(r) = service.lock().unwrap().rebuild.get_mut(&user) {
-                r.index_read += 1;
+            if !nodes.is_empty() {
+                top_down.push(nodes);
+            }
+            break;
+        }
+        let mut nodes = Vec::new();
+        for (n, uid, stripe) in current {
+            let dg = digest(&n);
+            let mut members = Vec::new();
+            for s in n.entries {
+                let data = f.data(&s, &table).await?;
+                let salt = s.encryption_salt.ok_or("stripe d'index sans sel")?;
+                let clear = open_index_node(&kdc, &salt, &CURRENT_HEADER, &data[0])
+                    .map_err(|e| e.to_string())?;
+                let rec = record(&s, &table, &data);
+                tree.next_uid += 1;
+                members.push(tree.next_uid.to_string());
+                frontier.push((decode_index_node(&clear).map_err(|e| e.to_string())?, tree.next_uid, rec.id.clone()));
+                index.push(rec);
+                if let Some(r) = service.lock().unwrap().rebuild.get_mut(&user) {
+                    r.index_read += 1;
+                }
+            }
+            if uid != 0 {
+                nodes.push(crate::dispersal_engine::TreeNode { uid, members, digest: dg, stripe });
             }
         }
+        if !nodes.is_empty() {
+            top_down.push(nodes);
+        }
+        current = std::mem::take(&mut frontier);
     }
+    top_down.reverse();
+    tree.levels = top_down;
+    d.tree = tree;
     if let Some(r) = service.lock().unwrap().rebuild.get_mut(&user) {
         r.total = leaves.len();
         r.reading_index = false;

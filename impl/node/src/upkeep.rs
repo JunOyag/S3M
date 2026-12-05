@@ -905,9 +905,10 @@ pub async fn run_upkeep(
                 ),
             );
         }
-        // Stripes d'index : réémission de l'arbre si l'un d'eux faiblit.
+        // Stripes d'index : réémission du nœud qui faiblit et de ses
+        // ancêtres (`protocols.index-adaptatif#copy-on-write`).
         if analysis_due || !frauds.is_empty() {
-            let weak = d.index.iter().any(|s| {
+            let weak: Vec<String> = d.index.iter().filter(|s| {
                 s.parity
                     .iter()
                     .filter(|(_, _, p)| {
@@ -920,8 +921,11 @@ pub async fn run_upkeep(
                     })
                     .count()
                     < cfg.min_confirmations()
-            });
-            if weak {
+            })
+            .map(|s| s.id.clone())
+            .collect();
+            if !weak.is_empty() {
+                d.tree.force.extend(weak);
                 changed = true;
             }
         }

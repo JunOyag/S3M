@@ -36,6 +36,7 @@ async fn fraud_absence_and_local_corruption_are_repaired_automatically() {
         idle_timeout_s: 100,
         grace_s: 0,
         min_confirmations: 0,
+        publish_interval_s: 0,
     };
     let ucfg = UpkeepConfig {
         challenges_per_cycle: 64,
@@ -228,6 +229,7 @@ async fn unplaced_fragments_are_completed_at_the_next_cycle() {
         idle_timeout_s: 100,
         grace_s: 0,
         min_confirmations: 1,
+        publish_interval_s: 0,
     };
     let ucfg = UpkeepConfig {
         challenges_per_cycle: 0,
@@ -332,6 +334,7 @@ async fn filler_fills_the_quota_is_checked_and_released_on_demand() {
         idle_timeout_s: 100,
         grace_s: 0,
         min_confirmations: 1,
+        publish_interval_s: 0,
     };
     let ucfg = UpkeepConfig {
         challenges_per_cycle: 8,
@@ -465,7 +468,7 @@ fn retired_partners_can_be_rehabilitated() {
 /// avec de la place rien n'est déposé.
 #[tokio::test(flavor = "multi_thread")]
 async fn orphan_fragments_are_reconciled_and_full_partners_are_not_failures() {
-    let cfg = EngineConfig { k: 2, coef: 1, idle_timeout_s: 100, grace_s: 0, min_confirmations: 2 };
+    let cfg = EngineConfig { k: 2, coef: 1, idle_timeout_s: 100, grace_s: 0, min_confirmations: 2, publish_interval_s: 0 };
     let ucfg = UpkeepConfig { challenges_per_cycle: 0, ..Default::default() };
     let clock: Arc<dyn Fn() -> u64 + Send + Sync> = Arc::new(|| 1_000);
     let listen: libp2p::Multiaddr = "/ip4/127.0.0.1/tcp/0".parse().unwrap();

@@ -856,6 +856,8 @@ pages:
     section: "§3.6"
     refs: [dispersal.IndexNode, dispersal.Stripe, dispersal.Partner, crypto.k-dispersal]
     verified_by:
+      - dispersal_engine::regroup_keeps_groups_stable_merges_and_appends
+      - dispersal_engine::only_touched_index_nodes_are_reemitted_and_publication_is_batched
       - index::branching_factor_is_measured_for_n16
       - index::one_tib_needs_three_indirection_levels
       - index::depth_grows_only_when_needed
@@ -869,6 +871,8 @@ pages:
     section: "§3.7"
     refs: [dispersal.Stripe, dispersal.DispersalManifest, protocols.tombstones, protocols.index-adaptatif]
     verified_by:
+      - dispersal_engine::only_touched_index_nodes_are_reemitted_and_publication_is_batched
+      - dispersal_db::dispersal_state_round_trips_through_sqlite_with_removals
       - dispersion::parent_waits_for_k_plus_2_confirmations_on_every_child
       - dispersion::bottom_up_then_commit_only_after_root_confirmed
       - dispersion::journal_replay_is_idempotent
