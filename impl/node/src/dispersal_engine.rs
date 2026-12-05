@@ -279,6 +279,10 @@ pub struct DispersalState {
     /// Partenariats automatiques (`crate::partnering`).
     #[serde(default)]
     pub partnering: crate::partnering::PartneringState,
+    /// Reprise depuis les catalogues publiés en cours
+    /// (`protocols.dispersion-transactionnelle#reprise-catalogue`).
+    #[serde(default)]
+    pub resume: Option<crate::recovery::ResumeState>,
 }
 
 /// Snapshot du NodeManifest dispersé.

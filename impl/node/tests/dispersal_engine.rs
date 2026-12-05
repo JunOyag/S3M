@@ -497,5 +497,35 @@ async fn only_touched_index_nodes_are_reemitted_and_publication_is_batched() {
     assert_eq!(ids(b).len(), ids(a).len());
     assert_eq!(shape(a), shape(b));
     assert_eq!(a.partner_ids, b.partner_ids);
+
+    // Reprise de l'état perdu, blocs intacts : un stripe dispersé mais pas
+    // encore publié, puis perte de l'état de dispersion.
+    let unpublished = put(2);
+    let r = run_cycle(&service, &mut state, &fabric, &cfg, 1_800).await;
+    assert_eq!((r.stripes_dispersed, r.published), (1, 0), "{r:?}");
+    let mut lost = DispersalState::default();
+    reconcile(&service, &mut lost, 1_900);
+    assert_eq!(lost.users[&me].pending.len(), 2 * 68, "tous les blocs en attente");
+    let blocks_before = service.lock().unwrap().store.hashes(Space::UserBlock, &pk(&USER)).len();
+    let n = s3m_node::recovery::resume_user(&service, &mut lost, &net, pk(&USER), &SALT, 1_900)
+        .await
+        .unwrap();
+    assert_eq!(n, Some(67), "stripes du catalogue publié");
+    let l = &lost.users[&me];
+    let published: std::collections::HashSet<&String> = state.users[&me].stripes[..67].iter().map(|s| &s.id).collect();
+    assert!(l.stripes.iter().all(|s| published.contains(&s.id)));
+    for (x, y) in l.stripes.iter().zip(&state.users[&me].stripes) {
+        assert_eq!((&x.data, &x.padding, &x.parity), (&y.data, &y.padding, &y.parity));
+    }
+    // Seuls les blocs hors catalogue restent à disperser.
+    assert_eq!(l.pending.len(), 2);
+    assert!(l.pending.contains(&hex::encode(unpublished)));
+    assert_eq!(shape(&l.tree), shape(&state.users[&me].tree));
+    assert_eq!(service.lock().unwrap().store.hashes(Space::UserBlock, &pk(&USER)).len(), blocks_before, "rien de relu");
+    // Pas de catalogue publié : rien à reprendre.
+    let other = [0x41; 32];
+    service.lock().unwrap().users.insert(pk(&other), UserAccount { salt: SALT.to_vec(), quota_bytes: 1 << 20, used_bytes: 0, root: [0; 32] });
+    let none = s3m_node::recovery::resume_user(&service, &mut lost, &net, pk(&other), &SALT, 1_900).await.unwrap();
+    assert_eq!(none, None);
     drop(servers);
 }
