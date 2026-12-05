@@ -71,10 +71,15 @@ Précisions d'implémentation (2026-11-20, `impl/SPEC_GAPS.md`) :
 - **Arbre d'index** : un `IndexNode` tient dans un bloc chiffré
   ([`crypto.k-dispersal`](../03-crypto/k-dispersal.md)) ; il forme le bloc 0
   d'un stripe complet dont les k−1 autres blocs de données sont du padding,
-  si bien que k fragments quelconques parmi N suffisent à le relire. L'arbre
-  est réémis entièrement à chaque changement du catalogue (copy-on-write :
-  les stripes de données inchangés sont repris tels quels) ; les anciens
-  stripes d'index sont purgés après un délai de grâce de 3 600 s.
+  si bien que k fragments quelconques parmi N suffisent à le relire. Seuls
+  les nœuds touchés par un changement du catalogue sont réémis, avec leurs
+  ancêtres ([`protocols.index-adaptatif`](index-adaptatif.md#copy-on-write),
+  révision du 2026-12-05) ; les stripes d'index remplacés sont purgés après
+  un délai de grâce de 3 600 s.
+- **Cadence** : les changements du catalogue sont regroupés ; une
+  publication a lieu au plus toutes les `dispersal.publish_interval_s`
+  secondes (600 par défaut, 60 au moins), à la première occasion une fois
+  ce délai écoulé (ajout du 2026-12-05).
 - **Publication** : `DispersalRootPointer` (avec `dispersal_root_stripe`)
   chiffré sous `K_attach`, signé par `sig_priv_dispersal`, publié sous
   `SHA-256(K_attach)` puis republié selon
@@ -99,7 +104,10 @@ plus anciennes copies sont abandonnées), quel que soit l'accès aux fichiers.
 
 Un bloc libéré par l'Utilisateur (`ReleaseBlocks`) perd aussitôt sa copie.
 Le Nœud tient « pas encore dispersé » pour tout bloc en file ou en attente
-de stripe, y compris pendant un cycle de dispersion.
+de stripe, y compris pendant un cycle de dispersion, et pour tout bloc
+dispersé qui ne figure pas encore dans un catalogue publié (cadence
+ci-dessus) : jusque-là, le chemin de secours ne le retrouverait pas
+(révision du 2026-12-05).
 
 ## Cas d'usage de ce protocole
 

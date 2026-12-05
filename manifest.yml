@@ -867,7 +867,7 @@ pages:
     path: 04-protocols/dispersion-transactionnelle.md
     title: "Protocole Transactionnel de Dispersion"
     section: "§3.7"
-    refs: [dispersal.Stripe, dispersal.DispersalManifest, protocols.tombstones]
+    refs: [dispersal.Stripe, dispersal.DispersalManifest, protocols.tombstones, protocols.index-adaptatif]
     verified_by:
       - dispersion::parent_waits_for_k_plus_2_confirmations_on_every_child
       - dispersion::bottom_up_then_commit_only_after_root_confirmed
