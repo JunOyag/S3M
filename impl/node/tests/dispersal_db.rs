@@ -70,3 +70,76 @@ fn legacy_json_state_is_migrated_once() {
     assert!(dir.as_path().join("dispersal.json.migre").exists());
     assert_eq!(load(dir.as_path()).unwrap().unwrap(), st);
 }
+
+/// Copie de secours (`protocols.dispersion-transactionnelle#copie-secours`) :
+/// écrite quand la base refuse l'état, au plus toutes les 10 min ; prise en
+/// premier au démarrage ; effacée à la première sauvegarde réussie.
+#[test]
+fn backup_copy_is_written_on_failure_preferred_at_start_and_removed_on_success() {
+    use s3m_node::dispersal_db::{persist, SaveHealth, FALLBACK_EVERY_S};
+    let dir = tempdir("secours");
+    let json = dir.join("dispersal.json");
+    let mut st = state(3);
+    let mut h = SaveHealth::default();
+    persist(&dir, &mut st, &mut h, 1_000, false);
+    assert_eq!(h.failing_since, None);
+    assert!(!json.exists());
+    // La base refuse l'état (ici : déclarée corrompue).
+    h.corrupt = Some((1_000, "x".into()));
+    st.users.get_mut("u1").unwrap().stripes.push(stripe(50));
+    persist(&dir, &mut st, &mut h, 1_100, false);
+    assert_eq!((h.failing_since, h.fallback_ok), (Some(1_100), Some(true)));
+    assert!(json.exists(), "copie au premier échec");
+    assert!(!h.save_alert(1_100), "base corrompue : son alerte à elle");
+    std::fs::remove_file(&json).unwrap();
+    persist(&dir, &mut st, &mut h, 1_200, false);
+    assert!(!json.exists(), "pas avant 10 min");
+    persist(&dir, &mut st, &mut h, 1_100 + FALLBACK_EVERY_S, false);
+    assert!(json.exists());
+    std::fs::remove_file(&json).unwrap();
+    persist(&dir, &mut st, &mut h, 1_800, true);
+    assert!(json.exists(), "toujours à l'arrêt");
+    // Démarrage : la copie, plus récente que la base, est prise d'abord.
+    assert_eq!(load(&dir).unwrap().unwrap(), st);
+    assert!(!json.exists() && dir.join("dispersal.json.migre").exists());
+    // Retour à la normale : copie effacée à la première sauvegarde réussie.
+    s3m_node::dispersal_db::write_fallback(&dir, &st).unwrap();
+    h = SaveHealth { failing_since: Some(1), ..Default::default() };
+    assert!(h.save_alert(1 + 300) && !h.save_alert(1 + 299), "alerte après 5 min");
+    persist(&dir, &mut st, &mut h, 2_000, false);
+    assert!(!json.exists() && h.failing_since.is_none());
+}
+
+#[test]
+fn quick_check_reports_a_corrupt_database() {
+    let dir = tempdir("check");
+    let mut st = state(20);
+    save(&dir, &mut st).unwrap();
+    assert_eq!(s3m_node::dispersal_db::quick_check(&dir), Ok(()));
+    // Pages écrasées au milieu du fichier.
+    let db = dir.join("store.sqlite");
+    let c = rusqlite::Connection::open(&db).unwrap();
+    c.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);").unwrap();
+    drop(c);
+    let mut bytes = std::fs::read(&db).unwrap();
+    assert!(bytes.len() > 8_192);
+    let n = bytes.len();
+    for b in bytes[4_096..n].iter_mut() {
+        *b = 0xA5;
+    }
+    std::fs::write(&db, bytes).unwrap();
+    assert!(s3m_node::dispersal_db::quick_check(&dir).is_err());
+}
+
+/// Base signalée corrompue : mise de côté au démarrage suivant.
+#[test]
+fn flagged_database_is_set_aside_at_the_next_start() {
+    let dir = tempdir("flag");
+    let db = dir.join("store.sqlite");
+    drop(s3m_node::volumes::open_or_rebuild(&db, vec![], 1).unwrap());
+    std::fs::write(s3m_node::dispersal_db::corrupt_marker(&dir), b"x").unwrap();
+    let (_, note) = s3m_node::volumes::open_or_rebuild(&db, vec![], 2).unwrap();
+    assert!(note.is_some_and(|n| n.contains("corrompue")));
+    assert!(dir.join("store.sqlite.illisible-2").exists());
+    assert!(!s3m_node::dispersal_db::corrupt_marker(&dir).exists());
+}

@@ -150,8 +150,10 @@ dans `dispersal.json` : au premier échec, puis au plus toutes les 10 min
 tant que l'échec dure, et à l'arrêt. Cette copie est effacée à la première
 sauvegarde réussie dans la base (une copie périmée ferait repartir le Nœud
 d'un état plus ancien que son catalogue publié). Au démarrage, l'état est
-pris dans la base, sinon dans la copie de secours, sinon repris depuis les
-catalogues publiés (ci-dessus).
+pris dans la copie de secours si elle existe (elle n'existe que si la base
+a refusé une sauvegarde depuis la dernière réussie : elle est donc plus
+récente), puis recopié dans la base ; sinon dans la base ; sinon repris
+depuis les catalogues publiés (ci-dessus).
 
 ## Cas d'usage de ce protocole
 

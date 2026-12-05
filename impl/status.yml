@@ -739,7 +739,7 @@ entries:
       prévoit la page.
   protocols.dispersion-transactionnelle:
     kind: narrative
-    status: in_progress
+    status: done
     owner: claude-code
     tests:
       - dispersion::parent_waits_for_k_plus_2_confirmations_on_every_child
@@ -754,8 +754,9 @@ entries:
       - dispersal_engine::only_touched_index_nodes_are_reemitted_and_publication_is_batched
       - dispersal_db::dispersal_state_round_trips_through_sqlite_with_removals
       - dispersal_db::legacy_json_state_is_migrated_once
+      - dispersal_db::backup_copy_is_written_on_failure_preferred_at_start_and_removed_on_success
     notes: >-
-      RÉVISION 2026-12-05 ter (à implémenter) : #copie-secours — dispersal.json écrit au premier échec de sauvegarde, puis au plus toutes les 10 min et à l'arrêt ; effacé à la première sauvegarde réussie ; démarrage : base, sinon copie, sinon reprise DHT.
+      Révision du 2026-12-05 ter : #copie-secours (dispersal_db::persist, daemon::persist_dispersal, arrêt dans s3m-node) — dispersal.json écrit au premier échec de sauvegarde, puis au plus toutes les 10 min, et à l'arrêt ; effacé à la première sauvegarde réussie ; au démarrage, la copie (plus récente) d'abord, puis la base, puis la reprise DHT.
       Révision du 2026-12-05 bis : #reprise-catalogue (daemon.rs resume_tick, recovery.rs resume_user / resume_snapshot, DispersalState.resume gardé avec l'état) — état de dispersion absent au démarrage, state.json présent et utilisateurs rattachés : stripes repris du catalogue seul (record_desc), groupes de l'arbre, blocs hors catalogue laissés en attente, liste noire et sauvegarde du Nœud relues ; utilisateurs en restauration pendant la reprise ; repli sur la redispersion sans catalogue ou au bout de 10 min ; puis première réconciliation avec chaque partenaire.
       Révision du 2026-12-05 : publications regroupées (dispersal.publish_interval_s, 600 s, 60 au moins au chargement de node.json) ; « pas encore dispersé » (BlockStatus) jusqu'à la présence dans un catalogue publié (UserDispersal.unpublished) ; état de dispersion dans store.sqlite (impl/node/src/dispersal_db.rs : une ligne par stripe, stripe d'index et nœud d'arbre, seules les lignes modifiées sont écrites ; dispersal.json migré puis renommé dispersal.json.migre).
       impl/node/src/dispersion.rs : dispersion ascendante, seuil k+2
@@ -913,7 +914,7 @@ entries:
       (deploiement.packaging).
   protocols.stockage-physique:
     kind: narrative
-    status: in_progress
+    status: done
     owner: codex
     tests:
       - disk_faults::a_lost_or_corrupted_database_is_rebuilt_from_the_containers
@@ -928,8 +929,10 @@ entries:
       - tests::validates_input_size_and_location_bitmap_on_restore
       - tests::compaction_snapshots_state_and_owner_purge_cleans_all_volumes
       - tests::allocates_slots_in_container_sequence_order
+      - dispersal_db::quick_check_reports_a_corrupt_database
+      - dispersal_db::flagged_database_is_set_aside_at_the_next_start
     notes: >-
-      RÉVISION 2026-12-05 (à implémenter) : #surveillance-base — alerte « sauvegarde de l'état impossible » après 5 min d'échecs ; PRAGMA quick_check quotidien (lecture seule), copie de secours puis alerte « base du stockage corrompue » ; réglage store_check.auto_restart (non par défaut).
+      Révision du 2026-12-05 : #surveillance-base (impl/node/src/dispersal_db.rs SaveHealth / persist / quick_check, daemon.rs store_check_tick / store_banner) — alerte « sauvegarde de l'état impossible » après 5 min d'échecs ; PRAGMA quick_check quotidien en lecture seule ; corruption : copie de secours, repère store.sqlite.corrompue (base mise de côté au démarrage suivant, volumes.rs), plus d'écriture dans la base, alerte « base du stockage corrompue », redémarrage automatique si store_check.auto_restart (réglage expert, à chaud).
       Convention bitmap arbitrée : LSB = slot d'indice inférieur.
       Tests Rust du composant node; validation cargo test, clippy, fmt et
       mkdocs build --strict réussies.

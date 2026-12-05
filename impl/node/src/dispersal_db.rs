@@ -3,6 +3,12 @@
 //! données, stripe d'index et nœud de l'arbre ; seules les lignes modifiées
 //! depuis la dernière sauvegarde sont écrites. L'ancien `dispersal.json` est
 //! migré au premier chargement, puis renommé `dispersal.json.migre`.
+//!
+//! Copie de secours (`protocols.dispersion-transactionnelle#copie-secours`) :
+//! quand la base refuse une sauvegarde, l'état exact est écrit dans
+//! `dispersal.json` ; cette copie, plus récente que la base, est prise en
+//! premier au démarrage, et effacée à la première sauvegarde réussie.
+//! Surveillance de la base : `protocols.stockage-physique#surveillance-base`.
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -89,19 +95,22 @@ fn stripe_keys(stripes: &[StripeRec]) -> Vec<String> {
         .collect()
 }
 
-/// Lit l'état ; migre `dispersal.json` s'il est seul. `None` : aucun état.
+/// Lit l'état : `dispersal.json` d'abord (ancien format, ou copie de
+/// secours plus récente que la base), recopié dans la base ; sinon la base.
+/// `None` : aucun état.
 pub fn load(data_dir: &Path) -> Result<Option<DispersalState>, String> {
+    let json = json_path(data_dir);
+    if let Ok(bytes) = std::fs::read(&json) {
+        let mut st: DispersalState = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
+        // Base encore en échec : la copie reste, l'état est quand même rendu.
+        if save(data_dir, &mut st).is_ok() {
+            std::fs::rename(&json, json.with_extension("json.migre")).map_err(|e| e.to_string())?;
+        }
+        return Ok(Some(st));
+    }
     let c = open(data_dir)?;
     if !has_meta(&c)? {
-        let json = json_path(data_dir);
-        let Ok(bytes) = std::fs::read(&json) else {
-            return Ok(None);
-        };
-        let mut st: DispersalState = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
-        drop(c);
-        save(data_dir, &mut st)?;
-        std::fs::rename(&json, json.with_extension("json.migre")).map_err(|e| e.to_string())?;
-        return Ok(Some(st));
+        return Ok(None);
     }
     let meta: Vec<u8> = c
         .query_row("SELECT value FROM dispersal_meta WHERE name = 'state'", [], |r| r.get(0))
@@ -185,7 +194,7 @@ pub fn save(data_dir: &Path, st: &mut DispersalState) -> Result<(), String> {
     }
     let meta = serde_json::to_vec(&*st);
     for (user, stripes, index, levels) in taken {
-        let u = st.users.get_mut(&user).expect("Utilisateur présent");
+        let u = st.users.get_mut(&user).expect("user present");
         u.stripes = stripes;
         u.index = index;
         u.tree.levels = levels;
@@ -259,4 +268,93 @@ pub fn save(data_dir: &Path, st: &mut DispersalState) -> Result<(), String> {
     tx.commit().map_err(|e| e.to_string())?;
     *w = next;
     Ok(())
+}
+
+/// Délai entre deux copies de secours tant que la base refuse l'état.
+pub const FALLBACK_EVERY_S: u64 = 600;
+/// Échecs continus au-delà desquels l'alerte est levée.
+pub const SAVE_ALERT_AFTER_S: u64 = 300;
+
+/// Santé des sauvegardes de l'état de dispersion.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SaveHealth {
+    /// Premier échec de la série en cours.
+    pub failing_since: Option<u64>,
+    pub last_error: String,
+    /// Dernière copie de secours tentée, et son issue.
+    pub fallback_at: Option<u64>,
+    pub fallback_ok: Option<bool>,
+    /// Corruption constatée par le contrôle quotidien : plus aucune
+    /// écriture dans la base, copie de secours seulement.
+    pub corrupt: Option<(u64, String)>,
+    pub last_check: u64,
+}
+
+impl SaveHealth {
+    /// Alerte « sauvegarde de l'état impossible » à lever.
+    pub fn save_alert(&self, now: u64) -> bool {
+        self.corrupt.is_none() && self.failing_since.is_some_and(|t| now >= t + SAVE_ALERT_AFTER_S)
+    }
+}
+
+/// Écrit la copie de secours (atomique).
+pub fn write_fallback(data_dir: &Path, st: &DispersalState) -> Result<(), String> {
+    let json = json_path(data_dir);
+    let tmp = json.with_extension("json.tmp");
+    std::fs::write(&tmp, serde_json::to_vec(st).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+    std::fs::rename(&tmp, &json).map_err(|e| e.to_string())
+}
+
+/// Sauvegarde l'état ; en cas d'échec, copie de secours au premier échec,
+/// puis au plus toutes les [`FALLBACK_EVERY_S`] (toujours si `force`).
+pub fn persist(data_dir: &Path, st: &mut DispersalState, h: &mut SaveHealth, now: u64, force: bool) {
+    let res = match &h.corrupt {
+        Some(_) => Err("base du stockage corrompue".to_string()),
+        None => save(data_dir, st),
+    };
+    match res {
+        Ok(()) => {
+            h.failing_since = None;
+            h.last_error.clear();
+            h.fallback_at = None;
+            h.fallback_ok = None;
+            let json = json_path(data_dir);
+            if json.exists() {
+                let _ = std::fs::remove_file(json);
+            }
+        }
+        Err(e) => {
+            h.last_error = e;
+            let first = h.failing_since.is_none();
+            h.failing_since.get_or_insert(now);
+            if force || first || h.fallback_at.is_none_or(|t| now >= t + FALLBACK_EVERY_S) {
+                h.fallback_ok = Some(write_fallback(data_dir, st).is_ok());
+                h.fallback_at = Some(now);
+            }
+        }
+    }
+}
+
+/// Contrôle d'intégrité rapide de la base, en lecture seule.
+pub fn quick_check(data_dir: &Path) -> Result<(), String> {
+    let c = Connection::open_with_flags(db_path(data_dir), rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+        .map_err(|e| e.to_string())?;
+    c.busy_timeout(std::time::Duration::from_secs(60)).map_err(|e| e.to_string())?;
+    let mut q = c.prepare("PRAGMA quick_check").map_err(|e| e.to_string())?;
+    let rows: Vec<String> = q
+        .query_map([], |r| r.get::<_, String>(0))
+        .map_err(|e| e.to_string())?
+        .collect::<Result<_, _>>()
+        .map_err(|e| e.to_string())?;
+    if rows.len() == 1 && rows[0] == "ok" {
+        Ok(())
+    } else {
+        Err(rows.into_iter().take(3).collect::<Vec<_>>().join(" ; "))
+    }
+}
+
+/// Repère qui fait mettre la base de côté au prochain démarrage
+/// (`protocols.stockage-physique#reconstruction-index`).
+pub fn corrupt_marker(data_dir: &Path) -> PathBuf {
+    data_dir.join("store.sqlite.corrompue")
 }

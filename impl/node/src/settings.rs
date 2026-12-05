@@ -336,6 +336,14 @@ pub const FIELDS: &[Field] = &[
         "",
     ),
     f(
+        "Contrôles",
+        "redémarrage automatique si la base est corrompue",
+        "store_check.auto_restart",
+        Kind::Bool,
+        true,
+        "Après l'alerte « base du stockage corrompue », le Nœud redémarre seul : la base est mise de côté et l'index reconstruit en relisant les volumes (long sur de gros disques). Sinon, alerte seule : vous redémarrez quand vous le choisissez.",
+    ),
+    f(
         "Administration à distance",
         "administration à distance",
         "remote_admin",
