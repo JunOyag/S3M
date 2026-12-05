@@ -110,7 +110,10 @@ reprendre »).
 
 Ajout du 2026-11-25. Les alertes critiques du Nœud — défaillance d'un
 disque ([`securite.integrite-autoreparation#defaillance`](../05-securite/integrite-autoreparation.md#defaillance)),
-maintenance, horloge à vérifier (§ précédent) — sont envoyées à leur
+maintenance, horloge à vérifier (§ précédent), sauvegarde de l'état
+impossible et base du stockage corrompue
+([`protocols.stockage-physique`](../04-protocols/stockage-physique.md#surveillance-base),
+ajout du 2026-12-05) — sont envoyées à leur
 apparition, et de nouveau si elles disparaissent puis reviennent, sur les
 canaux de l'onglet « Alertes » de la configuration : fenêtre sur le bureau
 de la machine du Nœud (Windows, activée par défaut), appel HTTP POST
