@@ -2910,6 +2910,73 @@ fn frozen(sh: &Shared) -> bool {
 /// § Restauration automatique) : reprises à la reconnexion, Nœuds joints,
 /// sauvegarde du Nœud, copie locale de chaque Utilisateur. Enregistré à
 /// chaque tour ; reprend après un redémarrage.
+/// Reprise de l'état de dispersion depuis les catalogues publiés
+/// (`protocols.dispersion-transactionnelle#reprise-catalogue`).
+async fn resume_tick(sh: &Shared, fabric: &NetFabric, d: &mut DispersalState, now: u64) {
+    use crate::recovery::{resume_snapshot, resume_user, Net, RESUME_TIMEOUT_S};
+    let Some(mut r) = d.resume.clone() else { return };
+    let net = Net {
+        server: &fabric.server,
+        dht: &fabric.dht,
+        cfg: &sh.config.dispersal,
+        addrs: &sh.addrs,
+    };
+    let late = now >= r.started_at + RESUME_TIMEOUT_S;
+    if !r.announced {
+        r.announced = true;
+        note(sh, format!("dispersal state missing: resuming it from the published catalogs of {} user(s)", r.users.len()));
+    }
+    if !r.snapshot_done {
+        match resume_snapshot(&sh.service, d, &net, now).await {
+            Ok(found) => {
+                r.snapshot_done = true;
+                if found {
+                    note(sh, format!("node backup read again: {} blacklisted node(s) restored", d.upkeep.blacklist.len()));
+                }
+            }
+            Err(e) if late => {
+                r.snapshot_done = true;
+                note(sh, format!("node backup unreadable ({e}): blacklist not restored"));
+            }
+            Err(_) => {}
+        }
+    }
+    for u in r.users.clone() {
+        let Some(id) = hex::decode(&u).ok().and_then(|b| <[u8; 32]>::try_from(b).ok()) else {
+            r.users.retain(|x| *x != u);
+            continue;
+        };
+        let Some(salt) = sh.service.lock().unwrap().users.get(&id).map(|a| a.salt.clone()) else {
+            r.users.retain(|x| *x != u);
+            sh.service.lock().unwrap().restoring.remove(&id);
+            continue;
+        };
+        let outcome = match resume_user(&sh.service, d, &net, id, &salt, now).await {
+            Ok(Some(n)) => {
+                r.stripes += n;
+                Some(format!("user {}...: {n} stripe(s) resumed from the published catalog", &u[..16]))
+            }
+            Ok(None) => Some(format!("user {}...: no published catalog, files dispersed again", &u[..16])),
+            Err(e) if late => Some(format!("user {}...: catalog not read within 10 min ({e}), files dispersed again", &u[..16])),
+            Err(_) => None,
+        };
+        if let Some(msg) = outcome {
+            r.users.retain(|x| *x != u);
+            sh.service.lock().unwrap().restoring.remove(&id);
+            note(sh, msg);
+        }
+    }
+    if r.users.is_empty() && r.snapshot_done {
+        d.resume = None;
+        // Première réconciliation, aussitôt (`node.PartnerAccount#reconciliation`).
+        d.upkeep.reconciled.clear();
+        d.upkeep.first_pass = sh.service.lock().unwrap().partners.keys().map(hex::encode).collect();
+        note(sh, format!("dispersal state resumed: {} stripe(s); reconciliation with every partner", r.stripes));
+    } else {
+        d.resume = Some(r);
+    }
+}
+
 async fn restore_tick(sh: &Shared, fabric: &NetFabric, d: &mut DispersalState, now: u64) {
     use crate::recovery::{restore_snapshot, restore_user, was_attached, Net, ABSENT_AFTER_S};
     let net = Net {
@@ -3310,8 +3377,27 @@ pub async fn start_with(
     }
     service.rebuild_emergency(system_clock()());
     let service = Arc::new(crate::service_lock::ServiceLock::new(service));
-    let fresh = !state_path(&config).exists() && !crate::dispersal_db::exists(&config.data_dir);
+    let had_dispersal = crate::dispersal_db::exists(&config.data_dir);
+    let fresh = !state_path(&config).exists() && !had_dispersal;
     let mut dispersal = load_dispersal(&config)?;
+    // État de dispersion perdu, Nœud intact : reprise depuis les catalogues
+    // publiés (`protocols.dispersion-transactionnelle#reprise-catalogue`).
+    if state_path(&config).exists() && !had_dispersal && dispersal.resume.is_none() {
+        let users: Vec<String> = service.lock().unwrap().users.keys().map(hex::encode).collect();
+        if !users.is_empty() {
+            dispersal.resume = Some(crate::recovery::ResumeState {
+                started_at: system_clock()(),
+                users,
+                ..Default::default()
+            });
+        }
+    }
+    if let Some(r) = &dispersal.resume {
+        let mut s = service.lock().unwrap();
+        for u in r.users.iter().filter_map(|u| hex::decode(u).ok()?.try_into().ok()) {
+            s.restoring.insert(u);
+        }
+    }
     reconcile(&service, &mut dispersal, system_clock()());
 
     let parse = |s: &str| {
@@ -3650,6 +3736,7 @@ pub async fn start_with(
                 let mut d = sh.dispersal.lock().await;
                 let _cycle = CycleMark::start(&sh, now);
                 restore_tick(&sh, &fabric, &mut d, now).await;
+                resume_tick(&sh, &fabric, &mut d, now).await;
                 if frozen(&sh) {
                     if let Err(e) = save_dispersal(&sh.config, &mut d) {
                         eprintln!("saving dispersal state: {e}");
