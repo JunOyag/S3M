@@ -912,7 +912,7 @@ entries:
       (deploiement.packaging).
   protocols.stockage-physique:
     kind: narrative
-    status: done
+    status: in_progress
     owner: codex
     tests:
       - disk_faults::a_lost_or_corrupted_database_is_rebuilt_from_the_containers
@@ -928,6 +928,7 @@ entries:
       - tests::compaction_snapshots_state_and_owner_purge_cleans_all_volumes
       - tests::allocates_slots_in_container_sequence_order
     notes: >-
+      RÉVISION 2026-12-05 (à implémenter) : #surveillance-base — alerte « sauvegarde de l'état impossible » après 5 min d'échecs ; PRAGMA quick_check quotidien (lecture seule), copie de secours puis alerte « base du stockage corrompue » ; réglage store_check.auto_restart (non par défaut).
       Convention bitmap arbitrée : LSB = slot d'indice inférieur.
       Tests Rust du composant node; validation cargo test, clippy, fmt et
       mkdocs build --strict réussies.

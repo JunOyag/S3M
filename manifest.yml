@@ -1155,6 +1155,7 @@ pages:
     path: 04-protocols/stockage-physique.md
     title: "Stockage Physique des Blocs sur Volume"
     section: "§4.4 (ajout post-V2)"
+    refs: [deploiement.packaging, protocols.dispersion-transactionnelle]
     verified_by:
       - tests::layout_limits_and_bitmap_mapping_are_exact
       - tests::allocator_checks_containers_by_sequence_before_slot_index
