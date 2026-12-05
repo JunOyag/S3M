@@ -36,6 +36,7 @@ async fn fraud_absence_and_local_corruption_are_repaired_automatically() {
         idle_timeout_s: 100,
         grace_s: 0,
         min_confirmations: 0,
+        publish_interval_s: 0,
     };
     let ucfg = UpkeepConfig {
         challenges_per_cycle: 64,
@@ -228,6 +229,7 @@ async fn unplaced_fragments_are_completed_at_the_next_cycle() {
         idle_timeout_s: 100,
         grace_s: 0,
         min_confirmations: 1,
+        publish_interval_s: 0,
     };
     let ucfg = UpkeepConfig {
         challenges_per_cycle: 0,
@@ -332,6 +334,7 @@ async fn filler_fills_the_quota_is_checked_and_released_on_demand() {
         idle_timeout_s: 100,
         grace_s: 0,
         min_confirmations: 1,
+        publish_interval_s: 0,
     };
     let ucfg = UpkeepConfig {
         challenges_per_cycle: 8,
@@ -424,6 +427,23 @@ async fn filler_fills_the_quota_is_checked_and_released_on_demand() {
     assert_eq!(held(&p0), 4, "compté plein");
 }
 
+/// Le remplissage est contrôlé à tour de rôle par partenaire : un nouveau
+/// partenaire est contrôlé dès le premier cycle, même si un ancien garde
+/// des centaines de fragments.
+#[test]
+fn filler_challenges_alternate_between_partners() {
+    let mut fillers = std::collections::BTreeMap::new();
+    fillers.insert("aa".to_string(), (0..624u64).map(|i| (i, format!("a{i}"))).collect::<Vec<_>>());
+    fillers.insert("bb".to_string(), vec![(1000, "b0".to_string()), (1001, "b1".to_string())]);
+    fillers.insert("cc".to_string(), vec![]);
+    let all = interleaved(&fillers);
+    assert_eq!(all.len(), 626);
+    let first: Vec<&str> = all.iter().take(4).map(|(p, _, _)| p.as_str()).collect();
+    assert_eq!(first, ["aa", "bb", "aa", "bb"]);
+    assert_eq!((all[1].1, all[3].1), (1000, 1001));
+    assert!(all[4..].iter().all(|(p, _, _)| p == "aa"));
+}
+
 /// Partenaires mis en retrait à tort : réhabilités, manquements effacés.
 #[test]
 fn retired_partners_can_be_rehabilitated() {
@@ -448,7 +468,7 @@ fn retired_partners_can_be_rehabilitated() {
 /// avec de la place rien n'est déposé.
 #[tokio::test(flavor = "multi_thread")]
 async fn orphan_fragments_are_reconciled_and_full_partners_are_not_failures() {
-    let cfg = EngineConfig { k: 2, coef: 1, idle_timeout_s: 100, grace_s: 0, min_confirmations: 2 };
+    let cfg = EngineConfig { k: 2, coef: 1, idle_timeout_s: 100, grace_s: 0, min_confirmations: 2, publish_interval_s: 0 };
     let ucfg = UpkeepConfig { challenges_per_cycle: 0, ..Default::default() };
     let clock: Arc<dyn Fn() -> u64 + Send + Sync> = Arc::new(|| 1_000);
     let listen: libp2p::Multiaddr = "/ip4/127.0.0.1/tcp/0".parse().unwrap();
@@ -521,5 +541,18 @@ async fn orphan_fragments_are_reconciled_and_full_partners_are_not_failures() {
     assert_eq!(left.len(), known, "orphelin libéré au second passage");
     assert!(!left.contains(&oh));
     assert_eq!(service.lock().unwrap().partners[&holder].ledger.hosted_for_partner, known as u64);
+
+    // Première passe après une reprise : aussitôt, même sans sauvegarde du
+    // Nœud ; un fragment référencé que le partenaire ne garde pas (déplacé
+    // après la dernière publication) est oublié sans manquement.
+    state.snapshot.stripe = None;
+    let me = hex::encode(pk(&USER));
+    let stale = (9u16, hex::encode([0xEE; 32]), hex::encode(holder));
+    state.users.get_mut(&me).unwrap().stripes[0].parity.push(stale.clone());
+    state.upkeep.first_pass.insert(hex::encode(holder));
+    run_upkeep(&service, &mut state, &fabric, &cfg, &ucfg, 1_110).await;
+    assert!(!state.users[&me].stripes[0].parity.contains(&stale), "référence périmée oubliée");
+    assert!(state.upkeep.first_pass.is_empty());
+    assert_eq!(service.lock().unwrap().partners[&holder].failures, 0, "sans manquement");
     drop(servers);
 }

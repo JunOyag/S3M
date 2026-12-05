@@ -40,7 +40,8 @@ l'ancienne version reste intégralement valide et récupérable.
    l'ancienne version.
 5. **Reprise après crash** : chaque étape est journalisée
    ([`node.MutationLog`](../02-schemas/node/MutationLog.md)) ; adressage par
-   hash ⇒ reprise idempotente.
+   hash ⇒ reprise idempotente. État de dispersion entièrement perdu :
+   voir [reprise depuis le catalogue publié](#reprise-catalogue).
 
 ## Orchestration par le Nœud {: #orchestration }
 
@@ -71,10 +72,15 @@ Précisions d'implémentation (2026-11-20, `impl/SPEC_GAPS.md`) :
 - **Arbre d'index** : un `IndexNode` tient dans un bloc chiffré
   ([`crypto.k-dispersal`](../03-crypto/k-dispersal.md)) ; il forme le bloc 0
   d'un stripe complet dont les k−1 autres blocs de données sont du padding,
-  si bien que k fragments quelconques parmi N suffisent à le relire. L'arbre
-  est réémis entièrement à chaque changement du catalogue (copy-on-write :
-  les stripes de données inchangés sont repris tels quels) ; les anciens
-  stripes d'index sont purgés après un délai de grâce de 3 600 s.
+  si bien que k fragments quelconques parmi N suffisent à le relire. Seuls
+  les nœuds touchés par un changement du catalogue sont réémis, avec leurs
+  ancêtres ([`protocols.index-adaptatif`](index-adaptatif.md#copy-on-write),
+  révision du 2026-12-05) ; les stripes d'index remplacés sont purgés après
+  un délai de grâce de 3 600 s.
+- **Cadence** : les changements du catalogue sont regroupés ; une
+  publication a lieu au plus toutes les `dispersal.publish_interval_s`
+  secondes (600 par défaut, 60 au moins), à la première occasion une fois
+  ce délai écoulé (ajout du 2026-12-05).
 - **Publication** : `DispersalRootPointer` (avec `dispersal_root_stripe`)
   chiffré sous `K_attach`, signé par `sig_priv_dispersal`, publié sous
   `SHA-256(K_attach)` puis republié selon
@@ -99,7 +105,55 @@ plus anciennes copies sont abandonnées), quel que soit l'accès aux fichiers.
 
 Un bloc libéré par l'Utilisateur (`ReleaseBlocks`) perd aussitôt sa copie.
 Le Nœud tient « pas encore dispersé » pour tout bloc en file ou en attente
-de stripe, y compris pendant un cycle de dispersion.
+de stripe, y compris pendant un cycle de dispersion, et pour tout bloc
+dispersé qui ne figure pas encore dans un catalogue publié (cadence
+ci-dessus) : jusque-là, le chemin de secours ne le retrouverait pas
+(révision du 2026-12-05).
+
+## Reprise depuis le catalogue publié {: #reprise-catalogue }
+
+Ajout du 2026-12-05. L'état de dispersion du Nœud peut être perdu alors que
+les blocs des Utilisateurs et l'état du Nœud sont intacts (base du stockage
+illisible, fichier effacé). Tout redisperser laisserait les anciens
+fragments chez les partenaires jusqu'à la réconciliation et doublerait le
+trafic. Au démarrage, si l'état de dispersion est absent alors que des
+Utilisateurs sont rattachés, le Nœud le reprend depuis ses catalogues
+publiés :
+
+1. L'Utilisateur passe en restauration : ni dispersion ni publication pour
+   lui pendant la reprise ; les blocs reçus entre-temps attendent.
+2. Le Nœud lit son catalogue en DHT et l'arbre d'index, comme la
+   [restauration automatique](../07-deploiement/disaster-recovery.md#automatique),
+   et reprend ses groupes ([`protocols.index-adaptatif`](index-adaptatif.md#copy-on-write)).
+3. Les stripes de données sont repris **depuis le catalogue seul**, sans
+   relire les données, puisque les blocs sont sur place. Un bloc absent
+   localement est laissé à l'auto-réparation
+   ([`securite.integrite-autoreparation`](../05-securite/integrite-autoreparation.md)).
+4. Les blocs locaux absents du catalogue (reçus après la dernière
+   publication) repassent en attente de dispersion.
+5. La liste noire ([`securite.blacklist-fraude`](../05-securite/blacklist-fraude.md))
+   est reprise de la sauvegarde du Nœud publiée en DHT
+   ([snapshot](../07-deploiement/disaster-recovery.md#snapshot)).
+6. Une réconciliation a lieu aussitôt avec chaque partenaire joignable
+   ([`node.PartnerAccount`](../02-schemas/node/PartnerAccount.md#reconciliation),
+   première passe après une reprise).
+
+Catalogue absent, illisible, ou pas relu en **10 min** : l'Utilisateur est
+redispersé entièrement (comportement antérieur), et le journal le signale.
+
+### Copie de secours de l'état {: #copie-secours }
+
+Ajout du 2026-12-05. L'état de dispersion est gardé dans la base du
+stockage ([`protocols.stockage-physique`](stockage-physique.md#surveillance-base)).
+Quand une sauvegarde y échoue, le Nœud écrit son état exact, en mémoire,
+dans `dispersal.json` : au premier échec, puis au plus toutes les 10 min
+tant que l'échec dure, et à l'arrêt. Cette copie est effacée à la première
+sauvegarde réussie dans la base (une copie périmée ferait repartir le Nœud
+d'un état plus ancien que son catalogue publié). Au démarrage, l'état est
+pris dans la copie de secours si elle existe (elle n'existe que si la base
+a refusé une sauvegarde depuis la dernière réussie : elle est donc plus
+récente), puis recopié dans la base ; sinon dans la base ; sinon repris
+depuis les catalogues publiés (ci-dessus).
 
 ## Cas d'usage de ce protocole
 

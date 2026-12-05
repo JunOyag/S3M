@@ -41,20 +41,56 @@ fn protocols_and_noise_prologue_are_specific_to_each_network() {
     assert!(!is_foreign_identify("/ipfs/id/1.0.0", m));
 }
 
+/// Forme d'une adresse d'amorçage : `/ip4|ip6|dns*/<hôte>/tcp/<port>/p2p/<PeerId Ed25519>`.
+fn assert_bootstrap_addr(a: &str) {
+    let parts: Vec<&str> = a.split('/').collect();
+    assert_eq!(parts.len(), 7, "{a}");
+    assert!(parts[0].is_empty(), "{a}");
+    match parts[1] {
+        "ip4" => {
+            parts[2].parse::<std::net::Ipv4Addr>().expect(a);
+        }
+        "ip6" => {
+            parts[2].parse::<std::net::Ipv6Addr>().expect(a);
+        }
+        "dns" | "dns4" | "dns6" => assert!(!parts[2].is_empty(), "{a}"),
+        p => panic!("protocole d'adresse inattendu {p} : {a}"),
+    }
+    assert_eq!(parts[3], "tcp", "{a}");
+    assert!(parts[4].parse::<u16>().is_ok_and(|p| p != 0), "{a}");
+    assert_eq!(parts[5], "p2p", "{a}");
+    // PeerId Ed25519 en base58 : préfixe 12D3KooW, 52 caractères.
+    let id = parts[6];
+    assert!(id.starts_with("12D3KooW") && id.len() == 52, "{a}");
+    assert!(
+        id.chars().all(|c| c.is_ascii_alphanumeric() && !"0OIl".contains(c)),
+        "{a}"
+    );
+}
+
+/// S'adapte au contenu de `boot_mainnet.rs` / `boot_testnet.rs` : chaque
+/// réseau a sa liste, non vide, bien formée, sans doublon ni adresse commune.
 #[test]
 fn each_network_has_its_trusted_bootstrap_list() {
-    assert_eq!(
-        bootstrap(Network::Mainnet),
-        &["/ip4/82.236.27.159/tcp/24500/p2p/12D3KooWR7WEoLMhreDWAf4KSnZuY2BYYYNeSH69Xpb4vLBAHH8d"]
-    );
-    assert_eq!(
-        bootstrap(Network::Testnet),
-        &["/ip4/82.236.27.159/tcp/20885/p2p/12D3KooWCtudj9sVgBHZg3hgxh3qvAnEKojWLurU87ELeMBANL4Q"]
-    );
+    let (m, t) = (Network::Mainnet, Network::Testnet);
+    assert_eq!(bootstrap(m), s3m_protocol::boot_mainnet::TRUSTED);
+    assert_eq!(bootstrap(t), s3m_protocol::boot_testnet::TRUSTED);
+    for n in [m, t] {
+        let list = bootstrap(n);
+        assert!(!list.is_empty(), "{n:?}");
+        list.iter().for_each(|a| assert_bootstrap_addr(a));
+        let uniq: std::collections::BTreeSet<_> = list.iter().collect();
+        assert_eq!(uniq.len(), list.len(), "doublon dans {n:?}");
+    }
+    assert!(bootstrap(m).iter().all(|a| !bootstrap(t).contains(a)));
+
+    // Liste effective : la liste de confiance d'abord, puis la
+    // configuration, sans doublon.
     let extra = "/ip4/203.0.113.1/tcp/4001/p2p/12D3KooWR7WEoLMhreDWAf4KSnZuY2BYYYNeSH69Xpb4vLBAHH8d".to_string();
-    let all = bootstrap_with(Network::Testnet, &[extra.clone(), bootstrap(Network::Testnet)[0].to_string()]);
-    assert_eq!(all.len(), 2);
-    assert_eq!(all[1], extra);
+    let trusted: Vec<String> = bootstrap(t).iter().map(|s| s.to_string()).collect();
+    let all = bootstrap_with(t, &[extra.clone(), trusted[0].clone(), extra.clone()]);
+    assert_eq!(all[..trusted.len()], trusted[..]);
+    assert_eq!(all[trusted.len()..], [extra]);
 }
 
 /// Clé d'index par IP publique (`network.decouverte-noeuds#meme-ip`) :

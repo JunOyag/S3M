@@ -86,7 +86,10 @@ de 30 s, des **fragments de remplissage** de 64 Kio, pseudo-aléatoires
 sous une clé dérivée de `priv_node` que lui seul connaît
 (`SHA-256(clé ‖ indice ‖ j)`, j = 0…2047) : il les régénère sans les
 stocker. Ils sont contrôlés comme les autres fragments
-([`securite.pos-challenges`](../../05-securite/pos-challenges.md)) et, quand
+([`securite.pos-challenges`](../../05-securite/pos-challenges.md)), **à tour
+de rôle par partenaire** (un fragment de chacun, puis le suivant de chacun :
+un nouveau partenaire est contrôlé dès ses premiers cycles, ajout du
+2026-12-05) et, quand
 un vrai fragment ne trouve plus de place (`QuotaExceeded` à Q atteint),
 libérés par avis de suppression ([`protocols.tombstones`](../../04-protocols/tombstones.md))
 au cycle suivant, 16 à la fois. Remplir coûte de l'espace disque réel aux
@@ -162,6 +165,16 @@ Ce passage n'a jamais lieu pendant une restauration, ni avant la première
 sauvegarde du Nœud : les données des utilisateurs pas encore restaurés
 passeraient pour orphelines. Une restauration de la sauvegarde du Nœud
 relance la réconciliation de chaque partenaire.
+
+**Première passe après une reprise** (ajout du 2026-12-05) : après une
+restauration depuis la seed ou une
+[reprise de l'état de dispersion](../../04-protocols/dispersion-transactionnelle.md#reprise-catalogue),
+la réconciliation a lieu aussitôt avec chaque partenaire joignable, même
+sans sauvegarde du Nœud refaite. Un fragment que ce Nœud référence mais que
+P ne garde pas (déplacé par une réparation après la dernière publication du
+catalogue) est **oublié sans manquement**, puis replacé par la réparation.
+Hors de cette passe, un fragment perdu par P reste un manquement, constaté
+par les contrôles.
 
 ### Manquements {: #manquements }
 

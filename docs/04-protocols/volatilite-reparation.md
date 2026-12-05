@@ -40,8 +40,9 @@ d'un jour par défaut). Le fragment réparé est **définitivement** confié au
 nouveau partenaire ; c'est la copie de l'absent qui est purgée par tombstone
 quand il redevient joignable (même redondance finale que la suppression des
 copies temporaires, sans double comptabilité). Les stripes d'index, sans
-copie locale, ne sont pas réparés fragment par fragment : l'arbre est réémis
-([`protocols.dispersion-transactionnelle`](dispersion-transactionnelle.md#orchestration)).
+copie locale, ne sont pas réparés fragment par fragment : le nœud d'index
+touché est réémis avec ses ancêtres
+([`protocols.index-adaptatif`](index-adaptatif.md#copy-on-write)).
 
 Ce parcours s'applique aux **absences simples** (timeout/indisponibilité) —
 à distinguer du cas de fraude cryptographique avérée, traité dans

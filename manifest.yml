@@ -430,6 +430,7 @@ pages:
     fbs: "schemas/node/NodeManifest.fbs#PartnerAccount"
     refs: []
     verified_by:
+      - upkeep::orphan_fragments_are_reconciled_and_full_partners_are_not_failures
       - schemas::every_generated_table_builds_and_verifies
 
   - id: node.NodeConfig
@@ -854,8 +855,10 @@ pages:
     path: 04-protocols/index-adaptatif.md
     title: "Arbre d'Index Adaptatif"
     section: "§3.6"
-    refs: [dispersal.IndexNode, dispersal.Stripe]
+    refs: [dispersal.IndexNode, dispersal.Stripe, dispersal.Partner, crypto.k-dispersal]
     verified_by:
+      - dispersal_engine::regroup_keeps_groups_stable_merges_and_appends
+      - dispersal_engine::only_touched_index_nodes_are_reemitted_and_publication_is_batched
       - index::branching_factor_is_measured_for_n16
       - index::one_tib_needs_three_indirection_levels
       - index::depth_grows_only_when_needed
@@ -867,8 +870,11 @@ pages:
     path: 04-protocols/dispersion-transactionnelle.md
     title: "Protocole Transactionnel de Dispersion"
     section: "§3.7"
-    refs: [dispersal.Stripe, dispersal.DispersalManifest, protocols.tombstones]
+    refs: [dispersal.Stripe, dispersal.DispersalManifest, protocols.tombstones, protocols.index-adaptatif, deploiement.disaster-recovery, securite.integrite-autoreparation, securite.blacklist-fraude, node.PartnerAccount]
     verified_by:
+      - dispersal_db::backup_copy_is_written_on_failure_preferred_at_start_and_removed_on_success
+      - dispersal_engine::only_touched_index_nodes_are_reemitted_and_publication_is_batched
+      - dispersal_db::dispersal_state_round_trips_through_sqlite_with_removals
       - dispersion::parent_waits_for_k_plus_2_confirmations_on_every_child
       - dispersion::bottom_up_then_commit_only_after_root_confirmed
       - dispersion::journal_replay_is_idempotent
@@ -1109,7 +1115,7 @@ pages:
     path: 04-protocols/volatilite-reparation.md
     title: "Gestion de la Volatilité & Sur-redondance"
     section: "§4.2"
-    refs: [protocols.erasure-coding]
+    refs: [protocols.erasure-coding, protocols.index-adaptatif]
     verified_by:
       - volatility::repair_triggers_when_available_parity_drops_below_k_plus_2
       - volatility::partners_offline_more_than_six_months_are_purged
@@ -1150,7 +1156,10 @@ pages:
     path: 04-protocols/stockage-physique.md
     title: "Stockage Physique des Blocs sur Volume"
     section: "§4.4 (ajout post-V2)"
+    refs: [deploiement.packaging, protocols.dispersion-transactionnelle]
     verified_by:
+      - dispersal_db::quick_check_reports_a_corrupt_database
+      - dispersal_db::flagged_database_is_set_aside_at_the_next_start
       - tests::layout_limits_and_bitmap_mapping_are_exact
       - tests::allocator_checks_containers_by_sequence_before_slot_index
       - tests::writes_fixed_sparse_container_and_persists_location

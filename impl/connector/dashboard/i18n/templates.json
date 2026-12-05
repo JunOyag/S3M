@@ -369,5 +369,7 @@
 ["msg.origin_identity_moved", "identité d'origine rangée dans {path}", "original identity moved to {path}", "원래 신원을 {path}(으)로 옮겼습니다"],
 ["msg.origin_identity_move_later", "rangement de l'identité d'origine reporté au prochain démarrage : {error}", "moving the original identity postponed to the next start: {error}", "원래 신원 이동을 다음 시작으로 미룹니다: {error}"],
 ["node.lock_held_long", "verrou du Nœud gardé {secs} s ({place})", "Node lock held for {secs} s ({place})", "노드 잠금을 {secs}초 동안 유지함({place})"],
-["node.slow_request", "requête lente ({kind}) : {secs} s, dont {wait} s d'attente du verrou", "slow request ({kind}): {secs} s, including {wait} s waiting for the lock", "느린 요청({kind}): {secs}초, 그중 잠금 대기 {wait}초"]
+["node.slow_request", "requête lente ({kind}) : {secs} s, dont {wait} s d'attente du verrou", "slow request ({kind}): {secs} s, including {wait} s waiting for the lock", "느린 요청({kind}): {secs}초, 그중 잠금 대기 {wait}초"],
+["store.save_failing_since", "Depuis {0} min, l'état de dispersion ne peut plus être enregistré dans la base du stockage : {1}", "For {0} min, the dispersal state can no longer be saved in the storage database: {1}", "{0}분 전부터 분산 상태를 저장소 데이터베이스에 저장할 수 없습니다: {1}"],
+["store.corrupt_found", "Le contrôle quotidien a trouvé la base du stockage corrompue : {0}", "The daily check found the storage database corrupt: {0}", "일일 점검에서 저장소 데이터베이스가 손상된 것을 발견했습니다: {0}"]
 ]

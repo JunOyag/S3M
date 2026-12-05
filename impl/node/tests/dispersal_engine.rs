@@ -63,6 +63,7 @@ async fn node_disperses_publishes_and_data_survives_total_node_loss() {
         idle_timeout_s: 100,
         grace_s: 0,
         min_confirmations: 0,
+        publish_interval_s: 0,
     };
     let clock: Arc<dyn Fn() -> u64 + Send + Sync> = Arc::new(|| 1_000);
     let listen: libp2p::Multiaddr = "/ip4/127.0.0.1/tcp/0".parse().unwrap();
@@ -312,4 +313,219 @@ fn redundancy_rate_counts_placed_parity_per_stripe() {
     assert_eq!(redundancy(&state, 4), Some((300.0, 300.0)));
     state.users.get_mut("u").unwrap().pending = vec!["b".into(); 4];
     assert_eq!(redundancy(&state, 4), Some((150.0, 0.0)));
+}
+
+/// Regroupement stable des feuilles (`protocols.index-adaptatif#copy-on-write`).
+#[test]
+fn regroup_keeps_groups_stable_merges_and_appends() {
+    let keys = |r: std::ops::Range<u32>| r.map(|i| format!("s{i}")).collect::<Vec<_>>();
+    let mut groups = Vec::new();
+    let mut uid = 0;
+    regroup(&mut groups, &keys(0..25), 10, &mut uid);
+    let sizes = |g: &Vec<TreeNode>| g.iter().map(|n| n.members.len()).collect::<Vec<_>>();
+    assert_eq!(sizes(&groups), vec![10, 10, 5]);
+    // Empreintes posées : comme après une émission.
+    for g in groups.iter_mut() {
+        g.digest = "d".into();
+    }
+    // Ajout : seul le dernier groupe change, puis un nouveau groupe.
+    regroup(&mut groups, &keys(0..32), 10, &mut uid);
+    assert_eq!(sizes(&groups), vec![10, 10, 10, 2]);
+    assert_eq!((groups[0].digest.as_str(), groups[1].digest.as_str()), ("d", "d"));
+    assert!(groups[2].digest.is_empty() && groups[3].uid == 4);
+    for g in groups.iter_mut() {
+        g.digest = "d".into();
+    }
+    // Retrait au milieu : le groupe touché seulement, pas de décalage.
+    let mut k = keys(0..32);
+    k.retain(|x| x != "s12");
+    regroup(&mut groups, &k, 10, &mut uid);
+    assert_eq!(sizes(&groups), vec![10, 9, 10, 2]);
+    assert_eq!(groups[0].digest, "d");
+    assert!(groups[1].digest.is_empty());
+    assert_eq!(groups[2].digest, "d");
+    // Deux voisins qui tiennent dans fanout / 2 : fusionnés ; vides retirés.
+    let k: Vec<String> = ["s0", "s1", "s20", "s21", "s30"].iter().map(|s| s.to_string()).collect();
+    regroup(&mut groups, &k, 10, &mut uid);
+    assert_eq!(sizes(&groups), vec![5]);
+}
+
+/// Réémission partielle de l'arbre, publications regroupées et « pas
+/// encore dispersé » jusqu'à la publication.
+#[tokio::test(flavor = "multi_thread")]
+async fn only_touched_index_nodes_are_reemitted_and_publication_is_batched() {
+    let mut cfg = EngineConfig {
+        k: 2,
+        coef: 2,
+        idle_timeout_s: 100,
+        grace_s: 0,
+        min_confirmations: 0,
+        publish_interval_s: 0,
+    };
+    let clock: Arc<dyn Fn() -> u64 + Send + Sync> = Arc::new(|| 1_000);
+    let listen: libp2p::Multiaddr = "/ip4/127.0.0.1/tcp/0".parse().unwrap();
+    let mut partners: Partners = Vec::new();
+    let mut servers = Vec::new();
+    let mut addrs = HashMap::new();
+    let mut service = NodeService::new(NODE);
+    service.partner_policy.trust_initial_blocks = 10_000;
+    for i in 0..4u8 {
+        let seed = [0x60 + i; 32];
+        let mut ps = NodeService::new(seed);
+        ps.partner_policy.trust_initial_blocks = 10_000;
+        ps.partners.insert(pk(&NODE), PartnerState::default());
+        let ps = Arc::new(s3m_node::service_lock::ServiceLock::new(ps));
+        let s = BlockServer::start(seed, listen.clone(), ps.clone(), clock.clone()).await.unwrap();
+        addrs.insert(pk(&seed), s.listen_addr().await.unwrap().to_string());
+        service.partners.insert(pk(&seed), PartnerState::default());
+        partners.push(ps);
+        servers.push(s);
+    }
+    service.users.insert(
+        pk(&USER),
+        UserAccount { salt: SALT.to_vec(), quota_bytes: 1 << 34, used_bytes: 0, root: [0; 32] },
+    );
+    let service = Arc::new(s3m_node::service_lock::ServiceLock::new(service));
+    let mut n = 0u32;
+    let mut put = |count: u32| {
+        let mut s = service.lock().unwrap();
+        let mut last = [0u8; 32];
+        for _ in 0..count {
+            n += 1;
+            let mut b = vec![0u8; 65_536];
+            b[..4].copy_from_slice(&n.to_le_bytes());
+            let h = hash_sha256(&b);
+            s.store.put(Space::UserBlock, &pk(&USER), &h, &b).unwrap();
+            s.dispersal_queue.push((pk(&USER), h));
+            last = h;
+        }
+        last
+    };
+    let dht = DhtNode::start(DhtConfig {
+        node_seed: NODE,
+        listen: listen.clone(),
+        bootstrap: vec![],
+        vdf: Arc::new(|_, _| Ok(true)),
+        clock: clock.clone(),
+    })
+    .await
+    .unwrap();
+    let fabric = NetFabric {
+        server: Arc::new(BlockServer::start(NODE, listen, service.clone(), clock).await.unwrap()),
+        dht: Arc::new(dht),
+        service: service.clone(),
+        addrs: Arc::new(Mutex::new(addrs)),
+        excluded: Default::default(),
+    };
+    let mut state = DispersalState::default();
+    let me = hex::encode(pk(&USER));
+
+    // 65 stripes : deux feuilles (60 + 5) sous la racine.
+    put(130);
+    let r = run_cycle(&service, &mut state, &fabric, &cfg, 1_000).await;
+    assert_eq!((r.stripes_dispersed, r.published), (65, 1), "{r:?}");
+    let u = &state.users[&me];
+    assert_eq!(u.tree.levels.len(), 1);
+    assert_eq!(u.tree.levels[0].iter().map(|g| g.members.len()).collect::<Vec<_>>(), vec![60, 5]);
+    assert_eq!(u.index.len(), 3, "deux feuilles + racine");
+    let first = u.index[0].id.clone();
+    let second = u.index[1].id.clone();
+    let root = u.index[2].id.clone();
+
+    // Un stripe de plus : seule la seconde feuille et la racine changent.
+    put(2);
+    let r = run_cycle(&service, &mut state, &fabric, &cfg, 1_100).await;
+    assert_eq!((r.stripes_dispersed, r.published), (1, 1), "{r:?}");
+    let u = &state.users[&me];
+    assert_eq!(u.index[0].id, first, "feuille intacte reprise telle quelle");
+    assert_ne!(u.index[1].id, second);
+    assert_ne!(u.index[2].id, root);
+    // Ancienne seconde feuille et ancienne racine purgées (grâce nulle) :
+    // 2 stripes × 4 fragments.
+    assert_eq!(r.purged, 8, "{r:?}");
+
+    // Catalogue publié lisible : deux feuilles, 66 stripes.
+    let k_attach = derive_k_attach_as_node(&NODE, &pk(&USER), &SALT).unwrap();
+    let env = fabric.dht.get(dispersal_dht_key(&k_attach).to_vec()).await.unwrap().unwrap();
+    let pointer = open_dispersal_entry(&k_attach, &env).unwrap();
+    let kdc = derive_k_dispersal_content(&k_attach).unwrap();
+    let root_blocks = rebuild(&pointer.root_stripe, &partners, cfg.coef);
+    let manifest = decode_manifest(&open_index_node(&kdc, &pointer.salt, &CURRENT_HEADER, &root_blocks[0]).unwrap()).unwrap();
+    assert!(!manifest.root.is_leaf);
+    let mut total = 0;
+    for child in &manifest.root.entries {
+        let blocks = rebuild(child, &partners, cfg.coef);
+        let clear = open_index_node(&kdc, &child.encryption_salt.unwrap(), &CURRENT_HEADER, &blocks[0]).unwrap();
+        let node = decode_index_node(&clear).unwrap();
+        assert!(node.is_leaf);
+        for s in &node.entries {
+            for b in s.blocks.iter().filter(|b| b.partner_id != 0) {
+                assert!(manifest.partners.iter().any(|p| p.partner_id == b.partner_id), "partner_id dans la table");
+            }
+        }
+        total += node.entries.len();
+    }
+    assert_eq!(total, 66);
+
+    // Publications regroupées : le stripe suivant attend 600 s ; ses blocs
+    // restent « pas encore dispersés » jusque-là.
+    cfg.publish_interval_s = 600;
+    let h = put(2);
+    let r = run_cycle(&service, &mut state, &fabric, &cfg, 1_200).await;
+    assert_eq!((r.stripes_dispersed, r.published), (1, 0), "{r:?}");
+    assert!(service.lock().unwrap().undispersed[&pk(&USER)].contains(&h));
+    let r = run_cycle(&service, &mut state, &fabric, &cfg, 1_100 + 600).await;
+    assert_eq!(r.published, 1, "{r:?}");
+    assert!(!service.lock().unwrap().undispersed.get(&pk(&USER)).is_some_and(|s| s.contains(&h)));
+    assert!(state.users[&me].unpublished.is_empty());
+
+    // Restauration sur un Nœud neuf : l'arbre reprend les groupes publiés,
+    // avec les mêmes empreintes (rien à réémettre à la publication
+    // suivante) et les mêmes numéros de partenaires.
+    let fresh = s3m_node::service_lock::ServiceLock::new(NodeService::new(NODE));
+    fresh.lock().unwrap().users.insert(
+        pk(&USER),
+        UserAccount { salt: SALT.to_vec(), quota_bytes: 1 << 34, used_bytes: 0, root: [0; 32] },
+    );
+    let addrs = Mutex::new(fabric.addrs.lock().unwrap().clone());
+    let net = s3m_node::recovery::Net { server: &fabric.server, dht: &fabric.dht, cfg: &cfg, addrs: &addrs };
+    let mut restored = DispersalState::default();
+    s3m_node::recovery::restore_user(&fresh, &mut restored, &net, pk(&USER), &SALT, 2_000).await.unwrap();
+    let (a, b) = (&state.users[&me].tree, &restored.users[&me].tree);
+    let shape = |t: &IndexTree| t.levels.iter().map(|l| l.iter().map(|g| (g.members.clone(), g.digest.clone(), g.stripe.clone())).collect::<Vec<_>>()).collect::<Vec<_>>();
+    let ids = |t: &IndexTree| t.levels.iter().flatten().map(|g| g.uid.to_string()).collect::<Vec<_>>();
+    assert_eq!(ids(b).len(), ids(a).len());
+    assert_eq!(shape(a), shape(b));
+    assert_eq!(a.partner_ids, b.partner_ids);
+
+    // Reprise de l'état perdu, blocs intacts : un stripe dispersé mais pas
+    // encore publié, puis perte de l'état de dispersion.
+    let unpublished = put(2);
+    let r = run_cycle(&service, &mut state, &fabric, &cfg, 1_800).await;
+    assert_eq!((r.stripes_dispersed, r.published), (1, 0), "{r:?}");
+    let mut lost = DispersalState::default();
+    reconcile(&service, &mut lost, 1_900);
+    assert_eq!(lost.users[&me].pending.len(), 2 * 68, "tous les blocs en attente");
+    let blocks_before = service.lock().unwrap().store.hashes(Space::UserBlock, &pk(&USER)).len();
+    let n = s3m_node::recovery::resume_user(&service, &mut lost, &net, pk(&USER), &SALT, 1_900)
+        .await
+        .unwrap();
+    assert_eq!(n, Some(67), "stripes du catalogue publié");
+    let l = &lost.users[&me];
+    let published: std::collections::HashSet<&String> = state.users[&me].stripes[..67].iter().map(|s| &s.id).collect();
+    assert!(l.stripes.iter().all(|s| published.contains(&s.id)));
+    for (x, y) in l.stripes.iter().zip(&state.users[&me].stripes) {
+        assert_eq!((&x.data, &x.padding, &x.parity), (&y.data, &y.padding, &y.parity));
+    }
+    // Seuls les blocs hors catalogue restent à disperser.
+    assert_eq!(l.pending.len(), 2);
+    assert!(l.pending.contains(&hex::encode(unpublished)));
+    assert_eq!(shape(&l.tree), shape(&state.users[&me].tree));
+    assert_eq!(service.lock().unwrap().store.hashes(Space::UserBlock, &pk(&USER)).len(), blocks_before, "rien de relu");
+    // Pas de catalogue publié : rien à reprendre.
+    let other = [0x41; 32];
+    service.lock().unwrap().users.insert(pk(&other), UserAccount { salt: SALT.to_vec(), quota_bytes: 1 << 20, used_bytes: 0, root: [0; 32] });
+    let none = s3m_node::recovery::resume_user(&service, &mut lost, &net, pk(&other), &SALT, 1_900).await.unwrap();
+    assert_eq!(none, None);
+    drop(servers);
 }
