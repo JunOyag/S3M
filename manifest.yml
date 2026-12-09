@@ -1229,6 +1229,12 @@ pages:
     title: "Rotation du Sel d'Attachement"
     section: "§3.8"
     refs: [crypto.k-attach, crypto.k-dispersal, node.AttachedUser, network.dht-directory, protocols.echange-blocs, protocols.dispersion-transactionnelle, protocols.espace-secours, protocols.canal-noeud, protocols.migration-noeud, node.PartnerAccount]
+    verified_by:
+      - salt_rotation::rotate_attachment_and_salt_rotated_roundtrip
+      - salt_rotation::new_salt_replaces_the_old_one_which_only_points_to_it_for_thirty_days
+      - salt_rotation::catalogue_is_reissued_and_old_index_purged_only_after_a_snapshot_then_fragments_move
+      - salt_rotation::job_draws_a_fresh_salt_survives_a_restart_and_is_kept_thirty_days
+      - salt_rotation::every_text_is_translated
 
   - id: securite.incidents-compromissions
     kind: narrative

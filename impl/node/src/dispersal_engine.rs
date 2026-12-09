@@ -194,6 +194,18 @@ pub struct UserDispersal {
     /// « pas encore dispersés » pour `BlockStatus`.
     #[serde(default)]
     pub unpublished: Vec<String>,
+    /// Rotation du sel (`securite.rotation-attachement`) : catalogue à
+    /// réémettre sous la nouvelle clé.
+    #[serde(default)]
+    pub rekey_pending: bool,
+    /// Nouveau sel (hex) pas encore porté par un snapshot dispersé du Nœud :
+    /// rien de cet Utilisateur n'est purgé ni déplacé d'ici là (`#deroule`,
+    /// étape 6).
+    #[serde(default)]
+    pub rekey_salt: String,
+    /// Fragments de données exposés à déplacer : (stripe, indice).
+    #[serde(default)]
+    pub exposed: Vec<(String, u16)>,
 }
 
 /// Arbre d'index persistant : seuls les nœuds touchés sont réémis
@@ -777,6 +789,7 @@ async fn publish_tree(
             u.index = new_index;
             u.unpublished.clear();
             u.dirty = false;
+            u.rekey_pending = false;
             Ok(())
         }
         Err(e) => {
@@ -1003,9 +1016,11 @@ async fn purge(
     let priv_node = service.lock().unwrap().priv_node();
     state.drop_referenced_retired();
     let mut by_partner: BTreeMap<String, Vec<Id>> = BTreeMap::new();
+    // Rotation du sel pas encore portée par un snapshot : rien de purgé.
     let lists = state
         .users
         .values()
+        .filter(|u| u.rekey_salt.is_empty())
         .map(|u| &u.retired)
         .chain(std::iter::once(&state.snapshot.retired));
     for list in lists {
@@ -1070,6 +1085,25 @@ pub async fn run_cycle(
                 d.published_at = 0;
                 state.users.insert(hx(&new), d);
             }
+        }
+        // Rotations du sel d'attachement : même réémission, sous la nouvelle
+        // clé ; fragments de données du catalogue exposé à déplacer.
+        for (u, _) in std::mem::take(&mut s.salts.pending) {
+            let Some(salt) = hex::decode(&u).ok().and_then(|b| <[u8; 32]>::try_from(b).ok()).and_then(|id| s.users.get(&id)).map(|a| hx(&a.salt)) else {
+                continue;
+            };
+            let d = state.users.entry(u).or_default();
+            d.pointer = None;
+            d.tree = IndexTree::default();
+            d.published_at = 0;
+            d.dirty = !d.stripes.is_empty();
+            d.rekey_pending = d.dirty;
+            d.rekey_salt = salt;
+            d.exposed = d
+                .stripes
+                .iter()
+                .flat_map(|r| r.parity.iter().map(move |(i, _, _)| (r.id.clone(), *i)))
+                .collect();
         }
         let queue = std::mem::take(&mut s.dispersal_queue);
         // Toujours « pas encore dispersés » pendant le cycle

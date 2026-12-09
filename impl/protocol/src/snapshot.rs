@@ -37,6 +37,11 @@ pub struct SnapUser {
     pub twofa_recovery: Vec<u8>,
     pub twofa_last_step: u64,
     pub pending: Vec<SnapPending>,
+    /// Sel remplacé par une rotation, encore reconnu pendant la transition,
+    /// et l'heure de la rotation (`securite.rotation-attachement`) ; vide, 0 :
+    /// aucune.
+    pub previous_salt: Vec<u8>,
+    pub salt_rotated_at: u64,
 }
 
 /// Opération différée sauvegardée (`PendingUserOp`).
@@ -160,6 +165,7 @@ pub fn encode_manifest(s: &SnapshotDesc) -> Vec<u8> {
                 })
                 .collect();
             let ops = (!ops.is_empty()).then(|| b.create_vector(&ops));
+            let prev = (!u.previous_salt.is_empty()).then(|| b.create_vector(&u.previous_salt));
             fbn::AttachedUser::create(
                 &mut b,
                 &fbn::AttachedUserArgs {
@@ -172,6 +178,8 @@ pub fn encode_manifest(s: &SnapshotDesc) -> Vec<u8> {
                     twofa_recovery: tr,
                     twofa_last_step: u.twofa_last_step,
                     pending_ops: ops,
+                    previous_salt: prev,
+                    salt_rotated_at: u.salt_rotated_at,
                     ..Default::default()
                 },
             )
@@ -243,6 +251,8 @@ pub fn decode_manifest(buf: &[u8]) -> Result<SnapshotDesc, CatalogError> {
                         twofa_secret: u.twofa_secret().map(|s| s.bytes().to_vec()).unwrap_or_default(),
                         twofa_recovery: u.twofa_recovery().map(|s| s.bytes().to_vec()).unwrap_or_default(),
                         twofa_last_step: u.twofa_last_step(),
+                        previous_salt: u.previous_salt().map(|s| s.bytes().to_vec()).unwrap_or_default(),
+                        salt_rotated_at: u.salt_rotated_at(),
                         pending: u
                             .pending_ops()
                             .map(|v| {

@@ -219,6 +219,8 @@ pub struct UpkeepReport {
     pub lost: usize,
     pub repaired: usize,
     pub local_repaired: usize,
+    /// Fragments exposés déplacés après une rotation du sel.
+    pub relocated: usize,
 }
 
 fn hx(b: &[u8]) -> String {
@@ -282,11 +284,29 @@ async fn replace_fragments(
         .filter(|p| !taken.contains(&hx(p)) && !up.is_blacklisted(p))
         .collect();
     by_xor_distance(&mut candidates, &id(&rec.id));
+    replace_with(service, fabric, cfg, rec, parity, indices, &candidates, retired, now).await
+}
+
+/// Replace les fragments `indices` d'un stripe chez `candidates`, dans cet
+/// ordre ; l'ancien emplacement est retiré (avis de suppression après le
+/// délai de grâce).
+#[allow(clippy::too_many_arguments)]
+async fn replace_with(
+    service: &crate::service_lock::ServiceLock<NodeService>,
+    fabric: &dyn Fabric,
+    cfg: &EngineConfig,
+    rec: &mut StripeRec,
+    parity: &[Vec<u8>],
+    indices: &[u16],
+    candidates: &[Id],
+    retired: &mut Vec<Retired>,
+    now: u64,
+) -> usize {
     let frags = indices
         .iter()
         .filter_map(|&i| Some((i, parity.get((i as usize).checked_sub(cfg.k)?)?.clone())))
         .collect();
-    let placed = place(service, fabric, frags, &candidates, now).await;
+    let placed = place(service, fabric, frags, candidates, now).await;
     for (i, h, p) in &placed {
         if let Some(slot) = rec.parity.iter_mut().find(|(x, _, _)| x == i) {
             retired.push(Retired {
@@ -1022,8 +1042,106 @@ pub async fn run_upkeep(
         }
         end_pass(service, &mut up, report.local_repaired, failed, now);
     }
+    report.relocated = relocate_exposed(service, state, fabric, cfg, &mut up, now).await;
     state.upkeep = up;
     report
+}
+
+/// Déplacement des fragments exposés après une rotation du sel
+/// (`securite.rotation-attachement#deplacement`) : chez un partenaire de
+/// confiance plus élevée, sans manquement, qui l'accepte ; les partenaires
+/// de moindre confiance d'abord ; 16 au plus par cycle. Sans partenaire plus
+/// sûr, le fragment reste en place. Seulement une fois le nouveau sel porté
+/// par un snapshot du Nœud (un Nœud restauré lit l'ancien catalogue).
+async fn relocate_exposed(
+    service: &crate::service_lock::ServiceLock<NodeService>,
+    state: &mut DispersalState,
+    fabric: &dyn Fabric,
+    cfg: &EngineConfig,
+    up: &mut UpkeepState,
+    now: u64,
+) -> usize {
+    let users: Vec<String> = state
+        .users
+        .iter()
+        .filter(|(_, d)| !d.exposed.is_empty() && d.rekey_salt.is_empty() && !d.rekey_pending)
+        .map(|(u, _)| u.clone())
+        .collect();
+    if users.is_empty() {
+        return 0;
+    }
+    let (trust, sound): (BTreeMap<Id, u64>, HashSet<Id>) = {
+        let s = service.lock().unwrap();
+        (
+            s.partners.iter().map(|(p, st)| (*p, s.partner_policy.trust_of(st))).collect(),
+            s.partners
+                .iter()
+                .filter(|(_, st)| st.failures == 0 && st.suspended_until <= now)
+                .map(|(p, _)| *p)
+                .collect(),
+        )
+    };
+    let trust_of = |p: &Id| trust.get(p).copied().unwrap_or(0);
+    let reach: Vec<Id> = fabric.partners().iter().map(|p| p.node_id).collect();
+    let mut budget = crate::salt_rotation::MOVES_PER_CYCLE;
+    let mut moved = 0;
+    for user in users {
+        if budget == 0 {
+            break;
+        }
+        let Some(mut d) = state.users.remove(&user) else { continue };
+        let uid = id(&user);
+        let holder = |d: &crate::dispersal_engine::UserDispersal, sid: &str, i: u16| {
+            d.stripes
+                .iter()
+                .find(|r| r.id == sid)
+                .and_then(|r| r.parity.iter().find(|(x, _, _)| *x == i))
+                .map(|(_, _, p)| id(p))
+        };
+        let mut todo = std::mem::take(&mut d.exposed);
+        todo.sort_by_key(|(sid, i)| holder(&d, sid, *i).map_or(u64::MAX, |p| trust_of(&p)));
+        let mut rest = Vec::new();
+        let mut changed = 0;
+        for (sid, i) in todo {
+            if budget == 0 {
+                rest.push((sid, i));
+                continue;
+            }
+            let Some(si) = d.stripes.iter().position(|r| r.id == sid) else { continue };
+            let Some(from) = holder(&d, &sid, i) else { continue };
+            let taken: HashSet<String> = d.stripes[si].parity.iter().map(|(_, _, p)| p.clone()).collect();
+            let mut cands: Vec<Id> = reach
+                .iter()
+                .copied()
+                .filter(|p| {
+                    !taken.contains(&hx(p)) && !up.is_blacklisted(p) && sound.contains(p) && trust_of(p) > trust_of(&from)
+                })
+                .collect();
+            if cands.is_empty() {
+                continue; // aucun partenaire plus sûr : le fragment reste en place
+            }
+            cands.sort_by_key(|p| std::cmp::Reverse(trust_of(p)));
+            let Some(parity) = local_data(service, &uid, &d.stripes[si]).and_then(|x| parity_of(&x, cfg.coef)) else {
+                continue;
+            };
+            budget -= 1;
+            let mut rec = d.stripes[si].clone();
+            let n = replace_with(service, fabric, cfg, &mut rec, &parity, &[i], &cands, &mut d.retired, now).await;
+            d.stripes[si] = rec;
+            changed += n;
+        }
+        d.exposed = rest;
+        if changed > 0 {
+            d.dirty = true;
+            moved += changed;
+            up.log(
+                now,
+                format!("attachment key renewed: {changed} exposed fragment(s) of {}... moved to more trusted partners", &user[..12.min(user.len())]),
+            );
+        }
+        state.users.insert(user, d);
+    }
+    moved
 }
 
 /// Fichiers de conteneurs disparus : conteneurs oubliés, soldes des
