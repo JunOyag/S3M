@@ -55,6 +55,8 @@ pub fn current_desc(
                 .map(|t| t.recovery.iter().flat_map(|r| hex::decode(r).unwrap_or_default()).collect())
                 .unwrap_or_default(),
             twofa_last_step: s.twofa.get(id).map_or(0, |t| t.last_step),
+            previous_salt: s.salts.previous.get(&hex::encode(id)).and_then(|p| hex::decode(&p.salt).ok()).unwrap_or_default(),
+            salt_rotated_at: s.salts.previous.get(&hex::encode(id)).map_or(0, |p| p.at),
             pending: s
                 .pending_ops
                 .get(id)
@@ -191,5 +193,14 @@ pub async fn run_snapshot(
     snap.last_at = now;
     snap.last_error = None;
     snap.pending_digest.clear();
+    // Nouveau sel désormais restaurable : purge et déplacements permis
+    // (`securite.rotation-attachement#deroule`, étape 6).
+    for su in &desc.users {
+        if let Some(u) = state.users.get_mut(&hex::encode(su.user_id)) {
+            if !u.rekey_salt.is_empty() && u.rekey_salt == hex::encode(&su.salt) {
+                u.rekey_salt.clear();
+            }
+        }
+    }
     true
 }

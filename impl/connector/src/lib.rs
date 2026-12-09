@@ -30,6 +30,7 @@ pub mod lan;
 pub mod local_storage;
 pub mod local_http;
 pub mod migration;
+pub mod salt_rotation;
 pub mod publish;
 pub mod remote;
 pub mod rescue;

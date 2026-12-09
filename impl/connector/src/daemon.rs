@@ -861,6 +861,7 @@ pub fn status(sh: &Shared) -> Value {
     let mut v = status_base(sh);
     channel_status(sh, &mut v);
     node_move_page(sh, &mut v);
+    attachment_key_page(sh, &mut v);
     crate::share_ops::status(sh, &mut v);
     {
         let n = sh.names.lock().unwrap().clone();
@@ -1013,7 +1014,7 @@ pub fn status(sh: &Shared) -> Value {
         { "id": "urgence", "titre": "Écriture d'urgence",
           "sections": ["écriture d'urgence"], "actions": [] },
         { "id": "securite", "titre": "Mon compte",
-          "sections": ["opérations de sécurité en attente", "2FA à réactiver", "utilisateur", "mes appareils", "sécurité renforcée (2FA)"], "actions": ["rotate_identity"],
+          "sections": ["opérations de sécurité en attente", "2FA à réactiver", "utilisateur", "mes appareils", "sécurité renforcée (2FA)", "clé d'attachement"], "actions": ["rotate_identity", "renew_attachment_key"],
           "configurer": { "utilisateur": "Identité" } },
         { "id": "diagnostic", "titre": "Diagnostic", "sections": [], "actions": [],
           "onglets de sections": [{ "titre": "État de santé", "sections": ["santé", "incidents d'intégrité", "autorisation de secours", "annuaire (entrée User)"] },
@@ -1117,8 +1118,8 @@ fn simple_pages(sh: &Shared, v: &mut Value, new_phrase: bool, setup: bool) {
                 "sections": ["partages donnés", "partages reçus", "contacts", "mon identifiant"],
                 "actions": [] }),
         json!({ "id": "compte", "titre": "Mon compte",
-                "sections": ["opérations de sécurité en attente", "2FA à réactiver", "utilisateur", "mes appareils", "sécurité renforcée (2FA)", "espace", "audit de la dispersion", "accès aux fichiers", "historique des versions"],
-                "actions": ["aller_changer_noeud", "rotate_identity"],
+                "sections": ["opérations de sécurité en attente", "2FA à réactiver", "utilisateur", "mes appareils", "sécurité renforcée (2FA)", "clé d'attachement", "espace", "audit de la dispersion", "accès aux fichiers", "historique des versions"],
+                "actions": ["aller_changer_noeud", "rotate_identity", "renew_attachment_key"],
                 "configurer": { "utilisateur": "Identité", "accès aux fichiers": "Fichiers" } }),
         json!({ "id": "changer-noeud", "titre": "Changer de Nœud", "sections": ["migration", "nœuds de destination"],
                 "actions": ["start_node_move", "cancel_node_move", "dismiss_node_move", "retour_compte"] }),
@@ -3752,6 +3753,10 @@ pub async fn watch_once(sh: &Shared) {
     // Sonde : un hash nul n'existe jamais ; `NotFound` prouve que le Nœud
     // répond et accepte notre identifiant.
     let mut probe = sh.session.probe().await;
+    // Rotation du sel d'attachement (`securite.rotation-attachement`).
+    if salt_rotation_tick(sh, &probe, now).await {
+        return;
+    }
     // Identifiant refusé : pas encore rattaché — demande automatique (au
     // plus une tentative toutes les 10 minutes).
     let refused = matches!(probe, Err(ExchangeError::Refused(Refusal::Unauthorized)));
@@ -4248,6 +4253,7 @@ pub async fn start(
                 "fs_mkdir" => s3m_protocol::local_fs::mkdir(&v),
                 "start_node_move" => start_node_move(&sh, &v),
                 "cancel_node_move" => cancel_node_move(&sh),
+                "renew_attachment_key" => renew_attachment_key(&sh),
                 "dismiss_node_move" => dismiss_node_move(&sh),
                 "change_node" => {
                     if v.get("je confirme").and_then(|x| x.as_bool()) != Some(true) {
@@ -5612,7 +5618,7 @@ fn dismiss_node_move(sh: &Shared) -> Result<Value, String> {
     use crate::migration::Job;
     let dir = &sh.config.data_dir;
     if let Some(j) = Job::load(dir) {
-        if j.active() || j.conclude_pending || j.cancel_requested || j.cancel_new_pending {
+        if j.active() || j.conclude_pending || j.cancel_requested || j.cancel_new_pending || j.rotation_due {
             return Err("migration pas encore terminée".into());
         }
     }
@@ -5727,7 +5733,7 @@ pub async fn node_move_tick(sh: &Arc<Shared>) {
     if job != before {
         let _ = job.save(&dir);
     }
-    if !job.active() && !job.conclude_pending && !job.cancel_requested && !job.cancel_new_pending && now >= job.finished_at + crate::migration::SHOW_DONE_S {
+    if !job.active() && !job.conclude_pending && !job.cancel_requested && !job.cancel_new_pending && !job.rotation_due && now >= job.finished_at + crate::migration::SHOW_DONE_S {
         Job::remove(&dir);
     }
 }
@@ -5788,6 +5794,14 @@ async fn node_move_step(sh: &Arc<Shared>, job: &mut crate::migration::Job, now: 
         let e = errors.join(" ; ");
         eprintln!("node move: {e}");
         return Err(e);
+    }
+    // Catalogue confié au Nœud abandonné (annulation, ou bascule refusée) :
+    // clé d'attachement renouvelée, réessayée à chaque tour
+    // (`protocols.migration-noeud#annulation`).
+    if job.rotation_due && !job.active() {
+        start_salt_rotation(sh, crate::salt_rotation::Reason::MigrationCancelled)?;
+        job.rotation_due = false;
+        return Ok(());
     }
     if job.phase == Phase::Done {
         if job.conclude_pending {
@@ -5997,4 +6011,174 @@ async fn conclude_old_node(sh: &Shared, job: &mut crate::migration::Job, mid: &[
         }
         Err(e) => Err(format!("libération de l'ancienne copie en attente : {e}")),
     }
+}
+
+// ------------------------------------------------ rotation du sel d'attachement
+
+/// Un dépôt d'urgence attend : la rotation le rendrait illisible
+/// (`securite.rotation-attachement#deroule`, étape 1).
+fn emergency_deposit(sh: &Shared) -> bool {
+    let current = sh.drive.as_ref().is_some_and(|d| d.lock().unwrap().emergency_current());
+    current || !sh.emergency.lock().unwrap().deposits.is_empty()
+}
+
+/// Rotation demandée (bouton, ou annulation d'une migration) : la tâche est
+/// enregistrée, la conduite se fait au tour de surveillance.
+pub(crate) fn start_salt_rotation(sh: &Shared, reason: crate::salt_rotation::Reason) -> Result<(), String> {
+    use crate::salt_rotation::{SaltJob, DEPOSIT_REFUSAL};
+    let dir = &sh.config.data_dir;
+    if SaltJob::load(dir).is_some_and(|j| j.pending()) {
+        return Ok(()); // déjà demandée
+    }
+    if emergency_deposit(sh) {
+        return Err(DEPOSIT_REFUSAL.into());
+    }
+    if crate::migration::Job::load(dir).is_some_and(|j| j.active() || j.conclude_pending) {
+        return Err("migration de Nœud en cours : renouvelez la clé d'attachement après la bascule ou l'annulation".into());
+    }
+    let now = (sh.clock)();
+    SaltJob::new(&sh.salt, &sh.salt, reason, now)?.save(dir).map_err(|e| e.to_string())?;
+    sh.wake.notify_one();
+    Ok(())
+}
+
+fn renew_attachment_key(sh: &Shared) -> Result<Value, String> {
+    start_salt_rotation(sh, crate::salt_rotation::Reason::Manual)?;
+    Ok(json!({ "ok": true, "message": "Renouvellement de la clé d'attachement lancé : vos autres appareils suivront seuls." }))
+}
+
+/// Section « clé d'attachement » et bouton de l'écran « Identité et sécurité ».
+fn attachment_key_page(sh: &Shared, v: &mut Value) {
+    use crate::salt_rotation::{SaltJob, CONFIRM, DEPOSIT_REFUSAL};
+    let job = SaltJob::load(&sh.config.data_dir);
+    v["clé d'attachement"] = match &job {
+        Some(j) => {
+            let mut s = json!({ "message": j.summary() });
+            if let Some(e) = j.error.as_ref().filter(|_| j.pending()) {
+                s["dernière erreur"] = json!(e);
+            }
+            s
+        }
+        None => json!({ "message": "Clé propre à votre rattachement à ce Nœud. Renouvelez-la si vous l'avez confiée à un autre Nœud (migration annulée) ; vos fichiers et vos autres appareils ne sont pas touchés." }),
+    };
+    let mut a = json!({ "nom": "renew_attachment_key", "titre": "Clé d'attachement", "libellé": "Renouveler la clé d'attachement",
+        "style": "secondary", "champs": [], "confirmer": CONFIRM });
+    if emergency_deposit(sh) {
+        a["désactivé"] = json!(DEPOSIT_REFUSAL);
+    } else if job.as_ref().is_some_and(|j| j.pending()) {
+        a["désactivé"] = json!("Renouvellement déjà en cours.");
+    }
+    v.get_mut("actions").and_then(|x| x.as_array_mut()).expect("actions").push(a);
+}
+
+/// Sel courant adopté (`SaltRotated`, entrée User, ou rotation confirmée) :
+/// configuration réécrite, l'identité redémarre sous ce sel.
+fn adopt_salt(sh: &Shared, salt: &[u8], why: &str) -> bool {
+    if salt.len() != 16 || salt == sh.salt.as_slice() {
+        return false;
+    }
+    let addr = sh.session.node_addr().to_string();
+    match write_node_config(sh, &hex::encode(sh.pub_node), &addr, salt) {
+        Ok(()) => {
+            eprintln!("attachment key: {why}; identity restarting");
+            sh.restart_identity.store(true, std::sync::atomic::Ordering::SeqCst);
+            true
+        }
+        Err(e) => {
+            eprintln!("attachment key: {why}, configuration not written: {e}");
+            false
+        }
+    }
+}
+
+/// Un tour de rotation du sel, après la sonde du Nœud ; vrai si l'identité
+/// redémarre (`securite.rotation-attachement`).
+async fn salt_rotation_tick(sh: &Shared, probe: &Result<Vec<u8>, ExchangeError>, now: u64) -> bool {
+    use crate::salt_rotation::{Reason, SaltJob};
+    let dir = sh.config.data_dir.clone();
+    // Autre appareil, ou configuration restaurée : le Nœud donne le sel courant.
+    if let Err(ExchangeError::SaltRotated(new)) = probe {
+        return adopt_salt(sh, new, "renewed from another device");
+    }
+    let job = SaltJob::load(&dir);
+    if let Some(mut j) = job.clone().filter(|j| j.pending()) {
+        let Some(new) = j.new_salt() else {
+            SaltJob::remove(&dir);
+            return false;
+        };
+        if emergency_deposit(sh) {
+            j.error = Some(crate::salt_rotation::DEPOSIT_REFUSAL.into());
+            let _ = j.save(&dir);
+            return false;
+        }
+        let session = if j.via_salt == hex::encode(&sh.salt) {
+            Ok(sh.session.clone())
+        } else {
+            let via = hex::decode(&j.via_salt).unwrap_or_default();
+            session_for(sh, &sh.pub_node, &sh.session.node_addr().to_string(), &via)
+        };
+        let r = match session {
+            Ok(s) => s.rotate_attachment(&new).await,
+            Err(e) => {
+                j.error = Some(e);
+                let _ = j.save(&dir);
+                return false;
+            }
+        };
+        match r {
+            Ok(()) => {}
+            Err(ExchangeError::SaltRotated(cur)) if cur == new => {} // déjà appliquée, accusé perdu
+            Err(ExchangeError::Refused(Refusal::Malformed)) => {
+                // Sel déjà utilisé : un autre, au tour suivant.
+                let _ = j.reroll();
+                j.error = None;
+                let _ = j.save(&dir);
+                return false;
+            }
+            Err(ExchangeError::Migrated(_)) => {
+                SaltJob::remove(&dir);
+                return false;
+            }
+            Err(e) => {
+                j.error = Some(e.to_string());
+                let _ = j.save(&dir);
+                return false;
+            }
+        }
+        // Accusé du Nœud : le sel change ici aussi (`#deroule`, étape 4).
+        j.acked_at = now;
+        j.error = None;
+        let _ = j.save(&dir);
+        return adopt_salt(sh, &new, "renewed");
+    }
+    if !matches!(probe, Err(ExchangeError::Refused(Refusal::Unauthorized))) {
+        if job.as_ref().is_some_and(|j| !j.recent(now)) {
+            SaltJob::remove(&dir);
+        }
+        return false;
+    }
+    // Nœud restauré avec le sel précédent (`#reprise`) : il l'accepte encore ?
+    // Alors nouvelle rotation, avec un sel neuf, envoyée sous ce sel-là.
+    if let Some(j) = job.filter(|j| j.recent(now) && j.new_salt == hex::encode(&sh.salt)) {
+        let old = hex::decode(&j.old_salt).unwrap_or_default();
+        if let Ok(s) = session_for(sh, &sh.pub_node, &sh.session.node_addr().to_string(), &old) {
+            if matches!(s.probe().await, Ok(_) | Err(ExchangeError::Refused(Refusal::NotFound))) {
+                if let Ok(next) = SaltJob::new(&old, &old, Reason::Resume, now) {
+                    let _ = next.save(&dir);
+                    eprintln!("attachment key: node restored with the previous key; renewing again");
+                }
+                return false;
+            }
+        }
+    }
+    // Transition passée : le sel courant de l'entrée User (publiée par les
+    // appareils qui ont suivi).
+    if let Some(client) = sh.dht.get() {
+        if let Some(plain) = crate::publish::read_user_entry(client, &sh.priv_user, &sh.pub_user).await {
+            if let Some(a) = plain.attachments.iter().find(|a| a.node_id == sh.pub_node) {
+                return adopt_salt(sh, &a.salt, "current key read from the directory");
+            }
+        }
+    }
+    false
 }

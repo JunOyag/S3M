@@ -999,3 +999,33 @@ validations écrit avant la réponse et rejoué au démarrage
 a été essayée puis retirée : sans historique complet (purge), elle
 confondait la perte avec l'écriture d'un autre appareil (cas MAS-01 et
 ROT-01 bloqués).
+
+## securite.rotation-attachement — Nœud détruit pendant une rotation du sel
+
+**Constat** (2026-12-09, question de l'utilisateur avant l'implémentation) :
+un Nœud restauré reprend le sel de chaque Utilisateur dans son dernier
+snapshot (émis après 1 minute sans modification). Détruit pendant une
+rotation, il peut revenir avec l'ancien sel alors que le catalogue a déjà
+été réémis sous le nouveau et ses anciens blocs d'index purgés : plus aucun
+catalogue lisible pour cet Utilisateur. Blocs de données et parité restent,
+mais plus rien ne dit où ils sont.
+
+**Question** : comment garantir qu'une restauration retrouve toujours un
+catalogue, et que le Connecteur s'y raccroche ?
+
+**Impact si non résolu** : perte de l'accès aux fichiers de l'Utilisateur
+après la destruction du Nœud au mauvais moment.
+
+**Résolution** (validée par l'utilisateur, 2026-12-09) : deux règles.
+1. Les anciens blocs d'index ne sont purgés qu'une fois le nouveau
+   catalogue publié **et** un snapshot du Nœud portant le nouveau sel
+   dispersé (`securite.rotation-attachement#deroule`) : un Nœud restauré
+   retrouve toujours un catalogue sous le sel de son snapshot.
+2. Preuve refusée sous le nouveau sel : le Connecteur réessaie sous le
+   précédent ; acceptée, il relance une rotation avec un sel neuf, sans
+   jamais réadopter l'ancien (`securite.rotation-attachement#reprise`).
+
+Une troisième règle, proposée puis validée (lire le sel dans l'entrée User
+à la restauration), a été retirée en implémentant : les attachements de
+l'entrée User sont chiffrés sous `K_self`, illisibles pour le Nœud ; les
+règles 1 et 2 suffisent.

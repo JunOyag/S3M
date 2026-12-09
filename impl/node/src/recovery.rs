@@ -287,6 +287,13 @@ pub async fn restore_snapshot(
             if !u.root_seal.is_empty() {
                 s.root_seals.insert(u.user_id, u.root_seal.clone());
             }
+            // Ancien sel encore reconnu (`securite.rotation-attachement#transition`).
+            if !u.previous_salt.is_empty() {
+                s.salts.previous.entry(hex::encode(u.user_id)).or_insert(crate::salt_rotation::Previous {
+                    salt: hex::encode(&u.previous_salt),
+                    at: u.salt_rotated_at,
+                });
+            }
             s.adopt_next_root.insert(u.user_id);
             // 2FA et opérations différées (`securite.incidents-compromissions#2fa`).
             if !u.twofa_secret.is_empty() && !s.twofa.contains_key(&u.user_id) {

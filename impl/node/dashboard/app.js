@@ -1443,6 +1443,17 @@ function actionForm(a, done) {
     box.appendChild(goButton(a["libellé"], a["page"], a["onglet"], a["style"] || "secondary"));
     return box;
   }
+  // `désactivé` : bouton grisé, avec l'explication (ex. « Renouveler la clé
+  // d'attachement » tant que l'espace de secours contient un dépôt).
+  if (a["désactivé"]) {
+    const box = el("div", undefined, "form-button");
+    const b = el("button", a["libellé"], a["style"]);
+    b.type = "button";
+    b.disabled = true;
+    b.title = a["désactivé"];
+    box.append(b, el("p", a["désactivé"], "muted"));
+    return box;
+  }
   // `fichier` : bouton qui fait choisir un fichier sur l'appareil ; son
   // contenu (texte) est envoyé dans ce champ.
   if (a["fichier"]) {

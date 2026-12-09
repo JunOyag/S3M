@@ -467,6 +467,9 @@ pub struct SavedState {
     /// Migrations sortantes et entrantes (`protocols.migration-noeud`).
     #[serde(default)]
     pub migrations: crate::migration::MigrationBook,
+    /// Rotations du sel d'attachement (`securite.rotation-attachement`).
+    #[serde(default)]
+    pub salts: crate::salt_rotation::SaltBook,
 }
 
 impl SavedState {
@@ -564,6 +567,7 @@ impl SavedState {
             user_labels: sorted_pairs(&s.user_labels),
             revoked_shares: sorted(s.revoked_shares.iter().map(|x| hx(x))),
             migrations: s.migrations.clone(),
+            salts: s.salts.clone(),
             released: {
                 let mut v: Vec<(String, String, u64)> = s
                     .released
@@ -698,6 +702,7 @@ impl SavedState {
         }
         s.clock_freeze = self.clock_freeze.clone();
         s.migrations = self.migrations.clone();
+        s.salts = self.salts.clone();
         for u in &self.used_attach_identities {
             s.used_attach_identities.insert(unhex32(u)?);
         }
@@ -3983,6 +3988,7 @@ pub async fn start_with(
                     let forget = {
                         let mut s = sh.service.lock().unwrap();
                         s.migrations.prune(now);
+                        s.salts.prune(now);
                         std::mem::take(&mut s.migrations.forget)
                     };
                     for u in forget.iter().filter_map(|u| <[u8; 32]>::try_from(hex::decode(u).ok()?).ok()) {

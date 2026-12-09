@@ -313,6 +313,11 @@ pub enum Body {
     ConcludeMigration {
         migration_id: Vec<u8>,
     },
+    /// Nouveau sel d'attachement, sans changer d'identité
+    /// (`securite.rotation-attachement`) : 16 o d'un CSPRNG.
+    RotateAttachment {
+        new_salt: Vec<u8>,
+    },
 }
 
 /// Dernière connexion d'un appareil vue par le Nœud
@@ -444,6 +449,11 @@ pub enum Response {
     /// (`SignedMigrationNotice` sérialisé).
     Migrated {
         notice: Vec<u8>,
+    },
+    /// Refus `SaltRotated` : preuve calculée sous l'ancien sel, pendant la
+    /// transition ; porte le sel courant (`securite.rotation-attachement`).
+    SaltRotated {
+        new_salt: Vec<u8>,
     },
 }
 
@@ -914,6 +924,14 @@ pub fn encode_request(r: &Request) -> Vec<u8> {
             );
             (fb::RequestBody::ConcludeMigration, o.as_union_value())
         }
+        Body::RotateAttachment { new_salt } => {
+            let v = b.create_vector(new_salt);
+            let o = fb::RotateAttachment::create(
+                &mut b,
+                &fb::RotateAttachmentArgs { new_salt: Some(v) },
+            );
+            (fb::RequestBody::RotateAttachment, o.as_union_value())
+        }
     };
     let root = fb::BlockRequest::create(
         &mut b,
@@ -1251,6 +1269,9 @@ pub fn decode_request(buf: &[u8]) -> Result<Request, Refusal> {
         fb::RequestBody::ConcludeMigration => Body::ConcludeMigration {
             migration_id: bytes(r.body_as_conclude_migration().ok_or(m)?.migration_id()),
         },
+        fb::RequestBody::RotateAttachment => Body::RotateAttachment {
+            new_salt: bytes(r.body_as_rotate_attachment().ok_or(m)?.new_salt()),
+        },
         _ => return Err(m),
     };
     Ok(Request { credential, body })
@@ -1523,6 +1544,18 @@ pub fn encode_response(r: &Response) -> Vec<u8> {
             );
             (fb::ResponseBody::Failure, o.as_union_value())
         }
+        Response::SaltRotated { new_salt } => {
+            let n = b.create_vector(new_salt);
+            let o = fb::Failure::create(
+                &mut b,
+                &fb::FailureArgs {
+                    code: fb::ErrorCode::SaltRotated,
+                    new_salt: Some(n),
+                    ..Default::default()
+                },
+            );
+            (fb::ResponseBody::Failure, o.as_union_value())
+        }
     };
     let root = fb::BlockResponse::create(
         &mut b,
@@ -1555,6 +1588,10 @@ pub fn decode_response(buf: &[u8]) -> Result<Response, Refusal> {
             if f.code() == fb::ErrorCode::Migrated {
                 Response::Migrated {
                     notice: bytes(f.migration_notice()),
+                }
+            } else if f.code() == fb::ErrorCode::SaltRotated {
+                Response::SaltRotated {
+                    new_salt: bytes(f.new_salt()),
                 }
             } else {
                 Response::Failure(Refusal::from_fb(f.code())?)

@@ -255,7 +255,7 @@ impl Job {
                 "Migration vers {to} impossible : {} bloc(s) introuvable(s) chez l'ancien Nœud comme dans la parité. Votre identité reste sur votre Nœud actuel.",
                 self.missing_blocks.len().max(self.missing as usize)
             ),
-            Phase::Cancelled if self.rotation_due => "Migration annulée : vos fichiers restent sur votre Nœud actuel. Renouvelez la clé d'attachement (page « Mon Nœud ») pour que le Nœud abandonné ne puisse plus suivre votre catalogue de dispersion.".into(),
+            Phase::Cancelled if self.rotation_due => "Migration annulée : vos fichiers restent sur votre Nœud actuel. La clé d'attachement sera renouvelée automatiquement dès que possible, pour que le Nœud abandonné ne puisse plus suivre votre catalogue de dispersion.".into(),
             Phase::Cancelled => "Migration annulée : vos fichiers restent sur votre Nœud actuel.".into(),
         }
     }

@@ -58,6 +58,10 @@ pub enum ExchangeError {
     /// (`protocols.migration-noeud#bascule`).
     #[error("identité partie vers un autre Nœud")]
     Migrated(Vec<u8>),
+    /// Preuve calculée sous un sel d'attachement remplacé : le sel courant
+    /// (`securite.rotation-attachement#transition`).
+    #[error("clé d'attachement renouvelée")]
+    SaltRotated(Vec<u8>),
 }
 
 // ------------------------------------------------------------------ codec
@@ -567,6 +571,9 @@ impl NodeSession {
             *self.migrated.lock().unwrap() = Some(notice.clone());
             return Err(ExchangeError::Migrated(notice.clone()));
         }
+        if let Ok(Response::SaltRotated { new_salt }) = &r {
+            return Err(ExchangeError::SaltRotated(new_salt.clone()));
+        }
         r
     }
 
@@ -617,6 +624,11 @@ impl NodeSession {
     /// Nouveau Nœud : abandon ; ancien Nœud : autorisation révoquée, gel levé.
     pub async fn cancel_migration(&self, migration_id: &[u8; 16]) -> Result<(), ExchangeError> {
         self.ack(Body::CancelMigration { migration_id: migration_id.to_vec() }).await.map(|_| ())
+    }
+
+    /// Nouveau sel d'attachement (`securite.rotation-attachement`).
+    pub async fn rotate_attachment(&self, new_salt: &[u8; 16]) -> Result<(), ExchangeError> {
+        self.ack(Body::RotateAttachment { new_salt: new_salt.to_vec() }).await.map(|_| ())
     }
 
     /// Ancien Nœud : gel des écritures, avec l'avis signé.

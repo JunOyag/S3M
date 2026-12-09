@@ -129,6 +129,7 @@ pub fn forget_user(
     s.user_labels.remove(u);
     s.reclaim.retain(|(x, _)| x != u);
     s.dispersal_queue.retain(|(x, _)| x != u);
+    s.salts.forget(&hex::encode(u));
     drop(s);
     let key = hex::encode(u);
     if let Some(d) = state.users.remove(&key) {

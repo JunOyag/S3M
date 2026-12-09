@@ -360,6 +360,8 @@ pub struct NodeService {
     /// Migrations sortantes (gel, départs) et entrantes
     /// (`protocols.migration-noeud`).
     pub migrations: crate::migration::MigrationBook,
+    /// Rotations du sel d'attachement (`securite.rotation-attachement`).
+    pub salts: crate::salt_rotation::SaltBook,
     /// Identités VDF déjà vérifiées pour un dépôt d'urgence.
     emergency_verified: std::collections::HashSet<Id>,
     limiter: RescueLimiter,
@@ -445,6 +447,7 @@ impl NodeService {
             released: HashMap::new(),
             share_rate: HashMap::new(),
             migrations: Default::default(),
+            salts: Default::default(),
             limiter: RescueLimiter::default(),
         }
     }
@@ -590,7 +593,19 @@ impl NodeService {
                 };
             }
         }
+        let cred = req.credential.clone();
         let r = self.dispatch(from, from_node, local, req, now);
+        // Preuve sous l'ancien sel, pendant la transition : le sel courant
+        // (`securite.rotation-attachement#transition`).
+        if let (Err(Refusal::Unauthorized), Some(u), Some(Credential::User { proof, .. })) = (&r, user, &cred) {
+            if let (Some(old), Some(acc)) = (self.salts.previous_salt(&hex::encode(u), now), self.users.get(&u)) {
+                let ok = derive_k_attach_as_node(&self.priv_node, &u, &old)
+                    .is_ok_and(|k| verify_connector_proof(&k, from, local, proof));
+                if ok {
+                    return Response::SaltRotated { new_salt: acc.salt.clone() };
+                }
+            }
+        }
         // Activité de l'Utilisateur (`protocols.partenariat-automatique#inactivite`).
         if let Some(u) = user {
             if !matches!(r, Err(Refusal::Unauthorized)) && self.users.contains_key(&u) {
@@ -839,6 +854,23 @@ impl NodeService {
                     self.migrations.forget.push(key);
                 }
                 Ok(Response::Ack { freed })
+            }
+            Body::RotateAttachment { new_salt } => {
+                let u = self.user(cred, from, local)?;
+                if let Some(r) = self.frozen(&u) {
+                    return Ok(r);
+                }
+                let key = hex::encode(u);
+                let acc = self.users.get_mut(&u).ok_or(Refusal::Unauthorized)?;
+                // Jamais un sel déjà utilisé (`#transition`).
+                if new_salt.len() != 16 || new_salt == acc.salt || self.salts.was_used(&key, &new_salt) {
+                    return Err(Refusal::Malformed);
+                }
+                let old = std::mem::replace(&mut acc.salt, new_salt);
+                self.salts.rotated(&key, &old, now);
+                let pn = self.priv_node;
+                let _ = self.channel.post_info_to(&pn, &u, crate::salt_rotation::RENEWED_TEXT, now);
+                Ok(Response::Ack { freed: 0 })
             }
             Body::GetBlock { hash } if matches!(cred, Some(Credential::Share { .. })) => {
                 let u = self.share_reader(cred, now)?;
@@ -2313,6 +2345,7 @@ pub fn body_kind(b: &Body) -> &'static str {
         Body::CancelMigration { .. } => "CancelMigration",
         Body::FreezeForMigration { .. } => "FreezeForMigration",
         Body::ConcludeMigration { .. } => "ConcludeMigration",
+        Body::RotateAttachment { .. } => "RotateAttachment",
     }
 }
 

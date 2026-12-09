@@ -62,6 +62,17 @@ de `K_attach` : ils restent tels quels.
    perdu : l'ancien sel reste accepté, et une rotation interrompue reprend
    à l'étape 4.
 5. Le Nœud lance le [déplacement des fragments exposés](#deplacement).
+6. Les anciens blocs d'index ne sont purgés chez les partenaires
+   ([`protocols.tombstones`](../04-protocols/tombstones.md)) qu'une fois le
+   nouveau catalogue publié **et** un
+   [snapshot du Nœud](../07-deploiement/disaster-recovery.md#snapshot)
+   portant le nouveau sel dispersé : à tout instant, un Nœud restauré
+   retrouve un catalogue lisible sous le sel de son snapshot.
+
+Le Nœud injoignable au moment de la rotation ne reçoit rien : le sel
+courant reste valable partout, le Connecteur garde la rotation en attente
+et ne change son propre sel qu'après l'accusé de réception (`Ack`) du
+Nœud.
 
 ## Transition {: #transition }
 
@@ -79,6 +90,22 @@ permet pas de reconstituer `K_attach`
 ([`crypto.k-dispersal`](../03-crypto/k-dispersal.md#separation-deliberee-en-deux-etages)),
 donc pas de calculer une preuve sous l'ancien sel. Le sel n'est pas
 secret : sans `priv_user`, il ne sert à rien.
+
+## Nœud restauré pendant une rotation {: #reprise }
+
+Un Nœud détruit pendant une rotation se restaure
+([`deploiement.disaster-recovery`](../07-deploiement/disaster-recovery.md))
+avec le sel de son snapshot. Émis avant la rotation, ce snapshot porte
+l'ancien sel, dont le catalogue est intact (étape 6 du déroulé) : la
+restauration est complète. Le Nœud refuse alors la preuve calculée sous le
+nouveau sel : le Connecteur réessaie sous le sel précédent et, accepté,
+relance une rotation avec un **sel neuf** — jamais l'ancien comme sel
+courant. Le catalogue émis sous le sel perdu, inconnu du Nœud restauré, est
+libéré par la réconciliation avec les partenaires
+([`node.PartnerAccount#reconciliation`](../02-schemas/node/PartnerAccount.md#reconciliation)).
+
+L'entrée User ne peut pas servir à la restauration : ses attachements sont
+chiffrés sous `K_self`, que seul l'Utilisateur détient.
 
 ## Déplacement des fragments exposés {: #deplacement }
 
