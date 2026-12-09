@@ -257,6 +257,39 @@ fn a_later_change_supersedes_the_emergency_tree() {
     assert_eq!(d.read("/a.txt", 0, 10).unwrap(), b"2");
 }
 
+/// Appareil au repos (`protocols.write-queue#appareil-au-repos`) : adopte
+/// la racine écrite par un autre appareil, jamais par-dessus des
+/// modifications en attente ni si sa racine a changé entre-temps.
+#[test]
+fn idle_device_follows_the_root_written_by_another_device() {
+    let node = Arc::new(MemNode::default());
+    let open = |ws: &str| Drive::open(node.clone(), [9; 32], workspace(ws), Arc::new(|| 1_000)).unwrap();
+    let mut a = open("follow-a");
+    a.create("/un.txt", false).unwrap();
+    a.write("/un.txt", 0, b"1").unwrap();
+    a.sync().unwrap();
+    let mut b = open("follow-b");
+    assert!(b.adopt_root(a.root()).unwrap());
+    let base = b.root_hash();
+    a.create("/deux.txt", false).unwrap();
+    a.write("/deux.txt", 0, b"2").unwrap();
+    a.sync().unwrap();
+    // Racine locale changée entre la lecture et l'adoption : refusé.
+    assert!(!b.follow_root([7; 32], a.root()).unwrap());
+    // Déjà à jour : rien à faire.
+    assert!(!b.follow_root(base, b.root()).unwrap());
+    assert!(b.follow_root(base, a.root()).unwrap());
+    assert_eq!(b.root_hash(), a.root_hash());
+    assert_eq!(b.read("/deux.txt", 0, 10).unwrap(), b"2");
+    // Modification en attente : la synchronisation résoudra le conflit.
+    let base = b.root_hash();
+    a.write("/un.txt", 0, b"3").unwrap();
+    a.sync().unwrap();
+    b.create("/local.txt", false).unwrap();
+    assert!(!b.follow_root(base, a.root()).unwrap());
+    assert_eq!(b.root_hash(), base);
+}
+
 /// Résolution d'un conflit (`protocols.write-queue#resolution-de-conflit`) :
 /// la racine d'un autre appareil devient la base, les modifications locales
 /// sont rejouées ; modifié des deux côtés, le plus récent gagne et l'autre

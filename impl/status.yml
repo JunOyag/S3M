@@ -882,11 +882,20 @@ entries:
       (transport : protocole d'échange, SPEC_GAPS).
   protocols.migration-noeud:
     kind: narrative
-    status: done
+    status: in_progress
     owner: claude-code
     tests:
       - migration::connector_hands_off_root_and_content_key_but_never_k_attach
       - migration::new_node_rebuilds_from_parity_and_signs_with_its_own_key
+      - migration::old_node_serves_the_users_blocks_to_the_new_node_only_and_read_only
+      - migration::migration_reads_are_rate_limited_per_migration
+      - migration::freeze_refuses_writes_with_the_notice_and_cancel_lifts_it
+      - migration::concluded_migration_answers_the_users_devices_with_the_notice_for_six_months
+      - migration::new_node_tracks_the_migration_until_the_switch_or_its_cancellation
+      - migration::new_node_gets_every_block_directly_or_rebuilds_it_from_parity
+      - node_move::job_survives_a_restart_and_measures_rate_and_remaining_time
+      - node_move::cancellation_explains_what_the_abandoned_node_keeps
+      - node_move::every_step_is_explained_in_every_language
     notes: >-
       connector : impl/connector/src/migration.rs, prepare_handoff re-dérive
       l'ancien K_attach, déchiffre l'ancienne entrée DispersalManifest et ne
@@ -896,6 +905,20 @@ entries:
       fragments de parité, nouvelle parité, nouvelle sig_priv_dispersal
       dérivée du nouveau K_attach. Dispersion et publication : dispersion-
       transactionnelle et dht-directory ; transport : SPEC_GAPS.
+      Rouvert le 2026-12-09 (SPEC_GAPS), assemblé le 2026-12-09 : node
+      (exchange.rs : lecture sous MigrationCredential, StartMigration,
+      MigrationStatus, HandoffDispersal, CancelMigration, FreezeForMigration,
+      ConcludeMigration, avis Migrated 6 mois ; migration.rs : passes de
+      transfert direct puis reconstruction via recovery::rebuild_from_catalogue,
+      tâche toutes les 30 s ; daemon.rs : libération du compte), connector
+      (migration.rs : Job persistant migration.json ; daemon.rs : page
+      « Changer de Nœud », rattachement, autorisation renouvelée toutes les
+      12 h, délégation, gel, vérification BlockStatus avec renvoi des copies
+      locales, CommitRoot, réécriture de la configuration et redémarrage de
+      l'identité, libération ; autres appareils : suivi de l'avis Migrated).
+      Reste : rotation du sel d'attachement après une annulation avec
+      HandoffDispersal (securite.rotation-attachement, non implémenté : la
+      page l'annonce seulement).
   protocols.quota-sync:
     kind: narrative
     status: done
@@ -1023,7 +1046,7 @@ entries:
       le 2026-11-20.
   securite.incidents-compromissions:
     kind: narrative
-    status: done
+    status: in_progress
     owner: claude-code
     tests:
       - rotation::a_compromised_phrase_is_replaced_without_losing_files
@@ -1067,6 +1090,7 @@ entries:
       avant le 2FA (4 mots, grille, 5 échecs → 15 min ; partie commune
       impl/protocol/src/phrase_proof.rs, Nœud et Connecteur), ancienne
       phrase plus conservée après une rotation.
+      Rouvert le 2026-12-09 (SPEC_GAPS) : autres appareils mis à jour sans ressaisir la phrase (RotationEnvelope, FetchRotation), message sans enveloppe.
   securite.integrite-autoreparation:
     kind: narrative
     status: done
@@ -1257,6 +1281,7 @@ entries:
     status: done
     owner: claude-code
     tests:
+      - exchange::confirmed_commit_survives_a_crash_through_the_commit_log
       - service_lock::a_held_lock_neither_freezes_the_network_nor_goes_unreported
       - fuzz::random_and_mutated_messages_never_panic
       - release::released_blocks_refund_quota_and_are_erased_after_the_grace_period
@@ -1307,6 +1332,24 @@ entries:
     notes: >-
       Types générés (impl/protocol/src/generated/s3m/exchange), codage
       dans protocol::exchange.
+  securite.rotation-attachement:
+    kind: narrative
+    status: not_started
+    owner: null
+    tests: []
+    notes: ""
+  network.MigrationGrant:
+    kind: schema
+    status: done
+    owner: claude-code
+    tests:
+      - migration::migration_requests_and_responses_roundtrip
+      - migration::grant_admits_only_the_new_node_at_the_old_node_for_at_most_a_day
+      - migration::notice_is_signed_by_the_user_and_bound_to_it
+    notes: >-
+      impl/protocol/src/migration.rs (Grant, SignedGrant, Notice ; vérification
+      par l'ancien et le nouveau Nœud) et exchange.rs (MigrationCredential,
+      requêtes et réponses de migration).
   network.RescueGrant:
     kind: schema
     status: done
@@ -1526,7 +1569,7 @@ entries:
     notes: "Entrée DHT Share (protocol/src/share.rs, dht.rs : liaison clé ↔ sig_pub_share)."
   protocols.partage:
     kind: narrative
-    status: done
+    status: in_progress
     owner: claude-code
     tests:
       - share_keys::share_keys_match_vectors_and_invites_open_only_for_their_recipient
@@ -1543,6 +1586,7 @@ entries:
       RevokeShare, débit), Connecteur (shares.rs, share_ops.rs, page
       Partages, dossier « Partagés avec moi »). Pas encore essayé de bout en
       bout sur le réseau réel (annuaire + Nœud du propriétaire).
+      Rouvert le 2026-12-09 (SPEC_GAPS) : continuité après rotation d'identité (re-signature, succession attestée par le Nœud, vérification par les destinataires, « Renouveler les partages »).
   protocols.canal-noeud:
     kind: narrative
     status: done

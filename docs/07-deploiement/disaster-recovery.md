@@ -31,7 +31,10 @@ Précisions d'implémentation (2026-11-20, `impl/SPEC_GAPS.md`) :
   (k × 65 506 o au plus).
 - **Dispersion** : un stripe complet, comme les stripes d'index
   ([`protocols.dispersion-transactionnelle`](../04-protocols/dispersion-transactionnelle.md#orchestration)),
-  réémis dès que le contenu change ; l'ancien est purgé par tombstones.
+  réémis après **1 minute sans modification** du contenu (au plus tard
+  10 minutes après la première modification non sauvegardée, si le contenu
+  ne cesse de changer) ; l'ancien est purgé par tombstones. Le premier
+  snapshot est émis sans attendre.
 - **Pointeur** : `NodeSnapshotPointer` de l'entrée DHT Node, avec les champs
   additifs `node_snapshot_root_salt` et `node_snapshot_root_stripe`
   (hashes des fragments, demandés par hash). `node_snapshot_root_hash` est

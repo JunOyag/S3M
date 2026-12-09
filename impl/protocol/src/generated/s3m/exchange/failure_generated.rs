@@ -26,6 +26,8 @@ impl<'a> flatbuffers::Follow<'a> for Failure<'a> {
 
 impl<'a> Failure<'a> {
   pub const VT_CODE: flatbuffers::VOffsetT = 4;
+  pub const VT_MIGRATION_NOTICE: flatbuffers::VOffsetT = 6;
+  pub const VT_NEW_SALT: flatbuffers::VOffsetT = 8;
 
   #[inline]
   pub unsafe fn init_from_table(table: flatbuffers::Table<'a>) -> Self {
@@ -34,9 +36,11 @@ impl<'a> Failure<'a> {
   #[allow(unused_mut)]
   pub fn create<'bldr: 'args, 'args: 'mut_bldr, 'mut_bldr>(
     _fbb: &'mut_bldr mut flatbuffers::FlatBufferBuilder<'bldr>,
-    args: &'args FailureArgs
+    args: &'args FailureArgs<'args>
   ) -> flatbuffers::WIPOffset<Failure<'bldr>> {
     let mut builder = FailureBuilder::new(_fbb);
+    if let Some(x) = args.new_salt { builder.add_new_salt(x); }
+    if let Some(x) = args.migration_notice { builder.add_migration_notice(x); }
     builder.add_code(args.code);
     builder.finish()
   }
@@ -49,6 +53,20 @@ impl<'a> Failure<'a> {
     // which contains a valid value in this slot
     unsafe { self._tab.get::<ErrorCode>(Failure::VT_CODE, Some(ErrorCode::NotFound)).unwrap()}
   }
+  #[inline]
+  pub fn migration_notice(&self) -> Option<flatbuffers::Vector<'a, u8>> {
+    // Safety:
+    // Created from valid Table for this object
+    // which contains a valid value in this slot
+    unsafe { self._tab.get::<flatbuffers::ForwardsUOffset<flatbuffers::Vector<'a, u8>>>(Failure::VT_MIGRATION_NOTICE, None)}
+  }
+  #[inline]
+  pub fn new_salt(&self) -> Option<flatbuffers::Vector<'a, u8>> {
+    // Safety:
+    // Created from valid Table for this object
+    // which contains a valid value in this slot
+    unsafe { self._tab.get::<flatbuffers::ForwardsUOffset<flatbuffers::Vector<'a, u8>>>(Failure::VT_NEW_SALT, None)}
+  }
 }
 
 impl flatbuffers::Verifiable for Failure<'_> {
@@ -59,18 +77,24 @@ impl flatbuffers::Verifiable for Failure<'_> {
     use self::flatbuffers::Verifiable;
     v.visit_table(pos)?
      .visit_field::<ErrorCode>("code", Self::VT_CODE, false)?
+     .visit_field::<flatbuffers::ForwardsUOffset<flatbuffers::Vector<'_, u8>>>("migration_notice", Self::VT_MIGRATION_NOTICE, false)?
+     .visit_field::<flatbuffers::ForwardsUOffset<flatbuffers::Vector<'_, u8>>>("new_salt", Self::VT_NEW_SALT, false)?
      .finish();
     Ok(())
   }
 }
-pub struct FailureArgs {
+pub struct FailureArgs<'a> {
     pub code: ErrorCode,
+    pub migration_notice: Option<flatbuffers::WIPOffset<flatbuffers::Vector<'a, u8>>>,
+    pub new_salt: Option<flatbuffers::WIPOffset<flatbuffers::Vector<'a, u8>>>,
 }
-impl<'a> Default for FailureArgs {
+impl<'a> Default for FailureArgs<'a> {
   #[inline]
   fn default() -> Self {
     FailureArgs {
       code: ErrorCode::NotFound,
+      migration_notice: None,
+      new_salt: None,
     }
   }
 }
@@ -83,6 +107,14 @@ impl<'a: 'b, 'b> FailureBuilder<'a, 'b> {
   #[inline]
   pub fn add_code(&mut self, code: ErrorCode) {
     self.fbb_.push_slot::<ErrorCode>(Failure::VT_CODE, code, ErrorCode::NotFound);
+  }
+  #[inline]
+  pub fn add_migration_notice(&mut self, migration_notice: flatbuffers::WIPOffset<flatbuffers::Vector<'b , u8>>) {
+    self.fbb_.push_slot_always::<flatbuffers::WIPOffset<_>>(Failure::VT_MIGRATION_NOTICE, migration_notice);
+  }
+  #[inline]
+  pub fn add_new_salt(&mut self, new_salt: flatbuffers::WIPOffset<flatbuffers::Vector<'b , u8>>) {
+    self.fbb_.push_slot_always::<flatbuffers::WIPOffset<_>>(Failure::VT_NEW_SALT, new_salt);
   }
   #[inline]
   pub fn new(_fbb: &'b mut flatbuffers::FlatBufferBuilder<'a>) -> FailureBuilder<'a, 'b> {
@@ -103,6 +135,8 @@ impl core::fmt::Debug for Failure<'_> {
   fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
     let mut ds = f.debug_struct("Failure");
       ds.field("code", &self.code());
+      ds.field("migration_notice", &self.migration_notice());
+      ds.field("new_salt", &self.new_salt());
       ds.finish()
   }
 }

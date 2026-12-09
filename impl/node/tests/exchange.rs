@@ -150,6 +150,58 @@ fn attached_connector_reads_writes_and_commits_with_conflict_detection() {
     );
 }
 
+/// CommitRoot durable (`protocols.echange-blocs#commitroot-durable`) : une
+/// validation confirmée survit à un arrêt brutal avant la sauvegarde de
+/// l'état, rejouée depuis le journal au démarrage ; sans journal
+/// inscriptible, rien n'est confirmé.
+#[test]
+fn confirmed_commit_survives_a_crash_through_the_commit_log() {
+    use s3m_node::root_log::RootLog;
+    let dir = std::env::temp_dir().join(format!("s3m-rootlog-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let log = RootLog::new(&dir);
+    let call = |s: &mut NodeService, body: Body| {
+        s.handle(b"c", None, b"n", user_req(&NODE, body, b"c", b"n"), NOW)
+    };
+    let commit = |base: u8, new: u8, seal: Vec<u8>| Body::CommitRoot {
+        base_root: vec![base; 32],
+        new_root: vec![new; 32],
+        root_seal: seal,
+    };
+    let ok = |r: Response| matches!(r, Response::RootState { committed: true, .. });
+    let mut s = service_with_user(NODE, 100);
+    s.root_log = Some(log.clone());
+    assert!(ok(call(&mut s, commit(0, 5, vec![1; 47]))));
+    assert!(ok(call(&mut s, commit(5, 6, vec![]))));
+    assert!(ok(call(&mut s, commit(6, 6, vec![]))), "lecture neutre, non journalisée");
+    // Arrêt brutal : l'état sur disque est celui d'avant (aucune racine).
+    let restart = |root: u8| {
+        let mut b = service_with_user(NODE, 100);
+        b.users.get_mut(&pk(&USER)).unwrap().root = [root; 32];
+        b.root_log = Some(log.clone());
+        b
+    };
+    let mut back = restart(0);
+    assert_eq!(back.replay_root_log(), 2);
+    assert_eq!(back.users[&pk(&USER)].root, [6; 32]);
+    assert_eq!(back.root_history[&pk(&USER)].len(), 1, "version 5 remplacée");
+    assert_eq!(back.replay_root_log(), 0, "rejeu sans effet une seconde fois");
+    // Sauvegarde : journal mis de côté pendant la capture, puis effacé ;
+    // une validation arrivée après la capture reste rejouable.
+    log.seal().unwrap();
+    assert!(ok(call(&mut s, commit(6, 7, vec![]))));
+    log.forget_sealed();
+    let mut again = restart(6);
+    assert_eq!(again.replay_root_log(), 1);
+    assert_eq!(again.users[&pk(&USER)].root, [7; 32]);
+    // Journal impossible à écrire : refus, racine inchangée.
+    s.root_log = Some(RootLog::new(&dir.join("absent").join("x")));
+    assert_eq!(call(&mut s, commit(7, 8, vec![])), Response::Failure(Refusal::Maintenance));
+    assert_eq!(s.users[&pk(&USER)].root, [7; 32]);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn partner_gets_signed_receipt_challenge_and_tombstone_within_barter_balance() {
     let mut p = NodeService::new(PARTNER);

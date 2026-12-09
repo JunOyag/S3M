@@ -296,6 +296,15 @@ pub struct SnapshotRec {
     pub last_at: u64,
     pub retired: Vec<Retired>,
     pub last_error: Option<String>,
+    /// Contenu modifié pas encore dispersé : son empreinte, l'heure de sa
+    /// dernière modification et celle de la première modification non
+    /// sauvegardée (`deploiement.disaster-recovery#snapshot`).
+    #[serde(default)]
+    pub pending_digest: String,
+    #[serde(default)]
+    pub pending_since: u64,
+    #[serde(default)]
+    pub first_unsaved: u64,
 }
 
 impl DispersalState {

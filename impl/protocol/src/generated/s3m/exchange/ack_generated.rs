@@ -26,6 +26,7 @@ impl<'a> flatbuffers::Follow<'a> for Ack<'a> {
 
 impl<'a> Ack<'a> {
   pub const VT_FREED: flatbuffers::VOffsetT = 4;
+  pub const VT_USER_SUCCESSION: flatbuffers::VOffsetT = 6;
 
   #[inline]
   pub unsafe fn init_from_table(table: flatbuffers::Table<'a>) -> Self {
@@ -34,10 +35,11 @@ impl<'a> Ack<'a> {
   #[allow(unused_mut)]
   pub fn create<'bldr: 'args, 'args: 'mut_bldr, 'mut_bldr>(
     _fbb: &'mut_bldr mut flatbuffers::FlatBufferBuilder<'bldr>,
-    args: &'args AckArgs
+    args: &'args AckArgs<'args>
   ) -> flatbuffers::WIPOffset<Ack<'bldr>> {
     let mut builder = AckBuilder::new(_fbb);
     builder.add_freed(args.freed);
+    if let Some(x) = args.user_succession { builder.add_user_succession(x); }
     builder.finish()
   }
 
@@ -49,6 +51,13 @@ impl<'a> Ack<'a> {
     // which contains a valid value in this slot
     unsafe { self._tab.get::<u64>(Ack::VT_FREED, Some(0)).unwrap()}
   }
+  #[inline]
+  pub fn user_succession(&self) -> Option<flatbuffers::Vector<'a, u8>> {
+    // Safety:
+    // Created from valid Table for this object
+    // which contains a valid value in this slot
+    unsafe { self._tab.get::<flatbuffers::ForwardsUOffset<flatbuffers::Vector<'a, u8>>>(Ack::VT_USER_SUCCESSION, None)}
+  }
 }
 
 impl flatbuffers::Verifiable for Ack<'_> {
@@ -59,18 +68,21 @@ impl flatbuffers::Verifiable for Ack<'_> {
     use self::flatbuffers::Verifiable;
     v.visit_table(pos)?
      .visit_field::<u64>("freed", Self::VT_FREED, false)?
+     .visit_field::<flatbuffers::ForwardsUOffset<flatbuffers::Vector<'_, u8>>>("user_succession", Self::VT_USER_SUCCESSION, false)?
      .finish();
     Ok(())
   }
 }
-pub struct AckArgs {
+pub struct AckArgs<'a> {
     pub freed: u64,
+    pub user_succession: Option<flatbuffers::WIPOffset<flatbuffers::Vector<'a, u8>>>,
 }
-impl<'a> Default for AckArgs {
+impl<'a> Default for AckArgs<'a> {
   #[inline]
   fn default() -> Self {
     AckArgs {
       freed: 0,
+      user_succession: None,
     }
   }
 }
@@ -83,6 +95,10 @@ impl<'a: 'b, 'b> AckBuilder<'a, 'b> {
   #[inline]
   pub fn add_freed(&mut self, freed: u64) {
     self.fbb_.push_slot::<u64>(Ack::VT_FREED, freed, 0);
+  }
+  #[inline]
+  pub fn add_user_succession(&mut self, user_succession: flatbuffers::WIPOffset<flatbuffers::Vector<'b , u8>>) {
+    self.fbb_.push_slot_always::<flatbuffers::WIPOffset<_>>(Ack::VT_USER_SUCCESSION, user_succession);
   }
   #[inline]
   pub fn new(_fbb: &'b mut flatbuffers::FlatBufferBuilder<'a>) -> AckBuilder<'a, 'b> {
@@ -103,6 +119,7 @@ impl core::fmt::Debug for Ack<'_> {
   fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
     let mut ds = f.debug_struct("Ack");
       ds.field("freed", &self.freed());
+      ds.field("user_succession", &self.user_succession());
       ds.finish()
   }
 }

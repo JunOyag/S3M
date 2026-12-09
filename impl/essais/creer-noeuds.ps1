@@ -22,7 +22,7 @@
 #>
 param(
     [string]$Racine = "D:\nodes",
-    [int]$Nombre = 30,
+    [int]$Nombre = 20,
     [int]$PremierPort = 4101,
     [int]$CapaciteGo = 100,
     # Partenaires minimum par stripe (0 = valeur normale, 6).
