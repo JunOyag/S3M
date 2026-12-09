@@ -54,6 +54,10 @@ pub enum ExchangeError {
     Core(#[from] CoreError),
     #[error("client arrêté")]
     Stopped,
+    /// L'Utilisateur a migré vers un autre Nœud : `SignedMigrationNotice`
+    /// (`protocols.migration-noeud#bascule`).
+    #[error("identité partie vers un autre Nœud")]
+    Migrated(Vec<u8>),
 }
 
 // ------------------------------------------------------------------ codec
@@ -320,6 +324,8 @@ pub struct NodeSession {
     /// aussitôt au lieu d'attendre l'abandon de la connexion (Nœud arrêté) ;
     /// la sonde ([`NodeSession::probe`]) continue de tester le Nœud.
     down: std::sync::Arc<std::sync::Mutex<Option<std::time::Instant>>>,
+    /// Dernier avis de migration reçu de ce Nœud (`Failure` `Migrated`).
+    migrated: std::sync::Arc<std::sync::Mutex<Option<Vec<u8>>>>,
 }
 
 /// Durée pendant laquelle un Nœud injoignable n'est plus appelé.
@@ -352,6 +358,7 @@ impl NodeSession {
             roots: Default::default(),
             last_seal: Default::default(),
             down: Default::default(),
+            migrated: Default::default(),
         })
     }
 
@@ -556,7 +563,70 @@ impl NodeSession {
             Err(ExchangeError::Network(_)) => Some(std::time::Instant::now()),
             _ => None,
         };
+        if let Ok(Response::Migrated { notice }) = &r {
+            *self.migrated.lock().unwrap() = Some(notice.clone());
+            return Err(ExchangeError::Migrated(notice.clone()));
+        }
         r
+    }
+
+    /// Avis de migration reçu de ce Nœud, s'il y en a un.
+    pub fn migrated_notice(&self) -> Option<Vec<u8>> {
+        self.migrated.lock().unwrap().clone()
+    }
+
+    async fn ack(&self, body: Body) -> Result<u64, ExchangeError> {
+        match self.call_now(body).await? {
+            Response::Ack { freed } => Ok(freed),
+            _ => Err(ExchangeError::Unexpected),
+        }
+    }
+
+    async fn progress(&self, body: Body) -> Result<s3m_protocol::migration::Progress, ExchangeError> {
+        match self.call_now(body).await? {
+            Response::MigrationProgress(p) => Ok(p),
+            _ => Err(ExchangeError::Unexpected),
+        }
+    }
+
+    /// Nouveau Nœud : démarre la migration ou renouvelle son autorisation
+    /// (`protocols.migration-noeud#deroule`).
+    pub async fn start_migration(
+        &self,
+        grant: s3m_protocol::migration::SignedGrant,
+        old_node_addrs: Vec<String>,
+    ) -> Result<s3m_protocol::migration::Progress, ExchangeError> {
+        self.progress(Body::StartMigration { grant, old_node_addrs }).await
+    }
+
+    pub async fn migration_status(&self) -> Result<s3m_protocol::migration::Progress, ExchangeError> {
+        self.progress(Body::MigrationStatus).await
+    }
+
+    /// Nouveau Nœud : catalogue de l'ancien attachement
+    /// (`protocols.migration-noeud#reconstruction`).
+    pub async fn handoff_dispersal(&self, pointer: Vec<u8>, k_dispersal_content: [u8; 32]) -> Result<(), ExchangeError> {
+        self.ack(Body::HandoffDispersal {
+            dispersal_root_pointer: pointer,
+            k_dispersal_content: k_dispersal_content.to_vec(),
+        })
+        .await
+        .map(|_| ())
+    }
+
+    /// Nouveau Nœud : abandon ; ancien Nœud : autorisation révoquée, gel levé.
+    pub async fn cancel_migration(&self, migration_id: &[u8; 16]) -> Result<(), ExchangeError> {
+        self.ack(Body::CancelMigration { migration_id: migration_id.to_vec() }).await.map(|_| ())
+    }
+
+    /// Ancien Nœud : gel des écritures, avec l'avis signé.
+    pub async fn freeze_for_migration(&self, notice: Vec<u8>) -> Result<(), ExchangeError> {
+        self.ack(Body::FreezeForMigration { notice }).await.map(|_| ())
+    }
+
+    /// Ancien Nœud : libération des blocs ; rend leur nombre.
+    pub async fn conclude_migration(&self, migration_id: &[u8; 16]) -> Result<u64, ExchangeError> {
+        self.ack(Body::ConcludeMigration { migration_id: migration_id.to_vec() }).await
     }
 
     /// Sonde du Nœud (hash nul : `NotFound` prouve qu'il répond), jamais

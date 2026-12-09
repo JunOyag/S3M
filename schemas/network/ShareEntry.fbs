@@ -23,6 +23,15 @@ table SharePointer {
   owner_label: string;        // pseudo du propriétaire (facultatif)
   grant: [ubyte];             // SignedShareGrant sérialisé (lecture chez ce Nœud)
   revoked: bool;              // partage retiré : plus aucune lecture
+  // Ajout du 2026-12-09 (protocols.partage#apres-rotation) : successions
+  // d'identité du propriétaire depuis la création du partage, de la plus
+  // ancienne à la plus récente.
+  owner_successions: [OwnerSuccession];
+}
+
+// Ajout du 2026-12-09 : une succession d'identité du propriétaire.
+table OwnerSuccession {
+  signed: [ubyte];            // SignedUserSuccession sérialisé (protocols.echange-blocs)
 }
 
 /// Entrée DHT Share. TTL 15 552 000 s ; republiée par le propriétaire toutes

@@ -150,6 +150,7 @@ fn pointer_bytes(p: &SharePointer) -> Vec<u8> {
             owner_label: Some(label),
             grant: Some(grant),
             revoked: p.revoked,
+            ..Default::default()
         },
     );
     b.finish_minimal(t);

@@ -12,10 +12,10 @@ use super::*;
 #[deprecated(since = "2.0.0", note = "Use associated constants instead. This will no longer be generated in 2021.")]
 pub const ENUM_MIN_RESPONSE_BODY: u8 = 0;
 #[deprecated(since = "2.0.0", note = "Use associated constants instead. This will no longer be generated in 2021.")]
-pub const ENUM_MAX_RESPONSE_BODY: u8 = 19;
+pub const ENUM_MAX_RESPONSE_BODY: u8 = 21;
 #[deprecated(since = "2.0.0", note = "Use associated constants instead. This will no longer be generated in 2021.")]
 #[allow(non_camel_case_types)]
-pub const ENUM_VALUES_RESPONSE_BODY: [ResponseBody; 20] = [
+pub const ENUM_VALUES_RESPONSE_BODY: [ResponseBody; 22] = [
   ResponseBody::NONE,
   ResponseBody::Failure,
   ResponseBody::BlockData,
@@ -36,6 +36,8 @@ pub const ENUM_VALUES_RESPONSE_BODY: [ResponseBody; 20] = [
   ResponseBody::Deferred,
   ResponseBody::PendingList,
   ResponseBody::DeviceList,
+  ResponseBody::MigrationProgress,
+  ResponseBody::RotationEnvelope,
 ];
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
@@ -63,9 +65,11 @@ impl ResponseBody {
   pub const Deferred: Self = Self(17);
   pub const PendingList: Self = Self(18);
   pub const DeviceList: Self = Self(19);
+  pub const MigrationProgress: Self = Self(20);
+  pub const RotationEnvelope: Self = Self(21);
 
   pub const ENUM_MIN: u8 = 0;
-  pub const ENUM_MAX: u8 = 19;
+  pub const ENUM_MAX: u8 = 21;
   pub const ENUM_VALUES: &'static [Self] = &[
     Self::NONE,
     Self::Failure,
@@ -87,6 +91,8 @@ impl ResponseBody {
     Self::Deferred,
     Self::PendingList,
     Self::DeviceList,
+    Self::MigrationProgress,
+    Self::RotationEnvelope,
   ];
   /// Returns the variant's name or "" if unknown.
   pub fn variant_name(self) -> Option<&'static str> {
@@ -111,6 +117,8 @@ impl ResponseBody {
       Self::Deferred => Some("Deferred"),
       Self::PendingList => Some("PendingList"),
       Self::DeviceList => Some("DeviceList"),
+      Self::MigrationProgress => Some("MigrationProgress"),
+      Self::RotationEnvelope => Some("RotationEnvelope"),
       _ => None,
     }
   }

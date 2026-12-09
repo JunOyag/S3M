@@ -55,6 +55,10 @@ table AttachedUser {
   twofa_recovery: [ubyte];         // n × 32 o : SHA-256 des codes de secours restants
   twofa_last_step: uint64;         // dernier pas TOTP accepté (anti-rejeu)
   pending_ops: [PendingUserOp];
+  // Ajouts du 2026-12-09 (securite.rotation-attachement) : sel remplacé,
+  // encore accepté pendant la période de transition ; vides : aucune rotation.
+  previous_salt: [ubyte];
+  salt_rotated_at: uint64;
 }
 
 // Opération sensible différée (securite.incidents-compromissions#2fa).

@@ -37,6 +37,8 @@ impl<'a> AttachedUser<'a> {
   pub const VT_TWOFA_RECOVERY: flatbuffers::VOffsetT = 20;
   pub const VT_TWOFA_LAST_STEP: flatbuffers::VOffsetT = 22;
   pub const VT_PENDING_OPS: flatbuffers::VOffsetT = 24;
+  pub const VT_PREVIOUS_SALT: flatbuffers::VOffsetT = 26;
+  pub const VT_SALT_ROTATED_AT: flatbuffers::VOffsetT = 28;
 
   #[inline]
   pub unsafe fn init_from_table(table: flatbuffers::Table<'a>) -> Self {
@@ -48,8 +50,10 @@ impl<'a> AttachedUser<'a> {
     args: &'args AttachedUserArgs<'args>
   ) -> flatbuffers::WIPOffset<AttachedUser<'bldr>> {
     let mut builder = AttachedUserBuilder::new(_fbb);
+    builder.add_salt_rotated_at(args.salt_rotated_at);
     builder.add_twofa_last_step(args.twofa_last_step);
     builder.add_attached_at(args.attached_at);
+    if let Some(x) = args.previous_salt { builder.add_previous_salt(x); }
     if let Some(x) = args.pending_ops { builder.add_pending_ops(x); }
     if let Some(x) = args.twofa_recovery { builder.add_twofa_recovery(x); }
     if let Some(x) = args.twofa_secret { builder.add_twofa_secret(x); }
@@ -140,6 +144,20 @@ impl<'a> AttachedUser<'a> {
     // which contains a valid value in this slot
     unsafe { self._tab.get::<flatbuffers::ForwardsUOffset<flatbuffers::Vector<'a, flatbuffers::ForwardsUOffset<PendingUserOp>>>>(AttachedUser::VT_PENDING_OPS, None)}
   }
+  #[inline]
+  pub fn previous_salt(&self) -> Option<flatbuffers::Vector<'a, u8>> {
+    // Safety:
+    // Created from valid Table for this object
+    // which contains a valid value in this slot
+    unsafe { self._tab.get::<flatbuffers::ForwardsUOffset<flatbuffers::Vector<'a, u8>>>(AttachedUser::VT_PREVIOUS_SALT, None)}
+  }
+  #[inline]
+  pub fn salt_rotated_at(&self) -> u64 {
+    // Safety:
+    // Created from valid Table for this object
+    // which contains a valid value in this slot
+    unsafe { self._tab.get::<u64>(AttachedUser::VT_SALT_ROTATED_AT, Some(0)).unwrap()}
+  }
 }
 
 impl flatbuffers::Verifiable for AttachedUser<'_> {
@@ -160,6 +178,8 @@ impl flatbuffers::Verifiable for AttachedUser<'_> {
      .visit_field::<flatbuffers::ForwardsUOffset<flatbuffers::Vector<'_, u8>>>("twofa_recovery", Self::VT_TWOFA_RECOVERY, false)?
      .visit_field::<u64>("twofa_last_step", Self::VT_TWOFA_LAST_STEP, false)?
      .visit_field::<flatbuffers::ForwardsUOffset<flatbuffers::Vector<'_, flatbuffers::ForwardsUOffset<PendingUserOp>>>>("pending_ops", Self::VT_PENDING_OPS, false)?
+     .visit_field::<flatbuffers::ForwardsUOffset<flatbuffers::Vector<'_, u8>>>("previous_salt", Self::VT_PREVIOUS_SALT, false)?
+     .visit_field::<u64>("salt_rotated_at", Self::VT_SALT_ROTATED_AT, false)?
      .finish();
     Ok(())
   }
@@ -176,6 +196,8 @@ pub struct AttachedUserArgs<'a> {
     pub twofa_recovery: Option<flatbuffers::WIPOffset<flatbuffers::Vector<'a, u8>>>,
     pub twofa_last_step: u64,
     pub pending_ops: Option<flatbuffers::WIPOffset<flatbuffers::Vector<'a, flatbuffers::ForwardsUOffset<PendingUserOp<'a>>>>>,
+    pub previous_salt: Option<flatbuffers::WIPOffset<flatbuffers::Vector<'a, u8>>>,
+    pub salt_rotated_at: u64,
 }
 impl<'a> Default for AttachedUserArgs<'a> {
   #[inline]
@@ -192,6 +214,8 @@ impl<'a> Default for AttachedUserArgs<'a> {
       twofa_recovery: None,
       twofa_last_step: 0,
       pending_ops: None,
+      previous_salt: None,
+      salt_rotated_at: 0,
     }
   }
 }
@@ -246,6 +270,14 @@ impl<'a: 'b, 'b> AttachedUserBuilder<'a, 'b> {
     self.fbb_.push_slot_always::<flatbuffers::WIPOffset<_>>(AttachedUser::VT_PENDING_OPS, pending_ops);
   }
   #[inline]
+  pub fn add_previous_salt(&mut self, previous_salt: flatbuffers::WIPOffset<flatbuffers::Vector<'b , u8>>) {
+    self.fbb_.push_slot_always::<flatbuffers::WIPOffset<_>>(AttachedUser::VT_PREVIOUS_SALT, previous_salt);
+  }
+  #[inline]
+  pub fn add_salt_rotated_at(&mut self, salt_rotated_at: u64) {
+    self.fbb_.push_slot::<u64>(AttachedUser::VT_SALT_ROTATED_AT, salt_rotated_at, 0);
+  }
+  #[inline]
   pub fn new(_fbb: &'b mut flatbuffers::FlatBufferBuilder<'a>) -> AttachedUserBuilder<'a, 'b> {
     let start = _fbb.start_table();
     AttachedUserBuilder {
@@ -274,6 +306,8 @@ impl core::fmt::Debug for AttachedUser<'_> {
       ds.field("twofa_recovery", &self.twofa_recovery());
       ds.field("twofa_last_step", &self.twofa_last_step());
       ds.field("pending_ops", &self.pending_ops());
+      ds.field("previous_salt", &self.previous_salt());
+      ds.field("salt_rotated_at", &self.salt_rotated_at());
       ds.finish()
   }
 }

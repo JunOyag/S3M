@@ -1,37 +1,47 @@
-# Contenu de ce scaffold — tests d'intégration (squelette Phase 0)
+# Tests de bout en bout (`tests/integration/`)
 
-À fusionner à la racine du dépôt (ajoute `.claude/skills/integration-test/`
-et `tests/integration/`, ne touche à rien d'existant).
+Binaires réels du Nœud et du Connecteur dans Docker, pannes injectées, état
+final vérifié par l'API locale **et** sur les disques.
 
-## Ce qui est fonctionnel dès maintenant
+## Lancer
 
-- `tests/integration/docker-compose.test.yml` — topologie figée (1 Nœud +
-  1 Connecteur + 12 partenaires, réseau isolé), mais `build:` pointe vers
-  des `Dockerfile` qui n'existent pas encore dans `impl/node`/`impl/connector`.
-- `tests/integration/run_scenario.py` — flux d'orchestration stable
-  (up → inject → attendre → assert → down → rapport).
-- 7 scénarios stubs, un par ligne pertinente du tableau §6, chacun avec
-  `SPEC_REF`/`EXPECTED` déjà rédigés (donc déjà utile en lecture, même
-  avant toute implémentation) et `inject()`/`assert_recovery()` en
-  `NotImplementedError` avec le TODO exact de ce qu'il faudra faire.
+Prérequis : Docker (8 Gio de mémoire suffisent), Python 3.10 ou plus. Depuis
+`tests/integration` :
 
-## Ce qu'il reste à faire, dans l'ordre, une fois en Phase 2+
+```bash
+python run_scenario.py --build                # images s3m-node:e2e et s3m-e2e:latest
+python run_scenario.py                        # liste des scénarios
+python run_scenario.py fichiers chaos         # quelques scénarios
+python run_scenario.py --all                  # campagne complète (environ 1 h 30)
+python run_scenario.py fichiers --keep        # garde les conteneurs pour inspection
+S3M_E2E_IMAGE=s3m-e2e:fix python run_scenario.py --all   # autre image (comparer deux versions)
+```
 
-1. `impl/node/Dockerfile` et `impl/connector/Dockerfile`.
-2. Une interface minimale d'automatisation côté Connecteur/Nœud (CLI ou
-   HTTP local) — `run_scenario.py` et les scénarios en ont besoin pour
-   déclencher des écritures/lectures et lire l'état sans passer par
-   l'interface WebDAV/dashboard destinée à un humain.
-3. Compléter `inject()`/`assert_recovery()` scénario par scénario, dans
-   l'ordre du tableau §6 (le plus simple d'abord :
-   `node_temporarily_unavailable` avant `node_lost_no_compromise`).
-4. Chaque scénario complété doit être référencé dans le `verified_by` de
-   sa page `docs/06-procedures-secours/` correspondante (convention déjà
-   posée dans le projet), avec l'id `integration/<nom-du-fichier>`.
+Résultats : `resultats/<date>/<scenario>.json` ; en cas d'échec, journaux et
+état de chaque conteneur dans `resultats/<date>/<scenario>/`. Ne pas modifier
+le banc pendant une campagne.
 
-## Utilisation du skill
+## Verdicts
 
-Une fois Phase 1 (réseau de base) `done` dans `impl/status.yml`, invoquer
-`/integration-test` dans Claude Code, ou décrire directement le scénario à
-tester — le skill vérifie lui-même le prérequis de phase avant de lancer
-quoi que ce soit.
+| Verdict | Sens |
+|---|---|
+| PASS | toutes les vérifications du cas ont réussi |
+| FAIL | invariant rompu, ou refus inattendu du produit |
+| ERREUR | défaut du banc ou de l'environnement |
+| NON EXÉCUTÉ | dépend d'un cas qui n'a pas réussi |
+
+## Architecture
+
+- `docker-compose.test.yml` : 16 Nœuds et 3 Connecteurs sur un réseau Docker
+  `internal`, sans accès à Internet ni à un Nœud d'amorçage public.
+- `harness.py` : pilotage par l'API locale (jeton du tableau de bord), pannes
+  (arrêt, gel, débranchement, corruption ou effacement sur disque), lecture
+  des blocs sur disque avec hash recalculé.
+- `run_scenario.py` : pile neuve par scénario, cas et dépendances, nettoyage.
+- `scenarios/*.py` : `SPEC_REF`, `EXPECTED`, puis les cas (`@case`).
+
+## Non couvert
+
+Lecteur Windows (WinFsp) et dossier synchronisé, application de barre des
+tâches, interface web dans un navigateur, NAT réel et relais, administration à
+distance et appairage complets, saut d'horloge, longue durée et gros volumes.

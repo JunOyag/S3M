@@ -14,7 +14,7 @@
 #>
 param(
     [string]$Racine = "D:\nodes",
-    [int]$IntervalleSecondes = 3,
+    [int]$IntervalleSecondes = 1,
     # Réseau des Nœuds d'essai (network.reseaux) : testnet par défaut.
     [ValidateSet("mainnet", "testnet")]
     [string]$Net = "testnet",

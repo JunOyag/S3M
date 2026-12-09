@@ -12,16 +12,17 @@ use super::*;
 #[deprecated(since = "2.0.0", note = "Use associated constants instead. This will no longer be generated in 2021.")]
 pub const ENUM_MIN_CREDENTIAL: u8 = 0;
 #[deprecated(since = "2.0.0", note = "Use associated constants instead. This will no longer be generated in 2021.")]
-pub const ENUM_MAX_CREDENTIAL: u8 = 5;
+pub const ENUM_MAX_CREDENTIAL: u8 = 6;
 #[deprecated(since = "2.0.0", note = "Use associated constants instead. This will no longer be generated in 2021.")]
 #[allow(non_camel_case_types)]
-pub const ENUM_VALUES_CREDENTIAL: [Credential; 6] = [
+pub const ENUM_VALUES_CREDENTIAL: [Credential; 7] = [
   Credential::NONE,
   Credential::UserCredential,
   Credential::RescueCredential,
   Credential::DelegatedCredential,
   Credential::EmergencyCredential,
   Credential::ShareCredential,
+  Credential::MigrationCredential,
 ];
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
@@ -35,9 +36,10 @@ impl Credential {
   pub const DelegatedCredential: Self = Self(3);
   pub const EmergencyCredential: Self = Self(4);
   pub const ShareCredential: Self = Self(5);
+  pub const MigrationCredential: Self = Self(6);
 
   pub const ENUM_MIN: u8 = 0;
-  pub const ENUM_MAX: u8 = 5;
+  pub const ENUM_MAX: u8 = 6;
   pub const ENUM_VALUES: &'static [Self] = &[
     Self::NONE,
     Self::UserCredential,
@@ -45,6 +47,7 @@ impl Credential {
     Self::DelegatedCredential,
     Self::EmergencyCredential,
     Self::ShareCredential,
+    Self::MigrationCredential,
   ];
   /// Returns the variant's name or "" if unknown.
   pub fn variant_name(self) -> Option<&'static str> {
@@ -55,6 +58,7 @@ impl Credential {
       Self::DelegatedCredential => Some("DelegatedCredential"),
       Self::EmergencyCredential => Some("EmergencyCredential"),
       Self::ShareCredential => Some("ShareCredential"),
+      Self::MigrationCredential => Some("MigrationCredential"),
       _ => None,
     }
   }

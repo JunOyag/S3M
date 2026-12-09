@@ -1,34 +1,61 @@
-"""
-Scénario : un partenaire répond incorrectement à un challenge PoS (fraude).
-Réf. protocole : §5.3 (rupture de confiance & blacklist) + §6 (ligne 5).
-"""
+"""Fragments altérés ou perdus chez un partenaire : fraude contre perte."""
+import os
 
-SPEC_REF = "§5.3, §6 (ligne 5)"
-EXPECTED = (
-    "Réponse PoS incorrecte -> rupture bilatérale IMMÉDIATE (pas de cycle "
-    "d'analyse quotidienne). Destruction locale de toutes les données "
-    "hébergées pour ce partenaire, sur TOUTES les relations de troc "
-    "actives (portée Nœud<->Partenaire, pas par utilisateur/fichier). "
-    "Blacklist permanente, locale, jamais diffusée sur la DHT. Réparation "
-    "proactive immédiate des fragments qui lui avaient été confiés."
-)
-WAIT_SECONDS = 15  # doit être quasi-immédiat, contrairement au timeout simple
+from harness import FAST_UPKEEP, check, checks, corrupt, expected_fragments, holders, intact, poll, read_back, settle, slots
+
+SPEC_REF = "securite.pos-challenges, blacklist-fraude ; §6 (ligne 5)"
+EXPECTED = ("Réponse fausse : liste noire, destruction de ce qu'on gardait pour le fraudeur, replacement immédiat. "
+            "Fragment introuvable : perte, replacement sans liste noire.")
+CONFIG = {"node-host": FAST_UPKEEP}
 
 
-def inject() -> None:
-    # TODO Phase 2+ : nécessite une image partenaire "malveillante" dédiée
-    # (variante de build avec ROLE=partner-fraudulent qui répond
-    # délibérément un hash incorrect aux challenges PoS) — pas la même image
-    # que les partenaires légitimes.
-    raise NotImplementedError
+def run(w, case):
+    files = {"/a.bin": os.urandom(2 << 20)}
 
+    def victim(skip=()):
+        h = holders(w, w.host)
+        for n in w.partners:
+            if n.name not in skip and any(n.name in s for s in h.values()):
+                return n
+        raise AssertionError("aucun détenteur")
 
-def assert_recovery() -> tuple[bool, list[str]]:
-    # TODO Phase 2+ :
-    #  1. vérifier que le partenaire fraudeur apparaît dans
-    #     blacklisted_partners IMMÉDIATEMENT (pas après le délai de §4.2)
-    #  2. vérifier qu'AUCUNE nouvelle dispersion ne lui est jamais confiée
-    #     ensuite (tenter une nouvelle écriture, vérifier son absence de la
-    #     table Partner résultante)
-    #  3. vérifier la réparation proactive des fragments qu'il hébergeait
-    raise NotImplementedError
+    @case("FRA-00", "Fichiers écrits et dispersés")
+    def _():
+        settle(w, w.c1, "alice", files)
+
+    @case("FRA-01", "Fragments altérés chez un partenaire : challenge en échec, fragments replacés", needs=["FRA-00"])
+    def _():
+        v = w.state["v"] = victim()
+        corrupt(v, slots(v, 1, w.host.node_id))
+        poll(f"{v.name} mis en liste noire (réponse fausse)",
+             lambda: [b for b in checks(w.host)["liste noire"] if b["nœud"] == v.node_id], 400, 5)
+
+    @case("FRA-02", "Rupture : données gardées pour le fraudeur détruites, partenariat terminé", needs=["FRA-01"])
+    def _():
+        v = w.state["v"]
+        poll("plus aucun bloc gardé pour le fraudeur", lambda: not w.host.blocks(1, v.node_id), 120)
+        poll("tous les fragments attendus intacts chez d'autres partenaires", lambda: len([
+            h for h, s in holders(w, w.host).items() if s - {v.name}]) >= expected_fragments(w.host), 400, 5)
+        w.host.refused("add_partner", "partenaire en liste noire", node_id=v.node_id, addr=v.addr)
+
+    @case("FRA-03", "La liste noire survit à un arrêt brutal du Nœud", needs=["FRA-01"])
+    def _():
+        w.host.kill()
+        w.host.start()
+        poll("Nœud redémarré", w.host.identify, 120)
+        check([b for b in checks(w.host)["liste noire"] if b["nœud"] == w.state["v"].node_id], "fraudeur toujours en liste noire")
+
+    @case("FRA-04", "Fragments effacés chez un autre partenaire : perte, pas fraude", needs=["FRA-00"])
+    def _():
+        v = victim(skip=[w.state["v"].name] if "v" in w.state else [])
+        v.kill()
+        v.start()
+        v.sh(f"rm -rf {v.volume}/blocks/1/{w.host.node_id}")
+        poll("partenaire redémarré", v.identify, 120)
+        check(not intact(v, 1, w.host.node_id), "fragments bien effacés de son disque")
+        poll("tous les fragments attendus de nouveau intacts sur des disques",
+             lambda: len(holders(w, w.host)) >= expected_fragments(w.host), 600, 10)
+        check(not [b for b in checks(w.host)["liste noire"] if b["nœud"] == v.node_id], "pas de liste noire pour une perte")
+        w.c1.ready(120)
+        w.c1.drop_cache()
+        read_back(w.c1, files, "après fraude et perte")

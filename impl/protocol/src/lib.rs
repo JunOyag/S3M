@@ -40,6 +40,7 @@ pub mod layout;
 pub mod local_api;
 pub mod local_fs;
 pub mod message;
+pub mod migration;
 pub mod network;
 pub mod phrase_proof;
 pub mod pseudo;

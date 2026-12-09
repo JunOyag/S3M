@@ -101,6 +101,30 @@ async fn start_protected(c: Config) -> Result<(std::sync::Arc<Shared>, String), 
     start(c, std::sync::Arc::new(system_clock)).await
 }
 
+/// Démarre le Connecteur ; quand l'identité doit redémarrer (nouveau Nœud
+/// après une migration, sel retrouvé, rotation), il s'arrête et repart sur
+/// la configuration relue, dans le même processus.
+async fn run(path: &Path, net: s3m_protocol::network::Network) -> Result<(), Box<dyn std::error::Error>> {
+    use std::sync::atomic::Ordering::SeqCst;
+    loop {
+        let c = Config::load(path)?;
+        let (shared, url) = start_protected(c.for_network(net).with_trusted_bootstrap(net)).await?;
+        println!("Connector started.");
+        println!("Dashboard: {url}");
+        let restart = async {
+            while !shared.restart_identity.load(SeqCst) {
+                tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+            }
+        };
+        tokio::select! {
+            _ = tokio::signal::ctrl_c() => return Ok(()),
+            _ = restart => {}
+        }
+        println!("Restarting the identity with its updated configuration.");
+        stop(shared).await;
+    }
+}
+
 #[tokio::main]
 async fn main() {
     let mut args: Vec<String> = std::env::args().skip(1).collect();
@@ -115,17 +139,9 @@ async fn main() {
     println!("Network: {net}");
     let result: Result<(), Box<dyn std::error::Error>> = match args.as_slice() {
         [cmd, dir] if cmd == "init" => init(Path::new(dir)),
-        [config] => match config_arg(config).map_err(DaemonError::Config).and_then(|p| Config::load(&p)) {
+        [config] => match config_arg(config) {
             Err(e) => Err(e.into()),
-            Ok(c) => match start_protected(c.for_network(net).with_trusted_bootstrap(net)).await {
-                Err(e) => Err(e.into()),
-                Ok((_shared, url)) => {
-                    println!("Connector started.");
-                    println!("Dashboard: {url}");
-                    let _ = tokio::signal::ctrl_c().await;
-                    Ok(())
-                }
-            },
+            Ok(path) => run(&path, net).await,
         },
         _ => Err("usage : s3m-connector [--net mainnet|testnet] init <répertoire> | s3m-connector [--net mainnet|testnet] <config.json>".into()),
     };

@@ -1,70 +1,59 @@
 # tests/integration/docker-compose.test.yml
 #
-# Réseau Docker ISOLÉ pour tests d'intégration locaux — jamais connecté à un
-# bootstrap DHT public réel. 1 Nœud hébergeur + 1 Connecteur + 12 partenaires
-# (minimum requis par le protocole pour disperser une stripe complète,
-# coef=3/k=4 -> 12 blocs de parité, §4.1 du protocole).
+# Réseau Docker ISOLÉ des tests de bout en bout : `internal: true`, aucune
+# sortie vers l'internet réel (les Nœuds d'amorçage de confiance inscrits dans
+# le code ne peuvent donc pas être joints). Réseau S3m : testnet.
 #
-# STATUT : squelette Phase 0. `impl/node` et `impl/connector` n'ont pas
-# encore de Dockerfile (Phase 2+) — ce fichier échouera au `build` tant
-# qu'ils n'existent pas. Structure et topologie posées à l'avance pour ne
-# pas avoir à redécider le nombre de partenaires plus tard.
+# 203.0.113.0/24 (TEST-NET-3, RFC 5737) : plage de documentation, jamais
+# routée, mais que S3m tient pour publique — un Nœud ne publie jamais une
+# adresse privée dans l'annuaire (network.traversee-nat#annonce).
+#
+# 16 Nœuds (2 hébergeurs, 14 partenaires) : un stripe demande coef×k = 12
+# partenaires DISTINCTS ; chaque Nœud en a donc 15 possibles, soit 3 pertes
+# tolérées avec remplacement complet. 3 Connecteurs (plusieurs appareils ou
+# plusieurs Utilisateurs, selon le scénario).
+#
+# Chaque conteneur attend /data/go, déposé par harness.py une fois sa
+# configuration écrite ; le démon est ensuite le processus 1, comme dans
+# l'image officielle.
 
 networks:
   p2p-test:
     driver: bridge
-    internal: true   # pas de sortie vers l'internet réel — isolation forcée
+    internal: true
+    ipam:
+      config:
+        - subnet: 203.0.113.0/24
 
-x-partner-defaults: &partner-defaults
-  build:
-    context: ../../impl/node          # même image que le Nœud hébergeur —
-    dockerfile: Dockerfile             # un partenaire EST un Nœud, juste sans
-  networks: [p2p-test]                 # utilisateur rattaché
-  environment:
-    ROLE: partner
-    LOG_LEVEL: debug
-  # Volume éphémère (pas de named volume) : un partenaire redémarré dans un
-  # scénario doit repartir VIDE, pas retrouver ses anciens blocs — cohérent
-  # avec les scénarios de perte/migration.
+x-base: &base
+  image: ${S3M_E2E_IMAGE:-s3m-e2e:latest}
+  user: "10001"
+  stop_grace_period: 10s
+  command:
+    - sh
+    - -c
+    - |
+      while [ ! -f /data/go ]; do sleep 0.2; done
+      if [ -f /data/env ]; then . /data/env; fi
+      exec $$(cat /data/go) >>/data/out.log 2>&1
 
 services:
-  node-host:
-    build:
-      context: ../../impl/node
-      dockerfile: Dockerfile
-    networks: [p2p-test]
-    environment:
-      ROLE: host
-      LOG_LEVEL: debug
-    volumes:
-      - node-host-data:/data           # copie locale intégrale des k blocs
-                                        # (§1, §3.3) — volume nommé, doit
-                                        # survivre à un simple redémarrage
-                                        # du conteneur (scénario "Nœud
-                                        # temporairement indisponible" ≠
-                                        # perte de disque)
-
-  connector:
-    build:
-      context: ../../impl/connector
-      dockerfile: Dockerfile
-    networks: [p2p-test]
-    depends_on: [node-host]
-    environment:
-      NODE_HOST: node-host
-
-  partner-01: { <<: *partner-defaults }
-  partner-02: { <<: *partner-defaults }
-  partner-03: { <<: *partner-defaults }
-  partner-04: { <<: *partner-defaults }
-  partner-05: { <<: *partner-defaults }
-  partner-06: { <<: *partner-defaults }
-  partner-07: { <<: *partner-defaults }
-  partner-08: { <<: *partner-defaults }
-  partner-09: { <<: *partner-defaults }
-  partner-10: { <<: *partner-defaults }
-  partner-11: { <<: *partner-defaults }
-  partner-12: { <<: *partner-defaults }
-
-volumes:
-  node-host-data:
+  node-host: { <<: *base, container_name: s3m-e2e-node-host, networks: { p2p-test: { ipv4_address: 203.0.113.10 } } }
+  node-host-2: { <<: *base, container_name: s3m-e2e-node-host-2, networks: { p2p-test: { ipv4_address: 203.0.113.11 } } }
+  partner-01: { <<: *base, container_name: s3m-e2e-partner-01, networks: { p2p-test: { ipv4_address: 203.0.113.12 } } }
+  partner-02: { <<: *base, container_name: s3m-e2e-partner-02, networks: { p2p-test: { ipv4_address: 203.0.113.13 } } }
+  partner-03: { <<: *base, container_name: s3m-e2e-partner-03, networks: { p2p-test: { ipv4_address: 203.0.113.14 } } }
+  partner-04: { <<: *base, container_name: s3m-e2e-partner-04, networks: { p2p-test: { ipv4_address: 203.0.113.15 } } }
+  partner-05: { <<: *base, container_name: s3m-e2e-partner-05, networks: { p2p-test: { ipv4_address: 203.0.113.16 } } }
+  partner-06: { <<: *base, container_name: s3m-e2e-partner-06, networks: { p2p-test: { ipv4_address: 203.0.113.17 } } }
+  partner-07: { <<: *base, container_name: s3m-e2e-partner-07, networks: { p2p-test: { ipv4_address: 203.0.113.18 } } }
+  partner-08: { <<: *base, container_name: s3m-e2e-partner-08, networks: { p2p-test: { ipv4_address: 203.0.113.19 } } }
+  partner-09: { <<: *base, container_name: s3m-e2e-partner-09, networks: { p2p-test: { ipv4_address: 203.0.113.20 } } }
+  partner-10: { <<: *base, container_name: s3m-e2e-partner-10, networks: { p2p-test: { ipv4_address: 203.0.113.21 } } }
+  partner-11: { <<: *base, container_name: s3m-e2e-partner-11, networks: { p2p-test: { ipv4_address: 203.0.113.22 } } }
+  partner-12: { <<: *base, container_name: s3m-e2e-partner-12, networks: { p2p-test: { ipv4_address: 203.0.113.23 } } }
+  partner-13: { <<: *base, container_name: s3m-e2e-partner-13, networks: { p2p-test: { ipv4_address: 203.0.113.24 } } }
+  partner-14: { <<: *base, container_name: s3m-e2e-partner-14, networks: { p2p-test: { ipv4_address: 203.0.113.25 } } }
+  connector: { <<: *base, container_name: s3m-e2e-connector, networks: { p2p-test: { ipv4_address: 203.0.113.100 } } }
+  connector-2: { <<: *base, container_name: s3m-e2e-connector-2, networks: { p2p-test: { ipv4_address: 203.0.113.101 } } }
+  connector-3: { <<: *base, container_name: s3m-e2e-connector-3, networks: { p2p-test: { ipv4_address: 203.0.113.102 } } }

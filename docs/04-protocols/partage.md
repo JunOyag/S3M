@@ -113,6 +113,40 @@ que du chiffré : il ne sait ni ce qui est partagé ni avec qui.
   2026-12-04 : `Partagés avec moi`). Ce nom est réservé à la racine de
   l'espace : y créer, importer ou renommer un élément `.shared` est refusé.
 
+## Après une rotation d'identité {: #apres-rotation }
+
+Ajout du 2026-12-09 (`impl/SPEC_GAPS.md`, décision de l'orchestrateur :
+les partages continuent sans interruption, rien à faire pour personne).
+
+- **Re-signature** : après la
+  [rotation d'identité](../05-securite/incidents-compromissions.md#rotation-user),
+  le Connecteur du propriétaire re-signe chaque autorisation de partage
+  active avec la nouvelle identité (même `share_id`) et republie le
+  pointeur. La graine `sig_priv_share` de chaque partage, dérivée de
+  l'ancienne identité, est gardée dans la liste des partages donnés
+  (pas l'ancienne phrase) pour continuer à signer le pointeur.
+- **Succession attestée** : le pointeur porte, dans `owner_successions`,
+  la succession « ancienne → nouvelle identité » signée par le Nœud
+  (`SignedUserSuccession`, [`protocols.echange-blocs`](echange-blocs.md)).
+  Le Nœud accepte l'autorisation re-signée : son signataire est un de ses
+  Utilisateurs.
+- **Vérification par le destinataire** : son Connecteur retient, pour
+  chaque partage reçu, le propriétaire et le Nœud lus à la première
+  lecture. Il n'accepte un nouveau propriétaire que si chaque succession
+  est signée par ce Nœud et enchaîne depuis le propriétaire retenu, et un
+  autre Nœud que s'il est annoncé par un avis de migration valide
+  ([`protocols.migration-noeud#bascule`](migration-noeud.md#bascule)).
+  Sinon, le pointeur est ignoré et le destinataire averti (« partage
+  modifié par un tiers ? »). Le tiers qui détient l'ancienne phrase peut
+  signer un pointeur, mais pas une succession du Nœud.
+- **Limite et option** : avec l'ancienne phrase, le tiers a pu lire
+  l'espace local, donc les secrets `S` des partages : il peut lire ce qui
+  est partagé jusqu'au retrait. Après la rotation, l'Explorateur affiche
+  une fois : « Vos partages continuent. Si quelqu'un a pu lire vos
+  partages, renouvelez-les » ; « Renouveler les partages » tire un
+  nouveau secret par partage, retire l'ancien et prépare les nouvelles
+  invitations et liens à transmettre.
+
 ## Retrait {: #retrait }
 
 Le propriétaire retire un partage : son Connecteur envoie `RevokeShare` à
