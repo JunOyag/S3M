@@ -28,6 +28,12 @@ fonctionnement normal — seule la stratégie de dispersion diffère (répartiti
 mécanique complète et [`protocols.erasure-coding`](../../04-protocols/erasure-coding.md)
 pour la comparaison avec la dispersion normale.
 
+`size` (ajout du 2026-12-10) donne à tout Connecteur de l'Utilisateur le
+volume des blocs déposés par les autres, pour le
+[suivi des dépôts](../../04-protocols/espace-secours.md#suivi-connecteur) ;
+une entrée antérieure porte 0 (taille inconnue, comptée comme un bloc sans
+volume).
+
 <!-- GENERATED:BACKLINKS:START (ne pas éditer, voir gen_docs.py) -->
 
 ## Référencé par

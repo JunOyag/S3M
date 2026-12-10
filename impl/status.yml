@@ -377,11 +377,12 @@ entries:
       (bash impl/protocol/gen.sh), lié par le Nœud et le Connecteur.
   emergency.EmergencyBlockEntry:
     kind: schema
-    status: done
+    status: in_progress
     owner: claude-code
     tests:
       - schemas::every_generated_table_builds_and_verifies
     notes: >-
+      Ajout du 2026-12-10 : champ size (uint32, 0 = inconnue) — régénérer les types (bash impl/protocol/gen.sh).
       Type Rust généré par flatc 23.5.26 dans impl/protocol/src/generated
       (bash impl/protocol/gen.sh), lié par le Nœud et le Connecteur.
   emergency.EmergencyManifest:
