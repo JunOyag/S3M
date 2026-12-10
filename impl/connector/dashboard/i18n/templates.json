@@ -387,5 +387,11 @@
 ["move.freeze_error", "gel chez votre Nœud actuel : {0}", "freeze at your current Node: {0}", "현재 노드에서 동결: {0}"],
 ["move.check_error", "vérification : {0}", "check: {0}", "확인: {0}"],
 ["move.commit_error", "validation chez le nouveau Nœud : {0}", "commit at the new Node: {0}", "새 노드에서 확정: {0}"],
-["move.release_pending", "libération de l'ancienne copie en attente : {0}", "release of the old copy pending: {0}", "이전 사본 해제 대기 중: {0}"]
+["move.release_pending", "libération de l'ancienne copie en attente : {0}", "release of the old copy pending: {0}", "이전 사본 해제 대기 중: {0}"],
+["msg.s3m_connector_web_only", "Connecteur S3m (accès web uniquement)", "S3m Connector (web access only)", "S3m 커넥터 (웹 접근 전용)"],
+["msg.s3m_connector_pseudo_web_only", "Connecteur S3m — {pseudo} (accès web uniquement)", "S3m Connector — {pseudo} (web access only)", "S3m 커넥터 — {pseudo} (웹 접근 전용)"],
+["msg.reserve_rate_help", "De 0 à 10 %, par pas de 0,1 % ; 0 pour ne rien accueillir. Actuellement {0} du volume total ({1}).", "0 to 10 %, in steps of 0.1 %; 0 to host nothing. Currently {0} of the total volume ({1}).", "0~10 %, 0.1 % 단위; 0이면 받지 않음. 현재 전체 용량({1}) 중 {0}."],
+["msg.rescue_nodes_hold_blocks", "{nodes} Nœud(s) de secours détiennent {blocks} bloc(s) pas encore repris par votre Nœud", "{nodes} rescue Node(s) hold {blocks} block(s) not yet taken back by your Node", "비상 노드 {nodes}개가 노드가 아직 회수하지 않은 블록 {blocks}개를 보관 중"],
+["emergency.one_block", "{n} bloc", "{n} block", "블록 {n}개"],
+["emergency.n_blocks", "{n} blocs", "{n} blocks", "블록 {n}개"]
 ]

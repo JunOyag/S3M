@@ -61,3 +61,24 @@ fn start_form_takes_everything_typed_in_one_click() {
     assert!(champs.contains(&"accès") && champs.contains(&"dossier"));
     assert_eq!(f["valeurs"]["accès"], "dossier");
 }
+
+/// Accès web (`protocols.acces-applicatif#mode-web`) : ni lecteur ni
+/// dossier, proposé partout, sans pilote.
+#[test]
+fn web_access_needs_neither_drive_nor_folder() {
+    let dir = std::env::temp_dir();
+    let c = parse_access(&json!({ "accès": "web" })).unwrap();
+    assert_eq!(c.access.as_deref(), Some("web"));
+    assert!(c.folder.is_none() && c.mount.is_none());
+    let f = access_form(&AccessChoice::default(), &dir);
+    assert!(f["options"]["accès"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|o| o[0] == "web"));
+    assert_eq!(
+        s3m_connector::setup::access_summary(&c, &dir)["accès choisi"],
+        "web (tableau de bord seul)"
+    );
+    assert_eq!(s3m_connector::daemon::access_label("web"), "web (tableau de bord seul)");
+}

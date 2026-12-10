@@ -50,6 +50,7 @@
   .form.grid button { justify-self: start; align-self: end; }
   label.check { display: flex; flex-direction: row; align-items: center; gap: 8px; color: var(--fg); }
   label.check input { min-width: 0; }
+  label.inactive { opacity: .55; cursor: not-allowed; }
   #toasts { position: fixed; right: 20px; bottom: 20px; display: grid; gap: 8px; z-index: 10; max-width: min(420px, calc(100vw - 40px)); }
   .toast { padding: 10px 14px; border-radius: 6px; background: var(--card); color: var(--fg); border-left: 4px solid #2e9d5b;
            box-shadow: 0 6px 20px rgba(0,0,0,.18); opacity: 0; transform: translateY(8px); transition: opacity .25s, transform .25s; }

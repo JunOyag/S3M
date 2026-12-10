@@ -190,7 +190,14 @@ pub fn parse_access(v: &Value) -> Result<AccessChoice, String> {
                 mount: Some(mount),
             })
         }
-        _ => Err("accès attendu : « Dossier » ou « Périphérique »".into()),
+        // Accès web (`protocols.acces-applicatif#mode-web`) : ni lecteur ni
+        // dossier, aucun pilote.
+        "web" => Ok(AccessChoice {
+            access: Some(access),
+            folder: None,
+            mount: None,
+        }),
+        _ => Err("accès attendu : « Dossier », « Périphérique » ou « Web »".into()),
     }
 }
 
@@ -702,6 +709,7 @@ pub fn access_form(c: &AccessChoice, dir: &Path) -> Value {
             }
         ]));
     }
+    choices.push(json!(["web", "Web (tableau de bord seul)"]));
     // Par défaut : dossier synchronisé, même si WinFsp est installé.
     let access = c.access.clone().unwrap_or_else(|| "dossier".into());
     json!({ "nom": "set_access", "titre": "Accès aux fichiers", "libellé": "Appliquer",
@@ -716,9 +724,9 @@ pub fn access_form(c: &AccessChoice, dir: &Path) -> Value {
                          .filter(|f| f.is_dir()).map(|f| f.display().to_string()).unwrap_or_default(),
                      mount_field: c.mount.clone().unwrap_or_else(|| if cfg!(windows) { free_drive_letter() } else { String::new() }) },
         "aide": { "accès": if drive_possible() {
-                      "Dossier synchronisé : vos fichiers dans un dossier de l'Explorateur, comme OneDrive ou Google Drive ; ils ne sont téléchargés qu'à l'ouverture, rien à installer. Périphérique : un lecteur à part dans l'Explorateur. Modifiable ensuite dans le tableau de bord."
+                      "Dossier synchronisé : vos fichiers dans un dossier de l'Explorateur, comme OneDrive ou Google Drive ; ils ne sont téléchargés qu'à l'ouverture, rien à installer. Périphérique : un lecteur à part dans l'Explorateur. Web : ni lecteur ni dossier, vos fichiers seulement dans le tableau de bord. Modifiable ensuite dans le tableau de bord."
                   } else {
-                      "Le pilote de lecteur n'est pas installé : seul le dossier synchronisé (fichiers dans un dossier de l'Explorateur, comme OneDrive ou Google Drive) est possible sur cet ordinateur."
+                      "Le pilote de lecteur n'est pas installé : dossier synchronisé (fichiers dans un dossier de l'Explorateur, comme OneDrive ou Google Drive) ou Web (fichiers seulement dans le tableau de bord)."
                   },
                   "dossier": "Choisissez avec « Parcourir… » un dossier vide, ou créez-en un (par exemple « S3m » dans votre dossier personnel), sur un disque local (NTFS sous Windows)",
                   "lettre": "Lettre libre, par exemple P:",
@@ -749,6 +757,7 @@ pub fn access_summary(c: &AccessChoice, dir: &Path) -> Value {
         "périphérique (point de montage)"
     };
     match (c.access.as_deref(), &c.folder, &c.mount) {
+        (Some("web"), _, _) => json!({ "accès choisi": "web (tableau de bord seul)" }),
         (Some("dossier"), Some(f), _) => {
             json!({ "accès choisi": "dossier synchronisé", "dossier": f.display().to_string() })
         }

@@ -39,7 +39,7 @@
 ["label.hosts_at_most_0_none", "0 pour ne rien accueillir", "0 to host nobody", "0이면 아무도 받지 않음"],
 ["label.hosting_capacity_reached", "capacité d'accueil atteinte", "hosting capacity reached", "수용 용량 도달"],
 ["label.drive_driver_not_installed_choose_folder", "Le pilote de lecteur n'est pas installé sur cet ordinateur : choisissez « Dossier »", "The drive driver is not installed on this computer: choose “Folder”", "이 컴퓨터에 드라이브 드라이버가 설치되어 있지 않습니다: “폴더”를 선택하세요"],
-["label.drive_driver_not_installed_only_folder", "Le pilote de lecteur n'est pas installé : seul le dossier synchronisé (fichiers dans un dossier de l'Explorateur, comme OneDrive ou Google Drive) est possible sur cet ordinateur.", "The drive driver is not installed: only the synced folder (files in an Explorer folder, like OneDrive or Google Drive) is possible on this computer.", "드라이브 드라이버가 설치되어 있지 않습니다: 이 컴퓨터에서는 동기화 폴더(OneDrive나 Google Drive처럼 탐색기 폴더 안의 파일)만 가능합니다."],
+["label.drive_driver_not_installed_only_folder", "Le pilote de lecteur n'est pas installé : dossier synchronisé (fichiers dans un dossier de l'Explorateur, comme OneDrive ou Google Drive) ou Web (fichiers seulement dans le tableau de bord).", "The drive driver is not installed: synced folder (files in an Explorer folder, like OneDrive or Google Drive) or Web (files only in the dashboard).", "드라이브 드라이버가 설치되어 있지 않습니다: 동기화 폴더(OneDrive나 Google Drive처럼 탐색기 폴더 안의 파일) 또는 웹(대시보드에서만 파일 사용)."],
 ["label.built_without_drive_support", "exécutable compilé sans la prise en charge du lecteur", "executable built without drive support", "드라이브 지원 없이 빌드된 실행 파일"],
 ["label.starting_lc", "démarrage", "starting", "시작"],
 ["label.stop_requested", "arrêt demandé", "stop requested", "중지 요청됨"],
