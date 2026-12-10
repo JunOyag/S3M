@@ -976,6 +976,7 @@ pages:
     verified_by:
       - folder_sync::local_file_is_stored_block_by_block
       - folder_sync::refresh_plan_never_touches_unsaved_local_changes
+      - access_choice::web_access_needs_neither_drive_nor_folder
       - folder_sync::changes_are_read_after_two_quiet_seconds
       - cloud_folder::folder_shows_placeholders_hydrates_and_records_local_changes
       - access::paths_resolve_through_directories
@@ -1026,21 +1027,23 @@ pages:
     path: 04-protocols/espace-secours.md
     title: "Espace de Secours — Écriture d'Urgence"
     section: "§3.12.4"
-    refs: [emergency.EmergencyManifest, protocols.write-queue, crypto.k-attach, protocols.echange-blocs, network.EmergencyEntry]
+    refs: [emergency.EmergencyManifest, protocols.write-queue, crypto.k-attach, protocols.echange-blocs, network.EmergencyEntry, emergency.EmergencyBlockEntry, node.NodeConfig]
     verified_by:
       - emergency::partners_are_the_closest_to_the_user_identity_excluding_host
       - emergency::blocks_are_split_evenly_within_per_partner_cap
       - emergency::merge_keeps_everything_and_increments_seq
       - emergency::reconciliation_is_idempotent_and_never_references_missing_blocks
-      - emergency::emergency_capacity_defaults_to_20_gib
-      - emergency::reserve_caps_users_and_bytes
+      - emergency::reserve_caps_total_bytes_per_depositor_and_free_space
+      - emergency::lowering_the_rate_keeps_deposits_and_refuses_new_ones
+      - emergency::legacy_reserve_settings_are_migrated_to_a_rate
+      - emergency::blocks_not_taken_are_counted_per_rescue_node_with_their_size
       - emergency::return_integration_uses_emergency_keys_and_timestamp_order_until_quota
       - emergency::manifest_roundtrips_through_the_signed_encrypted_entry
       - emergency::merge_keeps_both_connectors_and_drops_a_stale_base
       - emergency::deposit_and_release_signatures_are_bound_to_their_inputs
       - emergency::deposits_need_a_bound_vdf_identity_and_respect_the_reserve
       - emergency::release_replay_is_refused_and_forgotten_deposits_are_purged
-      - emergency::reserve_is_sized_from_u_backup_and_rebuilt_from_storage
+      - emergency::reserve_is_sized_from_the_rate_of_the_total_volume_and_rebuilt_from_storage
       - emergency::deposit_fetch_and_release_against_a_real_partner
       - drive::emergency_tree_is_built_offline_and_committed_unchanged_on_return
       - drive::a_later_change_supersedes_the_emergency_tree
@@ -1344,7 +1347,7 @@ pages:
     path: 07-deploiement/packaging.md
     title: "Packaging & Interface (Dashboards)"
     section: "§7.3"
-    refs: [protocols.write-queue, protocols.espace-secours, securite.blacklist-fraude]
+    refs: [protocols.write-queue, protocols.espace-secours, securite.blacklist-fraude, protocols.acces-applicatif]
 
 
   - id: deploiement.pseudos

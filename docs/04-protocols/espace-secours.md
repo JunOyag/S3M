@@ -68,9 +68,11 @@ et signature de `sig_priv_user` sur
 `L("s3m/sig/emergency-deposit/v1") ‖ emergency_pub ‖ L(peer_demandeur) ‖ L(peer_partenaire)`.
 Une identité VDF ne tient qu'une `emergency_pub` à la fois chez un
 partenaire (une autre est refusée, `QuotaExceeded`, tant que la première a
-des blocs). Le partenaire applique sa réserve : au plus `U_backup`
-déposants, `E_secours` octets au total, `Q_max / n_secours` par déposant ;
-au-delà, `QuotaExceeded`. Réponse `Stored` (`hash = SHA-256(data)`). Les
+des blocs). Le partenaire applique sa réserve
+([dimensionnement](#dimensionnement)) : `E_secours` octets au total, le
+plafond par déposant, et la place réellement libre sur ses volumes ; si
+l'une de ces capacités manque, il refuse le dépôt (`QuotaExceeded`) et le
+Connecteur s'adresse au partenaire candidat suivant. Réponse `Stored` (`hash = SHA-256(data)`). Les
 blocs sont rangés sous le propriétaire `EmergencyDepositor`
 ([`protocols.stockage-physique`](stockage-physique.md)).
 
@@ -167,17 +169,51 @@ alerter l'utilisateur à l'approche du dépassement. L'entrée étant unique par
 `user_id` et fusionnée, le quota engagé par les autres Connecteurs se lit
 dans cette entrée unique.
 
-## Dimensionnement (`E_secours`)
+## Suivi côté Connecteur {: #suivi-connecteur }
+
+Ajout du 2026-12-10. Chaque bloc listé dans l'`EmergencyManifest` porte sa
+taille ([`emergency.EmergencyBlockEntry`](../02-schemas/emergency/EmergencyBlockEntry.md)).
+Un bloc est **non repris** tant que sa présence sur le Nœud principal n'est
+pas vérifiée ([découverte](#decouverte-et-reconciliation)) ; Nœud
+injoignable, tous les blocs listés le sont. Le Connecteur en tire, à
+chaque période de la [boucle de surveillance](#boucle-de-surveillance) :
+
+- le nombre de **Nœuds de secours** détenant au moins un bloc non repris ;
+- le nombre total de blocs non repris qu'ils détiennent ;
+- par Nœud de secours, le volume et le nombre de ces blocs.
+
+L'affichage est décrit dans
+[`deploiement.packaging`](../07-deploiement/packaging.md#espace-de-secours-ecrans).
+Les Nœuds de secours sont choisis par proximité de l'identité de
+l'Utilisateur, pas parmi les partenaires de troc du Nœud.
+
+## Dimensionnement (`E_secours`) {: #dimensionnement }
+
+Révision du 2026-12-10 (remplace `U_backup`) :
 
 ```
-E_secours = U_backup × (Q_max / n_secours)
+E_secours = taux_secours × volume total du Nœud
 ```
 
-Avec les valeurs par défaut (`Q_max=4 GiO`, `n_secours=4`, `U_backup=20`) :
-**E_secours = 20 GiO** — ~1% pour un Nœud de 2 To. `U_backup` est réglable
-dans le dashboard du Nœud, qui affiche aussi les déposants accueillis et
-l'espace occupé ; celui du Connecteur affiche l'état de l'écriture
-d'urgence ([`deploiement.packaging`](../07-deploiement/packaging.md)).
+- **`taux_secours`** (`emergency_reserve_rate`,
+  [`node.NodeConfig`](../02-schemas/node/NodeConfig.md)) : réglable de 0 %
+  (aucun accueil) à 10 %, par pas de 0,1 % ; **1 % par défaut** (20 Gio
+  pour un Nœud de 2 To). Le volume total est la somme des capacités des
+  volumes actifs.
+- **Plafond par déposant** (`emergency_per_depositor_bytes`) : réglable,
+  `Q_max / n_secours` = 1 Gio par défaut. Le nombre de déposants n'est plus
+  limité que par `E_secours`.
+- **Refus** : un dépôt est refusé si l'espace de secours déjà occupé plus le
+  bloc dépasse `E_secours` ou le plafond du déposant, ou si les volumes du
+  Nœud n'ont plus la place libre pour l'écrire.
+- **Taux abaissé** sous l'espace déjà occupé : accepté ; les dépôts
+  existants sont conservés jusqu'à leur libération, les nouveaux sont
+  refusés, et le dashboard le signale.
+
+Le dashboard du Nœud affiche le taux, le volume qu'il représente, l'espace
+occupé, la place libre et les déposants accueillis ; celui du Connecteur
+affiche l'état de l'écriture d'urgence et le [suivi](#suivi-connecteur)
+([`deploiement.packaging`](../07-deploiement/packaging.md#espace-de-secours-ecrans)).
 
 <!-- GENERATED:BACKLINKS:START (ne pas éditer, voir gen_docs.py) -->
 

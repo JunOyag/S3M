@@ -67,8 +67,8 @@ Windows 10 1709 et plus (volume NTFS), **File Provider** sous macOS (plus
 tard ; extension d'application signée). Linux n'en a pas besoin : FUSE y
 monte sans être root.
 
-- **Choix** : réglage « accès aux fichiers » = `lecteur` (lettre, WinFsp)
-  ou `dossier`. L'assistant propose `dossier` par défaut, même si WinFsp
+- **Choix** : réglage « accès aux fichiers » = `lecteur` (lettre, WinFsp),
+  `dossier` ou `web` ([mode web](#mode-web), 2026-12-10). L'assistant propose `dossier` par défaut, même si WinFsp
   est installé (2026-11-23) ; le Connecteur le prend d'office si WinFsp
   est absent.
   Emplacement par défaut : `%USERPROFILE%\S3m`.
@@ -103,6 +103,25 @@ monte sans être root.
   modifié localement et pas encore enregistré n'est pas remplacé.
 - **Limite** : un fichier lu est conservé en clair dans le profil de
   l'utilisateur, comme la copie locale du lecteur monté.
+
+## Mode web (tableau de bord seul) {: #mode-web }
+
+Ajout du 2026-12-10. Réglage « accès aux fichiers » = `web` : ni lecteur
+ni dossier synchronisé, aucun pilote. Les fichiers ne sont accessibles que
+par l'[Explorateur](../07-deploiement/packaging.md#explorateur) du tableau
+de bord (parcourir, importer, télécharger, garder hors connexion), avec les
+mêmes lectures et écritures que les autres modes : cache de blocs bruts
+chiffrés ([cache local](../07-deploiement/packaging.md#cache-local)),
+[`protocols.ecriture-differee`](ecriture-differee.md),
+[`protocols.write-queue`](write-queue.md) et
+[`protocols.espace-secours`](espace-secours.md). Une identité en mode web
+n'occupe ni lettre de lecteur ni dossier synchronisé. Rien n'est écrit en
+clair sur le disque, hors fichiers téléchargés par l'utilisateur.
+
+Le mode est un réglage local de l'appareil : le pseudo publié de
+l'identité n'est pas modifié. L'affichage du mode (suffixe « (accès web
+uniquement) ») est décrit dans
+[`deploiement.packaging`](../07-deploiement/packaging.md#acces-web).
 
 ## Vérification d'intégrité
 

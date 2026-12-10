@@ -279,8 +279,9 @@ explorateur (disques sous Windows, `/`, dossier personnel et points de
 montage `/media`, `/run/media`, `/mnt` ou `/Volumes` ailleurs ; création
 d'un dossier) qui affiche l'espace total, disponible et le pourcentage
 restant du disque. Les sous-sections de la Configuration du Nœud sont des
-onglets. L'assistant du Connecteur propose l'accès « Dossier » (chemin) ou
-« Périphérique » (lettre libre sous Windows, point de montage ailleurs).
+onglets. L'assistant du Connecteur propose l'accès « Dossier » (chemin),
+« Périphérique » (lettre libre sous Windows, point de montage ailleurs) ou
+« Web » (tableau de bord seul, [accès web](#acces-web)).
 
 ## Dashboard Connecteur
 
@@ -578,7 +579,8 @@ identités Utilisateur, chacune comme un Connecteur complet et indépendant.
 - **Accès aux fichiers** : une lettre de lecteur libre par identité, ou un
   [dossier synchronisé](../04-protocols/acces-applicatif.md#mode-dossier) :
   `%USERPROFILE%\S3m` pour l'identité d'origine, `%USERPROFILE%\S3m <n>`
-  pour les autres (Windows refuse un dossier synchronisé dans un autre).
+  pour les autres (Windows refuse un dossier synchronisé dans un autre) ;
+  ou l'[accès web](#acces-web), qui n'occupe ni l'un ni l'autre.
 - **Une icône** : sa couleur suit l'identité dans le pire état ; le menu a
   un sous-menu par identité, nommé `pseudo · empreinte` (ouvrir les
   fichiers, le tableau de bord — un par identité, sur son propre port —,
@@ -696,6 +698,45 @@ L'ancienne phrase gardée après un changement d'identité suit le même
 rangement ; supprimer une identité archivée la retire du coffre. Limite :
 le coffre protège contre la lecture du disque, pas contre un programme
 malveillant qui s'exécute sous le compte de l'utilisateur.
+
+### Accès web {: #acces-web }
+
+Ajout du 2026-12-10. Accès aux fichiers « Web » : ni lecteur ni dossier
+synchronisé, seulement l'[Explorateur](#explorateur) du tableau de bord
+([mode web](../04-protocols/acces-applicatif.md#mode-web)). Il se choisit
+dans l'assistant et dans les Paramètres (Accès aux fichiers), comme les
+deux autres accès ; il ne demande pas WinFsp.
+
+- **Suffixe** : le nom de l'identité est suivi de « (accès web
+  uniquement) », traduit dans la langue de l'interface
+  ([langues](#langues)), dans le sous-menu de l'icône de la barre des
+  tâches et dans le titre de la page du tableau de bord. Ni le bandeau
+  Identité ni le pseudo publié ne le portent.
+- **Menu de l'icône** : « Ouvrir les fichiers » ouvre l'Explorateur du
+  tableau de bord.
+- **« Toujours libérer l'espace »** : cochée et grisée
+  ([affichage](#affichage)).
+
+### Espace de secours : écrans {: #espace-de-secours-ecrans }
+
+Ajout du 2026-12-10 ([dimensionnement](../04-protocols/espace-secours.md#dimensionnement)).
+
+- **Nœud** (section Espace de secours) : « Utilisateurs accueillis au
+  plus » est retiré ; « Taux de réserve » (en %, de 0 à 10 par pas de
+  0,1 ; 1 par défaut) est suivi du volume qu'il représente, en Mio sous
+  1 Gio, en Gio au-delà. « Espace par utilisateur » reste réglable
+  (1 Gio par défaut). Sont affichés l'espace déjà occupé par les dépôts,
+  la place libre sur les volumes et les utilisateurs accueillis. Un taux
+  dont le volume est inférieur à l'espace déjà occupé est accepté avec un
+  avertissement :
+  aucun nouveau dépôt n'est accepté tant que l'espace occupé le dépasse.
+- **Connecteur** (section Écriture d'urgence) : « N Nœuds de secours
+  détiennent M blocs pas encore repris par votre Nœud » (« Aucun » à
+  zéro), d'après le [suivi](../04-protocols/espace-secours.md#suivi-connecteur).
+  « Détails » ouvre une fenêtre qui liste ces Nœuds de secours (empreinte
+  du Nœud, adresse) avec, pour chacun, le volume et le nombre de blocs,
+  par exemple « 128 Kio (2 blocs) ». Une taille inconnue (dépôt antérieur)
+  n'est comptée que dans le nombre de blocs.
 
 ## API locale {: #api-locale }
 
@@ -913,7 +954,12 @@ Ajout du 2026-11-27, Nœud et Connecteur :
   fichiers) : quand plus rien n'attend d'être reçu par le Nœud ni dispersé
   chez ses partenaires, le contenu local est libéré, sauf les éléments
   gardés hors connexion. Rien n'est lisible sur l'appareil quand S3m ne
-  tourne pas.
+  tourne pas. Révision du 2026-12-10 : l'option n'a d'effet qu'en accès
+  « Dossier synchronisé », décochée par défaut quand cet accès est choisi.
+  En accès « Périphérique » ou « Web », elle est cochée, grisée et
+  désactivée, avec une infobulle : seul un dossier synchronisé garde des
+  données écrites physiquement sur le disque local (accès et dépôts plus
+  rapides).
 - **Barre des tâches** : quand l'icône est dans la moitié droite de
   l'écran, le menu s'ouvre à gauche du curseur.
 

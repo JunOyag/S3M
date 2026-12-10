@@ -3,8 +3,6 @@
 use s3m_connector::emergency::*;
 use s3m_connector::write_queue::{Op, Queued, BLOCK_BYTES, DEFAULT_Q_MAX};
 
-const GIB: u64 = 1024 * 1024 * 1024;
-
 fn id(b: u8) -> [u8; 32] {
     let mut v = [0u8; 32];
     v[0] = b;
@@ -101,12 +99,6 @@ fn reconciliation_is_idempotent_and_never_references_missing_blocks() {
     assert!(again.is_empty());
 }
 
-/// E_secours = U_backup × Q_max / n_secours : 20 GiO par défaut.
-#[test]
-fn emergency_capacity_defaults_to_20_gib() {
-    assert_eq!(emergency_capacity(20, 4 * GIB, 4), 20 * GIB);
-}
-
 // --------------------------------------- bout en bout (TCP local)
 
 use std::sync::Arc;
@@ -133,6 +125,8 @@ fn pk(s: &[u8; 32]) -> [u8; 32] {
 async fn deposit_fetch_and_release_against_a_real_partner() {
     let mut ps = NodeService::new(PARTNER);
     ps.vdf = Some(Arc::new(|_, _| true));
+    // Réserve de secours du partenaire (sans volume : taille fixe).
+    ps.emergency = s3m_node::emergency::EmergencyReserve::new(1 << 30, 1 << 30);
     let clock: Arc<dyn Fn() -> u64 + Send + Sync> = Arc::new(|| 1_000_000);
     let server = BlockServer::start(
         PARTNER,

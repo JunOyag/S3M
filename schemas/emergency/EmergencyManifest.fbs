@@ -19,6 +19,7 @@ table EmergencyPartner {
 table EmergencyBlockEntry {
   block_hash: [ubyte];            // bloc de données brut, chiffré K_block
   partner_id: uint16;             // référence dans EmergencyPartner
+  size: uint32;                   // ajout 2026-12-10 : taille du bloc déposé en octets ; 0 = inconnue (entrée antérieure)
 }
 
 /// Mutation FS en attente de réconciliation — même forme que QueuedMutation (§3.12.2).
