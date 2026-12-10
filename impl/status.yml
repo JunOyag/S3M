@@ -794,7 +794,7 @@ entries:
       protocols.dispersion-transactionnelle.
   protocols.espace-secours:
     kind: narrative
-    status: done
+    status: in_progress
     owner: claude-code
     tests:
       - emergency::partners_are_the_closest_to_the_user_identity_excluding_host
@@ -814,6 +814,7 @@ entries:
       - drive::emergency_tree_is_built_offline_and_committed_unchanged_on_return
       - drive::a_later_change_supersedes_the_emergency_tree
     notes: >-
+      Spec du 2026-12-10, à implémenter : #dimensionnement (E_secours = taux × volume total, 1 % par défaut, U_backup retiré, plafond par déposant réglable ; refus QuotaExceeded si réserve, plafond ou place libre manquent ; taux abaissé accepté) côté node ; #suivi-connecteur (taille des blocs dans l'EmergencyManifest, Nœuds de secours et blocs absents du Nœud principal) côté connector. Tests à revoir : emergency_capacity_defaults_to_20_gib, reserve_caps_users_and_bytes, reserve_is_sized_from_u_backup_and_rebuilt_from_storage.
       connector : impl/connector/src/emergency.rs (partenaires les plus
       proches de l'identité Utilisateur au sens XOR hors Nœud hébergeur, parts
       égales plafonnées à Q_max/n_secours, fusion sans perte avec seq+1,
