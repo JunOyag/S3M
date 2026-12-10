@@ -677,6 +677,7 @@ impl SavedState {
         }
         if let Some(e) = &self.emergency {
             s.emergency = e.clone();
+            s.emergency.migrate_legacy();
         }
         if let Some(c) = &self.channel {
             s.channel = c.clone();
@@ -1522,7 +1523,8 @@ pub fn dispersal_view(sh: &Shared) -> DispersalView {
 
 fn status_base(sh: &Shared, now: u64) -> Value {
     let view = dispersal_view(sh);
-    let s = sh.service.lock().unwrap();
+    let mut s = sh.service.lock().unwrap();
+    let free_volumes = s.free_volume_bytes();
     let addrs = sh.addrs.lock().unwrap();
     let peers = view.partnering.peers;
     let pos = (view.upkeep.pos_ok, view.upkeep.pos_fail, view.upkeep.last_seen);
@@ -1712,7 +1714,7 @@ fn status_base(sh: &Shared, now: u64) -> Value {
             "délégations reçues": s.delegations.len(),
             "pointeurs de migration connus": s.successors.len(),
         },
-        "espace de secours": emergency_status(sh, &s),
+        "espace de secours": emergency_status(sh, &s, free_volumes),
         "messages des utilisateurs": user_conversations(&s),
         "messages envoyés": s.channel.outbox.sent.iter().rev().map(|(m, _)| json!({
             "sorte": if m.kind == s3m_protocol::message::Kind::Alert { "alerte" }
@@ -1769,19 +1771,20 @@ fn status_base(sh: &Shared, now: u64) -> Value {
                         "délai d'inactivité avant suppression (j)": format!("Nombre entier de jours (ex. 180) sans connexion après lequel un utilisateur rattaché automatiquement est supprimé définitivement, données comprises ; 0 : jamais ; sinon au moins {} jours", crate::inactivity::MIN_DAYS) } },
             { "nom": "set_emergency_policy", "titre": "Configuration — Espace de secours",
               "libellé": "Enregistrer",
-              "champs": ["utilisateurs accueillis au plus", "espace par utilisateur (Gio)"],
-              "valeurs": { "utilisateurs accueillis au plus": s.emergency.max_users,
+              "champs": ["taux de réserve (%)", "espace par utilisateur (Gio)"],
+              "valeurs": { "taux de réserve (%)": s.emergency.rate_bp as f64 / 100.0,
                            "espace par utilisateur (Gio)": s.emergency.per_depositor_bytes as f64 / (1u64 << 30) as f64 },
-              "types": { "utilisateurs accueillis au plus": "number", "espace par utilisateur (Gio)": "number" },
-              "aide": { "utilisateurs accueillis au plus": "0 pour ne rien accueillir",
-                        "espace par utilisateur (Gio)": "Espace réservé = utilisateurs au plus × espace par utilisateur" } }
+              "types": { "taux de réserve (%)": "number", "espace par utilisateur (Gio)": "number" },
+              "aide": { "taux de réserve (%)": format!("De 0 à 10 %, par pas de 0,1 % ; 0 pour ne rien accueillir. Actuellement {} du volume total ({}).",
+                                                       size_mio_gio(s.emergency.reserved_bytes), size_mio_gio(s.emergency.capacity_bytes)),
+                        "espace par utilisateur (Gio)": "Plafond des dépôts d'un même utilisateur (1 Gio par défaut)" } }
         ]
     })
 }
 
 /// Espace de secours : réserve pour tiers en détresse et intégration des
 /// dépôts faits pendant une absence de ce Nœud.
-fn emergency_status(sh: &Shared, s: &NodeService) -> Value {
+fn emergency_status(sh: &Shared, s: &NodeService, free_volumes: u64) -> Value {
     let e = &s.emergency;
     let rows: Vec<Value> = e
         .depositors()
@@ -1799,10 +1802,14 @@ fn emergency_status(sh: &Shared, s: &NodeService) -> Value {
         }
     };
     json!({
-        "utilisateurs accueillis": format!("{} / {}", e.users(), e.max_users),
+        "taux de réserve (%)": e.rate_bp as f64 / 100.0,
         "espace réservé (octets)": e.reserved_bytes,
         "espace occupé (octets)": e.used_bytes(),
         "% occupé": pct(e.used_bytes(), e.reserved_bytes),
+        "place libre sur les volumes (octets)": free_volumes,
+        "alerte": e.over_reserve().then_some(
+            "L'espace occupé dépasse la réserve : aucun nouveau dépôt n'est accepté jusqu'à la libération des dépôts en place."),
+        "utilisateurs accueillis": e.users(),
         "plafond par utilisateur (octets)": e.per_depositor_bytes,
         "déposants": rows,
         "dépôts oubliés purgés": ui.purged,
@@ -2349,6 +2356,17 @@ fn number(v: &Value, k: &str) -> Result<u64, String> {
     }
 }
 
+/// Taille lisible : Mio sous 1 Gio, Gio au-delà
+/// (`deploiement.packaging#espace-de-secours-ecrans`).
+pub fn size_mio_gio(b: u64) -> String {
+    const MIB: f64 = (1u64 << 20) as f64;
+    if b < 1 << 30 {
+        format!("{:.0} Mio", b as f64 / MIB)
+    } else {
+        format!("{:.1} Gio", b as f64 / (1024.0 * MIB))
+    }
+}
+
 /// Quota refusé s'il dépasse la part des utilisateurs (1 / (1 + coef) des
 /// volumes), avec une explication.
 fn quota_room(s: &crate::exchange::NodeService, id: &[u8; 32], quota: u64) -> Result<(), String> {
@@ -2369,6 +2387,7 @@ pub fn refresh_capacity(sh: &Shared) {
     let cap: u64 = volume_usage(sh).iter().filter(|u| !u.draining).map(|u| u.max_capacity_bytes).sum();
     let mut s = sh.service.lock().unwrap();
     s.capacity_bytes = cap;
+    s.emergency.set_capacity(cap);
     s.refresh_offer();
 }
 
@@ -2869,12 +2888,20 @@ fn act_inner(sh: &Shared, name: &str, v: Value) -> Result<Value, String> {
                 .quota_bytes = q;
         }
         "set_emergency_policy" => {
-            let users = number(&v, "utilisateurs accueillis au plus")
-                .unwrap_or(s.emergency.max_users as u64);
+            let rate = match field(&v, "taux de réserve (%)").map(str::trim) {
+                Ok(x) if !x.is_empty() => {
+                    let p: f64 = x.replace(',', ".").parse().map_err(|_| "taux de réserve invalide : de 0 à 10 %, par pas de 0,1 %")?;
+                    if !(0.0..=10.0).contains(&p) {
+                        return Err("taux de réserve invalide : de 0 à 10 %, par pas de 0,1 %".into());
+                    }
+                    (p * 100.0).round() as u16
+                }
+                _ => s.emergency.rate_bp,
+            };
             let per =
                 gib(&v, "espace par utilisateur (Gio)")?.unwrap_or(s.emergency.per_depositor_bytes);
-            let users = u32::try_from(users).map_err(|_| "nombre d'utilisateurs trop grand")?;
-            s.emergency.set_limits(users, per);
+            s.emergency.set_limits(rate, per).map_err(|e| e.to_string())?;
+            s.refresh_offer();
         }
         "set_attach_policy" => {
             let yes = |x: &str| {
