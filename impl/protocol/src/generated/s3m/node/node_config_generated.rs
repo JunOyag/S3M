@@ -34,6 +34,8 @@ impl<'a> NodeConfig<'a> {
   pub const VT_EMERGENCY_BACKUP_CAPACITY: flatbuffers::VOffsetT = 14;
   pub const VT_USER_QUOTAS: flatbuffers::VOffsetT = 16;
   pub const VT_PARTNER_ACCOUNTS: flatbuffers::VOffsetT = 18;
+  pub const VT_EMERGENCY_RESERVE_RATE: flatbuffers::VOffsetT = 20;
+  pub const VT_EMERGENCY_PER_DEPOSITOR_BYTES: flatbuffers::VOffsetT = 22;
 
   #[inline]
   pub unsafe fn init_from_table(table: flatbuffers::Table<'a>) -> Self {
@@ -45,6 +47,7 @@ impl<'a> NodeConfig<'a> {
     args: &'args NodeConfigArgs<'args>
   ) -> flatbuffers::WIPOffset<NodeConfig<'bldr>> {
     let mut builder = NodeConfigBuilder::new(_fbb);
+    builder.add_emergency_per_depositor_bytes(args.emergency_per_depositor_bytes);
     builder.add_emergency_reserved_bytes(args.emergency_reserved_bytes);
     if let Some(x) = args.partner_accounts { builder.add_partner_accounts(x); }
     if let Some(x) = args.user_quotas { builder.add_user_quotas(x); }
@@ -52,6 +55,7 @@ impl<'a> NodeConfig<'a> {
     builder.add_republish_interval(args.republish_interval);
     builder.add_duree_max_idle_seconds(args.duree_max_idle_seconds);
     if let Some(x) = args.volumes { builder.add_volumes(x); }
+    builder.add_emergency_reserve_rate(args.emergency_reserve_rate);
     builder.add_default_replication_coefficient(args.default_replication_coefficient);
     builder.finish()
   }
@@ -113,6 +117,20 @@ impl<'a> NodeConfig<'a> {
     // which contains a valid value in this slot
     unsafe { self._tab.get::<flatbuffers::ForwardsUOffset<flatbuffers::Vector<'a, flatbuffers::ForwardsUOffset<PartnerAccount>>>>(NodeConfig::VT_PARTNER_ACCOUNTS, None)}
   }
+  #[inline]
+  pub fn emergency_reserve_rate(&self) -> u16 {
+    // Safety:
+    // Created from valid Table for this object
+    // which contains a valid value in this slot
+    unsafe { self._tab.get::<u16>(NodeConfig::VT_EMERGENCY_RESERVE_RATE, Some(100)).unwrap()}
+  }
+  #[inline]
+  pub fn emergency_per_depositor_bytes(&self) -> u64 {
+    // Safety:
+    // Created from valid Table for this object
+    // which contains a valid value in this slot
+    unsafe { self._tab.get::<u64>(NodeConfig::VT_EMERGENCY_PER_DEPOSITOR_BYTES, Some(1073741824)).unwrap()}
+  }
 }
 
 impl flatbuffers::Verifiable for NodeConfig<'_> {
@@ -130,6 +148,8 @@ impl flatbuffers::Verifiable for NodeConfig<'_> {
      .visit_field::<u32>("emergency_backup_capacity", Self::VT_EMERGENCY_BACKUP_CAPACITY, false)?
      .visit_field::<flatbuffers::ForwardsUOffset<flatbuffers::Vector<'_, flatbuffers::ForwardsUOffset<UserQuota>>>>("user_quotas", Self::VT_USER_QUOTAS, false)?
      .visit_field::<flatbuffers::ForwardsUOffset<flatbuffers::Vector<'_, flatbuffers::ForwardsUOffset<PartnerAccount>>>>("partner_accounts", Self::VT_PARTNER_ACCOUNTS, false)?
+     .visit_field::<u16>("emergency_reserve_rate", Self::VT_EMERGENCY_RESERVE_RATE, false)?
+     .visit_field::<u64>("emergency_per_depositor_bytes", Self::VT_EMERGENCY_PER_DEPOSITOR_BYTES, false)?
      .finish();
     Ok(())
   }
@@ -143,6 +163,8 @@ pub struct NodeConfigArgs<'a> {
     pub emergency_backup_capacity: u32,
     pub user_quotas: Option<flatbuffers::WIPOffset<flatbuffers::Vector<'a, flatbuffers::ForwardsUOffset<UserQuota<'a>>>>>,
     pub partner_accounts: Option<flatbuffers::WIPOffset<flatbuffers::Vector<'a, flatbuffers::ForwardsUOffset<PartnerAccount<'a>>>>>,
+    pub emergency_reserve_rate: u16,
+    pub emergency_per_depositor_bytes: u64,
 }
 impl<'a> Default for NodeConfigArgs<'a> {
   #[inline]
@@ -156,6 +178,8 @@ impl<'a> Default for NodeConfigArgs<'a> {
       emergency_backup_capacity: 0,
       user_quotas: None,
       partner_accounts: None,
+      emergency_reserve_rate: 100,
+      emergency_per_depositor_bytes: 1073741824,
     }
   }
 }
@@ -198,6 +222,14 @@ impl<'a: 'b, 'b> NodeConfigBuilder<'a, 'b> {
     self.fbb_.push_slot_always::<flatbuffers::WIPOffset<_>>(NodeConfig::VT_PARTNER_ACCOUNTS, partner_accounts);
   }
   #[inline]
+  pub fn add_emergency_reserve_rate(&mut self, emergency_reserve_rate: u16) {
+    self.fbb_.push_slot::<u16>(NodeConfig::VT_EMERGENCY_RESERVE_RATE, emergency_reserve_rate, 100);
+  }
+  #[inline]
+  pub fn add_emergency_per_depositor_bytes(&mut self, emergency_per_depositor_bytes: u64) {
+    self.fbb_.push_slot::<u64>(NodeConfig::VT_EMERGENCY_PER_DEPOSITOR_BYTES, emergency_per_depositor_bytes, 1073741824);
+  }
+  #[inline]
   pub fn new(_fbb: &'b mut flatbuffers::FlatBufferBuilder<'a>) -> NodeConfigBuilder<'a, 'b> {
     let start = _fbb.start_table();
     NodeConfigBuilder {
@@ -223,6 +255,8 @@ impl core::fmt::Debug for NodeConfig<'_> {
       ds.field("emergency_backup_capacity", &self.emergency_backup_capacity());
       ds.field("user_quotas", &self.user_quotas());
       ds.field("partner_accounts", &self.partner_accounts());
+      ds.field("emergency_reserve_rate", &self.emergency_reserve_rate());
+      ds.field("emergency_per_depositor_bytes", &self.emergency_per_depositor_bytes());
       ds.finish()
   }
 }
