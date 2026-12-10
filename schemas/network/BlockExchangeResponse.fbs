@@ -12,11 +12,17 @@ enum ErrorCode : ubyte {
   Malformed = 4,       // message illisible ou version inconnue
   RateLimited = 5,     // débit de secours dépassé
   Replayed = 6,        // avis de suppression non plus récent que le dernier appliqué
-  Maintenance = 7      // Nœud en maintenance après la perte d'un volume (securite.integrite-autoreparation#maintenance)
+  Maintenance = 7,     // Nœud en maintenance après la perte d'un volume (securite.integrite-autoreparation#maintenance)
+  Migrated = 8,        // Utilisateur parti vers un autre Nœud (Failure.migration_notice ; protocols.migration-noeud)
+  SaltRotated = 9      // preuve sous l'ancien sel d'attachement, période de transition (Failure.new_salt ; securite.rotation-attachement)
 }
 
 table Failure {
   code: ErrorCode;
+  // Ajout du 2026-12-09 : avec Migrated, SignedMigrationNotice sérialisé.
+  migration_notice: [ubyte];
+  // Ajout du 2026-12-09 : avec SaltRotated, sel d'attachement courant (16 o).
+  new_salt: [ubyte];
 }
 // GetBlock, FetchFragment, EmergencyGet
 table BlockData {
@@ -49,6 +55,9 @@ table ChallengeResponse {
 // ReportIncident, Delegate, Tombstone, EmergencyRelease
 table Ack {
   freed: uint64;
+  // Ajout du 2026-12-09 : réponse à un RotateUser exécuté,
+  // SignedUserSuccession sérialisé (protocols.partage#apres-rotation).
+  user_succession: [ubyte];
 }
 // RenewGrant
 table GrantIssued {
@@ -140,11 +149,31 @@ table DeviceList {
   devices: [DeviceSeen];
 }
 
+// MigrationProgress (ajout du 2026-12-09, protocols.migration-noeud) :
+// avancement vu par le nouveau Nœud, en blocs.
+enum MigrationState : ubyte {
+  Transferring = 0,    // blocs lus chez l'ancien Nœud
+  Rebuilding = 1,      // blocs reconstruits depuis la parité
+  WaitingGrant = 2,    // autorisation expirée : en pause jusqu'au renouvellement
+  Complete = 3,        // tous les blocs listés sont là
+  Failed = 4           // blocs introuvables partout (missing > 0)
+}
+table MigrationProgress {
+  state: MigrationState;
+  total: uint64;              // blocs listés chez l'ancien Nœud ou dans le catalogue
+  from_old_node: uint64;
+  rebuilt: uint64;
+  missing: uint64;
+  needs_handoff: bool;        // ancien Nœud injoignable : HandoffDispersal attendu
+}
+
 union ResponseBody {
   Failure, BlockData, Stored, RootState, FragmentReceipt, ChallengeResponse,
   Ack, GrantIssued, ProbeReply, PartnershipAnswer, Attached, OwnershipAnswer,
   Messages, BlockList, RootList, BlockStatusAnswer, Deferred, PendingList,
-  DeviceList
+  DeviceList,
+  MigrationProgress,
+  RotationEnvelope
 }
 
 table BlockResponse {

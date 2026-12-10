@@ -12,10 +12,10 @@ use super::*;
 #[deprecated(since = "2.0.0", note = "Use associated constants instead. This will no longer be generated in 2021.")]
 pub const ENUM_MIN_ERROR_CODE: u8 = 0;
 #[deprecated(since = "2.0.0", note = "Use associated constants instead. This will no longer be generated in 2021.")]
-pub const ENUM_MAX_ERROR_CODE: u8 = 7;
+pub const ENUM_MAX_ERROR_CODE: u8 = 9;
 #[deprecated(since = "2.0.0", note = "Use associated constants instead. This will no longer be generated in 2021.")]
 #[allow(non_camel_case_types)]
-pub const ENUM_VALUES_ERROR_CODE: [ErrorCode; 8] = [
+pub const ENUM_VALUES_ERROR_CODE: [ErrorCode; 10] = [
   ErrorCode::NotFound,
   ErrorCode::Unauthorized,
   ErrorCode::QuotaExceeded,
@@ -24,6 +24,8 @@ pub const ENUM_VALUES_ERROR_CODE: [ErrorCode; 8] = [
   ErrorCode::RateLimited,
   ErrorCode::Replayed,
   ErrorCode::Maintenance,
+  ErrorCode::Migrated,
+  ErrorCode::SaltRotated,
 ];
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
@@ -39,9 +41,11 @@ impl ErrorCode {
   pub const RateLimited: Self = Self(5);
   pub const Replayed: Self = Self(6);
   pub const Maintenance: Self = Self(7);
+  pub const Migrated: Self = Self(8);
+  pub const SaltRotated: Self = Self(9);
 
   pub const ENUM_MIN: u8 = 0;
-  pub const ENUM_MAX: u8 = 7;
+  pub const ENUM_MAX: u8 = 9;
   pub const ENUM_VALUES: &'static [Self] = &[
     Self::NotFound,
     Self::Unauthorized,
@@ -51,6 +55,8 @@ impl ErrorCode {
     Self::RateLimited,
     Self::Replayed,
     Self::Maintenance,
+    Self::Migrated,
+    Self::SaltRotated,
   ];
   /// Returns the variant's name or "" if unknown.
   pub fn variant_name(self) -> Option<&'static str> {
@@ -63,6 +69,8 @@ impl ErrorCode {
       Self::RateLimited => Some("RateLimited"),
       Self::Replayed => Some("Replayed"),
       Self::Maintenance => Some("Maintenance"),
+      Self::Migrated => Some("Migrated"),
+      Self::SaltRotated => Some("SaltRotated"),
       _ => None,
     }
   }

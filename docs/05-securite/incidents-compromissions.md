@@ -61,6 +61,48 @@ fichiers avant la rotation, et peut la déclencher la première ; les
 autorisations de secours déjà émises pour l'ancienne identité restent
 valables jusqu'à leur expiration.
 
+### Autres appareils de l'identité {: #autres-appareils }
+
+Ajout du 2026-12-09 (`impl/SPEC_GAPS.md`, décision de l'orchestrateur sur
+délégation de l'utilisateur : l'usage le plus simple possible). Les autres
+appareils passent à la nouvelle identité **sans ressaisir la phrase** :
+
+1. **Choix, en un clic** : la fenêtre de confirmation de la rotation liste
+   les appareils de l'identité (nom, dernière connexion). Sont cochés
+   d'office les appareils nommés, connus avant la rotation et jamais
+   signalés ; un appareil inconnu ou signalé par une alerte
+   [« nouvel appareil »](#nouvel-appareil) est décoché, avec son
+   empreinte. L'utilisateur n'a qu'à confirmer.
+2. **Enveloppes** : pour chaque appareil coché, le Connecteur chiffre
+   l'entropie de la nouvelle phrase et le nouveau sel pour la clé publique
+   de l'identité réseau de cet appareil auprès du Nœud (conversion
+   Ed25519 → X25519 de [`crypto.k-attach`](../03-crypto/k-attach.md)) :
+   `RotationEnvelope`, jointe à `RotateUser`
+   ([`protocols.echange-blocs`](../04-protocols/echange-blocs.md)). Le
+   Nœud les garde **30 jours** sans pouvoir les lire.
+3. **Réception** : refusé sous l'ancienne identité, l'appareil envoie
+   `FetchRotation`, seule requête encore acceptée pour elle ; le Nœud ne
+   remet l'enveloppe qu'au `PeerId` destinataire, authentifié par Noise,
+   puis l'efface. L'appareil l'ouvre avec sa clé locale et applique la
+   rotation sur place, comme une rotation différée : même espace local,
+   modifications en attente envoyées ensuite sous la nouvelle identité.
+   Il affiche « Identité renouvelée depuis <appareil> », sans phrase à
+   noter.
+4. **Sans enveloppe** (appareil décoché, ou éteint plus de 30 jours) :
+   « Identité remplacée sur un autre appareil : saisissez la nouvelle
+   phrase ». Une fois la phrase saisie, ses modifications en attente sont
+   reprises de la même façon.
+
+Le tiers qui ne détient que l'ancienne phrase ne reçoit rien : les
+enveloppes s'ouvrent avec la clé locale de chaque appareil, qui ne dérive
+pas de la phrase. Un appareil qu'il aurait connecté a été signalé et
+n'est pas coché d'office.
+
+Les partages continuent sans interruption
+([`protocols.partage#apres-rotation`](../04-protocols/partage.md#apres-rotation)) :
+le Nœud joint à sa réponse (`Ack.user_succession`) une succession
+d'identité qu'il signe.
+
 ## 2FA de l'Utilisateur et opérations différées {: #2fa }
 
 Ajout du 2026-11-26 : une phrase volée ne doit pas suffire à couper

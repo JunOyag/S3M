@@ -401,6 +401,18 @@ pages:
       - exchange::grant_is_signed_by_issuer_and_expires_after_six_months
       - exchange::every_request_and_response_roundtrips
 
+  - id: network.MigrationGrant
+    kind: schema
+    path: 02-schemas/network/MigrationGrant.md
+    title: "MigrationGrant"
+    section: "protocols.migration-noeud"
+    fbs: "schemas/network/BlockExchange.fbs#MigrationGrant"
+    refs: [protocols.migration-noeud, protocols.echange-blocs]
+    verified_by:
+      - migration::migration_requests_and_responses_roundtrip
+      - migration::grant_admits_only_the_new_node_at_the_old_node_for_at_most_a_day
+      - migration::notice_is_signed_by_the_user_and_bound_to_it
+
   # -------------------------------------------------------- schemas: node.*
   - id: node.VolumeConfig
     kind: schema
@@ -726,7 +738,7 @@ pages:
     path: 03-crypto/k-attach.md
     title: "K_attach — Métadonnées de Dispersion"
     section: "§3.8"
-    refs: [dispersal.DispersalManifest, node.AttachedUser, network.dht-directory]
+    refs: [dispersal.DispersalManifest, node.AttachedUser, network.dht-directory, securite.rotation-attachement]
     verified_by:
       - rfc_vectors::x25519_dh_matches_rfc7748_vectors
       - rfc_vectors::ed25519_key_derivation_matches_rfc8032_vectors
@@ -889,10 +901,19 @@ pages:
     path: 04-protocols/migration-noeud.md
     title: "Migration vers un Nouveau Nœud"
     section: "§3.7.1"
-    refs: [crypto.k-attach, crypto.k-dispersal, protocols.dispersion-transactionnelle, securite.incidents-compromissions]
+    refs: [crypto.k-attach, crypto.k-dispersal, protocols.dispersion-transactionnelle, securite.incidents-compromissions, network.MigrationGrant, protocols.echange-blocs, protocols.write-queue, protocols.tombstones, deploiement.packaging]
     verified_by:
       - migration::connector_hands_off_root_and_content_key_but_never_k_attach
       - migration::new_node_rebuilds_from_parity_and_signs_with_its_own_key
+      - migration::old_node_serves_the_users_blocks_to_the_new_node_only_and_read_only
+      - migration::migration_reads_are_rate_limited_per_migration
+      - migration::freeze_refuses_writes_with_the_notice_and_cancel_lifts_it
+      - migration::concluded_migration_answers_the_users_devices_with_the_notice_for_six_months
+      - migration::new_node_tracks_the_migration_until_the_switch_or_its_cancellation
+      - migration::new_node_gets_every_block_directly_or_rebuilds_it_from_parity
+      - node_move::job_survives_a_restart_and_measures_rate_and_remaining_time
+      - node_move::cancellation_explains_what_the_abandoned_node_keeps
+      - node_move::every_step_is_explained_in_every_language
 
   - id: protocols.suppression-dispersal
     kind: narrative
@@ -922,8 +943,9 @@ pages:
     path: 04-protocols/echange-blocs.md
     title: "Protocole d'Échange de Blocs"
     section: "§3.7, §3.12"
-    refs: [network.dht-directory, network.BlockRequest, network.BlockResponse, network.RescueGrant, crypto.k-attach, crypto.symmetric-suite, securite.pos-challenges, protocols.tombstones, protocols.dispersion-transactionnelle, protocols.migration-noeud, securite.incidents-compromissions]
+    refs: [network.dht-directory, network.BlockRequest, network.BlockResponse, network.RescueGrant, crypto.k-attach, crypto.symmetric-suite, securite.pos-challenges, protocols.tombstones, protocols.dispersion-transactionnelle, protocols.migration-noeud, securite.incidents-compromissions, network.MigrationGrant]
     verified_by:
+      - exchange::confirmed_commit_survives_a_crash_through_the_commit_log
       - service_lock::a_held_lock_neither_freezes_the_network_nor_goes_unreported
       - exchange::release_and_list_blocks_roundtrip_and_are_bounded
       - release::released_blocks_refund_quota_and_are_erased_after_the_grace_period
@@ -1200,6 +1222,19 @@ pages:
       - pos::timeout_follows_measured_mean_latency
       - pos::pos_messages_are_never_throttled
       - upkeep::fraud_absence_and_local_corruption_are_repaired_automatically
+
+  - id: securite.rotation-attachement
+    kind: narrative
+    path: 05-securite/rotation-attachement.md
+    title: "Rotation du Sel d'Attachement"
+    section: "§3.8"
+    refs: [crypto.k-attach, crypto.k-dispersal, node.AttachedUser, network.dht-directory, protocols.echange-blocs, protocols.dispersion-transactionnelle, protocols.espace-secours, protocols.canal-noeud, protocols.migration-noeud, node.PartnerAccount]
+    verified_by:
+      - salt_rotation::rotate_attachment_and_salt_rotated_roundtrip
+      - salt_rotation::new_salt_replaces_the_old_one_which_only_points_to_it_for_thirty_days
+      - salt_rotation::catalogue_is_reissued_and_old_index_purged_only_after_a_snapshot_then_fragments_move
+      - salt_rotation::job_draws_a_fresh_salt_survives_a_restart_and_is_kept_thirty_days
+      - salt_rotation::every_text_is_translated
 
   - id: securite.incidents-compromissions
     kind: narrative

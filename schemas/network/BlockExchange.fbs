@@ -71,7 +71,46 @@ table ShareCredential {
   grant: SignedShareGrant;
 }
 
-union Credential { UserCredential, RescueCredential, DelegatedCredential, EmergencyCredential, ShareCredential }
+// Ajout du 2026-12-09 (protocols.migration-noeud#transfert-direct) :
+// autorisation, signée par l'Utilisateur, de lire ses blocs chez l'ancien
+// Nœud au profit du seul nouveau Nœud. Sérialisée puis signée ; 24 h au
+// plus, renouvelée par le Connecteur tant que la migration dure.
+table MigrationGrant {
+  user_id: [ubyte];           // pub_user (32 o)
+  old_node_id: [ubyte];       // pub_node de l'ancien Nœud (32 o)
+  new_node_id: [ubyte];       // pub_node du nouveau Nœud (32 o), seul demandeur admis
+  migration_id: [ubyte];      // 16 o aléatoires, communs aux renouvellements
+  issued_at: uint64;          // secondes Unix
+  expires_at: uint64;         // au plus 86 400 s après issued_at
+}
+// MigrationGrant signé par priv_user.
+table SignedMigrationGrant {
+  grant: [ubyte];             // MigrationGrant sérialisé
+  signature: [ubyte];         // Ed25519 sur L("s3m/sig/migration-grant/v1") ‖ grant
+}
+// Nouveau Nœud → ancien Nœud : ListBlocks et GetBlock des blocs de
+// l'Utilisateur, lecture seule.
+table MigrationCredential {
+  grant: SignedMigrationGrant;
+}
+
+// Ajout du 2026-12-09 : avis de migration signé par l'Utilisateur, remis à
+// l'ancien Nœud au gel des écritures, qui le présente à ses autres appareils.
+table MigrationNotice {
+  user_id: [ubyte];           // pub_user (32 o)
+  old_node_id: [ubyte];       // 32 o
+  new_node_id: [ubyte];       // 32 o
+  new_node_addrs: [string];   // multiadresses du nouveau Nœud
+  new_salt: [ubyte];          // sel du nouvel attachement (16 o)
+  migration_id: [ubyte];      // 16 o
+  frozen_at: uint64;          // secondes Unix
+}
+table SignedMigrationNotice {
+  notice: [ubyte];            // MigrationNotice sérialisé
+  signature: [ubyte];         // Ed25519 par priv_user sur L("s3m/sig/migration-notice/v1") ‖ notice
+}
+
+union Credential { UserCredential, RescueCredential, DelegatedCredential, EmergencyCredential, ShareCredential, MigrationCredential }
 
 // Connecteur → Nœud
 table GetBlock {
@@ -230,6 +269,37 @@ table RotateUser {
   // Ajout du 2026-11-26 : code 2FA ou de secours ; vide sans 2FA :
   // rotation différée de 72 h (securite.incidents-compromissions#2fa).
   code: string;
+  // Ajout du 2026-12-09 (securite.incidents-compromissions#autres-appareils) :
+  // nouvelle identité chiffrée pour chacun des autres appareils retenus.
+  envelopes: [RotationEnvelope];
+}
+
+// Ajout du 2026-12-09 : nouvelle identité chiffrée pour un appareil, gardée
+// 30 jours par le Nœud, remise à ce seul appareil (FetchRotation).
+table RotationEnvelope {
+  device_peer_id: [ubyte];    // PeerId de l'appareil auprès de ce Nœud
+  ephemeral_pub: [ubyte];     // X25519 (32 o)
+  ciphertext: [ubyte];        // AEAD(KDF(X25519(éph, clé de l'appareil), "rotation-envelope", —, ephemeral_pub),
+                              //   aad = old_user_id ‖ device_peer_id, entropie de la phrase (32 o) ‖ new_salt (16 o))
+}
+
+// Ajout du 2026-12-09 : appareil dont l'identité a été révoquée par une
+// rotation → son Nœud, sous l'ancienne identité (seule requête encore
+// acceptée pour elle). Réponse : RotationEnvelope, ou Failure NotFound.
+table FetchRotation {
+}
+
+// Ajout du 2026-12-09 (protocols.partage#apres-rotation) : succession
+// d'identité attestée par le Nœud. Sérialisée puis signée.
+table UserSuccession {
+  node_id: [ubyte];           // pub_node du Nœud qui l'atteste (32 o)
+  old_user_id: [ubyte];       // 32 o
+  new_user_id: [ubyte];       // 32 o
+  rotated_at: uint64;
+}
+table SignedUserSuccession {
+  succession: [ubyte];        // UserSuccession sérialisé
+  signature: [ubyte];         // Ed25519 par priv_node sur L("s3m/sig/user-succession/v1") ‖ succession
 }
 
 // Ajouts du 2026-11-26 (securite.incidents-compromissions#2fa) : Connecteur →
@@ -266,6 +336,48 @@ table ListFragments {
   limit: uint32 = 2048;
 }
 
+// Ajouts du 2026-12-09 (protocols.migration-noeud) : Connecteur → nouveau
+// Nœud (UserCredential du nouvel attachement). Démarre la migration ou
+// renouvelle son autorisation (même migration_id). Réponse : MigrationProgress.
+table StartMigration {
+  grant: SignedMigrationGrant;
+  old_node_addrs: [string];   // multiadresses de l'ancien Nœud
+}
+// Avancement de la migration. Réponse : MigrationProgress.
+table MigrationStatus {
+}
+// Ancien Nœud injoignable : de quoi reconstruire depuis la parité
+// (crypto.k-dispersal#consequence-pour-la-migration). Envoyé seulement si
+// MigrationProgress.needs_handoff. Réponse : Ack.
+table HandoffDispersal {
+  dispersal_root_pointer: [ubyte]; // DispersalRootPointer déchiffré, sérialisé
+  k_dispersal_content: [ubyte];    // 32 o ; jamais K_attach ni sig_priv_dispersal
+}
+// Connecteur → nouveau Nœud : abandon (blocs reçus et compte libérés) ;
+// Connecteur → ancien Nœud : autorisation révoquée, écritures dégelées.
+// Réponse : Ack.
+table CancelMigration {
+  migration_id: [ubyte];
+}
+// Connecteur → ancien Nœud (UserCredential) : gel des écritures de
+// l'Utilisateur (Failure Migrated avec l'avis), lecture toujours servie au
+// nouveau Nœud. Réponse : Ack.
+table FreezeForMigration {
+  notice: SignedMigrationNotice;
+}
+// Connecteur → ancien Nœud (UserCredential), après vérification sur le
+// nouveau : blocs de l'Utilisateur libérés, seul l'avis est gardé. Réponse : Ack.
+table ConcludeMigration {
+  migration_id: [ubyte];
+}
+
+// Ajout du 2026-12-09 (securite.rotation-attachement) : Connecteur → son
+// Nœud (UserCredential sous le sel courant) : nouveau sel d'attachement.
+// Réponse : Ack.
+table RotateAttachment {
+  new_salt: [ubyte];          // 16 o d'un CSPRNG
+}
+
 union RequestBody {
   GetBlock, PutBlock, CommitRoot, ReportIncident, RenewGrant, Delegate,
   StoreFragment, Challenge, FetchFragment, Tombstone,
@@ -274,7 +386,10 @@ union RequestBody {
   ReadMessages, PostMessage, RevokeShare,
   ReleaseBlocks, ListBlocks, ListRoots, PurgeRoots, BlockStatus, RotateUser,
   Set2fa, Remove2fa, ListPending, CancelPending, ListDevices,
-  ListFragments
+  ListFragments,
+  StartMigration, MigrationStatus, HandoffDispersal, CancelMigration,
+  FreezeForMigration, ConcludeMigration,
+  RotateAttachment, FetchRotation
 }
 
 // Requête : une par flux libp2p request-response.

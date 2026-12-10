@@ -36,7 +36,9 @@ Côté Nœud, calcul symétrique avec ses propres clés. Le `salt` est fixé par
 le **Connecteur** au moment de l'attachement — stocké côté Nœud dans
 [`node.AttachedUser`](../02-schemas/node/AttachedUser.md), côté Connecteur
 dans l'historique `attachments` de l'entrée DHT User (voir
-[`network.dht-directory`](../01-network-dht/dht-directory.md)).
+[`network.dht-directory`](../01-network-dht/dht-directory.md)). Il peut
+être renouvelé sans changer d'identité
+([`securite.rotation-attachement`](../05-securite/rotation-attachement.md)).
 
 !!! note "Pourquoi convertir Ed25519 → X25519 plutôt qu'utiliser directement une paire X25519 ?"
     Réutiliser une même paire de clés pour signature (Ed25519) et échange

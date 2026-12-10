@@ -279,11 +279,13 @@ async fn a_new_identity_explains_its_setup_steps() {
     assert!(simple.len() >= 4);
     assert_eq!(simple[0]["sections"][0], "mise en route");
     assert!(st["en un coup d'œil"]["état"].as_str().is_some());
-    let names: Vec<&str> = st["actions"].as_array().unwrap().iter().filter_map(|a| a["nom"].as_str()).collect();
+    // Une action se cite par son `nom`, ou par son `id` (boutons `_aller`).
+    let names: Vec<&str> = st["actions"].as_array().unwrap().iter().flat_map(|a| [a["nom"].as_str(), a["id"].as_str()]).flatten().collect();
     for p in simple {
         for a in p["actions"].as_array().unwrap() {
             // Selon le mode d'accès (dossier synchronisé, fichiers configurés).
-            let conditional = ["set_auto_free", "release_old_versions"];
+            // Et selon l'étape d'une migration (« Changer de Nœud »).
+            let conditional = ["set_auto_free", "release_old_versions", "start_node_move", "cancel_node_move", "dismiss_node_move"];
             let n = a.as_str().unwrap();
             assert!(names.contains(&n) || conditional.contains(&n), "action {a} absente");
         }

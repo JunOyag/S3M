@@ -1443,6 +1443,17 @@ function actionForm(a, done) {
     box.appendChild(goButton(a["libellé"], a["page"], a["onglet"], a["style"] || "secondary"));
     return box;
   }
+  // `désactivé` : bouton grisé, avec l'explication (ex. « Renouveler la clé
+  // d'attachement » tant que l'espace de secours contient un dépôt).
+  if (a["désactivé"]) {
+    const box = el("div", undefined, "form-button");
+    const b = el("button", a["libellé"], a["style"]);
+    b.type = "button";
+    b.disabled = true;
+    b.title = a["désactivé"];
+    box.append(b, el("p", a["désactivé"], "muted"));
+    return box;
+  }
   // `fichier` : bouton qui fait choisir un fichier sur l'appareil ; son
   // contenu (texte) est envoyé dans ce champ.
   if (a["fichier"]) {
@@ -1958,7 +1969,7 @@ function pagesOf(status) {
   const other = out.find((p) => p["autres"]) || out[out.length - 1];
   all.filter((k) => !used.has(k)).forEach((k) => other.sections.push(k));
   const named = new Set(out.flatMap((p) => p.actions || []));
-  other.extra = (status["actions"] || []).filter((a) => !named.has(a["nom"])).map((a) => a["nom"]);
+  other.extra = (status["actions"] || []).filter((a) => !named.has(a["nom"]) && !(a["id"] && named.has(a["id"]))).map((a) => a["id"] || a["nom"]);
   return out;
 }
 
@@ -2139,7 +2150,8 @@ function show(status) {
   menu(pages);
   const p = pages.find((x) => x.id === page);
   const wanted = p.actions === null ? null : [...(p.actions || []), ...(p.extra || [])];
-  const pageActions = (status["actions"] || []).filter((a) => wanted === null || wanted.includes(a["nom"]));
+  // Une action se désigne par son `nom`, ou par son `id` (plusieurs `_aller`).
+  const pageActions = (status["actions"] || []).filter((a) => wanted === null || wanted.includes(a["nom"]) || (a["id"] && wanted.includes(a["id"])));
   // `mise_en_avant` : en bandeau en haut de l'écran (ex. modifications en
   // attente à appliquer), pas avec les autres actions.
   const highlighted = pageActions.filter((a) => a["mise_en_avant"]);

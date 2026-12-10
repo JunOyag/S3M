@@ -756,6 +756,26 @@ impl Drive {
         Ok(true)
     }
 
+    /// Appareil sans modification en attente : adopte la racine `root`
+    /// écrite par un autre appareil, si la racine locale est toujours `base`
+    /// (`protocols.write-queue#appareil-au-repos`).
+    pub fn follow_root(&mut self, base: BlockHash, root: Root) -> Result<bool, DriveError> {
+        if self.pending() > 0
+            || root.fs_root_hash == NO_ROOT
+            || self.root.fs_root_hash != base
+            || root.fs_root_hash == base
+        {
+            return Ok(false);
+        }
+        self.io.note_root(&root);
+        self.journal.fs_root_hash = hex::encode(root.fs_root_hash);
+        self.journal.encryption_salt = hex::encode(root.encryption_salt);
+        self.journal.key_version = root.key_version;
+        self.root = root;
+        self.persist()?;
+        Ok(true)
+    }
+
     /// Élément de l'arborescence `root` (sans les modifications locales).
     fn lookup_in(&mut self, root: &Root, path: &str) -> Result<Option<Entry>, DriveError> {
         if root.fs_root_hash == NO_ROOT {

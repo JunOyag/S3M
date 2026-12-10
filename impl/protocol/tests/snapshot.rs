@@ -19,6 +19,8 @@ fn desc(users: usize) -> SnapshotDesc {
                 twofa_secret: if i == 1 { vec![5; 20] } else { Vec::new() },
                 twofa_recovery: if i == 1 { vec![6; 64] } else { Vec::new() },
                 twofa_last_step: i as u64,
+                previous_salt: if i == 1 { vec![4; 16] } else { Vec::new() },
+                salt_rotated_at: if i == 1 { 77 } else { 0 },
                 pending: if i == 2 {
                     vec![SnapPending { id: 7, kind: 0, new_user_id: vec![8; 32], new_salt: vec![9; 16], before: 0, created_at: 1, due_at: 2 }]
                 } else {

@@ -1,0 +1,22 @@
+# Image des tests de bout en bout : image officielle du Nœud (impl/node/Dockerfile,
+# étiquette s3m-node:e2e, non modifiée) + Connecteur sans lecteur + outils
+# d'injection de pannes. Construite par `python run_scenario.py --build`.
+FROM rust:1-bookworm AS build
+RUN apt-get update -qq && apt-get install -y -qq cmake libgmp-dev libclang-dev >/dev/null
+WORKDIR /src
+ENV CARGO_BUILD_JOBS=4
+COPY core core
+COPY protocol protocol
+COPY node node
+COPY connector connector
+RUN cd connector && cargo build --release --locked --features vdf --bin s3m-connector
+
+FROM s3m-node:e2e
+USER root
+# curl : appels à l'API locale (127.0.0.1 du conteneur, comme un navigateur).
+# libfaketime : saut d'horloge. python3 : lecture de la base et sonde TCP.
+RUN apt-get update -qq && apt-get install -y -qq --no-install-recommends curl faketime procps python3 >/dev/null \
+    && rm -rf /var/lib/apt/lists/*
+COPY --from=build /src/connector/target/release/s3m-connector /usr/local/bin/s3m-connector
+ENTRYPOINT []
+CMD ["sleep", "infinity"]

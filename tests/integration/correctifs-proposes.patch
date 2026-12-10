@@ -1,0 +1,462 @@
+diff --git a/impl/connector/src/audit.rs b/impl/connector/src/audit.rs
+index 4505e42..d2ef6c5 100644
+--- a/impl/connector/src/audit.rs
++++ b/impl/connector/src/audit.rs
+@@ -496,12 +496,12 @@ fn coverage_sets(sh: &Shared, t: u64) -> Result<Sets, String> {
+ 
+ /// Bloc de données : cache local, sinon le Nœud (hash vérifié).
+ async fn data_block(sh: &Shared, hash: &BlockHash) -> Option<Vec<u8>> {
+-    if let Some(b) = sh
+-        .drive
+-        .as_ref()
+-        .and_then(|d| d.lock().unwrap().block_cache().get(hash))
+-        .filter(|b| hash_sha256(b) == *hash)
+-    {
++    let h = *hash;
++    let cached = match &sh.drive {
++        Some(d) => crate::daemon::with_drive(d, move |g| g.block_cache().get(&h)).await,
++        None => None,
++    };
++    if let Some(b) = cached.filter(|b| hash_sha256(b) == *hash) {
+         return Some(b);
+     }
+     let b = tokio::time::timeout(
+diff --git a/impl/connector/src/bin/s3m-connector.rs b/impl/connector/src/bin/s3m-connector.rs
+index 77def31..98919a7 100644
+--- a/impl/connector/src/bin/s3m-connector.rs
++++ b/impl/connector/src/bin/s3m-connector.rs
+@@ -24,6 +24,7 @@ fn init(dir: &Path) -> Result<(), Box<dyn std::error::Error>> {
+     }
+     let mnemonic = generate_mnemonic()?;
+     std::fs::write(&seed, mnemonic.clone() + "\n")?;
++    s3m_protocol::vault::restrict(&seed);
+     let (_, pub_user) = user_keys(&mnemonic, 0)?;
+     let salt = hex::encode(&random32()?[..16]);
+     let config = Config {
+@@ -117,7 +118,7 @@ async fn run(path: &Path, net: s3m_protocol::network::Network) -> Result<(), Box
+             }
+         };
+         tokio::select! {
+-            _ = tokio::signal::ctrl_c() => return Ok(()),
++            _ = stop_signal() => return Ok(()),
+             _ = restart => {}
+         }
+         println!("Restarting the identity with its updated configuration.");
+@@ -125,6 +126,22 @@ async fn run(path: &Path, net: s3m_protocol::network::Network) -> Result<(), Box
+     }
+ }
+ 
++/// Demande d'arrêt : Ctrl+C, ou SIGTERM (`docker stop`, systemd).
++async fn stop_signal() {
++    #[cfg(unix)]
++    {
++        use tokio::signal::unix::{signal, SignalKind};
++        if let Ok(mut term) = signal(SignalKind::terminate()) {
++            tokio::select! {
++                _ = tokio::signal::ctrl_c() => {}
++                _ = term.recv() => {}
++            }
++            return;
++        }
++    }
++    let _ = tokio::signal::ctrl_c().await;
++}
++
+ #[tokio::main]
+ async fn main() {
+     let mut args: Vec<String> = std::env::args().skip(1).collect();
+diff --git a/impl/connector/src/daemon.rs b/impl/connector/src/daemon.rs
+index 6534601..438b3b3 100644
+--- a/impl/connector/src/daemon.rs
++++ b/impl/connector/src/daemon.rs
+@@ -558,6 +558,7 @@ fn device_key(dir: &Path) -> Result<[u8; 32], DaemonError> {
+         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+             let k = random32()?;
+             std::fs::write(&p, k)?;
++            s3m_protocol::vault::restrict(&p);
+             Ok(k)
+         }
+         Err(e) => Err(e.into()),
+@@ -610,21 +611,24 @@ impl BlockIo for NodeIo {
+     fn get(&self, hash: &BlockHash) -> Option<Vec<u8>> {
+         match self.wait(self.session.get_block(hash)) {
+             Ok(b) => Some(b),
+-            // Lecture de secours seulement si le Nœud ne répond pas.
+-            Err(ExchangeError::Network(_)) => {
+-                let r = self.rescue.as_ref()?;
+-                // Échec récent : pas d'attente bloc après bloc.
+-                if r.is_down() {
+-                    return None;
+-                }
+-                let got = self.wait(async { tokio::time::timeout(RESCUE_TIMEOUT, r.get(hash)).await.ok().flatten() });
+-                *r.down.lock().unwrap() = got.is_none().then(std::time::Instant::now);
+-                got
+-            }
++            // Nœud injoignable : lecture de secours, sans nouvelle tentative.
++            Err(ExchangeError::Network(_)) => self.reconstruct(hash),
++            // Bloc absent : `fetch_verified` appelle `reconstruct`.
+             Err(_) => None,
+         }
+     }
+ 
++    fn reconstruct(&self, hash: &BlockHash) -> Option<Vec<u8>> {
++        let r = self.rescue.as_ref()?;
++        // Échec récent : pas d'attente bloc après bloc.
++        if r.is_down() {
++            return None;
++        }
++        let got = self.wait(async { tokio::time::timeout(RESCUE_TIMEOUT, r.get(hash)).await.ok().flatten() });
++        *r.down.lock().unwrap() = got.is_none().then(std::time::Instant::now);
++        got
++    }
++
+     fn put(&self, hash: &BlockHash, frame: Vec<u8>) -> Result<(), String> {
+         let copy = self.unsent.as_ref().map(|_| frame.clone());
+         match self.wait(self.session.put_block(frame)) {
+@@ -777,6 +781,9 @@ pub struct Shared {
+     /// Synchronisation demandée par [`sync_now`] : une tâche tourne déjà, elle
+     /// refera un tour (jamais une tâche par fichier).
+     pub sync_requested: std::sync::atomic::AtomicBool,
++    /// Une seule synchronisation à la fois : deux envois d'avance simultanés
++    /// du même fichier laisseraient des blocs orphelins chez le Nœud.
++    pub sync_gate: Mutex<()>,
+     pub user_entry: Mutex<UserEntryState>,
+     pub attach: Mutex<AttachState>,
+     /// Client DHT (si `dht_bootstrap`), pour relire l'entrée du Nœud.
+@@ -1931,11 +1938,12 @@ fn spawn_user_entry(sh: Arc<Shared>, priv_user: [u8; 32], pub_node: [u8; 32], sa
+                 }
+             }
+             if let Some(d) = &sh.drive {
+-                let adopted = d.lock().unwrap().adopt_root(Root {
++                let root = Root {
+                     fs_root_hash: plain.fs_root_hash,
+                     encryption_salt: plain.encryption_salt,
+                     key_version: plain.key_version,
+-                });
++                };
++                let adopted = with_drive(d, move |g| g.adopt_root(root)).await;
+                 if adopted.unwrap_or(false) {
+                     sh.user_entry.lock().unwrap().restored_from_dht = true;
+                 }
+@@ -1953,7 +1961,10 @@ fn spawn_user_entry(sh: Arc<Shared>, priv_user: [u8; 32], pub_node: [u8; 32], sa
+         let since = attached_at(&sh.config.data_dir, (sh.clock)());
+         let mut round = 0u64;
+         loop {
+-            let root = sh.drive.as_ref().map(|d| d.lock().unwrap().root());
++            let root = match &sh.drive {
++                Some(d) => Some(with_drive(d, |g| g.root()).await),
++                None => None,
++            };
+             let (fs_root_hash, encryption_salt, key_version) = match root {
+                 Some(r) => (r.fs_root_hash, r.encryption_salt, r.key_version),
+                 None => ([0; 32], [0; 16], KEY_VERSION),
+@@ -3486,6 +3497,7 @@ fn send_releases(sh: &Shared, drive: &mut crate::drive::Drive) {
+ pub fn sync_drive(sh: &Shared) -> Option<Result<usize, DriveError>> {
+     let d = sh.drive.as_ref()?;
+     use std::sync::atomic::Ordering::Relaxed;
++    let _one = sh.sync_gate.lock().unwrap_or_else(|e| e.into_inner());
+     {
+         let mut drive = d.lock().unwrap();
+         // Garde-fou : modification massive de fichiers existants (rançongiciel ?).
+@@ -4135,6 +4147,7 @@ pub async fn start(
+         device_id,
+         syncing: Default::default(),
+         sync_requested: Default::default(),
++        sync_gate: Default::default(),
+         user_entry: Mutex::new(UserEntryState::default()),
+         attach: Mutex::new(AttachState::default()),
+         dht: std::sync::OnceLock::new(),
+@@ -4305,7 +4318,12 @@ pub async fn start(
+                     Some(d) => with_drive(d, |g| g.pending() > 0).await,
+                     None => false,
+                 };
+-                let retry = pending && sh.drive_status.lock().unwrap().last_sync_error.is_some();
++                // Rien de synchronisé depuis le démarrage : modifications restées
++                // en attente avant l'arrêt, plus aucune échéance ne les porte.
++                let retry = pending && {
++                    let st = sh.drive_status.lock().unwrap();
++                    st.last_sync_error.is_some() || st.last_sync.is_none()
++                };
+                 if due || retry {
+                     let s2 = sh.clone();
+                     let _ = tokio::task::spawn_blocking(move || sync_drive(&s2)).await;
+diff --git a/impl/connector/src/drive.rs b/impl/connector/src/drive.rs
+index 5bc5b0c..9555c17 100644
+--- a/impl/connector/src/drive.rs
++++ b/impl/connector/src/drive.rs
+@@ -34,6 +34,11 @@ const NO_ROOT: BlockHash = [0; 32];
+ 
+ /// Accès aux blocs et à la racine chez le Nœud.
+ pub trait BlockIo: Send + Sync {
++    /// Bloc absent ou altéré chez le Nœud : reconstruit depuis la parité des
++    /// partenaires (`protocols.integrite-lecture`).
++    fn reconstruct(&self, _: &BlockHash) -> Option<Vec<u8>> {
++        None
++    }
+     fn get(&self, hash: &BlockHash) -> Option<Vec<u8>>;
+     fn put(&self, hash: &BlockHash, frame: Vec<u8>) -> Result<(), String>;
+     /// `Ok(None)` : validée ; `Ok(Some(courante))` : conflit.
+@@ -63,8 +68,15 @@ impl BlockSource for Source<'_> {
+         }
+         Some(b)
+     }
+-    fn reconstruct(&self, _: &BlockHash) -> Option<Vec<u8>> {
+-        None
++    fn reconstruct(&self, hash: &BlockHash) -> Option<Vec<u8>> {
++        let b = self.0.reconstruct(hash)?;
++        if s3m_core::symmetric_suite::hash_sha256(&b) != *hash {
++            return None;
++        }
++        if let Some((cache, kind)) = self.1 {
++            cache.put(hash, &b, kind);
++        }
++        Some(b)
+     }
+ }
+ 
+diff --git a/impl/connector/src/local_http.rs b/impl/connector/src/local_http.rs
+index 3c0704f..991121e 100644
+--- a/impl/connector/src/local_http.rs
++++ b/impl/connector/src/local_http.rs
+@@ -84,11 +84,21 @@ async fn asset(State(st): State<AppState>, h: HeaderMap, path: Option<Path<Strin
+     }
+ }
+ 
++/// État calculé sur un fil bloquant : il attend l'espace local, qu'une
++/// synchronisation garde en attendant le réseau (voir `daemon::with_drive`).
++async fn status_value(st: &AppState) -> Result<Value, tokio::task::JoinError> {
++    let f = st.status.clone();
++    tokio::task::spawn_blocking(move || keyed_value(f())).await
++}
++
+ async fn status(State(st): State<AppState>, h: HeaderMap) -> Response {
+     if let Err(r) = check(&st, &h) {
+         return r;
+     }
+-    Json(keyed_value((st.status)())).into_response()
++    match status_value(&st).await {
++        Ok(v) => Json(v).into_response(),
++        Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response(),
++    }
+ }
+ 
+ async fn action(
+@@ -125,7 +135,10 @@ async fn ws(State(st): State<AppState>, h: HeaderMap, upgrade: WebSocketUpgrade)
+             return;
+         }
+         loop {
+-            let msg = Message::Text(keyed_value((st.status)()).to_string());
++            let Ok(v) = status_value(&st).await else {
++                return;
++            };
++            let msg = Message::Text(v.to_string());
+             if socket.send(msg).await.is_err() {
+                 return;
+             }
+diff --git a/impl/connector/src/rescue.rs b/impl/connector/src/rescue.rs
+index 0cac17a..b1644f3 100644
+--- a/impl/connector/src/rescue.rs
++++ b/impl/connector/src/rescue.rs
+@@ -8,6 +8,7 @@
+ //! secours. Lecture seule ; l'index est gardé quelques minutes, les blocs
+ //! des derniers stripes reconstruits aussi.
+ 
++use futures::StreamExt;
+ use std::collections::HashMap;
+ use std::sync::atomic::{AtomicU64, Ordering};
+ use std::sync::{Arc, Mutex, OnceLock, Weak};
+@@ -91,6 +92,9 @@ fn desc_addr(p: &PartnerDesc) -> Option<Multiaddr> {
+     Some(m)
+ }
+ 
++/// Fragments demandés en même temps pour un stripe.
++const PARALLEL_FETCH: usize = 6;
++
+ impl Rescue {
+     /// Échec récent : lecture de secours suspendue.
+     pub fn is_down(&self) -> bool {
+@@ -321,29 +325,46 @@ impl Rescue {
+         if keeper.grant.is_none() {
+             return Err("pas d'autorisation de secours (jamais obtenue du Nœud)".into());
+         }
++        // Plusieurs demandes à la fois : un partenaire absent ne retarde pas
++        // les autres (la lecture entière a un délai, `RESCUE_TIMEOUT`).
++        let keeper_ref = &*keeper;
++        let mut wanted = Vec::new();
+         for b in s.blocks.iter().filter(|b| b.index as usize >= k) {
+-            if have >= k {
+-                break;
+-            }
+             let Some(p) = table.iter().find(|p| p.partner_id == b.partner_id) else {
+                 continue;
+             };
+-            let Some(addr) = self.addr(sh, p).await else {
+-                continue;
+-            };
+-            let fetched = tokio::time::timeout(
+-                std::time::Duration::from_secs(10),
+-                keeper.fetch_fragment(sh.session.client(), addr, &b.hash),
+-            )
+-            .await;
+-            if let Ok(Ok(d)) = fetched {
+-                if hash_sha256(&d) == b.hash && (b.index as usize) < shards.len() {
+-                    shards[b.index as usize] = Some(d);
+-                    have += 1;
++            wanted.push(async move {
++                let addr = self.addr(sh, p).await?;
++                let fetched = tokio::time::timeout(
++                    std::time::Duration::from_secs(10),
++                    keeper_ref.fetch_fragment(sh.session.client(), addr, &b.hash),
++                )
++                .await;
++                match fetched {
++                    Ok(Ok(d)) if hash_sha256(&d) == b.hash => Some((b.index as usize, d)),
++                    Ok(Ok(_)) => None,
++                    _ => {
++                        // Adresse peut-être périmée : relue au prochain essai.
++                        self.addrs.lock().unwrap().remove(&p.node_id);
++                        None
++                    }
++                }
++            });
++        }
++        if have >= k {
++            wanted.clear();
++        }
++        {
++            let mut got = std::pin::pin!(futures::stream::iter(wanted).buffer_unordered(PARALLEL_FETCH));
++            while let Some(r) = got.next().await {
++                if let Some((i, d)) = r.filter(|(i, _)| *i < k * (1 + COEF)) {
++                    if shards[i].replace(d).is_none() {
++                        have += 1;
++                    }
++                }
++                if have >= k {
++                    break;
+                 }
+-            } else {
+-                // Adresse peut-être périmée : relue au prochain essai.
+-                self.addrs.lock().unwrap().remove(&p.node_id);
+             }
+         }
+         drop(keeper);
+diff --git a/impl/node/src/bin/s3m-node.rs b/impl/node/src/bin/s3m-node.rs
+index 57f5b20..48532cd 100644
+--- a/impl/node/src/bin/s3m-node.rs
++++ b/impl/node/src/bin/s3m-node.rs
+@@ -79,6 +79,7 @@ fn init(dir: &Path, identity: bool) -> Result<(), Box<dyn std::error::Error>> {
+         // Identité neuve : la phrase reste dans node.seed (Nœud d'essai).
+         let phrase = s3m_node::daemon::generate_mnemonic()?;
+         std::fs::write(dir.join("node.seed"), phrase)?;
++        s3m_protocol::vault::restrict(&dir.join("node.seed"));
+         std::fs::write(
+             s3m_node::daemon::new_identity_marker(&dir.join("node.seed")),
+             b"",
+@@ -191,7 +192,7 @@ async fn run(path: &Path) -> Result<(), Box<dyn std::error::Error>> {
+             // Le tableau de bord reste ouvert pour expliquer l'arrêt.
+             eprintln!("error: {}", s3m_protocol::i18n::english(&e.to_string()));
+             eprintln!("Dashboard: {url} (Ctrl+C to quit)");
+-            let _ = tokio::signal::ctrl_c().await;
++            stop_signal().await;
+             return Err(e.into());
+         }
+     };
+@@ -200,7 +201,7 @@ async fn run(path: &Path) -> Result<(), Box<dyn std::error::Error>> {
+         println!("Block exchange: {a}");
+     }
+     let restart = tokio::select! {
+-        _ = tokio::signal::ctrl_c() => false,
++        _ = stop_signal() => false,
+         _ = shared.restart.notified() => true,
+     };
+     if restart {
+@@ -225,6 +226,22 @@ async fn run(path: &Path) -> Result<(), Box<dyn std::error::Error>> {
+     Ok(())
+ }
+ 
++/// Demande d'arrêt : Ctrl+C, ou SIGTERM (`docker stop`, systemd).
++async fn stop_signal() {
++    #[cfg(unix)]
++    {
++        use tokio::signal::unix::{signal, SignalKind};
++        if let Ok(mut term) = signal(SignalKind::terminate()) {
++            tokio::select! {
++                _ = tokio::signal::ctrl_c() => {}
++                _ = term.recv() => {}
++            }
++            return;
++        }
++    }
++    let _ = tokio::signal::ctrl_c().await;
++}
++
+ /// Relance l'exécutable avec la même configuration (sorties héritées) ;
+ /// `node.pid` à côté de la configuration (Nœuds d'essai) suit le nouveau
+ /// processus.
+@@ -235,6 +252,31 @@ fn relaunch(config: &Path) -> Result<(), Box<dyn std::error::Error>> {
+             .then(|| s3m_protocol::vault::read(&c.seed_file).ok())
+             .flatten()
+     });
++    #[cfg(unix)]
++    {
++        use std::io::Write;
++        use std::os::unix::process::CommandExt;
++        let stdin = match &words {
++            Some(w) => {
++                let (read, mut write) = std::os::unix::net::UnixStream::pair()?;
++                writeln!(write, "{}", w.trim())?;
++                std::process::Stdio::from(std::os::fd::OwnedFd::from(read))
++            }
++            None => std::process::Stdio::null(),
++        };
++        // Même PID : un conteneur ou systemd ne voit pas d'arrêt. Ne rend la
++        // main qu'en cas d'échec.
++        Err(std::process::Command::new(std::env::current_exe()?)
++            .arg(config)
++            .arg("--net")
++            .arg(s3m_protocol::network::current().name())
++            .env(RESTARTED_ENV, "1")
++            .stdin(stdin)
++            .exec()
++            .into())
++    }
++    #[cfg(not(unix))]
++    {
+     let mut child = std::process::Command::new(std::env::current_exe()?)
+         .arg(config)
+         .arg("--net")
+@@ -253,6 +295,7 @@ fn relaunch(config: &Path) -> Result<(), Box<dyn std::error::Error>> {
+         }
+     }
+     Ok(())
++    }
+ }
+ 
+ /// Vide la liste noire d'un Nœud arrêté (un Nœud en marche réécrirait son
+diff --git a/impl/node/src/recovery.rs b/impl/node/src/recovery.rs
+index 788b3a2..341a308 100644
+--- a/impl/node/src/recovery.rs
++++ b/impl/node/src/recovery.rs
+@@ -278,12 +278,21 @@ pub async fn restore_snapshot(
+             // retrouve ses fichiers ; le Connecteur qui en a une plus
+             // récente l'impose toujours (adoption).
+             let root: [u8; 32] = u.root.as_slice().try_into().unwrap_or([0; 32]);
+-            s.users.entry(u.user_id).or_insert_with(|| UserAccount {
++            // Repris à sa reconnexion juste avant cette lecture : son compte a le
++            // quota par défaut, la sauvegarde rétablit le sien.
++            let provisional = s.adopt_next_root.contains(&u.user_id);
++            let a = s.users.entry(u.user_id).or_insert_with(|| UserAccount {
+                 salt: u.salt.clone(),
+                 quota_bytes: u.quota_bytes,
+                 used_bytes: 0,
+                 root,
+             });
++            if provisional {
++                a.quota_bytes = u.quota_bytes;
++                if a.root == [0; 32] {
++                    a.root = root;
++                }
++            }
+             if !u.root_seal.is_empty() {
+                 s.root_seals.insert(u.user_id, u.root_seal.clone());
+             }

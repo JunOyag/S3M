@@ -144,6 +144,23 @@ async fn node_restored_from_seed_alone_recovers_users_partners_and_every_block()
             !run_snapshot(&service, &mut state, &fabric, &cfg, 1_201).await,
             "inchangé"
         );
+        // Nouveau snapshot après 1 min sans modification
+        // (`deploiement.disaster-recovery#snapshot`).
+        let set_quota = |q: u64| service.lock().unwrap().users.get_mut(&pk(&USER)).unwrap().quota_bytes = q;
+        set_quota(2 << 30);
+        assert!(!run_snapshot(&service, &mut state, &fabric, &cfg, 1_210).await, "modifié il y a 0 s");
+        assert!(!run_snapshot(&service, &mut state, &fabric, &cfg, 1_260).await, "modifié il y a 50 s");
+        set_quota(3 << 30);
+        assert!(!run_snapshot(&service, &mut state, &fabric, &cfg, 1_300).await, "nouvelle modification : délai relancé");
+        assert!(run_snapshot(&service, &mut state, &fabric, &cfg, 1_360).await, "{:?}", state.snapshot.last_error);
+        // Contenu qui ne cesse de changer : snapshot au plus tard 10 min après
+        // la première modification non sauvegardée.
+        for (i, t) in (1_400..2_000).step_by(30).enumerate() {
+            set_quota((4 + i as u64) << 30);
+            assert!(!run_snapshot(&service, &mut state, &fabric, &cfg, t).await, "t = {t}");
+        }
+        set_quota(1 << 30);
+        assert!(run_snapshot(&service, &mut state, &fabric, &cfg, 2_000).await, "{:?}", state.snapshot.last_error);
         let pointer = hex::decode(state.snapshot.pointer.as_ref().unwrap()).unwrap();
         let entry = Mutex::new(NodeEntryState::default());
         let proof = VdfProof {

@@ -162,6 +162,21 @@ impl<'a> BlockRequest<'a> {
 
   #[inline]
   #[allow(non_snake_case)]
+  pub fn credential_as_migration_credential(&self) -> Option<MigrationCredential<'a>> {
+    if self.credential_type() == Credential::MigrationCredential {
+      self.credential().map(|t| {
+       // Safety:
+       // Created from a valid Table for this object
+       // Which contains a valid union in this slot
+       unsafe { MigrationCredential::init_from_table(t) }
+     })
+    } else {
+      None
+    }
+  }
+
+  #[inline]
+  #[allow(non_snake_case)]
   pub fn body_as_get_block(&self) -> Option<GetBlock<'a>> {
     if self.body_type() == RequestBody::GetBlock {
       self.body().map(|t| {
@@ -640,6 +655,126 @@ impl<'a> BlockRequest<'a> {
     }
   }
 
+  #[inline]
+  #[allow(non_snake_case)]
+  pub fn body_as_start_migration(&self) -> Option<StartMigration<'a>> {
+    if self.body_type() == RequestBody::StartMigration {
+      self.body().map(|t| {
+       // Safety:
+       // Created from a valid Table for this object
+       // Which contains a valid union in this slot
+       unsafe { StartMigration::init_from_table(t) }
+     })
+    } else {
+      None
+    }
+  }
+
+  #[inline]
+  #[allow(non_snake_case)]
+  pub fn body_as_migration_status(&self) -> Option<MigrationStatus<'a>> {
+    if self.body_type() == RequestBody::MigrationStatus {
+      self.body().map(|t| {
+       // Safety:
+       // Created from a valid Table for this object
+       // Which contains a valid union in this slot
+       unsafe { MigrationStatus::init_from_table(t) }
+     })
+    } else {
+      None
+    }
+  }
+
+  #[inline]
+  #[allow(non_snake_case)]
+  pub fn body_as_handoff_dispersal(&self) -> Option<HandoffDispersal<'a>> {
+    if self.body_type() == RequestBody::HandoffDispersal {
+      self.body().map(|t| {
+       // Safety:
+       // Created from a valid Table for this object
+       // Which contains a valid union in this slot
+       unsafe { HandoffDispersal::init_from_table(t) }
+     })
+    } else {
+      None
+    }
+  }
+
+  #[inline]
+  #[allow(non_snake_case)]
+  pub fn body_as_cancel_migration(&self) -> Option<CancelMigration<'a>> {
+    if self.body_type() == RequestBody::CancelMigration {
+      self.body().map(|t| {
+       // Safety:
+       // Created from a valid Table for this object
+       // Which contains a valid union in this slot
+       unsafe { CancelMigration::init_from_table(t) }
+     })
+    } else {
+      None
+    }
+  }
+
+  #[inline]
+  #[allow(non_snake_case)]
+  pub fn body_as_freeze_for_migration(&self) -> Option<FreezeForMigration<'a>> {
+    if self.body_type() == RequestBody::FreezeForMigration {
+      self.body().map(|t| {
+       // Safety:
+       // Created from a valid Table for this object
+       // Which contains a valid union in this slot
+       unsafe { FreezeForMigration::init_from_table(t) }
+     })
+    } else {
+      None
+    }
+  }
+
+  #[inline]
+  #[allow(non_snake_case)]
+  pub fn body_as_conclude_migration(&self) -> Option<ConcludeMigration<'a>> {
+    if self.body_type() == RequestBody::ConcludeMigration {
+      self.body().map(|t| {
+       // Safety:
+       // Created from a valid Table for this object
+       // Which contains a valid union in this slot
+       unsafe { ConcludeMigration::init_from_table(t) }
+     })
+    } else {
+      None
+    }
+  }
+
+  #[inline]
+  #[allow(non_snake_case)]
+  pub fn body_as_rotate_attachment(&self) -> Option<RotateAttachment<'a>> {
+    if self.body_type() == RequestBody::RotateAttachment {
+      self.body().map(|t| {
+       // Safety:
+       // Created from a valid Table for this object
+       // Which contains a valid union in this slot
+       unsafe { RotateAttachment::init_from_table(t) }
+     })
+    } else {
+      None
+    }
+  }
+
+  #[inline]
+  #[allow(non_snake_case)]
+  pub fn body_as_fetch_rotation(&self) -> Option<FetchRotation<'a>> {
+    if self.body_type() == RequestBody::FetchRotation {
+      self.body().map(|t| {
+       // Safety:
+       // Created from a valid Table for this object
+       // Which contains a valid union in this slot
+       unsafe { FetchRotation::init_from_table(t) }
+     })
+    } else {
+      None
+    }
+  }
+
 }
 
 impl flatbuffers::Verifiable for BlockRequest<'_> {
@@ -657,6 +792,7 @@ impl flatbuffers::Verifiable for BlockRequest<'_> {
           Credential::DelegatedCredential => v.verify_union_variant::<flatbuffers::ForwardsUOffset<DelegatedCredential>>("Credential::DelegatedCredential", pos),
           Credential::EmergencyCredential => v.verify_union_variant::<flatbuffers::ForwardsUOffset<EmergencyCredential>>("Credential::EmergencyCredential", pos),
           Credential::ShareCredential => v.verify_union_variant::<flatbuffers::ForwardsUOffset<ShareCredential>>("Credential::ShareCredential", pos),
+          Credential::MigrationCredential => v.verify_union_variant::<flatbuffers::ForwardsUOffset<MigrationCredential>>("Credential::MigrationCredential", pos),
           _ => Ok(()),
         }
      })?
@@ -694,6 +830,14 @@ impl flatbuffers::Verifiable for BlockRequest<'_> {
           RequestBody::CancelPending => v.verify_union_variant::<flatbuffers::ForwardsUOffset<CancelPending>>("RequestBody::CancelPending", pos),
           RequestBody::ListDevices => v.verify_union_variant::<flatbuffers::ForwardsUOffset<ListDevices>>("RequestBody::ListDevices", pos),
           RequestBody::ListFragments => v.verify_union_variant::<flatbuffers::ForwardsUOffset<ListFragments>>("RequestBody::ListFragments", pos),
+          RequestBody::StartMigration => v.verify_union_variant::<flatbuffers::ForwardsUOffset<StartMigration>>("RequestBody::StartMigration", pos),
+          RequestBody::MigrationStatus => v.verify_union_variant::<flatbuffers::ForwardsUOffset<MigrationStatus>>("RequestBody::MigrationStatus", pos),
+          RequestBody::HandoffDispersal => v.verify_union_variant::<flatbuffers::ForwardsUOffset<HandoffDispersal>>("RequestBody::HandoffDispersal", pos),
+          RequestBody::CancelMigration => v.verify_union_variant::<flatbuffers::ForwardsUOffset<CancelMigration>>("RequestBody::CancelMigration", pos),
+          RequestBody::FreezeForMigration => v.verify_union_variant::<flatbuffers::ForwardsUOffset<FreezeForMigration>>("RequestBody::FreezeForMigration", pos),
+          RequestBody::ConcludeMigration => v.verify_union_variant::<flatbuffers::ForwardsUOffset<ConcludeMigration>>("RequestBody::ConcludeMigration", pos),
+          RequestBody::RotateAttachment => v.verify_union_variant::<flatbuffers::ForwardsUOffset<RotateAttachment>>("RequestBody::RotateAttachment", pos),
+          RequestBody::FetchRotation => v.verify_union_variant::<flatbuffers::ForwardsUOffset<FetchRotation>>("RequestBody::FetchRotation", pos),
           _ => Ok(()),
         }
      })?
@@ -797,6 +941,13 @@ impl core::fmt::Debug for BlockRequest<'_> {
         },
         Credential::ShareCredential => {
           if let Some(x) = self.credential_as_share_credential() {
+            ds.field("credential", &x)
+          } else {
+            ds.field("credential", &"InvalidFlatbuffer: Union discriminant does not match value.")
+          }
+        },
+        Credential::MigrationCredential => {
+          if let Some(x) = self.credential_as_migration_credential() {
             ds.field("credential", &x)
           } else {
             ds.field("credential", &"InvalidFlatbuffer: Union discriminant does not match value.")
@@ -1028,6 +1179,62 @@ impl core::fmt::Debug for BlockRequest<'_> {
         },
         RequestBody::ListFragments => {
           if let Some(x) = self.body_as_list_fragments() {
+            ds.field("body", &x)
+          } else {
+            ds.field("body", &"InvalidFlatbuffer: Union discriminant does not match value.")
+          }
+        },
+        RequestBody::StartMigration => {
+          if let Some(x) = self.body_as_start_migration() {
+            ds.field("body", &x)
+          } else {
+            ds.field("body", &"InvalidFlatbuffer: Union discriminant does not match value.")
+          }
+        },
+        RequestBody::MigrationStatus => {
+          if let Some(x) = self.body_as_migration_status() {
+            ds.field("body", &x)
+          } else {
+            ds.field("body", &"InvalidFlatbuffer: Union discriminant does not match value.")
+          }
+        },
+        RequestBody::HandoffDispersal => {
+          if let Some(x) = self.body_as_handoff_dispersal() {
+            ds.field("body", &x)
+          } else {
+            ds.field("body", &"InvalidFlatbuffer: Union discriminant does not match value.")
+          }
+        },
+        RequestBody::CancelMigration => {
+          if let Some(x) = self.body_as_cancel_migration() {
+            ds.field("body", &x)
+          } else {
+            ds.field("body", &"InvalidFlatbuffer: Union discriminant does not match value.")
+          }
+        },
+        RequestBody::FreezeForMigration => {
+          if let Some(x) = self.body_as_freeze_for_migration() {
+            ds.field("body", &x)
+          } else {
+            ds.field("body", &"InvalidFlatbuffer: Union discriminant does not match value.")
+          }
+        },
+        RequestBody::ConcludeMigration => {
+          if let Some(x) = self.body_as_conclude_migration() {
+            ds.field("body", &x)
+          } else {
+            ds.field("body", &"InvalidFlatbuffer: Union discriminant does not match value.")
+          }
+        },
+        RequestBody::RotateAttachment => {
+          if let Some(x) = self.body_as_rotate_attachment() {
+            ds.field("body", &x)
+          } else {
+            ds.field("body", &"InvalidFlatbuffer: Union discriminant does not match value.")
+          }
+        },
+        RequestBody::FetchRotation => {
+          if let Some(x) = self.body_as_fetch_rotation() {
             ds.field("body", &x)
           } else {
             ds.field("body", &"InvalidFlatbuffer: Union discriminant does not match value.")

@@ -1,83 +1,130 @@
 #!/usr/bin/env python3
-"""
-run_scenario.py — Orchestrateur de scénario d'intégration.
+"""Lanceur des scénarios de bout en bout S3m.
 
-STATUT : squelette Phase 0. Ce script suppose que `impl/node` et
-`impl/connector` exposent déjà une interface minimale (health-check HTTP,
-CLI, ou équivalent) — à adapter une fois cette interface fixée en Phase 2.
-Le SQUELETTE DU FLUX (up -> inject -> attendre -> assert -> down -> rapport)
-est en revanche stable et ne devrait pas changer.
+    python run_scenario.py --list
+    python run_scenario.py --build              # images s3m-node:e2e et s3m-e2e
+    python run_scenario.py <nom> [<nom>…]       # un ou plusieurs scénarios
+    python run_scenario.py --all                # toute la campagne
+    python run_scenario.py <nom> --keep         # garde la pile pour l'inspecter
 
-Usage:
-    python3 run_scenario.py <nom-du-scenario>
-    python3 run_scenario.py --list
+Chaque scénario démarre une pile neuve, déroule ses cas, puis la détruit. Un cas
+en échec n'arrête pas les suivants, sauf s'ils dépendent de lui (`needs`) : ceux-là
+sont notés « non exécuté », jamais « réussi ». Résultats : `resultats/<date>/`.
 """
 from __future__ import annotations
+
 import argparse
 import importlib
-import subprocess
+import json
 import sys
 import time
+import traceback
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
-COMPOSE_FILE = ROOT / "docker-compose.test.yml"
-SCENARIOS_DIR = ROOT / "scenarios"
+sys.path.insert(0, str(ROOT))
+for s in (sys.stdout, sys.stderr):
+    s.reconfigure(encoding="utf-8", errors="replace")
+
+import harness as h  # noqa: E402
 
 
-def compose(*args: str) -> None:
-    subprocess.run(["docker", "compose", "-f", str(COMPOSE_FILE), *args], check=True)
+class Cases:
+    """Cas d'un scénario : identifiant, intitulé, verdict, durée, détail."""
+
+    def __init__(self):
+        self.rows = []
+
+    def __call__(self, cid, title, needs=()):
+        def deco(fn):
+            failed = [n for n in needs if self.verdict(n) != "PASS"]
+            h.log(f"\n   [{cid}] {title}")
+            t0, verdict, detail = time.time(), "PASS", ""
+            if failed:
+                verdict, detail = "NON EXÉCUTÉ", f"dépend de {', '.join(failed)}"
+            else:
+                try:
+                    fn()
+                except (h.Failure, h.ApiError) as e:  # invariant rompu, ou refus inattendu du produit
+                    verdict, detail = "FAIL", str(e)
+                except Exception as e:  # défaut du harnais ou de l'environnement : distingué d'un FAIL
+                    verdict, detail = "ERREUR", f"{type(e).__name__}: {e}"
+                    traceback.print_exc()
+            self.rows.append(dict(id=cid, titre=title, verdict=verdict, detail=detail,
+                                  duree_s=round(time.time() - t0, 1)))
+            h.log(f"   → {verdict} ({time.time() - t0:.0f} s) {detail[:700]}")
+            return fn
+        return deco
+
+    def verdict(self, cid):
+        return next((r["verdict"] for r in self.rows if r["id"] == cid), None)
 
 
-def list_scenarios() -> list[str]:
-    return sorted(p.stem for p in SCENARIOS_DIR.glob("*.py") if p.stem != "__init__")
+def names():
+    return sorted(p.stem for p in (ROOT / "scenarios").glob("*.py") if p.stem != "__init__")
 
 
-def run(name: str) -> bool:
+def build():
+    import subprocess
+    impl = h.REPO / "impl"
+    df = (impl / "node/Dockerfile").read_text(encoding="utf-8")
+    # Image officielle inchangée ; seule la mémoire de compilation est bornée.
+    df = df.replace("WORKDIR /src\n", "WORKDIR /src\nENV CARGO_BUILD_JOBS=4\n", 1)
+    subprocess.run(["docker", "build", "-f", "-", "-t", "s3m-node:e2e", str(impl)], input=df.encode(), check=True)
+    subprocess.run(["docker", "build", "-f", str(ROOT / "Dockerfile.e2e"), "-t", "s3m-e2e:latest", str(impl)], check=True)
+
+
+def run(name, out, keep):
     mod = importlib.import_module(f"scenarios.{name}")
-    print(f"=== Scénario : {name} ===")
-    print(f"Réf. protocole : {getattr(mod, 'SPEC_REF', '(non renseignée)')}")
-    print(f"Attendu        : {getattr(mod, 'EXPECTED', '(non renseigné)')}\n")
-
-    print("[1/5] Démarrage de la stack (propre, sans état résiduel)...")
-    compose("up", "-d", "--build")
-
+    h.log(f"\n=== {name} ===\n    Réf.    : {mod.SPEC_REF}\n    Attendu : {mod.EXPECTED}")
+    w, case, t0, setup = h.World(), Cases(), time.time(), ""
     try:
-        print("[2/5] Injection de la panne...")
-        mod.inject()
-
-        wait_s = getattr(mod, "WAIT_SECONDS", 30)
-        print(f"[3/5] Attente {wait_s}s (délai de détection/réparation attendu)...")
-        time.sleep(wait_s)
-
-        print("[4/5] Vérification des invariants attendus...")
-        ok, details = mod.assert_recovery()
-
-        print("[5/5] Résultat :")
-        for line in details:
-            print(f"   {line}")
-        print(f"\n=== {'PASS' if ok else 'FAIL'} : {name} ===")
-        return ok
+        w.up(getattr(mod, "NODES", None), getattr(mod, "CONFIG", None))
+        mod.run(w, case)
+    except BaseException as e:
+        setup = f"{type(e).__name__}: {e}"
+        traceback.print_exc()
+        if isinstance(e, KeyboardInterrupt):
+            raise
     finally:
-        compose("down", "-v")  # -v : purge les volumes, pas d'état entre scénarios
+        bad = setup or any(r["verdict"] != "PASS" for r in case.rows) or not case.rows
+        if bad:
+            w.dump(out / name)
+        if not keep:
+            w.down()
+    res = dict(scenario=name, ref=mod.SPEC_REF, ok=not bad, preparation=setup,
+               duree_s=round(time.time() - t0), cas=case.rows)
+    (out / f"{name}.json").write_text(json.dumps(res, ensure_ascii=False, indent=1), encoding="utf-8")
+    h.log(f"=== {'PASS' if res['ok'] else 'FAIL'} : {name} ({res['duree_s']} s) ===")
+    return res
 
 
-def main() -> None:
-    parser = argparse.ArgumentParser()
-    parser.add_argument("scenario", nargs="?")
-    parser.add_argument("--list", action="store_true")
-    args = parser.parse_args()
-
-    if args.list or not args.scenario:
-        print("Scénarios disponibles :")
-        for s in list_scenarios():
-            print(f"  - {s}")
-        return
-
-    sys.path.insert(0, str(ROOT))
-    ok = run(args.scenario)
-    sys.exit(0 if ok else 1)
+def main():
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("scenarios", nargs="*")
+    for f in ("--list", "--all", "--build", "--keep"):
+        p.add_argument(f, action="store_true")
+    a = p.parse_args()
+    if a.build:
+        build()
+    todo = names() if a.all else a.scenarios
+    if not todo:
+        if not a.build:
+            for n in names():
+                print(f"  {n:38} {importlib.import_module(f'scenarios.{n}').SPEC_REF}")
+        return 0
+    out = ROOT / "resultats" / time.strftime("%Y%m%d-%H%M%S")
+    out.mkdir(parents=True)
+    for n in todo:  # un scénario mal écrit se voit avant de lancer la campagne
+        importlib.import_module(f"scenarios.{n}")
+    res = [run(n, out, a.keep) for n in todo]
+    h.log("\n=== Bilan ===")
+    for r in res:
+        n = {v: sum(c["verdict"] == v for c in r["cas"]) for v in ("PASS", "FAIL", "ERREUR", "NON EXÉCUTÉ")}
+        h.log(f"{'PASS' if r['ok'] else 'FAIL'}  {r['scenario']:38} {n}  {r['duree_s']} s  {r['preparation'][:120]}")
+    h.log(f"Détail : {out}")
+    return 0 if all(r["ok"] for r in res) else 1
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

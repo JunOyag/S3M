@@ -464,6 +464,12 @@ pub struct SavedState {
     /// Gel des suppressions après un saut d'horloge.
     #[serde(default)]
     pub clock_freeze: Option<crate::clock_guard::Freeze>,
+    /// Migrations sortantes et entrantes (`protocols.migration-noeud`).
+    #[serde(default)]
+    pub migrations: crate::migration::MigrationBook,
+    /// Rotations du sel d'attachement (`securite.rotation-attachement`).
+    #[serde(default)]
+    pub salts: crate::salt_rotation::SaltBook,
 }
 
 impl SavedState {
@@ -560,6 +566,8 @@ impl SavedState {
             name: s.name.clone(),
             user_labels: sorted_pairs(&s.user_labels),
             revoked_shares: sorted(s.revoked_shares.iter().map(|x| hx(x))),
+            migrations: s.migrations.clone(),
+            salts: s.salts.clone(),
             released: {
                 let mut v: Vec<(String, String, u64)> = s
                     .released
@@ -693,6 +701,8 @@ impl SavedState {
             s.revoked_users.insert(unhex32(u)?);
         }
         s.clock_freeze = self.clock_freeze.clone();
+        s.migrations = self.migrations.clone();
+        s.salts = self.salts.clone();
         for u in &self.used_attach_identities {
             s.used_attach_identities.insert(unhex32(u)?);
         }
@@ -3429,8 +3439,21 @@ fn state_path(c: &Config) -> PathBuf {
 
 /// Sauvegarde l'état courant.
 pub fn save(sh: &Shared) -> Result<(), DaemonError> {
-    let st = SavedState::capture(&sh.service.lock().unwrap(), &sh.addrs.lock().unwrap());
-    save_state(&state_path(&sh.config), &st)
+    // Capture et mise de côté du journal des validations sous le même
+    // verrou : rien n'est validé entre les deux.
+    let (st, log) = {
+        let s = sh.service.lock().unwrap();
+        let st = SavedState::capture(&s, &sh.addrs.lock().unwrap());
+        if let Some(l) = &s.root_log {
+            l.seal()?;
+        }
+        (st, s.root_log.clone())
+    };
+    save_state(&state_path(&sh.config), &st)?;
+    if let Some(l) = log {
+        l.forget_sealed();
+    }
+    Ok(())
 }
 
 /// Démarre le Nœud ; rend le contexte et l'URL du dashboard.
@@ -3495,6 +3518,12 @@ pub async fn start_with(
     service.vdf = Some(check);
     let saved = load_state(&state_path(&config))?;
     let addrs = saved.restore(&mut service).map_err(DaemonError::Config)?;
+    // Validations confirmées depuis la dernière sauvegarde (arrêt brutal).
+    service.root_log = Some(crate::root_log::RootLog::new(&config.data_dir));
+    let replayed = service.replay_root_log();
+    if replayed > 0 {
+        eprintln!("{replayed} file version(s) recovered from the commit log");
+    }
     crate::inactivity::credit_downtime(&mut service, saved.saved_at, system_clock()());
     // Long arrêt (ou heure reculée) : à confirmer avant toute suppression.
     {
@@ -3845,6 +3874,28 @@ pub async fn start_with(
             }
         });
     }
+    // Migrations entrantes : une passe toutes les 30 s
+    // (`protocols.migration-noeud#transfert-direct`).
+    {
+        let (sh, server, dht, clock) = (shared.clone(), fabric.server.clone(), fabric.dht.clone(), clock.clone());
+        tokio::spawn(async move {
+            loop {
+                tokio::time::sleep(Duration::from_secs(30)).await;
+                if sh.service.lock().unwrap().migrations.incoming.is_empty() {
+                    continue;
+                }
+                let net = crate::recovery::Net {
+                    server: &server,
+                    dht: &dht,
+                    cfg: &sh.config.dispersal,
+                    addrs: &sh.addrs,
+                };
+                for line in crate::migration::tick(&sh.service, &net, clock()).await {
+                    note(&sh, line);
+                }
+            }
+        });
+    }
     let sh = shared.clone();
     tokio::spawn(async move {
         let mut tick: u64 = 0;
@@ -3931,6 +3982,18 @@ pub async fn start_with(
                     let n = sh.service.lock().unwrap().run_due_ops(now);
                     if n > 0 {
                         crate::daemon::note(&sh, format!("{n} delayed operation(s) executed"));
+                    }
+                    // Migration conclue (ancien Nœud) ou annulée (nouveau) :
+                    // compte et blocs effacés, fragments libérés.
+                    let forget = {
+                        let mut s = sh.service.lock().unwrap();
+                        s.migrations.prune(now);
+                        s.salts.prune(now);
+                        std::mem::take(&mut s.migrations.forget)
+                    };
+                    for u in forget.iter().filter_map(|u| <[u8; 32]>::try_from(hex::decode(u).ok()?).ok()) {
+                        crate::inactivity::forget_user(&sh.service, &mut d, &u, now);
+                        crate::daemon::note(&sh, format!("user {}... moved to another node: account and blocks released", &hx(&u)[..16]));
                     }
                     for u in crate::inactivity::purge_expired(&sh.service, &mut d, now) {
                         crate::daemon::note(

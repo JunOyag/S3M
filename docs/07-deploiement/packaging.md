@@ -392,19 +392,67 @@ synchronisation courantes :
   se choisit dès l'assistant, le dossier seul si WinFsp est absent ; le dashboard du Connecteur permet ensuite
   d'administrer son Nœud à distance avec le code 2FA
   ([`deploiement.appairage-admin`](appairage-admin.md)).
-- **Changer de Nœud** (menu de l'icône, ou tableau de bord avec
-  confirmation) : seule cette identité s'arrête (tâches, lecteur ou dossier
-  synchronisé, tableau de bord), puis son assistant s'ouvre ; les autres
-  identités continuent (2026-11-23). L'identité (phrase de récupération,
-  sel d'attachement) est conservée ; `connector.json` et les données
-  locales sont renommés avec un suffixe horodaté, jamais effacés. Si un
-  fichier reste ouvert, S3m redémarre entièrement, comme auparavant.
-  **Version des fichiers reprise** (2026-11-23) : le nouvel espace local
-  repart de la racine validée de l'ancien (racine, sel, version de clé) si
-  le Nœud choisi la détient encore (même Nœud, ou Nœud qui l'a reprise par
-  [`protocols.migration-noeud`](../04-protocols/migration-noeud.md)) ;
-  sinon, de celle publiée dans l'entrée User. Il ne repart jamais d'un
-  espace vide quand des fichiers existent ailleurs.
+- **Changer de Nœud** (menu de l'icône, ou tableau de bord) : ouvre la
+  page [Changer de Nœud](#changer-de-noeud). Remplace, depuis le
+  2026-12-09, l'ancien passage par l'assistant (identité arrêtée,
+  `connector.json` et données locales renommés avec un suffixe horodaté),
+  qui laissait l'utilisateur bloqué dans l'assistant.
+
+### Changer de Nœud {: #changer-de-noeud }
+
+Ajout du 2026-12-09 (`impl/SPEC_GAPS.md`, entrée `protocols.migration-noeud`).
+Page du tableau de bord du Connecteur, propre à l'identité affichée ; le
+déroulé et ses garanties sont ceux de
+[`protocols.migration-noeud`](../04-protocols/migration-noeud.md).
+L'identité **reste en service** sur le Nœud actuel jusqu'à la bascule :
+lecteur, dossier synchronisé, Explorateur et écritures fonctionnent
+pendant toute la migration.
+
+1. **Choix** : Nœud actuel rappelé en tête ; Nœuds proposés comme dans
+   l'assistant de premier lancement
+   ([`network.decouverte-noeuds`](../01-network-dht/decouverte-noeuds.md)),
+   ou saisie d'une adresse ou d'un identifiant. **« Annuler »** ramène au
+   tableau de bord sans rien changer. « Changer pour ce Nœud » demande
+   confirmation.
+2. **Transfert** : avancement (blocs reçus du Nœud actuel, reconstruits
+   depuis la parité, restants), débit et estimation de durée. Le texte
+   explique que les fichiers restent utilisables et que la migration se
+   met en pause si l'appareil s'éteint plus de 24 h, puis reprend. Si le
+   Nœud actuel est injoignable, la page l'indique et explique qu'une clé
+   d'accès au catalogue de dispersion va être confiée au nouveau Nœud.
+   **« Annuler la migration »** reste proposé jusqu'à la bascule ; sa
+   fenêtre de confirmation explique ce que garde le nouveau Nœud
+   ([`protocols.migration-noeud#annulation`](../04-protocols/migration-noeud.md#annulation)) :
+   copies chiffrées illisibles seulement, ou, si la clé du catalogue lui
+   a été confiée, lecture de la structure du catalogue jusqu'à la
+   [rotation du sel d'attachement](../05-securite/rotation-attachement.md),
+   lancée automatiquement par l'annulation.
+3. **Bascule** : vérification, puis « Vous êtes maintenant sur <Nœud> » ;
+   l'ancienne copie est libérée automatiquement. Un échec de vérification
+   (blocs introuvables partout) laisse l'identité sur le Nœud actuel et
+   liste les fichiers concernés.
+
+Les autres appareils de l'identité suivent seuls : refus `Migrated` du
+Nœud actuel, rattachement au nouveau, modifications en attente rejouées.
+
+**Fichiers introuvables chez le Nœud** (Nœud recréé sans restauration) :
+le message ne conseille plus de créer une nouvelle identité. Il propose de
+restaurer le Nœud depuis sa phrase secrète
+([`deploiement.disaster-recovery`](disaster-recovery.md)) ou de changer de
+Nœud : la page « Changer de Nœud » reconstruit alors les fichiers depuis
+la parité.
+
+### Renouveler la clé d'attachement {: #renouveler-attachement }
+
+Ajout du 2026-12-09 : bouton « Renouveler la clé d'attachement » de
+l'écran « Identité et sécurité » du Connecteur
+([`securite.rotation-attachement`](../05-securite/rotation-attachement.md)).
+Sa fenêtre de confirmation explique : rien ne change pour les fichiers, les
+partages, les contacts ni les autres appareils, qui suivent seuls ; une clé
+confiée à un autre Nœud est périmée, sans effacer ce qu'il a déjà lu. Le
+bouton est grisé, avec l'explication, tant que l'espace de secours contient
+un dépôt. Les autres appareils affichent le message du Nœud « Clé
+d'attachement renouvelée ».
 
 ### Explorateur {: #explorateur }
 
@@ -679,8 +727,13 @@ WebSocket). Les mêmes protections s'appliquent au Nœud et au Connecteur
   `Authorization` à l'ouverture d'un WebSocket ; le jeton est envoyé dans le
   **premier message**, la connexion étant fermée sans lui. `Origin` et
   `Host` sont vérifiés dès la poignée de main.
-- Côté Connecteur, cette API ne sert **pas** les fichiers de l'utilisateur :
-  l'accès aux données passe uniquement par le lecteur monté.
+- Côté Connecteur, cette API sert aussi les fichiers de l'utilisateur
+  (précision du 2026-12-09) : actions `explorer_*` de la page
+  [Explorateur](#explorateur) (lister, lire et écrire par morceaux de
+  512 Kio, créer, déplacer, supprimer, versions, partages). Elles sont
+  soumises aux mêmes protections (adresse `127.0.0.1`, jeton, `Origin`,
+  `Host`) que le reste de l'API ; le lecteur monté et le dossier
+  synchronisé restent les autres accès aux données.
 
 ### 2FA du Nœud {: #2fa-noeud }
 

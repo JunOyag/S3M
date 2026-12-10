@@ -28,6 +28,7 @@ impl<'a> RotateUser<'a> {
   pub const VT_NEW_USER_ID: flatbuffers::VOffsetT = 4;
   pub const VT_NEW_SALT: flatbuffers::VOffsetT = 6;
   pub const VT_CODE: flatbuffers::VOffsetT = 8;
+  pub const VT_ENVELOPES: flatbuffers::VOffsetT = 10;
 
   #[inline]
   pub unsafe fn init_from_table(table: flatbuffers::Table<'a>) -> Self {
@@ -39,6 +40,7 @@ impl<'a> RotateUser<'a> {
     args: &'args RotateUserArgs<'args>
   ) -> flatbuffers::WIPOffset<RotateUser<'bldr>> {
     let mut builder = RotateUserBuilder::new(_fbb);
+    if let Some(x) = args.envelopes { builder.add_envelopes(x); }
     if let Some(x) = args.code { builder.add_code(x); }
     if let Some(x) = args.new_salt { builder.add_new_salt(x); }
     if let Some(x) = args.new_user_id { builder.add_new_user_id(x); }
@@ -67,6 +69,13 @@ impl<'a> RotateUser<'a> {
     // which contains a valid value in this slot
     unsafe { self._tab.get::<flatbuffers::ForwardsUOffset<&str>>(RotateUser::VT_CODE, None)}
   }
+  #[inline]
+  pub fn envelopes(&self) -> Option<flatbuffers::Vector<'a, flatbuffers::ForwardsUOffset<RotationEnvelope<'a>>>> {
+    // Safety:
+    // Created from valid Table for this object
+    // which contains a valid value in this slot
+    unsafe { self._tab.get::<flatbuffers::ForwardsUOffset<flatbuffers::Vector<'a, flatbuffers::ForwardsUOffset<RotationEnvelope>>>>(RotateUser::VT_ENVELOPES, None)}
+  }
 }
 
 impl flatbuffers::Verifiable for RotateUser<'_> {
@@ -79,6 +88,7 @@ impl flatbuffers::Verifiable for RotateUser<'_> {
      .visit_field::<flatbuffers::ForwardsUOffset<flatbuffers::Vector<'_, u8>>>("new_user_id", Self::VT_NEW_USER_ID, false)?
      .visit_field::<flatbuffers::ForwardsUOffset<flatbuffers::Vector<'_, u8>>>("new_salt", Self::VT_NEW_SALT, false)?
      .visit_field::<flatbuffers::ForwardsUOffset<&str>>("code", Self::VT_CODE, false)?
+     .visit_field::<flatbuffers::ForwardsUOffset<flatbuffers::Vector<'_, flatbuffers::ForwardsUOffset<RotationEnvelope>>>>("envelopes", Self::VT_ENVELOPES, false)?
      .finish();
     Ok(())
   }
@@ -87,6 +97,7 @@ pub struct RotateUserArgs<'a> {
     pub new_user_id: Option<flatbuffers::WIPOffset<flatbuffers::Vector<'a, u8>>>,
     pub new_salt: Option<flatbuffers::WIPOffset<flatbuffers::Vector<'a, u8>>>,
     pub code: Option<flatbuffers::WIPOffset<&'a str>>,
+    pub envelopes: Option<flatbuffers::WIPOffset<flatbuffers::Vector<'a, flatbuffers::ForwardsUOffset<RotationEnvelope<'a>>>>>,
 }
 impl<'a> Default for RotateUserArgs<'a> {
   #[inline]
@@ -95,6 +106,7 @@ impl<'a> Default for RotateUserArgs<'a> {
       new_user_id: None,
       new_salt: None,
       code: None,
+      envelopes: None,
     }
   }
 }
@@ -117,6 +129,10 @@ impl<'a: 'b, 'b> RotateUserBuilder<'a, 'b> {
     self.fbb_.push_slot_always::<flatbuffers::WIPOffset<_>>(RotateUser::VT_CODE, code);
   }
   #[inline]
+  pub fn add_envelopes(&mut self, envelopes: flatbuffers::WIPOffset<flatbuffers::Vector<'b , flatbuffers::ForwardsUOffset<RotationEnvelope<'b >>>>) {
+    self.fbb_.push_slot_always::<flatbuffers::WIPOffset<_>>(RotateUser::VT_ENVELOPES, envelopes);
+  }
+  #[inline]
   pub fn new(_fbb: &'b mut flatbuffers::FlatBufferBuilder<'a>) -> RotateUserBuilder<'a, 'b> {
     let start = _fbb.start_table();
     RotateUserBuilder {
@@ -137,6 +153,7 @@ impl core::fmt::Debug for RotateUser<'_> {
       ds.field("new_user_id", &self.new_user_id());
       ds.field("new_salt", &self.new_salt());
       ds.field("code", &self.code());
+      ds.field("envelopes", &self.envelopes());
       ds.finish()
   }
 }

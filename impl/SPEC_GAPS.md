@@ -830,3 +830,202 @@ routage) ; recherche du Nœud par son identité sur le réseau local et
 détection de jumeau au démarrage rétablies. Spécifié dans
 `network.decouverte-noeuds`, `network.bootstrap`, `deploiement.appairage-admin`,
 `securite.incidents-compromissions`.
+
+## protocols.migration-noeud — Migration testée seule, jamais assemblée dans les binaires
+
+**Constat** (2026-12-09, campagne de bout en bout, cas MIG-02) : la page décrit
+la reprise des fichiers par un nouveau Nœud, sans l'ancien. `prepare_handoff`,
+`delegate_to` et `rebuild_stripe` ne sont appelés que par des tests ;
+`impl/status.yml` marque l'id `done`. Une identité pointée vers un autre Nœud
+(adresse changée dans `connector.json`) s'y rattache, mais après 300 s ses
+fichiers restent introuvables et le Connecteur affiche « ils sont perdus :
+créez une nouvelle identité », alors que l'ancien Nœud les détient toujours.
+
+**Question** : (1) l'id repasse-t-il `in_progress` jusqu'à l'assemblage ?
+(2) le message doit-il cesser de conseiller une nouvelle identité tant que
+l'ancien catalogue de dispersion peut exister ?
+
+**Impact si non résolu** : changer de Nœud fait perdre l'accès aux fichiers,
+et le conseil affiché peut faire abandonner des données récupérables.
+
+**Résolution** (utilisateur, 2026-12-09) : une page spécifique « Changer de Nœud »,
+avec retour arrière vers l'ancien Nœud, et une page de démarrage qui propose
+une identité aléatoire ou la reprise d'une phrase secrète. Cadrage en cours
+(skill `new-feature`, phase 1) ; l'id reste à rouvrir à son issue.
+
+## deploiement.disaster-recovery — Utilisateur rattaché depuis le dernier snapshot
+
+**Constat** (2026-12-08, campagne de bout en bout) : le snapshot est réémis au
+plus toutes les 10 min (`MIN_INTERVAL_S`), délai absent de la page (« réémission
+à chaque changement »). Nœud détruit dans cette fenêtre : 0 utilisateur
+restauré, puis fragments jugés orphelins et libérés chez 15 partenaires ;
+l'utilisateur, repris plus tard à sa reconnexion, n'avait plus assez de
+fragments (« moins de k blocs disponibles »). Observé avec un délai de grâce
+réduit à 60 s par le test (1 h par défaut).
+
+**Question** : faut-il émettre sans délai au rattachement d'un Utilisateur, ou
+interdire au Nœud restauré de libérer des fragments inconnus pendant une durée
+fixée (laquelle ?) ?
+
+**Impact si non résolu** : perte définitive possible des fichiers d'un
+Utilisateur récent si le Nœud est perdu, puis restauré.
+
+**Résolution** (utilisateur, 2026-12-09) : snapshot émis après 1 minute sans
+modification de son contenu. Précisions de l'orchestrateur : le premier
+snapshot part sans attendre ; si le contenu ne cesse de changer, émission au
+plus tard 10 minutes après la première modification non sauvegardée.
+`docs/07-deploiement/disaster-recovery.md#snapshot` mis à jour ;
+`impl/node/src/snapshot_engine.rs` (`IDLE_S`, `MAX_DELAY_S`), test dans
+`impl/node/tests/recovery.rs`.
+
+## protocols.write-queue — Modifications d'un autre appareil, appareil au repos
+
+**Constat** (2026-12-09, campagne de bout en bout, cas DEV-01) : la spec décrit
+la résolution de conflit quand les deux appareils écrivent, et
+`protocols.acces-applicatif` la mise à jour des dossiers ouverts pour les
+« modifications distantes ». Rien ne dit quand un appareil qui n'écrit pas
+adopte la nouvelle racine. Constaté : un fichier écrit sur le premier appareil
+n'est pas visible sur le second après 300 s (`adopt_root` refuse dès que
+l'espace local a déjà une racine).
+
+**Question** : quel déclencheur et quel délai (sonde du Nœud, entrée User), et
+que faire si des modifications locales sont en attente à ce moment ?
+
+**Impact si non résolu** : deux appareils de la même identité divergent
+jusqu'à ce que le second écrive.
+
+**Résolution** (utilisateur, 2026-12-09) : à corriger. Règle retenue par
+l'orchestrateur : un appareil sans modification en attente relève la
+racine du Nœud toutes les 30 s et l'adopte ; avec des modifications en
+attente, la résolution de conflit existante s'applique ; version ancienne
+servie par le Nœud : alerte, rien n'est adopté.
+`docs/04-protocols/write-queue.md#appareil-au-repos` ajouté ;
+`Drive::follow_root` et `daemon::follow_remote_root` dans `impl/connector`,
+test dans `impl/connector/tests/drive.rs`.
+
+## deploiement.packaging — API locale du Connecteur et fichiers de l'utilisateur
+
+**Constat** (2026-12-08, lecture) : la page affirme que l'API locale du
+Connecteur ne sert pas les fichiers de l'utilisateur ; sa section sur
+l'Explorateur, et le code (`explorer_read`, `explorer_write`), les servent.
+
+**Question** : la première phrase est-elle périmée ?
+
+**Impact si non résolu** : contournable ; le périmètre de sécurité de l'API
+est décrit de deux façons opposées.
+
+**Résolution** (utilisateur, 2026-12-09) : clarifier d'après l'implémentation.
+La phrase était périmée : l'API locale du Connecteur sert les fichiers
+(actions `explorer_*`) sous les mêmes protections que le reste de l'API.
+`docs/07-deploiement/packaging.md#api-locale` corrigé.
+
+## securite.incidents-compromissions — Autres appareils après une rotation d'identité
+
+**Constat** (2026-12-09, lecture du code) : après `RotateUser`, le Nœud
+refuse l'ancienne identité et ne la rattache plus jamais
+(`revoked_users`). Les autres appareils de l'identité ne reçoivent pas la
+nouvelle phrase (voulu) ; leur rattachement automatique échoue sans
+message qui explique la rotation. Leurs modifications pas encore envoyées
+restent dans l'espace local de l'ancienne identité ; rien ne les rejoue
+sous la nouvelle. La page ne décrit pas ce cas. Non vérifié de bout en bout.
+
+**Question** : (1) quel message sur ces appareils (« identité remplacée sur
+un autre appareil : saisissez la nouvelle phrase ») et comment le
+détecter (refus dédié du Nœud, ou entrée User) ? (2) les modifications en
+attente doivent-elles être reprises dans l'espace de la nouvelle identité
+une fois la phrase saisie ?
+
+**Impact si non résolu** : appareil bloqué sans explication ; perte
+possible des modifications non envoyées.
+
+**Résolution** (orchestrateur, sur délégation de l'utilisateur : « l'utilisation la
+plus simple possible », 2026-12-09) : mise à jour automatique sans
+ressaisir la phrase. Nouvelle identité chiffrée pour la clé locale de
+chaque appareil coché d'office (connu, jamais signalé), gardée 30 jours
+par le Nœud et remise au seul appareil destinataire (`FetchRotation`) ;
+rotation appliquée sur place, modifications en attente conservées. Sans
+enveloppe : message explicite et reprise des modifications après saisie.
+`docs/05-securite/incidents-compromissions.md#autres-appareils` ; schémas
+`RotationEnvelope`, `FetchRotation`.
+
+## protocols.partage — Partages faits avant une rotation d'identité
+
+**Constat** (2026-12-09, lecture du code) : `share_reader` exige que
+`owner_user_id` du `ShareGrant` soit un Utilisateur actuel du Nœud. Après
+`RotateUser`, le compte porte la nouvelle identité : tous les partages
+signés par l'ancienne sont refusés (`Unauthorized`), sans que le
+propriétaire ni les destinataires en soient prévenus. Ni
+`protocols.partage` ni `securite.incidents-compromissions#rotation-user`
+n'en parlent. Les contacts gardent aussi l'ancien identifiant.
+
+**Question** : les partages de l'ancienne identité doivent-ils suivre le
+compte (Nœud qui accepte `owner_user_id` d'une identité renommée vers un
+Utilisateur actuel), être re-signés par le Connecteur après la rotation,
+ou s'arrêter, avec un avertissement avant la rotation ?
+
+**Impact si non résolu** : les destinataires perdent l'accès sans
+explication après toute rotation d'identité.
+
+**Résolution** (utilisateur, 2026-12-09 : re-signer pour ne pas interrompre ; détails
+par l'orchestrateur sur délégation) : autorisations re-signées par la
+nouvelle identité, graines `sig_priv_share` gardées pour le pointeur,
+succession d'identité signée par le Nœud dans le pointeur et vérifiée par
+les destinataires (parade contre un pointeur forgé avec l'ancienne
+phrase) ; « Renouveler les partages » proposé une fois.
+`docs/04-protocols/partage.md#apres-rotation` ; schémas `UserSuccession`,
+`SharePointer.owner_successions`, `Ack.user_succession`.
+
+## protocols.echange-blocs — Validation confirmée perdue après un arrêt brutal du Nœud
+
+**Constat** (2026-12-09, campagne de bout en bout, cas CHA-01 et CHA-03,
+intermittent, présent dans le code d'origine) : le Nœud confirmait un
+`CommitRoot` avant de l'écrire sur disque (état sauvegardé toutes les
+30 s). Tué entre les deux, il redémarrait sur une racine antérieure ; le
+Connecteur, qui avait déjà vidé sa file, se recalait dessus comme sur
+l'écriture d'un autre appareil : les derniers fichiers écrits devenaient
+introuvables.
+
+**Question** : la page dit-elle qu'une validation confirmée est durable ?
+
+**Impact si non résolu** : perte silencieuse des écritures des dernières
+30 s à chaque arrêt brutal du Nœud.
+
+**Résolution** (orchestrateur, 2026-12-09, sur accord de l'utilisateur) :
+oui. `docs/04-protocols/echange-blocs.md#commitroot-durable` ; journal des
+validations écrit avant la réponse et rejoué au démarrage
+(`impl/node/src/root_log.rs`), test
+`exchange::confirmed_commit_survives_a_crash_through_the_commit_log` ;
+`chaos` 5/5 sur quatre passages consécutifs. Une détection côté Connecteur
+a été essayée puis retirée : sans historique complet (purge), elle
+confondait la perte avec l'écriture d'un autre appareil (cas MAS-01 et
+ROT-01 bloqués).
+
+## securite.rotation-attachement — Nœud détruit pendant une rotation du sel
+
+**Constat** (2026-12-09, question de l'utilisateur avant l'implémentation) :
+un Nœud restauré reprend le sel de chaque Utilisateur dans son dernier
+snapshot (émis après 1 minute sans modification). Détruit pendant une
+rotation, il peut revenir avec l'ancien sel alors que le catalogue a déjà
+été réémis sous le nouveau et ses anciens blocs d'index purgés : plus aucun
+catalogue lisible pour cet Utilisateur. Blocs de données et parité restent,
+mais plus rien ne dit où ils sont.
+
+**Question** : comment garantir qu'une restauration retrouve toujours un
+catalogue, et que le Connecteur s'y raccroche ?
+
+**Impact si non résolu** : perte de l'accès aux fichiers de l'Utilisateur
+après la destruction du Nœud au mauvais moment.
+
+**Résolution** (validée par l'utilisateur, 2026-12-09) : deux règles.
+1. Les anciens blocs d'index ne sont purgés qu'une fois le nouveau
+   catalogue publié **et** un snapshot du Nœud portant le nouveau sel
+   dispersé (`securite.rotation-attachement#deroule`) : un Nœud restauré
+   retrouve toujours un catalogue sous le sel de son snapshot.
+2. Preuve refusée sous le nouveau sel : le Connecteur réessaie sous le
+   précédent ; acceptée, il relance une rotation avec un sel neuf, sans
+   jamais réadopter l'ancien (`securite.rotation-attachement#reprise`).
+
+Une troisième règle, proposée puis validée (lire le sel dans l'entrée User
+à la restauration), a été retirée en implémentant : les attachements de
+l'entrée User sont chiffrés sous `K_self`, illisibles pour le Nœud ; les
+règles 1 et 2 suffisent.
