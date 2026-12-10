@@ -299,6 +299,8 @@ entries:
       - drive::presealed_content_is_reused_and_superseded_content_released
       - daemon::partners_stay_online_in_the_dashboard_during_a_cycle
     notes: >-
+      2026-12-10 : #acces-web livré (choix « Web » dans l'assistant et les Paramètres ; suffixe « (accès web uniquement) » traduit dans le titre du tableau de bord, en français dans le sous-menu de l'icône comme le reste du menu ; « Ouvrir les fichiers » ouvre l'Explorateur) ; « Toujours libérer l'espace » coché, grisé et désactivé hors dossier synchronisé (option de formulaire `inactifs`), décoché au passage en dossier, sans effet ailleurs ; #espace-de-secours-ecrans livré (Nœud : taux de réserve, volume en Mio/Gio dans l'aide, place libre, alerte de dépassement ; Connecteur : « Blocs non repris par votre Nœud », fenêtre Détails « 128 Ko (2 blocs) »).
+
       2026-12-02 : cache de blocs bruts du Connecteur (chiffrés, plage lue
       seule déchiffrée, chemin et taille maximale réglables, éviction LRU,
       blocs gardés et répertoires protégés), section « Stockage local »,
@@ -382,6 +384,7 @@ entries:
     tests:
       - schemas::every_generated_table_builds_and_verifies
     notes: >-
+      Ajout du 2026-12-10 : champ size (uint32, 0 = inconnue), généré en size_ par flatc ; s3m_protocol::emergency::Manifest.sizes.
       Type Rust généré par flatc 23.5.26 dans impl/protocol/src/generated
       (bash impl/protocol/gen.sh), lié par le Nœud et le Connecteur.
   emergency.EmergencyManifest:
@@ -662,6 +665,7 @@ entries:
     tests:
       - schemas::every_generated_table_builds_and_verifies
     notes: >-
+      Ajout du 2026-12-10 : emergency_reserve_rate (uint16, 100 = 1 %) et emergency_per_depositor_bytes (1 Gio) ; emergency_backup_capacity ignoré ; types régénérés.
       Type Rust généré par flatc 23.5.26 dans impl/protocol/src/generated
       (bash impl/protocol/gen.sh), lié par le Nœud et le Connecteur.
   node.NodeManifest:
@@ -725,9 +729,11 @@ entries:
       - drive::concurrent_root_change_is_a_conflict_and_keeps_local_changes
       - folder_sync::local_file_is_stored_block_by_block
       - folder_sync::refresh_plan_never_touches_unsaved_local_changes
+      - access_choice::web_access_needs_neither_drive_nor_folder
       - folder_sync::changes_are_read_after_two_quiet_seconds
       - cloud_folder::folder_shows_placeholders_hydrates_and_records_local_changes
     notes: >-
+      Révision du 2026-12-10 : #mode-web (daemon::access_mode « web », setup::parse_access / access_form ; moteur de fichiers et cache sans montage ni dossier, accès prêt dès le démarrage).
       Moteur (access.rs, drive.rs : vue fusionnée distant + modifications
       locales journalisées, synchronisation copy-on-write puis CommitRoot) et
       backend WinFsp (winfsp_backend.rs, feature mount) livrés et essayés de
@@ -799,19 +805,22 @@ entries:
       - emergency::blocks_are_split_evenly_within_per_partner_cap
       - emergency::merge_keeps_everything_and_increments_seq
       - emergency::reconciliation_is_idempotent_and_never_references_missing_blocks
-      - emergency::emergency_capacity_defaults_to_20_gib
-      - emergency::reserve_caps_users_and_bytes
+      - emergency::reserve_caps_total_bytes_per_depositor_and_free_space
+      - emergency::lowering_the_rate_keeps_deposits_and_refuses_new_ones
+      - emergency::legacy_reserve_settings_are_migrated_to_a_rate
+      - emergency::blocks_not_taken_are_counted_per_rescue_node_with_their_size
       - emergency::return_integration_uses_emergency_keys_and_timestamp_order_until_quota
       - emergency::manifest_roundtrips_through_the_signed_encrypted_entry
       - emergency::merge_keeps_both_connectors_and_drops_a_stale_base
       - emergency::deposit_and_release_signatures_are_bound_to_their_inputs
       - emergency::deposits_need_a_bound_vdf_identity_and_respect_the_reserve
       - emergency::release_replay_is_refused_and_forgotten_deposits_are_purged
-      - emergency::reserve_is_sized_from_u_backup_and_rebuilt_from_storage
+      - emergency::reserve_is_sized_from_the_rate_of_the_total_volume_and_rebuilt_from_storage
       - emergency::deposit_fetch_and_release_against_a_real_partner
       - drive::emergency_tree_is_built_offline_and_committed_unchanged_on_return
       - drive::a_later_change_supersedes_the_emergency_tree
     notes: >-
+      Révision du 2026-12-10 : #dimensionnement — node/src/emergency.rs (EmergencyReserve : rate_bp, 1 % par défaut, 0 à 10 % par pas de 0,1 % ; E_secours recalculé avec la capacité des volumes actifs ; plafond par déposant réglable ; refus si réserve, plafond ou place libre manquent → QuotaExceeded ; taux abaissé : dépôts gardés, nouveaux refusés ; reprise de l'ancien U_backup = 0 en taux 0). #suivi-connecteur — protocol Manifest.sizes et not_taken_by_partner ; connector daemon::emergency_tracking_tick (entrée DHT, BlockStatus chez le Nœud, tous les blocs comptés s'il est injoignable). connector::emergency::emergency_capacity (ancienne formule) retirée.
       connector : impl/connector/src/emergency.rs (partenaires les plus
       proches de l'identité Utilisateur au sens XOR hors Nœud hébergeur, parts
       égales plafonnées à Q_max/n_secours, fusion sans perte avec seq+1,

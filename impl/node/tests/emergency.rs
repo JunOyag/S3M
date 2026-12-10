@@ -5,16 +5,36 @@ use s3m_node::quota_sync::PendingWrite;
 use s3m_protocol::dht::emergency_dht_key;
 
 #[test]
-fn reserve_caps_users_and_bytes() {
-    let mut r = EmergencyReserve::new(2, 100);
-    r.accept([1; 32], 40).unwrap();
-    r.accept([2; 32], 40).unwrap();
-    assert_eq!(r.accept([3; 32], 1), Err(ReservationError::TooManyUsers));
-    assert_eq!(r.accept([1; 32], 21), Err(ReservationError::NoSpace));
-    r.accept([1; 32], 20).unwrap();
+fn reserve_caps_total_bytes_per_depositor_and_free_space() {
+    const FREE: u64 = u64::MAX;
+    let mut r = EmergencyReserve::new(200, 60);
+    // Pas de nombre maximal de déposants : seule la réserve compte.
+    for u in 1..=4u8 {
+        r.accept([u; 32], 40, FREE).unwrap();
+    }
+    assert_eq!(r.accept([1; 32], 21, FREE), Err(ReservationError::DepositorCap));
+    r.accept([1; 32], 20, FREE).unwrap();
+    assert_eq!(r.accept([5; 32], 21, FREE), Err(ReservationError::NoSpace));
+    assert_eq!(r.users(), 4, "un refus n'ajoute pas de déposant");
     r.release(&[2; 32]);
-    assert_eq!(r.users(), 1);
-    r.accept([3; 32], 40).unwrap();
+    assert_eq!(r.accept([5; 32], 30, 29), Err(ReservationError::DiskFull));
+    r.accept([5; 32], 30, 30).unwrap();
+    assert_eq!(r.used_bytes(), 60 + 40 + 40 + 30);
+}
+
+#[test]
+fn lowering_the_rate_keeps_deposits_and_refuses_new_ones() {
+    let mut r = EmergencyReserve::with_rate(100, 10_000);
+    assert_eq!(r.reserved_bytes, 100);
+    r.accept([1; 32], 60, u64::MAX).unwrap();
+    r.set_limits(50, 1 << 30).unwrap();
+    assert_eq!(r.reserved_bytes, 50);
+    assert!(r.over_reserve());
+    assert_eq!(r.used_bytes(), 60, "dépôts conservés");
+    assert_eq!(r.accept([2; 32], 1, u64::MAX), Err(ReservationError::NoSpace));
+    r.freed(&[1; 32], 20);
+    assert!(!r.over_reserve());
+    r.accept([2; 32], 10, u64::MAX).unwrap();
 }
 
 #[test]
@@ -52,7 +72,7 @@ fn pk(s: &[u8; 32]) -> [u8; 32] {
 fn partner(per_depositor: u64) -> NodeService {
     let mut s = NodeService::new(PARTNER);
     s.vdf = Some(std::sync::Arc::new(|_, _| true));
-    s.emergency = EmergencyReserve::with_cap(2, per_depositor);
+    s.emergency = EmergencyReserve::new(2 * per_depositor, per_depositor);
     s
 }
 
@@ -221,14 +241,41 @@ fn release_replay_is_refused_and_forgotten_deposits_are_purged() {
 }
 
 #[test]
-fn reserve_is_sized_from_u_backup_and_rebuilt_from_storage() {
+fn reserve_is_sized_from_the_rate_of_the_total_volume_and_rebuilt_from_storage() {
+    const G: u64 = 1 << 30;
     let mut r = EmergencyReserve::default();
-    assert_eq!(r.reserved_bytes, 20 << 30);
-    r.set_limits(5, 2 << 30);
-    assert_eq!(r.reserved_bytes, 10 << 30);
+    assert_eq!((r.rate_bp, r.per_depositor_bytes), (DEFAULT_RATE_BP, G));
+    r.set_capacity(2000 * G);
+    assert_eq!(r.reserved_bytes, 20 * G, "1 % de 2 000 Gio");
+    r.set_limits(250, 2 * G).unwrap();
+    assert_eq!((r.reserved_bytes, r.per_depositor_bytes), (50 * G, 2 * G));
+    // De 0 à 10 %, par pas de 0,1 %.
+    assert_eq!(r.set_limits(1010, G), Err(InvalidRate));
+    assert_eq!(r.set_limits(105, G), Err(InvalidRate));
+    r.set_limits(0, G).unwrap();
+    assert_eq!(r.reserved_bytes, 0);
+    r.set_limits(MAX_RATE_BP, G).unwrap();
+    assert_eq!(r.reserved_bytes, 200 * G);
     r.rebuild(&[([1; 32], 65_536)], NOW);
     assert_eq!((r.users(), r.used_bytes()), (1, 65_536));
     r.rebuild(&[], NOW);
     assert_eq!(r.users(), 0);
     let _ = pk(&PARTNER);
+}
+
+/// Réglages enregistrés avant le 2026-12-10 (`U_backup`) : « 0 utilisateur
+/// accueilli » devient un taux de 0 %, sinon le taux par défaut.
+#[test]
+fn legacy_reserve_settings_are_migrated_to_a_rate() {
+    let load = |json: &str| {
+        let mut r: EmergencyReserve = serde_json::from_str(json).unwrap();
+        r.migrate_legacy();
+        r.set_capacity(100 << 30);
+        r
+    };
+    let off = load(r#"{"max_users":0,"reserved_bytes":0,"per_depositor_bytes":1073741824}"#);
+    assert_eq!((off.rate_bp, off.reserved_bytes), (0, 0));
+    let on = load(r#"{"max_users":20,"reserved_bytes":21474836480,"per_depositor_bytes":2147483648}"#);
+    assert_eq!((on.rate_bp, on.reserved_bytes, on.per_depositor_bytes), (DEFAULT_RATE_BP, 1 << 30, 2 << 30));
+    assert!(!serde_json::to_string(&on).unwrap().contains("max_users"));
 }

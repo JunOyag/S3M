@@ -177,10 +177,11 @@ async fn node_starts_serves_a_guarded_dashboard_and_persists_its_state() {
         }
         assert!(left.is_empty(), "{} texte(s) français en transit", left.len());
     }
-    // Équilibre (100 Gio ; 10 × 10 Gio autorisés ; 20 Gio de secours ; 2 % de
-    // système) : il manque 22 Gio aux partenaires, alerte et solutions.
+    // Équilibre (100 Gio ; 10 × 10 Gio autorisés ; 1 % de secours ; 2 % de
+    // système) : il manque 3 Gio aux partenaires, alerte et solutions.
+    // (`protocols.espace-secours#dimensionnement`)
     let bal = &body["équilibre du stockage"];
-    assert_eq!(bal["espace restant pour les partenaires"], "−22.0 Gio", "{bal}");
+    assert_eq!(bal["espace restant pour les partenaires"], "−3.0 Gio", "{bal}");
     assert!(bal["espace des utilisateurs"].as_str().unwrap().ends_with("/ 100.0 Gio"));
     assert!(bal["à corriger"].as_array().unwrap().len() >= 4);
     let names: Vec<&str> = body["actions"].as_array().unwrap().iter().filter_map(|a| a["nom"].as_str()).collect();
@@ -414,15 +415,15 @@ async fn storage_balance_follows_attach_and_manual_offer_settings() {
     s3m_protocol::i18n::assert_no_french(&st);
     let b = &st["équilibre du stockage"];
     assert_eq!(b["espace des utilisateurs"], "0.0 Gio / 0.0 Gio", "{b}");
-    // 100 − 0 − 20 − 2 = 78 Gio restants, 10 offerts : 68 inexploités.
-    assert!(b["espace vide inexploité"].as_str().unwrap().starts_with("68.0 Gio"), "{b}");
+    // 100 − 0 − 1 (secours, 1 %) − 2 = 97 Gio restants, 10 offerts : 87 inexploités.
+    assert!(b["espace vide inexploité"].as_str().unwrap().starts_with("87.0 Gio"), "{b}");
     let banners = |st: &serde_json::Value| -> Vec<String> {
         let v = st["bandeau"].clone();
         let list = if v.is_array() { v.as_array().unwrap().clone() } else { vec![v] };
         list.iter().filter_map(|x| x["texte"].as_str().map(str::to_string)).collect()
     };
     assert!(!banners(&st).iter().any(|t| t.contains("espace offert")));
-    sh.service.lock().unwrap().partner_policy.offer_bytes = 90 * G;
+    sh.service.lock().unwrap().partner_policy.offer_bytes = 99 * G;
     let st = status(&sh, now);
 
     s3m_protocol::i18n::assert_no_french(&st);

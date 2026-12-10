@@ -218,6 +218,13 @@ pub struct EmergencyStatus {
     /// Dernier horodatage de libération utilisé.
     #[serde(default)]
     pub last_release_ts: u64,
+    /// Blocs pas encore repris par le Nœud principal, par Nœud de secours
+    /// (`protocols.espace-secours#suivi-connecteur`) : `(node_id hex,
+    /// adresse, blocs, octets connus)`.
+    #[serde(default)]
+    pub not_taken: Vec<(String, String, u64, u64)>,
+    #[serde(default)]
+    pub tracked_at: Option<u64>,
 }
 
 fn emergency_path(c: &Config) -> PathBuf {
@@ -971,10 +978,12 @@ pub fn status(sh: &Shared) -> Value {
     }
     // Titre (onglet du navigateur) : pseudo de l'identité s'il est saisi.
     let pseudo = sh.names.lock().unwrap().pseudo.clone();
-    v["titre"] = json!(if pseudo.is_empty() {
-        "Connecteur S3m".to_string()
-    } else {
-        format!("Connecteur S3m — {pseudo}")
+    let web = access_mode(&sh.config) == "web";
+    v["titre"] = json!(match (pseudo.is_empty(), web) {
+        (true, false) => "Connecteur S3m".to_string(),
+        (false, false) => format!("Connecteur S3m — {pseudo}"),
+        (true, true) => format!("Connecteur S3m {WEB_ONLY_SUFFIX}"),
+        (false, true) => format!("Connecteur S3m — {pseudo} {WEB_ONLY_SUFFIX}"),
     });
     // Signalé une fois à l'ouverture du tableau de bord.
     let unread = sh.channel.lock().unwrap().unread();
@@ -1189,6 +1198,7 @@ fn onboarding(sh: &Shared) -> Option<Value> {
     } else if ds.mounted {
         ("fait", match &ds.folder {
             Some(f) => format!("Dossier synchronisé {f}"),
+            None if access_mode(&sh.config) == "web" => "Accès web : vos fichiers dans le tableau de bord (page Mes fichiers).".to_string(),
             None => format!("Lecteur {}", drive_letter(sh).unwrap_or_default()),
         })
     } else if let Some(e) = &ds.mount_error {
@@ -1689,14 +1699,16 @@ fn status_base(sh: &Shared) -> Value {
             "intervalle de surveillance (s)": sh.config.watch_interval_s,
             "accès aux fichiers": access_label(access_mode(&sh.config)),
             // Selon le mode : lettre du lecteur, ou dossier synchronisé.
-            "lecteur monté": (access_mode(&sh.config) != "dossier").then(|| drive_letter(sh)).flatten(),
+            "lecteur monté": (access_mode(&sh.config) == "lecteur").then(|| drive_letter(sh)).flatten(),
             "dossier synchronisé": (access_mode(&sh.config) == "dossier").then(|| folder_path(&sh.config).display().to_string()),
         },
         "accès aux fichiers": crate::setup::access_summary(&current_access(sh), &identity_dir(sh)),
         "_réglages de l'accès": [
                 { "nom": "set_always_free", "titre": "Configuration — Fichiers", "libellé": "Enregistrer la protection contre le vol", "expert": true,
                   "champs": ["toujours libérer l'espace"], "types": { "toujours libérer l'espace": "bool" },
-                  "valeurs": { "toujours libérer l'espace": sh.always_free.load(std::sync::atomic::Ordering::Relaxed) },
+                  // Périphérique ou Web : cochée, grisée et désactivée.
+                  "valeurs": { "toujours libérer l'espace": access_mode(&sh.config) != "dossier" || sh.always_free.load(std::sync::atomic::Ordering::Relaxed) },
+                  "inactifs": if access_mode(&sh.config) == "dossier" { json!({}) } else { json!({ "toujours libérer l'espace": ALWAYS_FREE_FOLDER_ONLY }) },
                   "aide": { "toujours libérer l'espace": "Ne garde aucun contenu de fichier sur cet appareil une fois reçu par votre Nœud et dispersé chez ses partenaires : un voleur de l'ordinateur ne trouve rien quand S3m n'est pas lancé. Chaque ouverture retélécharge le fichier ; hors connexion, seuls les éléments « gardés sur cet appareil » restent lisibles." } }],
         "écriture d'urgence": emergency_status(sh, now),
         "nœuds à configurer sur le réseau local": lan_to_configure_status(sh),
@@ -1800,6 +1812,7 @@ fn emergency_status(sh: &Shared, now: u64) -> Value {
         "séquence publiée": e.published_seq,
         "blocs déposés à libérer": blocks,
         "dépôts par Nœud de secours": partners,
+        "blocs non repris par votre Nœud": not_taken_status(&e),
         "blocs libérés": e.released_blocks,
         "dernière réconciliation": e.reconciled_at,
         "erreur": e.last_error,
@@ -3878,6 +3891,7 @@ pub async fn watch_once(sh: &Shared) {
         }
     }
     channel_tick(sh, now, ok).await;
+    emergency_tracking_tick(sh, now, ok).await;
     crate::local_storage::tick(sh, ok, now).await;
     if ok {
         unsent_tick(sh).await;
@@ -4087,7 +4101,7 @@ pub async fn start(
         config.data_dir.join("unsent"),
         config.q_max_bytes,
     ));
-    let drive = match config.mount_point.is_some() || config.access.as_deref() == Some("dossier") {
+    let drive = match config.mount_point.is_some() || matches!(config.access.as_deref(), Some("dossier" | "web")) {
         false => None,
         true => Some(Arc::new(Mutex::new(
             crate::block_cache::BlockCache::open(&crate::local_storage::cache_dir(&config), config.cache_max_bytes)
@@ -4452,12 +4466,13 @@ pub fn winfsp_installed() -> bool {
         .is_some_and(|d| d.join("bin").join("winfsp-x64.dll").exists())
 }
 
-/// Accès aux fichiers retenu : `lecteur` ou `dossier`
-/// (`protocols.acces-applicatif#mode-dossier`).
+/// Accès aux fichiers retenu : `lecteur`, `dossier` ou `web`
+/// (`protocols.acces-applicatif#mode-dossier`, `#mode-web`).
 pub fn access_mode(c: &Config) -> &'static str {
     match c.access.as_deref() {
         Some("dossier") => "dossier",
         Some("lecteur") => "lecteur",
+        Some("web") => "web",
         _ if cfg!(windows) && !winfsp_installed() => "dossier",
         _ => "lecteur",
     }
@@ -4467,6 +4482,8 @@ pub fn access_mode(c: &Config) -> &'static str {
 pub fn access_label(mode: &str) -> &'static str {
     if mode == "dossier" {
         "dossier synchronisé"
+    } else if mode == "web" {
+        "web (tableau de bord seul)"
     } else if cfg!(windows) {
         "périphérique (lettre de lecteur)"
     } else {
@@ -4504,14 +4521,28 @@ pub fn identity_number(config_file: &Path) -> Option<u32> {
         .flatten()
 }
 
-/// Nom affiché d'une identité : `pseudo · empreinte`.
+/// Suffixe affiché après le nom d'une identité en accès web
+/// (`deploiement.packaging#acces-web`) ; jamais ajouté au pseudo publié.
+pub const WEB_ONLY_SUFFIX: &str = "(accès web uniquement)";
+
+/// Nom affiché d'une identité : `pseudo · empreinte`, suivi de
+/// « (accès web uniquement) » en accès web.
 pub fn identity_label(sh: &Shared) -> String {
     let pseudo = sh.names.lock().unwrap().pseudo.clone();
-    s3m_protocol::pseudo::display(&[Some(pseudo.as_str())], &sh.pub_user)
+    let name = s3m_protocol::pseudo::display(&[Some(pseudo.as_str())], &sh.pub_user);
+    if access_mode(&sh.config) == "web" {
+        format!("{name} {WEB_ONLY_SUFFIX}")
+    } else {
+        name
+    }
 }
 
-/// Où ouvrir les fichiers : dossier synchronisé ou lettre du lecteur.
+/// Où ouvrir les fichiers : dossier synchronisé ou lettre du lecteur ;
+/// `None` en accès web (l'Explorateur du tableau de bord).
 pub fn files_location(sh: &Shared) -> Option<String> {
+    if access_mode(&sh.config) == "web" {
+        return None;
+    }
     let folder = sh.drive_status.lock().unwrap().folder.clone();
     folder.or_else(|| sh.mount_point().map(|m| format!("{m}\\")))
 }
@@ -4520,7 +4551,7 @@ pub fn files_location(sh: &Shared) -> Option<String> {
 /// (en accès « dossier », rien n'est monté).
 fn drive_letter(sh: &Shared) -> Option<String> {
     let folder = sh.drive_status.lock().unwrap().folder.is_some();
-    if folder || access_mode(&sh.config) == "dossier" {
+    if folder || access_mode(&sh.config) != "lecteur" {
         None
     } else {
         sh.mount_point()
@@ -4542,7 +4573,7 @@ fn current_access(sh: &Shared) -> crate::setup::AccessChoice {
     let access = access_mode(&sh.config);
     crate::setup::AccessChoice {
         access: Some(access.to_string()),
-        folder: Some(folder_path(&sh.config)),
+        folder: (access != "web").then(|| folder_path(&sh.config)),
         mount: if access == "lecteur" {
             sh.mount_point()
         } else {
@@ -4571,6 +4602,11 @@ fn set_access(sh: &Shared, v: &Value) -> Result<Value, String> {
     let text = std::fs::read_to_string(&path).map_err(|e| e.to_string())?;
     let mut raw: Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
     raw["access"] = json!(c.access);
+    // « Toujours libérer l'espace » : décoché à l'arrivée en dossier
+    // synchronisé (sans effet ailleurs).
+    if c.access.as_deref() == Some("dossier") && now.access.as_deref() != Some("dossier") {
+        raw["always_free"] = json!(false);
+    }
     if let Some(f) = &c.folder {
         raw["folder"] = json!(f);
     }
@@ -4934,12 +4970,16 @@ fn free_space_action(sh: &Shared, v: &Value) -> Result<Value, String> {
     drive_free(sh, v)
 }
 
+/// Infobulle de « Toujours libérer l'espace » hors dossier synchronisé.
+pub const ALWAYS_FREE_FOLDER_ONLY: &str = "Seul un dossier synchronisé garde des données écrites physiquement sur le disque local (accès et dépôts plus rapides) : en accès Périphérique ou Web, rien de lisible n'est gardé sur cet appareil.";
+
 /// « Toujours libérer l'espace » : dès que tout ce qui a été envoyé est reçu
 /// par le Nœud et dispersé chez ses partenaires (plus aucun bloc en attente
 /// sur cet appareil), le contenu local est libéré — rien à voler sur cet
 /// appareil quand S3m ne tourne pas.
 async fn always_free_tick(sh: &Shared) {
-    if !sh.always_free.load(std::sync::atomic::Ordering::Relaxed) {
+    // Sans effet hors dossier synchronisé (`deploiement.packaging#affichage`).
+    if !sh.always_free.load(std::sync::atomic::Ordering::Relaxed) || access_mode(&sh.config) != "dossier" {
         return;
     }
     let undispersed = sh.unsent.as_ref().is_some_and(|u| u.usage().0 > 0);
@@ -4954,6 +4994,9 @@ async fn always_free_tick(sh: &Shared) {
 }
 
 fn set_always_free(sh: &Shared, v: &Value) -> Result<Value, String> {
+    if access_mode(&sh.config) != "dossier" {
+        return Err(ALWAYS_FREE_FOLDER_ONLY.into());
+    }
     let on = v.get("toujours libérer l'espace").and_then(Value::as_bool).unwrap_or(false);
     write_config_key(sh, "always_free", json!(on))?;
     sh.always_free.store(on, std::sync::atomic::Ordering::Relaxed);
@@ -5045,6 +5088,11 @@ fn mount_drive(sh: &Arc<Shared>) {
         return;
     }
     retire_stale_folders(sh);
+    // Accès web : ni lecteur ni dossier, l'Explorateur du tableau de bord.
+    if access_mode(&sh.config) == "web" {
+        sh.drive_status.lock().unwrap().mounted = true;
+        return;
+    }
     let (Some(drive), Some(point)) = (sh.drive.clone(), sh.mount_point()) else {
         return;
     };
@@ -5117,6 +5165,10 @@ fn mount_drive(sh: &Arc<Shared>) {
 #[cfg(not(all(windows, feature = "mount")))]
 fn mount_drive(sh: &Arc<Shared>) {
     if access_mode(&sh.config) == "dossier" && mount_folder(sh) {
+        return;
+    }
+    if access_mode(&sh.config) == "web" {
+        sh.drive_status.lock().unwrap().mounted = true;
         return;
     }
     sh.drive_status.lock().unwrap().mount_error =
@@ -5270,12 +5322,16 @@ async fn deposit(
         assign_blocks(build.blocks.len(), n, sh.config.q_max_bytes).map_err(|e| e.to_string())?;
     let client = sh.session.client().clone();
     let mut placed: Vec<([u8; 32], [u8; 32])> = Vec::new();
+    // Taille de chaque bloc déposé, pour le suivi des dépôts
+    // (`protocols.espace-secours#suivi-connecteur`).
+    let mut sizes = std::collections::BTreeMap::new();
     for ((hash, frame), slot) in build.blocks.iter().zip(assign) {
         loop {
             let c = cands[slot].clone();
             match deposit_block(&client, &c, &id, frame.clone()).await {
                 Ok(()) => {
                     placed.push((*hash, c.partner.node_id));
+                    sizes.insert(*hash, frame.len() as u32);
                     record_deposit(sh, &c, hash);
                     break;
                 }
@@ -5304,6 +5360,7 @@ async fn deposit(
         user_id: sh.pub_user,
         partners: used,
         blocks: placed,
+        sizes,
         roots: vec![RootChange {
             timestamp: now,
             new_root: build.root.fs_root_hash,
@@ -5408,6 +5465,105 @@ async fn reconcile_emergency(sh: &Arc<Shared>, drive: &Arc<Mutex<Drive>>, now: u
         e.reconciled_at = Some(now);
     }
     save_emergency(sh);
+}
+
+/// Suivi des dépôts d'urgence pas encore repris par le Nœud principal
+/// (`protocols.espace-secours#suivi-connecteur`) : blocs lus dans l'entrée
+/// de secours (tous les Connecteurs de l'Utilisateur), présence vérifiée
+/// chez le Nœud ; Nœud injoignable, tous les blocs listés comptent. Un
+/// échec de lecture garde le relevé précédent.
+async fn emergency_tracking_tick(sh: &Shared, now: u64, reachable: bool) {
+    if !sh.config.emergency_write {
+        return;
+    }
+    let Some(dht) = sh.dht.get().cloned() else {
+        return;
+    };
+    let k = sh.session.k_attach();
+    let key = s3m_protocol::dht::emergency_dht_key(&k).to_vec();
+    let m = match dht.get(key).await {
+        Ok(Some(env)) => match s3m_protocol::emergency::open_emergency_entry(&k, &env) {
+            Ok((_, m)) => Some(m),
+            Err(_) => return,
+        },
+        Ok(None) => None,
+        Err(_) => return,
+    };
+    let rows = match m {
+        None => Vec::new(),
+        Some(m) => {
+            let mut taken = std::collections::HashSet::new();
+            if reachable {
+                let hashes: Vec<[u8; 32]> = m.blocks.iter().map(|(h, _)| *h).collect();
+                for c in hashes.chunks(s3m_protocol::exchange::MAX_RELEASE_BLOCKS) {
+                    match sh.session.block_status(c).await {
+                        Ok(st) => taken.extend(c.iter().zip(st).filter(|(_, (here, _))| *here).map(|(h, _)| *h)),
+                        Err(_) => return,
+                    }
+                }
+            }
+            m.not_taken_by_partner(&|h| taken.contains(h))
+                .into_iter()
+                .map(|(n, blocks, bytes)| {
+                    let addr = m
+                        .partners
+                        .iter()
+                        .find(|p| p.node_id == n && !p.ip.is_empty())
+                        .map(|p| format!("{}:{}", p.ip, p.port))
+                        .unwrap_or_default();
+                    (hex::encode(n), addr, blocks, bytes)
+                })
+                .collect()
+        }
+    };
+    let changed = {
+        let mut e = sh.emergency.lock().unwrap();
+        let changed = e.not_taken != rows;
+        e.not_taken = rows;
+        e.tracked_at = Some(now);
+        changed
+    };
+    if changed {
+        save_emergency(sh);
+    }
+}
+
+/// Section « Nœuds de secours » : nombre de Nœuds détenant des blocs non
+/// repris, total, et fenêtre de détail par Nœud
+/// (`deploiement.packaging#espace-de-secours-ecrans`).
+fn not_taken_status(e: &EmergencyStatus) -> Value {
+    let nodes = e.not_taken.len();
+    let blocks: u64 = e.not_taken.iter().map(|(_, _, b, _)| b).sum();
+    let summary = if nodes == 0 {
+        json!("Aucun")
+    } else {
+        json!(format!(
+            "{nodes} Nœud(s) de secours détiennent {blocks} bloc(s) pas encore repris par votre Nœud"
+        ))
+    };
+    let rows: Vec<Value> = e
+        .not_taken
+        .iter()
+        .map(|(n, a, b, o)| {
+            json!({ "Nœud de secours": format!("{}…", &n[..16.min(n.len())]),
+                    "adresse": a, "volume (octets, blocs)": [o, b] })
+        })
+        .collect();
+    let mut out = json!({
+        "nœuds de secours": nodes,
+        "blocs non repris": blocks,
+        "état": summary,
+        "dernier relevé": e.tracked_at,
+    });
+    if nodes > 0 {
+        out = json!({ "_contenu": out, "_formulaires": [
+            { "nom": "_details_secours", "libellé": "Détails", "style": "secondary",
+              "panneau": { "titre": "Nœuds de secours", "large": true,
+                "texte": "Blocs déposés pendant une absence de votre Nœud, pas encore repris par lui. Ils sont libérés chez ces Nœuds une fois repris.",
+                "contenu": rows } }
+        ] });
+    }
+    out
 }
 
 /// Changement de racine déposé par un autre Connecteur sur la racine de

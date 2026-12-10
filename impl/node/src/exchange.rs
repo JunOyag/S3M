@@ -462,10 +462,24 @@ impl NodeService {
         (self.capacity_bytes / 50).max(1 << 30).min(self.capacity_bytes)
     }
 
-    /// Espace de secours promis aux utilisateurs en détresse (`U_backup` ×
-    /// part par déposant).
+    /// Espace de secours promis aux utilisateurs en détresse : taux × volume
+    /// total (`protocols.espace-secours#dimensionnement`).
     pub fn emergency_reserve(&self) -> u64 {
-        self.emergency.max_users as u64 * self.emergency.per_depositor_bytes
+        self.emergency.reserved_bytes
+    }
+
+    /// Place encore libre sur les volumes actifs ; sans stockage physique
+    /// (tests), illimitée.
+    pub fn free_volume_bytes(&mut self) -> u64 {
+        match self.store.physical() {
+            Some(p) => p
+                .volume_usage()
+                .iter()
+                .filter(|u| !u.draining)
+                .map(|u| u.max_capacity_bytes.saturating_sub(u.used_bytes))
+                .sum(),
+            None => u64::MAX,
+        }
     }
 
     /// Part des utilisateurs : 1 / (1 + coef) de ce qui reste après le
@@ -1438,8 +1452,11 @@ impl NodeService {
                     };
                 }
                 let size = data.len() as u64;
+                // Réserve, plafond du déposant et place libre : sinon
+                // `QuotaExceeded`, le Connecteur passe au candidat suivant.
+                let free = self.free_volume_bytes();
                 self.emergency
-                    .admit(depositor, &identity, size, now)
+                    .admit(depositor, &identity, size, free, now)
                     .map_err(|_| Refusal::QuotaExceeded)?;
                 if let Err(e) = self.store.put(Space::Emergency, &depositor, &hash, &data) {
                     self.emergency.freed(&depositor, size);

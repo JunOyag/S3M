@@ -31,10 +31,12 @@ table NodeConfig {
   default_replication_coefficient: uint8; // ignoré depuis le 2026-11-21 : coef = 3 est une constante du logiciel (N = k + 3k = 4k)
   duree_max_idle_seconds: uint32;   // délai avant padding zéro d'un paquet incomplet (§4.1)
   republish_interval: uint32;       // fréquence de republication DHT Node (§3.9)
-  emergency_reserved_bytes: uint64; // espace réservé aux dépôts d'urgence de tiers (§3.12.4)
-  emergency_backup_capacity: uint32; // U_backup : nb max d'utilisateurs externes en détresse acceptés (§3.12.4)
+  emergency_reserved_bytes: uint64; // espace réservé aux dépôts d'urgence de tiers (§3.12.4) ; depuis le 2026-12-10, calculé : emergency_reserve_rate × volume total
+  emergency_backup_capacity: uint32; // ignoré depuis le 2026-12-10 (U_backup retiré, protocols.espace-secours#dimensionnement)
   user_quotas: [UserQuota];
   partner_accounts: [PartnerAccount];
+  emergency_reserve_rate: uint16 = 100;  // ajout 2026-12-10 : taux de la réserve de secours en dix-millièmes du volume total (100 = 1 %, 0 à 1000)
+  emergency_per_depositor_bytes: uint64 = 1073741824; // ajout 2026-12-10 : plafond par déposant (réglable, 1 Gio = Q_max / n_secours par défaut)
 }
 
 /// Utilisateur rattaché à ce Nœud.

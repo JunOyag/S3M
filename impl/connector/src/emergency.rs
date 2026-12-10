@@ -132,11 +132,6 @@ pub fn reconcile<'a>(
     v
 }
 
-/// `E_secours = U_backup × (Q_max / n_secours)` (octets).
-pub fn emergency_capacity(u_backup: u64, q_max: u64, n_secours: u64) -> u64 {
-    u_backup * (q_max / n_secours)
-}
-
 // ------------------------------------------------------------- réseau
 
 use libp2p::{Multiaddr, PeerId};
