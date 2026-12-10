@@ -12,3 +12,7 @@ impl/core/target/
 impl/node/target/
 
 impl/dist/
+
+# Tests de bout en bout : identités de test et résultats
+tests/integration/.cache/
+tests/integration/resultats/

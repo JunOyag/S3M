@@ -57,7 +57,9 @@ de l'entrée DHT.
 
 C'est ce qui rend possible le flux décrit dans
 [`protocols.migration-noeud`](../04-protocols/migration-noeud.md) : le
-Connecteur transmet `dispersal_root_hash`, `dispersal_root_partners`,
+Connecteur transmet — seulement si l'ancien Nœud ne fournit pas les blocs
+([`protocols.migration-noeud#reconstruction`](../04-protocols/migration-noeud.md#reconstruction)) —
+`dispersal_root_hash`, `dispersal_root_partners`,
 `dispersal_root_salt` et
 `K_dispersal_content` au nouveau Nœud — jamais `K_attach` ni
 `sig_priv_dispersal`. Le nouveau Nœud récupère et déchiffre alors seul les

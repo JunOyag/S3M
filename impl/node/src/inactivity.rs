@@ -85,44 +85,7 @@ pub fn purge_expired(
             .collect()
     };
     for u in &expired {
-        let mut s = service.lock().unwrap();
-        s.users.remove(u);
-        s.store.remove_owner(Space::UserBlock, u);
-        s.root_seals.remove(u);
-        s.root_history.remove(u);
-        s.undispersed.remove(u);
-        s.twofa.remove(u);
-        s.pending_ops.remove(u);
-        s.devices.remove(u);
-        s.device_seen.remove(u);
-        s.root_since.remove(u);
-        s.last_active.remove(u);
-        s.inactivity_days.remove(u);
-        s.auto_attached.remove(u);
-        s.adopt_next_root.remove(u);
-        s.restoring.remove(u);
-        s.released.remove(u);
-        s.last_user_ip.remove(u);
-        s.user_labels.remove(u);
-        s.reclaim.retain(|(x, _)| x != u);
-        s.dispersal_queue.retain(|(x, _)| x != u);
-        drop(s);
-        let key = hex::encode(u);
-        if let Some(d) = state.users.remove(&key) {
-            let mut retired = d.retired;
-            for rec in d.stripes.iter().chain(d.index.iter()) {
-                retire(rec, &mut retired, now);
-            }
-            if !retired.is_empty() {
-                state.users.insert(
-                    key,
-                    UserDispersal {
-                        retired,
-                        ..Default::default()
-                    },
-                );
-            }
-        }
+        forget_user(service, state, u, now);
     }
     // Restes d'Utilisateurs supprimés dont tous les fragments sont libérés.
     let s = service.lock().unwrap();
@@ -134,4 +97,54 @@ pub fn purge_expired(
                 .is_some_and(|u| s.users.contains_key(&u))
     });
     expired
+}
+
+/// Efface un Utilisateur : compte, blocs locaux, descripteur de racine ;
+/// ses fragments sont libérés chez les partenaires et sa fiche de dispersion
+/// n'est plus republiée (inactivité, migration conclue ou annulée).
+pub fn forget_user(
+    service: &crate::service_lock::ServiceLock<NodeService>,
+    state: &mut DispersalState,
+    u: &Id,
+    now: u64,
+) {
+    let mut s = service.lock().unwrap();
+    s.users.remove(u);
+    s.store.remove_owner(Space::UserBlock, u);
+    s.root_seals.remove(u);
+    s.root_history.remove(u);
+    s.undispersed.remove(u);
+    s.twofa.remove(u);
+    s.pending_ops.remove(u);
+    s.devices.remove(u);
+    s.device_seen.remove(u);
+    s.root_since.remove(u);
+    s.last_active.remove(u);
+    s.inactivity_days.remove(u);
+    s.auto_attached.remove(u);
+    s.adopt_next_root.remove(u);
+    s.restoring.remove(u);
+    s.released.remove(u);
+    s.last_user_ip.remove(u);
+    s.user_labels.remove(u);
+    s.reclaim.retain(|(x, _)| x != u);
+    s.dispersal_queue.retain(|(x, _)| x != u);
+    s.salts.forget(&hex::encode(u));
+    drop(s);
+    let key = hex::encode(u);
+    if let Some(d) = state.users.remove(&key) {
+        let mut retired = d.retired;
+        for rec in d.stripes.iter().chain(d.index.iter()) {
+            retire(rec, &mut retired, now);
+        }
+        if !retired.is_empty() {
+            state.users.insert(
+                key,
+                UserDispersal {
+                    retired,
+                    ..Default::default()
+                },
+            );
+        }
+    }
 }

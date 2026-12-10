@@ -112,6 +112,9 @@ struct Fetcher<'a> {
     coef: usize,
     /// Partenaires vus dans les tables des catalogues (adresses de repli).
     seen: Mutex<HashMap<Id, PartnerDesc>>,
+    /// Autorisation présentée aux partenaires : aucune (fragments de ce
+    /// Nœud) ou déléguée (migration : fragments de l'ancien Nœud).
+    credential: Option<s3m_protocol::exchange::Credential>,
 }
 
 impl Fetcher<'_> {
@@ -152,7 +155,7 @@ impl Fetcher<'_> {
                 continue;
             };
             let req = Request {
-                credential: None,
+                credential: self.credential.clone(),
                 body: Body::FetchFragment {
                     hash: b.hash.to_vec(),
                 },
@@ -225,6 +228,7 @@ impl Net<'_> {
             addrs: self.addrs,
             coef: self.cfg.coef,
             seen: Mutex::new(HashMap::new()),
+            credential: None,
         }
     }
 }
@@ -282,6 +286,13 @@ pub async fn restore_snapshot(
             });
             if !u.root_seal.is_empty() {
                 s.root_seals.insert(u.user_id, u.root_seal.clone());
+            }
+            // Ancien sel encore reconnu (`securite.rotation-attachement#transition`).
+            if !u.previous_salt.is_empty() {
+                s.salts.previous.entry(hex::encode(u.user_id)).or_insert(crate::salt_rotation::Previous {
+                    salt: hex::encode(&u.previous_salt),
+                    at: u.salt_rotated_at,
+                });
             }
             s.adopt_next_root.insert(u.user_id);
             // 2FA et opérations différées (`securite.incidents-compromissions#2fa`).
@@ -383,6 +394,36 @@ pub async fn restore_user(
     let stripes = d.stripes.len();
     state.users.insert(hx(&user), d);
     Ok((stripes, blocks))
+}
+
+/// Migration (`protocols.migration-noeud#reconstruction`) : blocs de
+/// `user` absents d'ici, reconstruits depuis la parité de l'**ancien** Nœud
+/// (pointeur de racine et `K_dispersal_content` transmis par le Connecteur,
+/// fragments lus sous sa délégation de secours), mis en attente de
+/// dispersion. Rend `(hashes des blocs de données du catalogue, blocs
+/// reconstruits)`.
+pub async fn rebuild_from_catalogue(
+    service: &crate::service_lock::ServiceLock<NodeService>,
+    net: &Net<'_>,
+    user: Id,
+    pointer: &s3m_protocol::dispersal::RootPointer,
+    kdc: &[u8; 32],
+    delegation: s3m_protocol::exchange::Delegation,
+    now: u64,
+) -> Result<(Vec<Id>, usize), String> {
+    let mut f = net.fetcher();
+    f.credential = Some(s3m_protocol::exchange::Credential::Delegated(delegation));
+    let res = recover_from(service, &f, user, pointer, kdc, DataMode::Migrate, now).await;
+    service.lock().unwrap().rebuild.remove(&user);
+    let (d, blocks) = res?;
+    let hashes = d
+        .stripes
+        .iter()
+        .flat_map(|s| s.data.iter().zip(s.padding.iter().chain(std::iter::repeat(&false))))
+        .filter(|(_, pad)| !**pad)
+        .filter_map(|(h, _)| hex::decode(h).ok()?.try_into().ok())
+        .collect();
+    Ok((hashes, blocks))
 }
 
 /// Reprise de l'état de dispersion en cours
@@ -662,16 +703,44 @@ async fn recover_user(
 ) -> Result<(UserDispersal, usize), String> {
     let k_attach = derive_k_attach_as_node(priv_node, &user, salt).map_err(|e| e.to_string())?;
     let kdc = derive_k_dispersal_content(&k_attach).map_err(|e| e.to_string())?;
-    let mut d = UserDispersal::default();
     let Some(env) = f
         .dht
         .get(dispersal_dht_key(&k_attach).to_vec())
         .await
         .map_err(|e| e.to_string())?
     else {
-        return Ok((d, 0)); // rien encore dispersé pour cet Utilisateur
+        return Ok((UserDispersal::default(), 0)); // rien encore dispersé pour cet Utilisateur
     };
     let pointer = open_dispersal_entry(&k_attach, &env).map_err(|e| e.to_string())?;
+    let mode = if fetch_data { DataMode::Restore } else { DataMode::CatalogueOnly };
+    recover_from(service, f, user, &pointer, &kdc, mode, now).await
+}
+
+/// Ce que devient chaque stripe de données du catalogue.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum DataMode {
+    /// Reprise : blocs déjà sur place, catalogue seul.
+    CatalogueOnly,
+    /// Restauration : blocs reconstruits, état de dispersion repris.
+    Restore,
+    /// Migration : blocs absents reconstruits et mis en attente de
+    /// dispersion vers les partenaires de ce Nœud.
+    Migrate,
+}
+
+/// Parcours d'un catalogue de dispersion (pointeur de racine et
+/// `K_dispersal_content` donnés).
+async fn recover_from(
+    service: &crate::service_lock::ServiceLock<NodeService>,
+    f: &Fetcher<'_>,
+    user: Id,
+    pointer: &s3m_protocol::dispersal::RootPointer,
+    kdc: &[u8; 32],
+    mode: DataMode,
+    now: u64,
+) -> Result<(UserDispersal, usize), String> {
+    let kdc = *kdc;
+    let mut d = UserDispersal::default();
     let root = f.data(&pointer.root_stripe, &pointer.partners).await?;
     let clear = open_index_node(&kdc, &pointer.salt, &CURRENT_HEADER, &root[0])
         .map_err(|e| e.to_string())?;
@@ -760,9 +829,22 @@ async fn recover_user(
     // stripes repris du catalogue seul).
     {
         for s in leaves {
-            if !fetch_data {
+            if mode == DataMode::CatalogueOnly {
                 d.stripes.push(record_desc(&s, &table));
                 continue;
+            }
+            if mode == DataMode::Migrate {
+                let sv = service.lock().unwrap();
+                let present = s
+                    .blocks
+                    .iter()
+                    .filter(|b| (b.index as usize) < s.k as usize && !b.is_padding)
+                    .all(|b| sv.store.get(Space::UserBlock, &b.hash).is_some_and(|(o, _)| o == user));
+                drop(sv);
+                if present {
+                    d.stripes.push(record_desc(&s, &table));
+                    continue;
+                }
             }
             let data = f.data(&s, &table).await?;
             {
@@ -775,6 +857,13 @@ async fn recover_user(
                     }
                     let h = hash_sha256(b);
                     let mut sv = service.lock().unwrap();
+                    if mode == DataMode::Migrate {
+                        if !sv.store.contains(&h) {
+                            sv.put_user_block(&user, b).map_err(|e| e.to_string())?;
+                            blocks += 1;
+                        }
+                        continue;
+                    }
                     // Reprise après un échec : jamais compté deux fois.
                     let fresh = !sv.store.contains(&h);
                     sv.store
@@ -798,7 +887,7 @@ async fn recover_user(
     }
     index.rotate_left(1); // racine en dernier
     d.index = index;
-    d.pointer = Some(hx(&encode_root_pointer(&pointer)));
+    d.pointer = Some(hx(&encode_root_pointer(pointer)));
     d.published_at = now;
     d.next_republish = now;
     Ok((d, blocks))

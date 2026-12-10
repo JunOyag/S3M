@@ -3,8 +3,9 @@
 //! docs/07-deploiement/disaster-recovery.md § Snapshot.
 //!
 //! À chaque cycle, si le contenu (Utilisateurs rattachés, comptes
-//! partenaires, liste noire) a changé depuis le dernier snapshot et au plus
-//! toutes les `MIN_INTERVAL_S` : chiffrement sur k blocs, dispersion comme
+//! partenaires, liste noire) a changé depuis le dernier snapshot et n'a plus
+//! bougé depuis `IDLE_S` (au plus tard `MAX_DELAY_S` après la première
+//! modification non sauvegardée) : chiffrement sur k blocs, dispersion comme
 //! un stripe complet, nouveau `NodeSnapshotPointer` (publié par l'entrée
 //! DHT Node), purge de l'ancien stripe après le délai de grâce.
 
@@ -18,8 +19,11 @@ use crate::dispersal_engine::{
 };
 use crate::exchange::NodeService;
 
-/// Intervalle minimal entre deux snapshots.
-pub const MIN_INTERVAL_S: u64 = 600;
+/// Inactivité (contenu inchangé) avant d'émettre un nouveau snapshot.
+pub const IDLE_S: u64 = 60;
+/// Délai maximal entre la première modification non sauvegardée et le
+/// snapshot, si le contenu ne cesse de changer.
+pub const MAX_DELAY_S: u64 = 600;
 
 fn random<const N: usize>() -> [u8; N] {
     let mut b = [0u8; N];
@@ -51,6 +55,8 @@ pub fn current_desc(
                 .map(|t| t.recovery.iter().flat_map(|r| hex::decode(r).unwrap_or_default()).collect())
                 .unwrap_or_default(),
             twofa_last_step: s.twofa.get(id).map_or(0, |t| t.last_step),
+            previous_salt: s.salts.previous.get(&hex::encode(id)).and_then(|p| hex::decode(&p.salt).ok()).unwrap_or_default(),
+            salt_rotated_at: s.salts.previous.get(&hex::encode(id)).map_or(0, |p| p.at),
             pending: s
                 .pending_ops
                 .get(id)
@@ -115,11 +121,22 @@ pub async fn run_snapshot(
         return false; // jamais un snapshot vide (installation neuve ou restauration ratée)
     }
     let dg = digest(&desc);
-    let snap = &state.snapshot;
-    if (snap.digest == dg && snap.pointer.is_some())
-        || (snap.pointer.is_some() && now < snap.last_at + MIN_INTERVAL_S)
-    {
-        return false;
+    let snap = &mut state.snapshot;
+    if snap.pointer.is_some() {
+        if snap.digest == dg {
+            snap.pending_digest.clear();
+            return false;
+        }
+        if snap.pending_digest.is_empty() {
+            snap.first_unsaved = now;
+        }
+        if snap.pending_digest != dg {
+            snap.pending_digest = dg.clone();
+            snap.pending_since = now;
+        }
+        if now < snap.pending_since + IDLE_S && now < snap.first_unsaved + MAX_DELAY_S {
+            return false;
+        }
     }
     let priv_node = service.lock().unwrap().priv_node();
     let salt = random::<16>();
@@ -175,5 +192,15 @@ pub async fn run_snapshot(
     snap.digest = dg;
     snap.last_at = now;
     snap.last_error = None;
+    snap.pending_digest.clear();
+    // Nouveau sel désormais restaurable : purge et déplacements permis
+    // (`securite.rotation-attachement#deroule`, étape 6).
+    for su in &desc.users {
+        if let Some(u) = state.users.get_mut(&hex::encode(su.user_id)) {
+            if !u.rekey_salt.is_empty() && u.rekey_salt == hex::encode(&su.salt) {
+                u.rekey_salt.clear();
+            }
+        }
+    }
     true
 }

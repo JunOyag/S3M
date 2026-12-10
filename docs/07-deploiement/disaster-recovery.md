@@ -31,7 +31,10 @@ Précisions d'implémentation (2026-11-20, `impl/SPEC_GAPS.md`) :
   (k × 65 506 o au plus).
 - **Dispersion** : un stripe complet, comme les stripes d'index
   ([`protocols.dispersion-transactionnelle`](../04-protocols/dispersion-transactionnelle.md#orchestration)),
-  réémis dès que le contenu change ; l'ancien est purgé par tombstones.
+  réémis après **1 minute sans modification** du contenu (au plus tard
+  10 minutes après la première modification non sauvegardée, si le contenu
+  ne cesse de changer) ; l'ancien est purgé par tombstones. Le premier
+  snapshot est émis sans attendre.
 - **Pointeur** : `NodeSnapshotPointer` de l'entrée DHT Node, avec les champs
   additifs `node_snapshot_root_salt` et `node_snapshot_root_stripe`
   (hashes des fragments, demandés par hash). `node_snapshot_root_hash` est
@@ -127,7 +130,9 @@ Un Connecteur ne transmet pas au Nœud une racine dont celui-ci n'a pas le bloc 
    fin ([`node.BlockLocation`](../02-schemas/node/BlockLocation.md)) n'a
    pas survécu intact.
 4. Pour chaque [`node.AttachedUser`](../02-schemas/node/AttachedUser.md), le
-   Nœud recalcule `K_attach` (symétrique) et accède au
+   Nœud recalcule `K_attach` (symétrique) avec le sel de son snapshot
+   (émis avant une [rotation du sel](../05-securite/rotation-attachement.md#reprise),
+   il retrouve le catalogue sous l'ancien sel) et accède au
    [`dispersal.DispersalManifest`](../02-schemas/dispersal/DispersalManifest.md)
    correspondant. Il reconstruit en local les k blocs de données, stripe
    par stripe, à partir des blocs de parité — retrouvant sa « copie locale

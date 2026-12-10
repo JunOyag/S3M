@@ -696,7 +696,7 @@ pub struct Health {
 pub const ROLLBACK_TEXT: &str = "Votre Nœud présente une version ANCIENNE de vos fichiers, sans trace de la plus récente que vous aviez validée : elle n'est pas adoptée. Contactez l'opérateur du Nœud ; vos modifications restent sur cet appareil.";
 
 /// Fichiers introuvables chez le Nœud : conseil à l'Utilisateur.
-pub const FILES_MISSING: &str = "Vos fichiers sont introuvables chez votre Nœud (Nœud recréé sans restauration ?). S'il ne les restaure pas, ils sont perdus : créez une nouvelle identité.";
+pub const FILES_MISSING: &str = "Vos fichiers sont introuvables chez votre Nœud (Nœud recréé sans restauration ?). Demandez à son opérateur de le restaurer depuis sa phrase secrète, ou changez de Nœud (page « Changer de Nœud ») : vos fichiers y seront reconstruits depuis la parité.";
 
 /// Demande de remontage du lecteur : `(lettre, réponse)`.
 pub type RemountTx = std::sync::mpsc::Sender<(String, std::sync::mpsc::Sender<Result<(), String>>)>;
@@ -717,6 +717,8 @@ pub struct Shared {
     pub change_node: std::sync::atomic::AtomicBool,
     /// Accès aux fichiers changé : l'identité redémarre seule (S3m).
     pub restart_identity: std::sync::atomic::AtomicBool,
+    /// Session vers le Nœud de destination d'une migration en cours.
+    pub move_session: Mutex<Option<(String, NodeSession)>>,
     /// Libération automatique (secondes, 0 : jamais), modifiable à chaud.
     pub free_after_s: Arc<std::sync::atomic::AtomicU64>,
     /// « Toujours libérer l'espace » (réglable à chaud).
@@ -858,6 +860,8 @@ fn queue_status(sh: &Shared) -> Value {
 pub fn status(sh: &Shared) -> Value {
     let mut v = status_base(sh);
     channel_status(sh, &mut v);
+    node_move_page(sh, &mut v);
+    attachment_key_page(sh, &mut v);
     crate::share_ops::status(sh, &mut v);
     {
         let n = sh.names.lock().unwrap().clone();
@@ -994,8 +998,11 @@ pub fn status(sh: &Shared) -> Value {
           "actions": ["sync_now", "release_old_versions"],
           "configurer": { "accès aux fichiers": "Fichiers", "libération d'espace": "Fichiers" } },
         { "id": "noeud", "titre": "Mon Nœud",
-          "sections": ["remplacement de mon nœud annoncé", "nœud rattaché", "audit de la dispersion", "clé d'annonce du nœud", "espace", "rattachement automatique", "nœuds à configurer sur le réseau local", "nœuds proposés"], "actions": ["admin_node", "change_node"],
+          "sections": ["remplacement de mon nœud annoncé", "nœud rattaché", "audit de la dispersion", "clé d'annonce du nœud", "espace", "rattachement automatique", "nœuds à configurer sur le réseau local", "nœuds proposés"], "actions": ["admin_node", "aller_changer_noeud"],
           "configurer": { "nœud rattaché": "Mon Nœud" } },
+        { "id": "changer-noeud", "titre": "Changer de Nœud",
+          "sections": ["migration", "nœuds de destination"],
+          "actions": ["start_node_move", "cancel_node_move", "dismiss_node_move", "retour_noeud"] },
         { "id": "explorateur", "titre": "Mes fichiers", "cadre": "explorer.html", "sections": [], "actions": [] },
         { "id": "contacts", "titre": "Contacts", "sections": ["contacts", "mon identifiant"],
           "actions": [] },
@@ -1007,7 +1014,7 @@ pub fn status(sh: &Shared) -> Value {
         { "id": "urgence", "titre": "Écriture d'urgence",
           "sections": ["écriture d'urgence"], "actions": [] },
         { "id": "securite", "titre": "Mon compte",
-          "sections": ["opérations de sécurité en attente", "2FA à réactiver", "utilisateur", "mes appareils", "sécurité renforcée (2FA)"], "actions": ["rotate_identity"],
+          "sections": ["opérations de sécurité en attente", "2FA à réactiver", "utilisateur", "mes appareils", "sécurité renforcée (2FA)", "clé d'attachement"], "actions": ["rotate_identity", "renew_attachment_key"],
           "configurer": { "utilisateur": "Identité" } },
         { "id": "diagnostic", "titre": "Diagnostic", "sections": [], "actions": [],
           "onglets de sections": [{ "titre": "État de santé", "sections": ["santé", "incidents d'intégrité", "autorisation de secours", "annuaire (entrée User)"] },
@@ -1111,9 +1118,11 @@ fn simple_pages(sh: &Shared, v: &mut Value, new_phrase: bool, setup: bool) {
                 "sections": ["partages donnés", "partages reçus", "contacts", "mon identifiant"],
                 "actions": [] }),
         json!({ "id": "compte", "titre": "Mon compte",
-                "sections": ["opérations de sécurité en attente", "2FA à réactiver", "utilisateur", "mes appareils", "sécurité renforcée (2FA)", "espace", "audit de la dispersion", "accès aux fichiers", "historique des versions"],
-                "actions": ["change_node", "rotate_identity"],
+                "sections": ["opérations de sécurité en attente", "2FA à réactiver", "utilisateur", "mes appareils", "sécurité renforcée (2FA)", "clé d'attachement", "espace", "audit de la dispersion", "accès aux fichiers", "historique des versions"],
+                "actions": ["aller_changer_noeud", "rotate_identity", "renew_attachment_key"],
                 "configurer": { "utilisateur": "Identité", "accès aux fichiers": "Fichiers" } }),
+        json!({ "id": "changer-noeud", "titre": "Changer de Nœud", "sections": ["migration", "nœuds de destination"],
+                "actions": ["start_node_move", "cancel_node_move", "dismiss_node_move", "retour_compte"] }),
     ];
     if t.messages_received > 0 || v.pointer("/alerte du nœud/message").is_some_and(|m| !m.is_null()) {
         pages.push(json!({ "id": "messages", "titre": "Messages",
@@ -1705,9 +1714,7 @@ fn status_base(sh: &Shared) -> Value {
               "aide": { "code 2FA": "Si le 2FA est activé : code de votre application (ou de secours). Sans 2FA : le changement prend effet dans 72 h, annulable." },
               "texte": "Une nouvelle phrase de récupération est créée et votre Nœud transfère votre compte (fichiers, quota, historique) à la nouvelle identité ; l'ancienne phrase ne donne plus accès à votre Nœud. Vos fichiers restent lisibles ; rechiffrez-les ensuite avec la nouvelle clé depuis l'Explorateur. Agissez vite : la personne qui détient l'ancienne phrase pourrait le faire avant vous.",
               "confirmer": "Changer d'identité maintenant ? Vous devrez noter la nouvelle phrase de 24 mots qui va s'afficher : l'ancienne ne servira plus." },
-            { "nom": "change_node", "titre": "Changer de Nœud",
-              "libellé": "Changer de Nœud", "champs": ["je confirme"], "types": { "je confirme": "bool" },
-              "aide": { "je confirme": "Cette identité s'arrête puis l'assistant de choix du Nœud s'ouvre (votre identité est conservée) ; les autres identités continuent. L'ancienne configuration et les données locales sont mises de côté, pas effacées." } }
+            { "nom": "_aller", "id": "aller_changer_noeud", "libellé": "Changer de Nœud", "page": "changer-noeud" }
         ]
     })
 }
@@ -2631,6 +2638,58 @@ async fn adopt_known_root(sh: &Shared) {
             eprintln!("file version recovered");
         }
     }
+}
+
+/// Intervalle de relève de la racine du Nœud par un appareil au repos.
+pub const REMOTE_ROOT_POLL_S: u64 = 30;
+
+/// Appareil au repos (aucune modification en attente) : adopte la racine
+/// écrite par un autre appareil de la même identité
+/// (`protocols.write-queue#appareil-au-repos`). Rend vrai si elle a changé.
+pub async fn follow_remote_root(sh: &Arc<Shared>) -> bool {
+    let Some(d) = &sh.drive else { return false };
+    let Some(ours) = with_drive(d, |g| (g.pending() == 0).then(|| g.root_hash())).await else {
+        return false; // modifications en attente : la synchronisation résout le conflit
+    };
+    // CommitRoot neutre : lit la racine courante sans rien changer.
+    let read = sh.session.commit_root(&[0u8; 32], &[0u8; 32]);
+    let Ok(Ok((_, cur))) = tokio::time::timeout(Duration::from_secs(10), read).await else {
+        return false;
+    };
+    let Ok(cur) = <BlockHash>::try_from(cur.as_slice()) else {
+        return false;
+    };
+    if cur == [0u8; 32] || cur == ours {
+        return false;
+    }
+    // Adoptée seulement si le Nœud a connu notre racine et l'a remplacée
+    // (elle figure dans son historique). Sinon : Nœud qui a perdu une
+    // validation (arrêt brutal) ou qui sert une version ancienne — jamais
+    // suivi ; la synchronisation suivante s'en charge.
+    let s2 = sh.clone();
+    let replaced = tokio::task::spawn_blocking(move || {
+        read_versions(&s2).map(|h| {
+            let known = |x: &BlockHash| h.versions.iter().any(|v| v.hash == *x);
+            (known(&ours), known(&cur) && !known(&ours))
+        })
+    })
+    .await;
+    match replaced {
+        Ok(Ok((true, _))) => {}
+        Ok(Ok((false, rollback))) => {
+            if rollback && ours != [0u8; 32] {
+                sh.health.lock().unwrap().rollback = true;
+            }
+            return false;
+        }
+        _ => return false,
+    }
+    let Some(root) = root_from_node(sh, cur) else { return false };
+    let adopted = with_drive(d, move |g| g.follow_root(ours, root).unwrap_or(false)).await;
+    if adopted {
+        eprintln!("files changed on another device: new version adopted");
+    }
+    adopted
 }
 
 /// Modifications de fichiers existants à partir desquelles la
@@ -3694,6 +3753,10 @@ pub async fn watch_once(sh: &Shared) {
     // Sonde : un hash nul n'existe jamais ; `NotFound` prouve que le Nœud
     // répond et accepte notre identifiant.
     let mut probe = sh.session.probe().await;
+    // Rotation du sel d'attachement (`securite.rotation-attachement`).
+    if salt_rotation_tick(sh, &probe, now).await {
+        return;
+    }
     // Identifiant refusé : pas encore rattaché — demande automatique (au
     // plus une tentative toutes les 10 minutes).
     let refused = matches!(probe, Err(ExchangeError::Refused(Refusal::Unauthorized)));
@@ -4096,6 +4159,7 @@ pub async fn start(
         proposed: Mutex::new(Vec::new()),
         change_node: Default::default(),
         restart_identity: Default::default(),
+        move_session: Mutex::new(None),
         free_after_s: Arc::new(config.free_after_days.saturating_mul(86_400).into()),
         always_free: config.always_free.into(),
         last_free: Default::default(),
@@ -4187,6 +4251,10 @@ pub async fn start(
                 "set_pseudo" | "set_node_label" => names_action(&sh, name, &v),
                 "fs_browse" => s3m_protocol::local_fs::browse(&v),
                 "fs_mkdir" => s3m_protocol::local_fs::mkdir(&v),
+                "start_node_move" => start_node_move(&sh, &v),
+                "cancel_node_move" => cancel_node_move(&sh),
+                "renew_attachment_key" => renew_attachment_key(&sh),
+                "dismiss_node_move" => dismiss_node_move(&sh),
                 "change_node" => {
                     if v.get("je confirme").and_then(|x| x.as_bool()) != Some(true) {
                         return Err("cochez « je confirme » pour changer de Nœud".into());
@@ -4285,6 +4353,30 @@ pub async fn start(
             }
         }
     });
+    // Appareil au repos : modifications des autres appareils adoptées
+    // (`protocols.write-queue#appareil-au-repos`).
+    if shared.drive.is_some() {
+        let sh = shared.clone();
+        spawn_tracked(&shared, async move {
+            loop {
+                tokio::time::sleep(Duration::from_secs(REMOTE_ROOT_POLL_S)).await;
+                let reachable = sh.health.lock().unwrap().reachable == Some(true);
+                if reachable && !sh.paused.load(std::sync::atomic::Ordering::Relaxed) {
+                    follow_remote_root(&sh).await;
+                }
+            }
+        });
+    }
+    // Migration conduite par cet appareil, avis `Migrated` des autres.
+    {
+        let sh = shared.clone();
+        spawn_tracked(&shared, async move {
+            loop {
+                tokio::time::sleep(Duration::from_secs(NODE_MOVE_POLL_S)).await;
+                node_move_tick(&sh).await;
+            }
+        });
+    }
     // Messages du Nœud : relevés toutes les 30 s quand il est joignable.
     let sh = shared.clone();
     spawn_tracked(&shared, async move {
@@ -5397,4 +5489,696 @@ async fn adopt_from_manifest(sh: &Arc<Shared>, drive: &Arc<Mutex<Drive>>, now: u
         e.reconciled_at = Some(now);
     }
     save_emergency(sh);
+}
+
+// ------------------------------------------------------ changer de Nœud
+//
+// `deploiement.packaging#changer-de-noeud`, `protocols.migration-noeud`.
+
+/// Intervalle de conduite d'une migration.
+pub const NODE_MOVE_POLL_S: u64 = 15;
+
+fn unhex_n<const N: usize>(s: &str) -> Result<[u8; N], String> {
+    hex::decode(s)
+        .ok()
+        .and_then(|b| <[u8; N]>::try_from(b).ok())
+        .ok_or_else(|| format!("valeur hexadécimale de {N} octets attendue"))
+}
+
+/// Adresse suffixée de `/p2p/<PeerId>` du Nœud `node_id` si elle ne l'a pas.
+fn with_p2p(addr: &str, node_id: &[u8; 32]) -> Result<Multiaddr, String> {
+    let mut a: Multiaddr = addr.trim().parse().map_err(|e| format!("adresse : {e}"))?;
+    if !a.iter().any(|p| matches!(p, libp2p::multiaddr::Protocol::P2p(_))) {
+        let pk = libp2p::identity::ed25519::PublicKey::try_from_bytes(node_id).map_err(|e| e.to_string())?;
+        a.push(libp2p::multiaddr::Protocol::P2p(libp2p::identity::PublicKey::from(pk).to_peer_id()));
+    }
+    Ok(a)
+}
+
+/// Session vers un autre Nœud que celui de l'identité, avec l'identité
+/// réseau de l'appareil propre à ce Nœud (comme au démarrage).
+fn session_for(sh: &Shared, node_id: &[u8; 32], addr: &str, salt: &[u8]) -> Result<NodeSession, String> {
+    let device = device_key(&sh.config.data_dir).map_err(|e| e.to_string())?;
+    let mut seed = s3m_protocol::network::tag_bytes(b"s3m/appareil-libp2p");
+    seed.extend_from_slice(&device);
+    seed.extend_from_slice(node_id);
+    let keypair = libp2p::identity::Keypair::ed25519_from_bytes(s3m_core::symmetric_suite::hash_sha256(&seed))
+        .map_err(|e| e.to_string())?;
+    let client = BlockClient::start_with(keypair).map_err(|e| e.to_string())?;
+    NodeSession::new(client, with_p2p(addr, node_id)?, &sh.priv_user, &sh.pub_user, node_id, salt).map_err(|e| e.to_string())
+}
+
+/// Session vers le nouveau Nœud de la tâche (gardée d'un tour à l'autre).
+fn move_session(sh: &Shared, job: &crate::migration::Job) -> Result<NodeSession, String> {
+    let key = format!("{}/{}/{}", job.new_node_id, job.new_addr, job.new_salt);
+    if let Some((k, s)) = sh.move_session.lock().unwrap().as_ref() {
+        if *k == key {
+            return Ok(s.clone());
+        }
+    }
+    let s = session_for(sh, &unhex_n(&job.new_node_id)?, &job.new_addr, &unhex_n::<16>(&job.new_salt)?)?;
+    *sh.move_session.lock().unwrap() = Some((key, s.clone()));
+    Ok(s)
+}
+
+/// Rattachement à `node` (nouvel attachement), dans la configuration de
+/// l'identité ; l'identité redémarre avec lui.
+fn write_node_config(sh: &Shared, node_id: &str, addr: &str, salt: &[u8]) -> Result<(), String> {
+    let path = sh.config.source.clone().ok_or("fichier de configuration inconnu")?;
+    let text = std::fs::read_to_string(&path).map_err(|e| e.to_string())?;
+    let mut raw: Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
+    raw["node"] = json!({ "addr": addr, "node_id": node_id, "salt": hex::encode(salt) });
+    let tmp = path.with_extension("json.tmp");
+    std::fs::write(&tmp, serde_json::to_string_pretty(&raw).expect("sérialisable"))
+        .and_then(|_| std::fs::rename(&tmp, &path))
+        .map_err(|e| e.to_string())?;
+    if let Some(dir) = path.parent() {
+        let _ = std::fs::write(dir.join("attach.salt"), hex::encode(salt));
+    }
+    let _ = std::fs::remove_file(sh.config.data_dir.join(LEARNED_ADDR_FILE));
+    let _ = std::fs::remove_file(sh.config.data_dir.join("grant.bin"));
+    Ok(())
+}
+
+/// « Changer pour ce Nœud » : la tâche est enregistrée, la conduite se fait
+/// en arrière-plan ([`node_move_tick`]).
+fn start_node_move(sh: &Shared, v: &Value) -> Result<Value, String> {
+    use crate::migration::Job;
+    let dir = &sh.config.data_dir;
+    if Job::load(dir).is_some_and(|j| j.active() || j.conclude_pending) {
+        return Err("une migration est déjà en cours".into());
+    }
+    let id = v.get("identifiant du Nœud").and_then(|x| x.as_str()).unwrap_or("").trim().to_lowercase();
+    let node: [u8; 32] = unhex_n(&id).map_err(|_| "identifiant du Nœud : 64 caractères hexadécimaux attendus".to_string())?;
+    if node == sh.pub_node {
+        return Err("c'est déjà votre Nœud".into());
+    }
+    let proposed = sh.proposed.lock().unwrap().iter().find(|f| f.node_id == node).cloned();
+    let given = v.get("adresse").and_then(|x| x.as_str()).unwrap_or("").trim().to_string();
+    let addr = if !given.is_empty() {
+        with_p2p(&given, &node)?.to_string()
+    } else {
+        proposed.as_ref().map(|f| f.addr.clone()).unwrap_or_default()
+    };
+    let r = random32().map_err(|e| e.to_string())?;
+    let job = Job {
+        migration_id: hex::encode(&r[..16]),
+        new_node_id: id,
+        new_addr: addr,
+        new_name: proposed.and_then(|f| f.name),
+        new_salt: hex::encode(&r[16..]),
+        old_node_id: sh.config.node.node_id.clone(),
+        old_addr: sh.session.node_addr().to_string(),
+        old_salt: hex::encode(&sh.salt),
+        started_at: (sh.clock)(),
+        ..Default::default()
+    };
+    job.save(dir).map_err(|e| e.to_string())?;
+    sh.wake.notify_one();
+    Ok(json!({ "ok": true, "message": "Migration lancée : vos fichiers restent utilisables pendant le transfert." }))
+}
+
+fn cancel_node_move(sh: &Shared) -> Result<Value, String> {
+    use crate::migration::{Job, Phase};
+    let dir = &sh.config.data_dir;
+    let mut job = Job::load(dir).ok_or("aucune migration en cours")?;
+    if !job.active() {
+        return Err("la migration n'est plus en cours".into());
+    }
+    job.cancel_requested = true;
+    job.cancel_new_pending = true;
+    job.phase = Phase::Cancelled;
+    job.finished_at = (sh.clock)();
+    job.rotation_due = job.handoff_sent;
+    job.save(dir).map_err(|e| e.to_string())?;
+    Ok(json!({ "ok": true, "message": "Migration annulée : vos fichiers restent sur votre Nœud actuel." }))
+}
+
+fn dismiss_node_move(sh: &Shared) -> Result<Value, String> {
+    use crate::migration::Job;
+    let dir = &sh.config.data_dir;
+    if let Some(j) = Job::load(dir) {
+        if j.active() || j.conclude_pending || j.cancel_requested || j.cancel_new_pending || j.rotation_due {
+            return Err("migration pas encore terminée".into());
+        }
+    }
+    Job::remove(dir);
+    Ok(json!({ "ok": true }))
+}
+
+/// Page « Changer de Nœud » : sections et actions selon l'étape.
+fn node_move_page(sh: &Shared, v: &mut Value) {
+    use crate::migration::Job;
+    let job = Job::load(&sh.config.data_dir);
+    let busy = job.as_ref().is_some_and(|j| j.active() || j.conclude_pending);
+    v["migration"] = node_move_status(sh);
+    let found = sh.proposed.lock().unwrap().clone();
+    let rows: Vec<Value> = found
+        .iter()
+        .filter(|n| n.node_id != sh.pub_node && !n.to_configure)
+        .map(|n| {
+            let name = s3m_protocol::pseudo::display(&[n.name.as_deref()], &n.node_id);
+            let mut r = json!({
+                "nœud": name,
+                "adresse": n.addr,
+                "trouvé par": n.origin.label(),
+                "état": if n.accepting_users { json!("accepte de nouveaux utilisateurs") } else { json!({ "_texte": "fermé", "_badge": "Fermé au rattachement automatique" }) },
+            });
+            if !busy {
+                r["_actions"] = json!([{ "nom": "start_node_move", "libellé": "Changer pour ce Nœud",
+                    "valeurs": { "identifiant du Nœud": hex::encode(n.node_id), "adresse": n.addr },
+                    "confirmer": format!("Déplacer vos fichiers vers {name} ? Votre identité reste sur votre Nœud actuel pendant le transfert, et vous pourrez annuler jusqu'à la bascule.") }]);
+            }
+            r
+        })
+        .collect();
+    v["nœuds de destination"] = if rows.is_empty() { json!("aucun Nœud proposé pour l'instant : saisissez l'identifiant du Nœud choisi") } else { Value::Array(rows) };
+    let a = v.get_mut("actions").and_then(|a| a.as_array_mut()).expect("actions");
+    let back = if busy { "Retour" } else { "Annuler" };
+    a.push(json!({ "nom": "_aller", "id": "retour_noeud", "libellé": back, "page": "noeud" }));
+    a.push(json!({ "nom": "_aller", "id": "retour_compte", "libellé": back, "page": "compte" }));
+    match &job {
+        Some(j) if j.active() => a.push(json!({ "nom": "cancel_node_move", "libellé": "Annuler la migration", "style": "danger", "champs": [],
+            "confirmer": format!("Annuler la migration ? {}", j.cancel_explanation()) })),
+        Some(j) if !j.conclude_pending => a.push(json!({ "nom": "dismiss_node_move", "libellé": "Fermer", "style": "secondary", "champs": [] })),
+        Some(_) => {}
+        None => a.push(json!({ "nom": "start_node_move", "titre": "Autre Nœud", "libellé": "Changer pour ce Nœud",
+            "champs": ["identifiant du Nœud", "adresse"],
+            "aide": { "identifiant du Nœud": "Identifiant du Nœud choisi (64 caractères), donné par son opérateur", "adresse": "Facultatif : adresse d'échange de blocs du Nœud ; sinon lue dans l'annuaire" },
+            "confirmer": "Déplacer vos fichiers vers ce Nœud ? Votre identité reste sur votre Nœud actuel pendant le transfert, et vous pourrez annuler jusqu'à la bascule." })),
+    }
+}
+
+/// Section « migration » de la page « Changer de Nœud ».
+fn node_move_status(sh: &Shared) -> Value {
+    use crate::migration::{Job, Phase};
+    let now = (sh.clock)();
+    let Some(j) = Job::load(&sh.config.data_dir) else {
+        return json!({ "message": "Aucune migration en cours. Choisissez un Nœud parmi les Nœuds proposés (ou saisissez son identifiant), puis « Changer pour ce Nœud ». Votre identité reste sur votre Nœud actuel jusqu'à la bascule ; vous pouvez annuler à tout moment avant." });
+    };
+    let mut v = json!({
+        "message": j.summary(),
+        "nouveau nœud": j.new_name.clone().unwrap_or_else(|| j.new_node_id.clone()),
+        "blocs à transférer": j.total,
+        "reçus du nœud actuel": j.from_old_node,
+        "reconstruits depuis la parité": j.rebuilt,
+        "restants": j.total.saturating_sub(j.received()),
+    });
+    if let Some((per_min, eta)) = j.rate(now).filter(|_| j.phase == Phase::Transferring) {
+        v["débit (blocs par minute)"] = json!((per_min * 10.0).round() / 10.0);
+        v["durée restante estimée (s)"] = json!(eta);
+    }
+    if let Some(e) = &j.error {
+        v["dernière erreur"] = json!(e);
+    }
+    if j.active() {
+        v["annulation"] = json!(j.cancel_explanation());
+    }
+    v
+}
+
+/// Autres appareils : avis `Migrated` du Nœud actuel, signé par l'identité
+/// elle-même — rattachement au nouveau Nœud, l'identité redémarre et rejoue
+/// ses modifications en attente (`protocols.migration-noeud#bascule`).
+fn follow_migration_notice(sh: &Shared, notice: &[u8]) {
+    let Ok(n) = s3m_protocol::migration::open_notice(notice, &sh.pub_user) else { return };
+    if n.old_node_id != sh.pub_node || sh.restart_identity.load(std::sync::atomic::Ordering::SeqCst) {
+        return;
+    }
+    // Migration conduite par cet appareil : sa bascule s'en charge.
+    if crate::migration::Job::load(&sh.config.data_dir).is_some_and(|j| j.migration_id == hex::encode(n.migration_id)) {
+        return;
+    }
+    let Some(addr) = n.new_node_addrs.iter().find_map(|a| with_p2p(a, &n.new_node_id).ok()) else { return };
+    if write_node_config(sh, &hex::encode(n.new_node_id), &addr.to_string(), &n.new_salt).is_ok() {
+        eprintln!("identity moved to another node from another device: following");
+        sh.restart_identity.store(true, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
+/// Un tour de conduite de la migration de cet appareil.
+pub async fn node_move_tick(sh: &Arc<Shared>) {
+    use crate::migration::Job;
+    if let Some(n) = sh.session.migrated_notice() {
+        follow_migration_notice(sh, &n);
+    }
+    let dir = sh.config.data_dir.clone();
+    let Some(mut job) = Job::load(&dir) else { return };
+    let now = (sh.clock)();
+    let before = job.clone();
+    match node_move_step(sh, &mut job, now).await {
+        Ok(()) => {}
+        Err(e) => job.error = Some(e),
+    }
+    if job != before {
+        let _ = job.save(&dir);
+    }
+    if !job.active() && !job.conclude_pending && !job.cancel_requested && !job.cancel_new_pending && !job.rotation_due && now >= job.finished_at + crate::migration::SHOW_DONE_S {
+        Job::remove(&dir);
+    }
+}
+
+async fn node_move_step(sh: &Arc<Shared>, job: &mut crate::migration::Job, now: u64) -> Result<(), String> {
+    use crate::migration::Phase;
+    use s3m_protocol::migration::{self as pm, State};
+    let mid: [u8; 16] = unhex_n(&job.migration_id)?;
+    if job.cancel_requested || job.cancel_new_pending {
+        // Les deux Nœuds, chacun jusqu'à son accusé de réception : le nouveau
+        // abandonne et libère le compte, l'ancien révoque et dégèle.
+        let mut errors = Vec::new();
+        if !job.attached {
+            job.cancel_new_pending = false; // aucun compte chez le nouveau Nœud
+        }
+        if job.cancel_new_pending {
+            match move_session(sh, job) {
+                Ok(new) => {
+                    // Rattaché mais autorisation pas encore envoyée : le nouveau
+                    // Nœud ne sait pas encore que ce compte sert à une migration ;
+                    // il l'apprend d'abord, pour libérer le compte à l'annulation.
+                    let known = if job.attached && job.grant_at == 0 {
+                        let new_id: [u8; 32] = unhex_n(&job.new_node_id)?;
+                        let g = pm::issue_grant(&sh.priv_user, &sh.pub_node, &new_id, &mid, now, pm::GRANT_MAX_S);
+                        match new.start_migration(g, vec![job.old_addr.clone()]).await {
+                            Ok(_) => {
+                                job.grant_at = now;
+                                true
+                            }
+                            Err(e) => {
+                                errors.push(format!("annulation chez le nouveau Nœud : {e}"));
+                                false
+                            }
+                        }
+                    } else {
+                        true
+                    };
+                    if known {
+                        match new.cancel_migration(&mid).await {
+                            Ok(()) => job.cancel_new_pending = false,
+                            Err(e) => errors.push(format!("annulation chez le nouveau Nœud : {e}")),
+                        }
+                    }
+                }
+                Err(e) => errors.push(format!("annulation chez le nouveau Nœud : {e}")),
+            }
+        }
+        if job.cancel_requested {
+            match sh.session.cancel_migration(&mid).await {
+                Ok(()) => job.cancel_requested = false,
+                Err(e) => errors.push(format!("annulation chez votre Nœud actuel : {e}")),
+            }
+        }
+        if errors.is_empty() {
+            job.error = None;
+            return Ok(());
+        }
+        let e = errors.join(" ; ");
+        eprintln!("node move: {e}");
+        return Err(e);
+    }
+    // Catalogue confié au Nœud abandonné (annulation, ou bascule refusée) :
+    // clé d'attachement renouvelée, réessayée à chaque tour
+    // (`protocols.migration-noeud#annulation`).
+    if job.rotation_due && !job.active() {
+        start_salt_rotation(sh, crate::salt_rotation::Reason::MigrationCancelled)?;
+        job.rotation_due = false;
+        return Ok(());
+    }
+    if job.phase == Phase::Done {
+        if job.conclude_pending {
+            conclude_old_node(sh, job, &mid).await?;
+        }
+        return Ok(());
+    }
+    if !job.active() {
+        return Ok(());
+    }
+    let new_id: [u8; 32] = unhex_n(&job.new_node_id)?;
+    // Adresse du nouveau Nœud : son entrée DHT si elle n'a pas été donnée.
+    if job.new_addr.is_empty() {
+        let dht = sh.dht.get().ok_or("adresse du nouveau Nœud inconnue (DHT indisponible)")?;
+        let env = dht
+            .get(new_id.to_vec())
+            .await
+            .map_err(|e| e.to_string())?
+            .ok_or("nouveau Nœud introuvable dans l'annuaire : saisissez son adresse")?;
+        job.new_addr = node_candidates(&new_id, &env).first().ok_or("entrée du nouveau Nœud sans adresse")?.to_string();
+    }
+    let new = move_session(sh, job)?;
+    if !job.attached {
+        attach_new_node(sh, &new, &new_id, job).await?;
+        return Ok(()); // session refaite au tour suivant si le sel a changé
+    }
+    let p = if job.grant_at == 0 || now >= job.grant_at + pm::GRANT_RENEW_S {
+        let g = pm::issue_grant(&sh.priv_user, &sh.pub_node, &new_id, &mid, now, pm::GRANT_MAX_S);
+        let p = new.start_migration(g, vec![job.old_addr.clone()]).await.map_err(|e| format!("nouveau Nœud : {e}"))?;
+        job.grant_at = now;
+        if job.handoff_sent {
+            // Délégation de secours renouvelée comme l'autorisation.
+            if let Ok(d) = sh.keeper.lock().await.delegate_to(&new_id, now + pm::GRANT_MAX_S) {
+                let _ = new.delegate(d).await;
+            }
+        }
+        p
+    } else {
+        new.migration_status().await.map_err(|e| format!("nouveau Nœud : {e}"))?
+    };
+    job.note_progress(&p, now);
+    job.error = None;
+    if p.needs_handoff && !job.handoff_sent {
+        send_handoff(sh, &new, &new_id, now).await?;
+        job.handoff_sent = true;
+    }
+    match job.phase {
+        Phase::Transferring if matches!(p.state, State::Complete | State::Failed) => {
+            // Version des autres appareils reprise avant le gel.
+            follow_remote_root(sh).await;
+            freeze_old_node(sh, job, &new_id, &mid, now).await?;
+            job.phase = Phase::Switching;
+            job.frozen_at = now;
+        }
+        Phase::Switching => switch_to_new_node(sh, &new, job, now).await?,
+        _ => {}
+    }
+    Ok(())
+}
+
+/// Rattachement au nouveau Nœud (preuve VDF de l'identité, déjà calculée).
+async fn attach_new_node(sh: &Shared, new: &NodeSession, new_id: &[u8; 32], job: &mut crate::migration::Job) -> Result<(), String> {
+    let cache = sh.config.data_dir.join("vdf_proof.bin");
+    let proof = ensure_user_proof(&cache, &sh.priv_user, &sh.pub_user).await?;
+    let sig_priv = s3m_core::keys::derive_sig_priv_user(&sh.priv_user, &sh.pub_user).map_err(|e| e.to_string())?;
+    let sig_pub = s3m_core::keys::derive_sig_pub_user(&sig_priv);
+    let signature = s3m_protocol::exchange::attach_signature(&sig_priv, &sh.pub_user, new_id);
+    let salt: [u8; 16] = unhex_n(&job.new_salt)?;
+    let (_, known) = new
+        .attach(&salt, &sig_pub, &proof, signature)
+        .await
+        .map_err(|e| format!("rattachement au nouveau Nœud refusé : {e}"))?;
+    if known.len() == 16 && known != salt {
+        // Déjà rattaché à ce Nœud sous un autre sel : celui-ci est repris.
+        job.new_salt = hex::encode(&known);
+    }
+    job.attached = true;
+    Ok(())
+}
+
+/// Catalogue de l'ancien attachement et délégation de secours confiés au
+/// nouveau Nœud (`protocols.migration-noeud#reconstruction`) : jamais
+/// l'ancien `K_attach` ni `sig_priv_dispersal`.
+async fn send_handoff(sh: &Shared, new: &NodeSession, new_id: &[u8; 32], now: u64) -> Result<(), String> {
+    let dht = sh.dht.get().ok_or("annuaire indisponible : reconstruction impossible")?;
+    let k_attach = sh.session.k_attach();
+    let env = dht
+        .get(s3m_protocol::dht::dispersal_dht_key(&k_attach).to_vec())
+        .await
+        .map_err(|e| e.to_string())?
+        .ok_or("aucun catalogue de dispersion publié par votre Nœud actuel")?;
+    let pointer = s3m_protocol::dispersal::open_dispersal_entry(&k_attach, &env).map_err(|e| e.to_string())?;
+    let kdc = s3m_core::k_dispersal::derive_k_dispersal_content(&k_attach).map_err(|e| e.to_string())?;
+    let d = sh
+        .keeper
+        .lock()
+        .await
+        .delegate_to(new_id, now + s3m_protocol::migration::GRANT_MAX_S)
+        .map_err(|_| "autorisation de secours absente : reconstruction impossible".to_string())?;
+    new.delegate(d).await.map_err(|e| e.to_string())?;
+    new.handoff_dispersal(s3m_protocol::dispersal::encode_root_pointer(&pointer), kdc)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+fn signed_notice(sh: &Shared, job: &crate::migration::Job, new_id: &[u8; 32], mid: &[u8; 16], now: u64) -> Result<Vec<u8>, String> {
+    Ok(s3m_protocol::migration::sign_notice(
+        &sh.priv_user,
+        &s3m_protocol::migration::Notice {
+            user_id: sh.pub_user,
+            old_node_id: unhex_n(&job.old_node_id)?,
+            new_node_id: *new_id,
+            new_node_addrs: vec![job.new_addr.clone()],
+            new_salt: unhex_n(&job.new_salt)?,
+            migration_id: *mid,
+            frozen_at: now,
+        },
+    ))
+}
+
+/// Gel chez l'ancien Nœud ; injoignable, la bascule se fait quand même
+/// (le gel et la libération lui seront envoyés à son retour).
+async fn freeze_old_node(sh: &Shared, job: &crate::migration::Job, new_id: &[u8; 32], mid: &[u8; 16], now: u64) -> Result<(), String> {
+    let notice = signed_notice(sh, job, new_id, mid, now)?;
+    match sh.session.freeze_for_migration(notice).await {
+        Ok(()) | Err(ExchangeError::Network(_)) => Ok(()),
+        Err(e) => Err(format!("gel chez votre Nœud actuel : {e}")),
+    }
+}
+
+/// Vérification sur le nouveau Nœud de chaque bloc de la version courante
+/// de cet appareil, validation, puis rattachement de l'identité.
+async fn switch_to_new_node(sh: &Arc<Shared>, new: &NodeSession, job: &mut crate::migration::Job, now: u64) -> Result<(), String> {
+    use crate::migration::{Phase, FINAL_PASS_S};
+    let d = sh.drive.clone().ok_or("espace local indisponible")?;
+    let (root, reach) = with_drive(&d, |g| (g.root(), g.reachable())).await;
+    let reach = reach.ok_or("arborescence illisible sur cet appareil : vérification reportée")?;
+    let list: Vec<BlockHash> = reach.into_iter().collect();
+    let mut missing = Vec::new();
+    for chunk in list.chunks(s3m_protocol::exchange::MAX_RELEASE_BLOCKS) {
+        let st = new.block_status(chunk).await.map_err(|e| format!("vérification : {e}"))?;
+        missing.extend(chunk.iter().zip(st).filter(|(_, (present, _))| !present).map(|(h, _)| *h));
+    }
+    // Copies locales des blocs pas encore dispersés
+    // (`protocols.dispersion-transactionnelle#copie-locale`) : renvoyées.
+    if let Some(u) = sh.unsent.clone() {
+        let mut still = Vec::new();
+        for h in missing {
+            let sent = match u.read(&h) {
+                Some(frame) => new.put_block(frame).await.is_ok_and(|x| x == h.to_vec()),
+                None => false,
+            };
+            if !sent {
+                still.push(h);
+            }
+        }
+        missing = still;
+    }
+    if !missing.is_empty() {
+        if now < job.frozen_at + FINAL_PASS_S {
+            return Ok(()); // dernière passe du nouveau Nœud en cours
+        }
+        // Bascule refusée : gel levé, migration abandonnée des deux côtés.
+        job.missing_blocks = missing.iter().map(hex::encode).collect();
+        // Annulation envoyée aux deux Nœuds au tour suivant, jusqu'à leur accusé.
+        job.cancel_requested = true;
+        job.cancel_new_pending = true;
+        job.phase = Phase::Failed;
+        job.finished_at = now;
+        job.rotation_due = job.handoff_sent;
+        return Ok(());
+    }
+    new.note_root(&root.fs_root_hash, &root.encryption_salt, root.key_version);
+    let (ok, cur) = new
+        .commit_root(&[0u8; 32], &root.fs_root_hash)
+        .await
+        .map_err(|e| format!("validation chez le nouveau Nœud : {e}"))?;
+    if !ok && cur != root.fs_root_hash.to_vec() {
+        return Err("le nouveau Nœud détient déjà une autre version de vos fichiers".into());
+    }
+    write_node_config(sh, &job.new_node_id, &job.new_addr, &unhex_n::<16>(&job.new_salt)?)?;
+    job.phase = Phase::Done;
+    job.conclude_pending = true;
+    job.finished_at = now;
+    job.save(&sh.config.data_dir).map_err(|e| e.to_string())?;
+    eprintln!("node change done: the identity restarts on its new node");
+    sh.restart_identity.store(true, std::sync::atomic::Ordering::SeqCst);
+    Ok(())
+}
+
+/// Après la bascule : gel (s'il n'a pas pu être fait) puis libération chez
+/// l'ancien Nœud ; injoignable, réessayée à chaque tour.
+async fn conclude_old_node(sh: &Shared, job: &mut crate::migration::Job, mid: &[u8; 16]) -> Result<(), String> {
+    let old_id: [u8; 32] = unhex_n(&job.old_node_id)?;
+    let old = session_for(sh, &old_id, &job.old_addr, &unhex_n::<16>(&job.old_salt)?)?;
+    let new_id: [u8; 32] = unhex_n(&job.new_node_id)?;
+    let notice = signed_notice(sh, job, &new_id, mid, (sh.clock)())?;
+    match old.freeze_for_migration(notice).await {
+        Ok(()) | Err(ExchangeError::Migrated(_)) => {}
+        Err(e) => return Err(format!("libération de l'ancienne copie en attente : {e}")),
+    }
+    match old.conclude_migration(mid).await {
+        Ok(_) | Err(ExchangeError::Migrated(_)) => {
+            job.conclude_pending = false;
+            job.error = None;
+            Ok(())
+        }
+        Err(e) => Err(format!("libération de l'ancienne copie en attente : {e}")),
+    }
+}
+
+// ------------------------------------------------ rotation du sel d'attachement
+
+/// Un dépôt d'urgence attend : la rotation le rendrait illisible
+/// (`securite.rotation-attachement#deroule`, étape 1).
+fn emergency_deposit(sh: &Shared) -> bool {
+    let current = sh.drive.as_ref().is_some_and(|d| d.lock().unwrap().emergency_current());
+    current || !sh.emergency.lock().unwrap().deposits.is_empty()
+}
+
+/// Rotation demandée (bouton, ou annulation d'une migration) : la tâche est
+/// enregistrée, la conduite se fait au tour de surveillance.
+pub(crate) fn start_salt_rotation(sh: &Shared, reason: crate::salt_rotation::Reason) -> Result<(), String> {
+    use crate::salt_rotation::{SaltJob, DEPOSIT_REFUSAL};
+    let dir = &sh.config.data_dir;
+    if SaltJob::load(dir).is_some_and(|j| j.pending()) {
+        return Ok(()); // déjà demandée
+    }
+    if emergency_deposit(sh) {
+        return Err(DEPOSIT_REFUSAL.into());
+    }
+    if crate::migration::Job::load(dir).is_some_and(|j| j.active() || j.conclude_pending) {
+        return Err("migration de Nœud en cours : renouvelez la clé d'attachement après la bascule ou l'annulation".into());
+    }
+    let now = (sh.clock)();
+    SaltJob::new(&sh.salt, &sh.salt, reason, now)?.save(dir).map_err(|e| e.to_string())?;
+    sh.wake.notify_one();
+    Ok(())
+}
+
+fn renew_attachment_key(sh: &Shared) -> Result<Value, String> {
+    start_salt_rotation(sh, crate::salt_rotation::Reason::Manual)?;
+    Ok(json!({ "ok": true, "message": "Renouvellement de la clé d'attachement lancé : vos autres appareils suivront seuls." }))
+}
+
+/// Section « clé d'attachement » et bouton de l'écran « Identité et sécurité ».
+fn attachment_key_page(sh: &Shared, v: &mut Value) {
+    use crate::salt_rotation::{SaltJob, CONFIRM, DEPOSIT_REFUSAL};
+    let job = SaltJob::load(&sh.config.data_dir);
+    v["clé d'attachement"] = match &job {
+        Some(j) => {
+            let mut s = json!({ "message": j.summary() });
+            if let Some(e) = j.error.as_ref().filter(|_| j.pending()) {
+                s["dernière erreur"] = json!(e);
+            }
+            s
+        }
+        None => json!({ "message": "Clé propre à votre rattachement à ce Nœud. Renouvelez-la si vous l'avez confiée à un autre Nœud (migration annulée) ; vos fichiers et vos autres appareils ne sont pas touchés." }),
+    };
+    let mut a = json!({ "nom": "renew_attachment_key", "titre": "Clé d'attachement", "libellé": "Renouveler la clé d'attachement",
+        "style": "secondary", "champs": [], "confirmer": CONFIRM });
+    if emergency_deposit(sh) {
+        a["désactivé"] = json!(DEPOSIT_REFUSAL);
+    } else if job.as_ref().is_some_and(|j| j.pending()) {
+        a["désactivé"] = json!("Renouvellement déjà en cours.");
+    }
+    v.get_mut("actions").and_then(|x| x.as_array_mut()).expect("actions").push(a);
+}
+
+/// Sel courant adopté (`SaltRotated`, entrée User, ou rotation confirmée) :
+/// configuration réécrite, l'identité redémarre sous ce sel.
+fn adopt_salt(sh: &Shared, salt: &[u8], why: &str) -> bool {
+    if salt.len() != 16 || salt == sh.salt.as_slice() {
+        return false;
+    }
+    let addr = sh.session.node_addr().to_string();
+    match write_node_config(sh, &hex::encode(sh.pub_node), &addr, salt) {
+        Ok(()) => {
+            eprintln!("attachment key: {why}; identity restarting");
+            sh.restart_identity.store(true, std::sync::atomic::Ordering::SeqCst);
+            true
+        }
+        Err(e) => {
+            eprintln!("attachment key: {why}, configuration not written: {e}");
+            false
+        }
+    }
+}
+
+/// Un tour de rotation du sel, après la sonde du Nœud ; vrai si l'identité
+/// redémarre (`securite.rotation-attachement`).
+async fn salt_rotation_tick(sh: &Shared, probe: &Result<Vec<u8>, ExchangeError>, now: u64) -> bool {
+    use crate::salt_rotation::{Reason, SaltJob};
+    let dir = sh.config.data_dir.clone();
+    // Autre appareil, ou configuration restaurée : le Nœud donne le sel courant.
+    if let Err(ExchangeError::SaltRotated(new)) = probe {
+        return adopt_salt(sh, new, "renewed from another device");
+    }
+    let job = SaltJob::load(&dir);
+    if let Some(mut j) = job.clone().filter(|j| j.pending()) {
+        let Some(new) = j.new_salt() else {
+            SaltJob::remove(&dir);
+            return false;
+        };
+        if emergency_deposit(sh) {
+            j.error = Some(crate::salt_rotation::DEPOSIT_REFUSAL.into());
+            let _ = j.save(&dir);
+            return false;
+        }
+        let session = if j.via_salt == hex::encode(&sh.salt) {
+            Ok(sh.session.clone())
+        } else {
+            let via = hex::decode(&j.via_salt).unwrap_or_default();
+            session_for(sh, &sh.pub_node, &sh.session.node_addr().to_string(), &via)
+        };
+        let r = match session {
+            Ok(s) => s.rotate_attachment(&new).await,
+            Err(e) => {
+                j.error = Some(e);
+                let _ = j.save(&dir);
+                return false;
+            }
+        };
+        match r {
+            Ok(()) => {}
+            Err(ExchangeError::SaltRotated(cur)) if cur == new => {} // déjà appliquée, accusé perdu
+            Err(ExchangeError::Refused(Refusal::Malformed)) => {
+                // Sel déjà utilisé : un autre, au tour suivant.
+                let _ = j.reroll();
+                j.error = None;
+                let _ = j.save(&dir);
+                return false;
+            }
+            Err(ExchangeError::Migrated(_)) => {
+                SaltJob::remove(&dir);
+                return false;
+            }
+            Err(e) => {
+                j.error = Some(e.to_string());
+                let _ = j.save(&dir);
+                return false;
+            }
+        }
+        // Accusé du Nœud : le sel change ici aussi (`#deroule`, étape 4).
+        j.acked_at = now;
+        j.error = None;
+        let _ = j.save(&dir);
+        return adopt_salt(sh, &new, "renewed");
+    }
+    if !matches!(probe, Err(ExchangeError::Refused(Refusal::Unauthorized))) {
+        if job.as_ref().is_some_and(|j| !j.recent(now)) {
+            SaltJob::remove(&dir);
+        }
+        return false;
+    }
+    // Nœud restauré avec le sel précédent (`#reprise`) : il l'accepte encore ?
+    // Alors nouvelle rotation, avec un sel neuf, envoyée sous ce sel-là.
+    if let Some(j) = job.filter(|j| j.recent(now) && j.new_salt == hex::encode(&sh.salt)) {
+        let old = hex::decode(&j.old_salt).unwrap_or_default();
+        if let Ok(s) = session_for(sh, &sh.pub_node, &sh.session.node_addr().to_string(), &old) {
+            if matches!(s.probe().await, Ok(_) | Err(ExchangeError::Refused(Refusal::NotFound))) {
+                if let Ok(next) = SaltJob::new(&old, &old, Reason::Resume, now) {
+                    let _ = next.save(&dir);
+                    eprintln!("attachment key: node restored with the previous key; renewing again");
+                }
+                return false;
+            }
+        }
+    }
+    // Transition passée : le sel courant de l'entrée User (publiée par les
+    // appareils qui ont suivi).
+    if let Some(client) = sh.dht.get() {
+        if let Some(plain) = crate::publish::read_user_entry(client, &sh.priv_user, &sh.pub_user).await {
+            if let Some(a) = plain.attachments.iter().find(|a| a.node_id == sh.pub_node) {
+                return adopt_salt(sh, &a.salt, "current key read from the directory");
+            }
+        }
+    }
+    false
 }

@@ -55,9 +55,41 @@ Précisions d'implémentation (2026-11-23) :
   « nom (conflit AAAA-MM-JJ HHhMM).ext » (UTC). Une suppression locale ne
   s'applique que si l'élément n'a pas changé de l'autre côté. Un dossier
   créé des deux côtés est fusionné.
+- **Nœud qui a perdu une validation** : ne peut plus se produire, le Nœud
+  écrit chaque validation sur disque avant de la confirmer
+  ([`protocols.echange-blocs#commitroot-durable`](echange-blocs.md#commitroot-durable)).
+  Le Connecteur ne cherche pas à le détecter : sans historique complet
+  (purge, durée de conservation dépassée), il ne peut pas le distinguer
+  d'une écriture d'un autre appareil.
 - Cas particulier : un espace local neuf (changement de Nœud, nouvel
   appareil) qui a déjà des modifications avant d'avoir lu la racine se
   résout de la même façon, sans copie s'il n'y a pas de collision.
+
+## Appareil au repos {: #appareil-au-repos }
+
+Ajout du 2026-12-09. Un appareil qui n'a **aucune modification en attente**
+relève toutes les 30 s, quand son Nœud est joignable, la racine courante
+chez le Nœud (`CommitRoot` neutre, qui ne change rien). Si elle diffère de
+la sienne **et que la sienne figure dans l'historique des versions du Nœud**
+([`protocols.historique-versions`](historique-versions.md)) — preuve qu'un
+autre appareil l'a remplacée —, il l'adopte : descripteur de racine gardé par le Nœud
+([`crypto.k-self#k-root`](../03-crypto/k-self.md#k-root)), puis lecteur,
+dossier synchronisé et Explorateur montrent la nouvelle version
+([`protocols.acces-applicatif`](acces-applicatif.md), « Modifications
+distantes »). Exceptions :
+
+- **Modifications en attente** : rien n'est adopté ; la synchronisation
+  suivante détecte la différence et applique la
+  [résolution de conflit](#resolution-de-conflit).
+- **Version ancienne servie par le Nœud** (la racine locale absente de son
+  historique alors que la sienne y figure) : rien n'est adopté et l'alerte
+  de retour en arrière s'affiche, comme pour un conflit.
+- **Racine locale absente de l'historique du Nœud** (Nœud arrêté
+  brutalement avant le 2026-12-09, historique désactivé, purgé
+  ou injoignable) : rien n'est adopté ; l'appareil se met à jour à sa
+  prochaine synchronisation, par la résolution de conflit.
+- **Racine locale changée entre la lecture et l'adoption** : la relève
+  suivante recommence.
 
 ## Taille limite {: #taille-limite }
 

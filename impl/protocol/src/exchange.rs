@@ -138,6 +138,9 @@ pub enum Credential {
         grant: Vec<u8>,
         signature: Vec<u8>,
     },
+    /// Nouveau Nœud → ancien Nœud (`protocols.echange-blocs#migration`) :
+    /// `SignedMigrationGrant`.
+    Migration(crate::migration::SignedGrant),
 }
 
 /// Union `RequestBody`.
@@ -284,6 +287,37 @@ pub enum Body {
     },
     /// Dernière connexion de chaque appareil de l'Utilisateur.
     ListDevices,
+    /// Connecteur → nouveau Nœud : démarre la migration ou renouvelle son
+    /// autorisation (`protocols.migration-noeud`).
+    StartMigration {
+        grant: crate::migration::SignedGrant,
+        old_node_addrs: Vec<String>,
+    },
+    /// Avancement de la migration.
+    MigrationStatus,
+    /// Ancien Nœud injoignable : de quoi reconstruire depuis la parité.
+    HandoffDispersal {
+        dispersal_root_pointer: Vec<u8>,
+        k_dispersal_content: Vec<u8>,
+    },
+    /// Abandon de la migration (nouveau Nœud) ou levée du gel (ancien Nœud).
+    CancelMigration {
+        migration_id: Vec<u8>,
+    },
+    /// Gel des écritures chez l'ancien Nœud : `SignedMigrationNotice`
+    /// sérialisé.
+    FreezeForMigration {
+        notice: Vec<u8>,
+    },
+    /// Libération des blocs chez l'ancien Nœud, l'avis seul gardé.
+    ConcludeMigration {
+        migration_id: Vec<u8>,
+    },
+    /// Nouveau sel d'attachement, sans changer d'identité
+    /// (`securite.rotation-attachement`) : 16 o d'un CSPRNG.
+    RotateAttachment {
+        new_salt: Vec<u8>,
+    },
 }
 
 /// Dernière connexion d'un appareil vue par le Nœud
@@ -409,6 +443,18 @@ pub enum Response {
     DeviceList {
         devices: Vec<DeviceSeen>,
     },
+    /// Réponse aux requêtes de migration (`MigrationProgress`).
+    MigrationProgress(crate::migration::Progress),
+    /// Refus `Migrated` : l'Utilisateur est parti, avec l'avis signé
+    /// (`SignedMigrationNotice` sérialisé).
+    Migrated {
+        notice: Vec<u8>,
+    },
+    /// Refus `SaltRotated` : preuve calculée sous l'ancien sel, pendant la
+    /// transition ; porte le sel courant (`securite.rotation-attachement`).
+    SaltRotated {
+        new_salt: Vec<u8>,
+    },
 }
 
 // ------------------------------------------------------------------ codage
@@ -522,6 +568,14 @@ pub fn encode_request(r: &Request) -> Vec<u8> {
             let o =
                 fb::ShareCredential::create(&mut b, &fb::ShareCredentialArgs { grant: Some(sgr) });
             (fb::Credential::ShareCredential, Some(o.as_union_value()))
+        }
+        Some(Credential::Migration(g)) => {
+            let sgr = signed_migration_grant_fb(&mut b, g);
+            let o = fb::MigrationCredential::create(
+                &mut b,
+                &fb::MigrationCredentialArgs { grant: Some(sgr) },
+            );
+            (fb::Credential::MigrationCredential, Some(o.as_union_value()))
         }
     };
     let (bt, body) = match &r.body {
@@ -797,9 +851,86 @@ pub fn encode_request(r: &Request) -> Vec<u8> {
                     new_user_id: Some(u),
                     new_salt: Some(s),
                     code: c,
+                    ..Default::default()
                 },
             );
             (fb::RequestBody::RotateUser, o.as_union_value())
+        }
+        Body::StartMigration {
+            grant,
+            old_node_addrs,
+        } => {
+            let g = signed_migration_grant_fb(&mut b, grant);
+            let a: Vec<_> = old_node_addrs.iter().map(|x| b.create_string(x)).collect();
+            let a = b.create_vector(&a);
+            let o = fb::StartMigration::create(
+                &mut b,
+                &fb::StartMigrationArgs {
+                    grant: Some(g),
+                    old_node_addrs: Some(a),
+                },
+            );
+            (fb::RequestBody::StartMigration, o.as_union_value())
+        }
+        Body::MigrationStatus => {
+            let o = fb::MigrationStatus::create(&mut b, &fb::MigrationStatusArgs {});
+            (fb::RequestBody::MigrationStatus, o.as_union_value())
+        }
+        Body::HandoffDispersal {
+            dispersal_root_pointer,
+            k_dispersal_content,
+        } => {
+            let p = b.create_vector(dispersal_root_pointer);
+            let k = b.create_vector(k_dispersal_content);
+            let o = fb::HandoffDispersal::create(
+                &mut b,
+                &fb::HandoffDispersalArgs {
+                    dispersal_root_pointer: Some(p),
+                    k_dispersal_content: Some(k),
+                },
+            );
+            (fb::RequestBody::HandoffDispersal, o.as_union_value())
+        }
+        Body::CancelMigration { migration_id } => {
+            let v = b.create_vector(migration_id);
+            let o = fb::CancelMigration::create(
+                &mut b,
+                &fb::CancelMigrationArgs { migration_id: Some(v) },
+            );
+            (fb::RequestBody::CancelMigration, o.as_union_value())
+        }
+        Body::FreezeForMigration { notice } => {
+            let s = flatbuffers::root::<fb::SignedMigrationNotice>(notice).ok();
+            let n = b.create_vector(s.and_then(|s| s.notice()).map(|v| v.bytes()).unwrap_or_default());
+            let g = b.create_vector(s.and_then(|s| s.signature()).map(|v| v.bytes()).unwrap_or_default());
+            let sn = fb::SignedMigrationNotice::create(
+                &mut b,
+                &fb::SignedMigrationNoticeArgs {
+                    notice: Some(n),
+                    signature: Some(g),
+                },
+            );
+            let o = fb::FreezeForMigration::create(
+                &mut b,
+                &fb::FreezeForMigrationArgs { notice: Some(sn) },
+            );
+            (fb::RequestBody::FreezeForMigration, o.as_union_value())
+        }
+        Body::ConcludeMigration { migration_id } => {
+            let v = b.create_vector(migration_id);
+            let o = fb::ConcludeMigration::create(
+                &mut b,
+                &fb::ConcludeMigrationArgs { migration_id: Some(v) },
+            );
+            (fb::RequestBody::ConcludeMigration, o.as_union_value())
+        }
+        Body::RotateAttachment { new_salt } => {
+            let v = b.create_vector(new_salt);
+            let o = fb::RotateAttachment::create(
+                &mut b,
+                &fb::RotateAttachmentArgs { new_salt: Some(v) },
+            );
+            (fb::RequestBody::RotateAttachment, o.as_union_value())
         }
     };
     let root = fb::BlockRequest::create(
@@ -818,6 +949,49 @@ pub fn encode_request(r: &Request) -> Vec<u8> {
 
 fn bytes(v: Option<flatbuffers::Vector<'_, u8>>) -> Vec<u8> {
     v.map(|x| x.bytes().to_vec()).unwrap_or_default()
+}
+
+fn signed_migration_grant_fb<'a>(
+    b: &mut FlatBufferBuilder<'a>,
+    g: &crate::migration::SignedGrant,
+) -> WIPOffset<fb::SignedMigrationGrant<'a>> {
+    let grant = b.create_vector(&g.grant);
+    let signature = b.create_vector(&g.signature);
+    fb::SignedMigrationGrant::create(
+        b,
+        &fb::SignedMigrationGrantArgs {
+            grant: Some(grant),
+            signature: Some(signature),
+        },
+    )
+}
+
+fn signed_migration_grant_of(
+    g: Option<fb::SignedMigrationGrant<'_>>,
+) -> Result<crate::migration::SignedGrant, Refusal> {
+    let g = g.ok_or(Refusal::Malformed)?;
+    Ok(crate::migration::SignedGrant {
+        grant: bytes(g.grant()),
+        signature: bytes(g.signature()),
+    })
+}
+
+/// Réécrit une `SignedMigrationNotice` lue dans un message en tampon
+/// autonome (vérifiable par `migration::open_notice`).
+fn signed_notice_bytes(s: Option<fb::SignedMigrationNotice<'_>>) -> Result<Vec<u8>, Refusal> {
+    let s = s.ok_or(Refusal::Malformed)?;
+    let mut b = FlatBufferBuilder::new();
+    let n = b.create_vector(s.notice().map(|v| v.bytes()).unwrap_or_default());
+    let g = b.create_vector(s.signature().map(|v| v.bytes()).unwrap_or_default());
+    let o = fb::SignedMigrationNotice::create(
+        &mut b,
+        &fb::SignedMigrationNoticeArgs {
+            notice: Some(n),
+            signature: Some(g),
+        },
+    );
+    b.finish_minimal(o);
+    Ok(b.finished_data().to_vec())
 }
 
 fn signed_grant_of(g: Option<fb::SignedRescueGrant<'_>>) -> Result<SignedGrant, Refusal> {
@@ -895,6 +1069,12 @@ pub fn decode_request(buf: &[u8]) -> Result<Request, Refusal> {
                 grant: bytes(g.grant()),
                 signature: bytes(g.signature()),
             })
+        }
+        fb::Credential::MigrationCredential => {
+            let c = r
+                .credential_as_migration_credential()
+                .ok_or(Refusal::Malformed)?;
+            Some(Credential::Migration(signed_migration_grant_of(c.grant())?))
         }
         _ => return Err(Refusal::Malformed),
     };
@@ -1062,6 +1242,36 @@ pub fn decode_request(buf: &[u8]) -> Result<Request, Refusal> {
                 code: x.code().unwrap_or("").to_string(),
             }
         }
+        fb::RequestBody::StartMigration => {
+            let x = r.body_as_start_migration().ok_or(m)?;
+            Body::StartMigration {
+                grant: signed_migration_grant_of(x.grant())?,
+                old_node_addrs: x
+                    .old_node_addrs()
+                    .map(|v| v.iter().map(str::to_string).collect())
+                    .unwrap_or_default(),
+            }
+        }
+        fb::RequestBody::MigrationStatus => Body::MigrationStatus,
+        fb::RequestBody::HandoffDispersal => {
+            let x = r.body_as_handoff_dispersal().ok_or(m)?;
+            Body::HandoffDispersal {
+                dispersal_root_pointer: bytes(x.dispersal_root_pointer()),
+                k_dispersal_content: bytes(x.k_dispersal_content()),
+            }
+        }
+        fb::RequestBody::CancelMigration => Body::CancelMigration {
+            migration_id: bytes(r.body_as_cancel_migration().ok_or(m)?.migration_id()),
+        },
+        fb::RequestBody::FreezeForMigration => Body::FreezeForMigration {
+            notice: signed_notice_bytes(r.body_as_freeze_for_migration().ok_or(m)?.notice())?,
+        },
+        fb::RequestBody::ConcludeMigration => Body::ConcludeMigration {
+            migration_id: bytes(r.body_as_conclude_migration().ok_or(m)?.migration_id()),
+        },
+        fb::RequestBody::RotateAttachment => Body::RotateAttachment {
+            new_salt: bytes(r.body_as_rotate_attachment().ok_or(m)?.new_salt()),
+        },
         _ => return Err(m),
     };
     Ok(Request { credential, body })
@@ -1072,7 +1282,7 @@ pub fn encode_response(r: &Response) -> Vec<u8> {
     let mut b = FlatBufferBuilder::new();
     let (t, o) = match r {
         Response::Failure(code) => {
-            let o = fb::Failure::create(&mut b, &fb::FailureArgs { code: code.to_fb() });
+            let o = fb::Failure::create(&mut b, &fb::FailureArgs { code: code.to_fb(), ..Default::default() });
             (fb::ResponseBody::Failure, o.as_union_value())
         }
         Response::BlockData(data) => {
@@ -1127,7 +1337,7 @@ pub fn encode_response(r: &Response) -> Vec<u8> {
             (fb::ResponseBody::ChallengeResponse, o.as_union_value())
         }
         Response::Ack { freed } => {
-            let o = fb::Ack::create(&mut b, &fb::AckArgs { freed: *freed });
+            let o = fb::Ack::create(&mut b, &fb::AckArgs { freed: *freed, ..Default::default() });
             (fb::ResponseBody::Ack, o.as_union_value())
         }
         Response::GrantIssued(g) => {
@@ -1300,6 +1510,52 @@ pub fn encode_response(r: &Response) -> Vec<u8> {
             let o = fb::DeviceList::create(&mut b, &fb::DeviceListArgs { devices: Some(list) });
             (fb::ResponseBody::DeviceList, o.as_union_value())
         }
+        Response::MigrationProgress(p) => {
+            use crate::migration::State;
+            let state = match p.state {
+                State::Transferring => fb::MigrationState::Transferring,
+                State::Rebuilding => fb::MigrationState::Rebuilding,
+                State::WaitingGrant => fb::MigrationState::WaitingGrant,
+                State::Complete => fb::MigrationState::Complete,
+                State::Failed => fb::MigrationState::Failed,
+            };
+            let o = fb::MigrationProgress::create(
+                &mut b,
+                &fb::MigrationProgressArgs {
+                    state,
+                    total: p.total,
+                    from_old_node: p.from_old_node,
+                    rebuilt: p.rebuilt,
+                    missing: p.missing,
+                    needs_handoff: p.needs_handoff,
+                },
+            );
+            (fb::ResponseBody::MigrationProgress, o.as_union_value())
+        }
+        Response::Migrated { notice } => {
+            let n = b.create_vector(notice);
+            let o = fb::Failure::create(
+                &mut b,
+                &fb::FailureArgs {
+                    code: fb::ErrorCode::Migrated,
+                    migration_notice: Some(n),
+                    ..Default::default()
+                },
+            );
+            (fb::ResponseBody::Failure, o.as_union_value())
+        }
+        Response::SaltRotated { new_salt } => {
+            let n = b.create_vector(new_salt);
+            let o = fb::Failure::create(
+                &mut b,
+                &fb::FailureArgs {
+                    code: fb::ErrorCode::SaltRotated,
+                    new_salt: Some(n),
+                    ..Default::default()
+                },
+            );
+            (fb::ResponseBody::Failure, o.as_union_value())
+        }
     };
     let root = fb::BlockResponse::create(
         &mut b,
@@ -1328,7 +1584,18 @@ pub fn decode_response(buf: &[u8]) -> Result<Response, Refusal> {
     let m = Refusal::Malformed;
     Ok(match r.body_type() {
         fb::ResponseBody::Failure => {
-            Response::Failure(Refusal::from_fb(r.body_as_failure().ok_or(m)?.code())?)
+            let f = r.body_as_failure().ok_or(m)?;
+            if f.code() == fb::ErrorCode::Migrated {
+                Response::Migrated {
+                    notice: bytes(f.migration_notice()),
+                }
+            } else if f.code() == fb::ErrorCode::SaltRotated {
+                Response::SaltRotated {
+                    new_salt: bytes(f.new_salt()),
+                }
+            } else {
+                Response::Failure(Refusal::from_fb(f.code())?)
+            }
         }
         fb::ResponseBody::BlockData => {
             Response::BlockData(bytes(r.body_as_block_data().ok_or(m)?.data()))
@@ -1478,6 +1745,26 @@ pub fn decode_response(buf: &[u8]) -> Result<Response, Refusal> {
                     })
                     .unwrap_or_default(),
             }
+        }
+        fb::ResponseBody::MigrationProgress => {
+            use crate::migration::State;
+            let x = r.body_as_migration_progress().ok_or(m)?;
+            let state = match x.state() {
+                fb::MigrationState::Transferring => State::Transferring,
+                fb::MigrationState::Rebuilding => State::Rebuilding,
+                fb::MigrationState::WaitingGrant => State::WaitingGrant,
+                fb::MigrationState::Complete => State::Complete,
+                fb::MigrationState::Failed => State::Failed,
+                _ => return Err(m),
+            };
+            Response::MigrationProgress(crate::migration::Progress {
+                state,
+                total: x.total(),
+                from_old_node: x.from_old_node(),
+                rebuilt: x.rebuilt(),
+                missing: x.missing(),
+                needs_handoff: x.needs_handoff(),
+            })
         }
         _ => return Err(m),
     })

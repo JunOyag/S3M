@@ -264,6 +264,9 @@ pub struct NodeService {
     pub root_since: HashMap<Id, u64>,
     /// Conservation de l'historique (s) ; 0 : aucun.
     pub history_retention_s: u64,
+    /// Journal des validations de racine, écrit avant chaque réponse
+    /// (`root_log`) ; aucun dans les tests en mémoire.
+    pub root_log: Option<crate::root_log::RootLog>,
     /// Blocs reçus pas encore dispersés, par Utilisateur (recopiés par le
     /// moteur de dispersion à chaque cycle).
     pub undispersed: HashMap<Id, std::collections::HashSet<Id>>,
@@ -354,6 +357,11 @@ pub struct NodeService {
     pub user_labels: HashMap<Id, String>,
     /// Noms lus dans les entrées Node des partenaires.
     pub partner_names: HashMap<Id, String>,
+    /// Migrations sortantes (gel, départs) et entrantes
+    /// (`protocols.migration-noeud`).
+    pub migrations: crate::migration::MigrationBook,
+    /// Rotations du sel d'attachement (`securite.rotation-attachement`).
+    pub salts: crate::salt_rotation::SaltBook,
     /// Identités VDF déjà vérifiées pour un dépôt d'urgence.
     emergency_verified: std::collections::HashSet<Id>,
     limiter: RescueLimiter,
@@ -399,6 +407,7 @@ impl NodeService {
             root_history: Default::default(),
             root_since: Default::default(),
             history_retention_s: HISTORY_DAYS * 86_400,
+            root_log: None,
             undispersed: Default::default(),
             revoked_users: Default::default(),
             renamed_users: Vec::new(),
@@ -437,6 +446,8 @@ impl NodeService {
             reclaim: Default::default(),
             released: HashMap::new(),
             share_rate: HashMap::new(),
+            migrations: Default::default(),
+            salts: Default::default(),
             limiter: RescueLimiter::default(),
         }
     }
@@ -562,7 +573,39 @@ impl NodeService {
             Some(Credential::User { user_id, .. }) => id32(user_id).ok(),
             _ => None,
         };
+        // Utilisateur parti vers un autre Nœud : l'avis, à ses seuls appareils
+        // (`protocols.echange-blocs#migration`) ; un nouveau rattachement
+        // reste possible.
+        if let (Some(u), false) = (user, matches!(req.body, Body::Attach { .. })) {
+            if let Some(d) = self.migrations.departed.get(&hex::encode(u)) {
+                let Some(Credential::User { proof, .. }) = &req.credential else {
+                    return Response::Failure(Refusal::Unauthorized);
+                };
+                let salt = hex::decode(&d.salt).unwrap_or_default();
+                let ok = derive_k_attach_as_node(&self.priv_node, &u, &salt)
+                    .is_ok_and(|k| verify_connector_proof(&k, from, local, proof));
+                return if ok {
+                    Response::Migrated {
+                        notice: hex::decode(&d.notice).unwrap_or_default(),
+                    }
+                } else {
+                    Response::Failure(Refusal::Unauthorized)
+                };
+            }
+        }
+        let cred = req.credential.clone();
         let r = self.dispatch(from, from_node, local, req, now);
+        // Preuve sous l'ancien sel, pendant la transition : le sel courant
+        // (`securite.rotation-attachement#transition`).
+        if let (Err(Refusal::Unauthorized), Some(u), Some(Credential::User { proof, .. })) = (&r, user, &cred) {
+            if let (Some(old), Some(acc)) = (self.salts.previous_salt(&hex::encode(u), now), self.users.get(&u)) {
+                let ok = derive_k_attach_as_node(&self.priv_node, &u, &old)
+                    .is_ok_and(|k| verify_connector_proof(&k, from, local, proof));
+                if ok {
+                    return Response::SaltRotated { new_salt: acc.salt.clone() };
+                }
+            }
+        }
         // Activité de l'Utilisateur (`protocols.partenariat-automatique#inactivite`).
         if let Some(u) = user {
             if !matches!(r, Err(Refusal::Unauthorized)) && self.users.contains_key(&u) {
@@ -643,6 +686,31 @@ impl NodeService {
         Ok(g.owner_user_id)
     }
 
+    /// Nouveau Nœud lisant chez l'ancien sous l'autorisation de
+    /// l'Utilisateur : vérifications avant tout accès disque, débit borné
+    /// par `migration_id` (`protocols.echange-blocs#migration`).
+    fn migration_reader(&mut self, cred: Option<&Credential>, from_node: Option<Id>, now: u64) -> Result<Id, Refusal> {
+        let Some(Credential::Migration(g)) = cred else {
+            return Err(Refusal::Unauthorized);
+        };
+        let requester = from_node.ok_or(Refusal::Unauthorized)?;
+        let grant = s3m_protocol::migration::verify_grant(g, &self.node_id, &requester, now)?;
+        if !self.users.contains_key(&grant.user_id)
+            || self.migrations.revoked.contains_key(&hex::encode(grant.migration_id))
+        {
+            return Err(Refusal::Unauthorized);
+        }
+        if !self.limiter.allow(&hash_sha256(&grant.migration_id), now) {
+            return Err(Refusal::RateLimited);
+        }
+        Ok(grant.user_id)
+    }
+
+    /// Écriture refusée après le gel : l'avis de migration.
+    fn frozen(&self, u: &Id) -> Option<Response> {
+        self.migrations.frozen_notice(u).map(|notice| Response::Migrated { notice })
+    }
+
     fn user(&self, cred: Option<&Credential>, from: &[u8], local: &[u8]) -> Result<Id, Refusal> {
         let Some(Credential::User { user_id, proof }) = cred else {
             return Err(Refusal::Unauthorized);
@@ -674,6 +742,136 @@ impl NodeService {
     ) -> Result<Response, Refusal> {
         let cred = req.credential.as_ref();
         match req.body {
+            Body::GetBlock { hash } if matches!(cred, Some(Credential::Migration(_))) => {
+                let u = self.migration_reader(cred, from_node, now)?;
+                match self.store.get(Space::UserBlock, &id32(&hash)?) {
+                    Some((o, d)) if o == u => Ok(Response::BlockData(d)),
+                    _ => Err(Refusal::NotFound),
+                }
+            }
+            Body::ListBlocks { after, limit } if matches!(cred, Some(Credential::Migration(_))) => {
+                let u = self.migration_reader(cred, from_node, now)?;
+                let (list, more) = self.list_user_blocks(&u, &after, (limit as usize).min(MAX_RELEASE_BLOCKS));
+                Ok(Response::BlockList { hashes: list.concat(), more })
+            }
+            Body::StartMigration { grant, old_node_addrs } => {
+                let u = self.user(cred, from, local)?;
+                let g = s3m_protocol::migration::verify_grant_as_new_node(&grant, &u, &self.node_id, now)?;
+                if old_node_addrs.len() > 16 {
+                    return Err(Refusal::Malformed);
+                }
+                let mid = hex::encode(g.migration_id);
+                let m = self.migrations.incoming.entry(hex::encode(u)).or_default();
+                if m.migration_id != mid {
+                    // Nouvelle migration (ou une autre la remplace) : à zéro.
+                    *m = crate::migration::Incoming {
+                        migration_id: mid,
+                        old_node_id: hex::encode(g.old_node_id),
+                        started_at: now,
+                        ..Default::default()
+                    };
+                }
+                // Renouvellement : autorisation et adresses à jour, avancement gardé.
+                m.grant = hex::encode(&grant.grant);
+                m.signature = hex::encode(&grant.signature);
+                m.expires_at = m.expires_at.max(g.expires_at);
+                if !old_node_addrs.is_empty() {
+                    m.old_addrs = old_node_addrs;
+                }
+                Ok(Response::MigrationProgress(m.progress(now)))
+            }
+            Body::MigrationStatus => {
+                let u = self.user(cred, from, local)?;
+                let m = self.migrations.incoming.get(&hex::encode(u)).ok_or(Refusal::NotFound)?;
+                Ok(Response::MigrationProgress(m.progress(now)))
+            }
+            Body::HandoffDispersal { dispersal_root_pointer, k_dispersal_content } => {
+                let u = self.user(cred, from, local)?;
+                if k_dispersal_content.len() != 32
+                    || s3m_protocol::dispersal::decode_root_pointer(&dispersal_root_pointer).is_err()
+                {
+                    return Err(Refusal::Malformed);
+                }
+                let m = self.migrations.incoming.get_mut(&hex::encode(u)).ok_or(Refusal::NotFound)?;
+                m.handoff_pointer = hex::encode(&dispersal_root_pointer);
+                m.handoff_key = hex::encode(&k_dispersal_content);
+                m.rebuild_done = false;
+                Ok(Response::Ack { freed: 0 })
+            }
+            Body::CancelMigration { migration_id } => {
+                let u = self.user(cred, from, local)?;
+                let mid = hex::encode(&migration_id);
+                let key = hex::encode(u);
+                if self.migrations.incoming.get(&key).is_some_and(|m| m.migration_id == mid) {
+                    // Nouveau Nœud : transfert abandonné, blocs et compte libérés.
+                    self.migrations.incoming.remove(&key);
+                    self.migrations.cancelled.insert(key.clone());
+                    if !self.migrations.forget.contains(&key) {
+                        self.migrations.forget.push(key);
+                    }
+                } else {
+                    // Ancien Nœud : autorisation révoquée, gel levé.
+                    if migration_id.len() != 16 {
+                        return Err(Refusal::Malformed);
+                    }
+                    self.migrations.revoked.insert(mid.clone(), now);
+                    let thaw = self
+                        .migrations
+                        .frozen_notice(&u)
+                        .and_then(|n| s3m_protocol::migration::open_notice(&n, &u).ok())
+                        .is_some_and(|n| hex::encode(n.migration_id) == mid);
+                    if thaw {
+                        self.migrations.frozen.remove(&key);
+                    }
+                }
+                Ok(Response::Ack { freed: 0 })
+            }
+            Body::FreezeForMigration { notice } => {
+                let u = self.user(cred, from, local)?;
+                let n = s3m_protocol::migration::open_notice(&notice, &u)?;
+                if n.old_node_id != self.node_id || n.new_node_id == self.node_id {
+                    return Err(Refusal::Unauthorized);
+                }
+                self.migrations.frozen.insert(hex::encode(u), hex::encode(&notice));
+                Ok(Response::Ack { freed: 0 })
+            }
+            Body::ConcludeMigration { migration_id } => {
+                let u = self.user(cred, from, local)?;
+                let notice = self.migrations.frozen_notice(&u).ok_or(Refusal::Unauthorized)?;
+                let n = s3m_protocol::migration::open_notice(&notice, &u)?;
+                if n.migration_id.as_slice() != migration_id.as_slice() {
+                    return Err(Refusal::Unauthorized);
+                }
+                let key = hex::encode(u);
+                let salt = self.users.get(&u).map(|a| hex::encode(&a.salt)).unwrap_or_default();
+                let freed = self.list_user_blocks(&u, &[], usize::MAX).0.len() as u64;
+                self.migrations.frozen.remove(&key);
+                self.migrations.departed.insert(
+                    key.clone(),
+                    crate::migration::Departed { salt, notice: hex::encode(&notice), at: now },
+                );
+                if !self.migrations.forget.contains(&key) {
+                    self.migrations.forget.push(key);
+                }
+                Ok(Response::Ack { freed })
+            }
+            Body::RotateAttachment { new_salt } => {
+                let u = self.user(cred, from, local)?;
+                if let Some(r) = self.frozen(&u) {
+                    return Ok(r);
+                }
+                let key = hex::encode(u);
+                let acc = self.users.get_mut(&u).ok_or(Refusal::Unauthorized)?;
+                // Jamais un sel déjà utilisé (`#transition`).
+                if new_salt.len() != 16 || new_salt == acc.salt || self.salts.was_used(&key, &new_salt) {
+                    return Err(Refusal::Malformed);
+                }
+                let old = std::mem::replace(&mut acc.salt, new_salt);
+                self.salts.rotated(&key, &old, now);
+                let pn = self.priv_node;
+                let _ = self.channel.post_info_to(&pn, &u, crate::salt_rotation::RENEWED_TEXT, now);
+                Ok(Response::Ack { freed: 0 })
+            }
             Body::GetBlock { hash } if matches!(cred, Some(Credential::Share { .. })) => {
                 let u = self.share_reader(cred, now)?;
                 match self.store.get(Space::UserBlock, &id32(&hash)?) {
@@ -718,10 +916,16 @@ impl NodeService {
             }
             Body::PutBlock { data } => {
                 let u = self.user(cred, from, local)?;
+                if let Some(r) = self.frozen(&u) {
+                    return Ok(r);
+                }
                 Ok(Response::Stored(self.put_user_block(&u, &data)?.to_vec()))
             }
             Body::ReleaseBlocks { hashes } => {
                 let u = self.user(cred, from, local)?;
+                if let Some(r) = self.frozen(&u) {
+                    return Ok(r);
+                }
                 let list: Vec<Id> = hashes
                     .chunks(32)
                     .filter_map(|c| c.try_into().ok())
@@ -925,41 +1129,40 @@ impl NodeService {
                 root_seal,
             } => {
                 let u = self.user(cred, from, local)?;
+                if let Some(r) = self.frozen(&u) {
+                    return Ok(r);
+                }
                 let (base, new) = (id32(&base_root)?, id32(&new_root)?);
                 // Une lecture neutre d'un appareil sans racine (`0 → 0`) ne
                 // consomme pas l'adoption.
-                let adopt = new != [0; 32] && self.adopt_next_root.remove(&u);
-                let acc = self.users.get_mut(&u).ok_or(Refusal::Unauthorized)?;
+                let cur = self.users.get(&u).ok_or(Refusal::Unauthorized)?.root;
+                let adopt = new != [0; 32] && self.adopt_next_root.contains(&u);
                 // Aucune racine connue (Utilisateur restauré ou repris, même
                 // après un redémarrage du Nœud) : la sienne est adoptée.
-                let committed = adopt || acc.root == base || acc.root == [0; 32];
+                let committed = adopt || cur == base || cur == [0; 32];
                 if committed {
-                    let changed = acc.root != new;
-                    let old = acc.root;
-                    acc.root = new;
-                    // Version remplacée gardée (`protocols.historique-versions`).
-                    if changed && old != [0; 32] && self.history_retention_s > 0 {
-                        let from = self.root_since.get(&u).copied().unwrap_or(0);
-                        let seal = self.root_seals.get(&u).cloned().unwrap_or_default();
-                        self.root_history.entry(u).or_default().push(
-                            s3m_protocol::exchange::RootVersion {
-                                root: old.to_vec(),
-                                root_seal: seal,
-                                valid_from: from,
-                                replaced_at: now,
-                            },
-                        );
+                    // Sur disque avant la réponse : un arrêt brutal ne fait
+                    // jamais reculer une racine confirmée (`root_log`).
+                    if let Some(log) = &self.root_log {
+                        if cur != new || !root_seal.is_empty() {
+                            log.append(&crate::root_log::RootRecord {
+                                user: hex::encode(u),
+                                base: hex::encode(cur),
+                                root: hex::encode(new),
+                                seal: hex::encode(&root_seal),
+                                at: now,
+                            })
+                            .map_err(|_| Refusal::Maintenance)?;
+                        }
                     }
-                    if changed {
-                        self.root_since.insert(u, now);
+                    if adopt {
+                        self.adopt_next_root.remove(&u);
                     }
-                    self.prune_history(&u, now);
-                    // Descripteur : remplacé s'il est fourni ; effacé si la
-                    // racine change sans lui (jamais de descripteur périmé).
-                    if !root_seal.is_empty() {
-                        self.root_seals.insert(u, root_seal);
-                    } else if changed {
-                        self.root_seals.remove(&u);
+                    self.apply_root(u, new, root_seal, now);
+                    // Bascule faite (`protocols.migration-noeud#bascule`, étape 4) :
+                    // la migration entrante est close, sa transmission oubliée.
+                    if new != [0; 32] {
+                        self.migrations.incoming.remove(&hex::encode(u));
                     }
                 }
                 let acc = &self.users[&u];
@@ -1154,7 +1357,9 @@ impl NodeService {
                     return Err(Refusal::Unauthorized);
                 }
                 let sig_pub = id32(&sig_pub_user)?;
-                if self.used_attach_identities.contains(&sig_pub)
+                // Migration annulée : l'Utilisateur peut se rattacher de nouveau.
+                let retry = self.migrations.cancelled.contains(&hex::encode(pub_user));
+                if (self.used_attach_identities.contains(&sig_pub) && !retry)
                     || !verify_attach_signature(&sig_pub, &pub_user, &self.node_id, &signature)
                 {
                     return Err(Refusal::Unauthorized);
@@ -1190,6 +1395,8 @@ impl NodeService {
                 );
                 self.auto_attached.insert(pub_user);
                 self.used_attach_identities.insert(sig_pub);
+                self.migrations.departed.remove(&hex::encode(pub_user));
+                self.migrations.cancelled.remove(&hex::encode(pub_user));
                 Ok(Response::Attached {
                     quota_bytes: p.quota_bytes,
                     salt: Vec::new(),
@@ -1643,6 +1850,67 @@ impl NodeService {
         self.renamed_users.push((old, new));
     }
 
+    /// Applique une validation de racine acceptée : version remplacée
+    /// gardée dans l'historique, descripteur mis à jour.
+    fn apply_root(&mut self, u: Id, new: Id, root_seal: Vec<u8>, now: u64) {
+        let Some(acc) = self.users.get_mut(&u) else { return };
+        let changed = acc.root != new;
+        let old = acc.root;
+        acc.root = new;
+        // Version remplacée gardée (`protocols.historique-versions`).
+        if changed && old != [0; 32] && self.history_retention_s > 0 {
+            let from = self.root_since.get(&u).copied().unwrap_or(0);
+            let seal = self.root_seals.get(&u).cloned().unwrap_or_default();
+            self.root_history.entry(u).or_default().push(
+                s3m_protocol::exchange::RootVersion {
+                    root: old.to_vec(),
+                    root_seal: seal,
+                    valid_from: from,
+                    replaced_at: now,
+                },
+            );
+        }
+        if changed {
+            self.root_since.insert(u, now);
+        }
+        self.prune_history(&u, now);
+        // Descripteur : remplacé s'il est fourni ; effacé si la
+        // racine change sans lui (jamais de descripteur périmé).
+        if !root_seal.is_empty() {
+            self.root_seals.insert(u, root_seal);
+        } else if changed {
+            self.root_seals.remove(&u);
+        }
+    }
+
+    /// Rejoue le journal des validations sur l'état chargé au démarrage
+    /// (`root_log`) ; rend le nombre de validations rétablies.
+    pub fn replay_root_log(&mut self) -> usize {
+        let Some(log) = self.root_log.clone() else { return 0 };
+        let mut n = 0;
+        let id = |x: &str| hex::decode(x).ok().and_then(|b| <Id>::try_from(b).ok());
+        for r in log.read_all() {
+            let (Some(u), Some(base), Some(root), Ok(seal)) =
+                (id(&r.user), id(&r.base), id(&r.root), hex::decode(&r.seal))
+            else {
+                continue;
+            };
+            let Some(acc) = self.users.get(&u) else { continue };
+            // Seule la suite exacte de l'état chargé s'applique : une
+            // validation déjà comprise dans l'état est ignorée.
+            if acc.root != base {
+                continue;
+            }
+            if base == root && (seal.is_empty() || self.root_seals.get(&u) == Some(&seal)) {
+                continue;
+            }
+            self.adopt_next_root.remove(&u);
+            self.apply_root(u, root, seal, r.at);
+            n += 1;
+        }
+        n
+    }
+
     /// Versions au-delà de la durée de conservation oubliées.
     fn prune_history(&mut self, u: &Id, now: u64) {
         if self.clock_freeze.is_some() {
@@ -2071,6 +2339,13 @@ pub fn body_kind(b: &Body) -> &'static str {
         Body::ListPending => "ListPending",
         Body::CancelPending { .. } => "CancelPending",
         Body::ListDevices => "ListDevices",
+        Body::StartMigration { .. } => "StartMigration",
+        Body::MigrationStatus => "MigrationStatus",
+        Body::HandoffDispersal { .. } => "HandoffDispersal",
+        Body::CancelMigration { .. } => "CancelMigration",
+        Body::FreezeForMigration { .. } => "FreezeForMigration",
+        Body::ConcludeMigration { .. } => "ConcludeMigration",
+        Body::RotateAttachment { .. } => "RotateAttachment",
     }
 }
 

@@ -110,7 +110,6 @@ phases:
       - { id: protocols.quota-sync,            component: node+connector }
       - { id: protocols.espace-secours,         component: node+connector }
       - { id: protocols.volatilite-reparation,   component: node }
-      - { id: protocols.migration-noeud,          component: node+connector }
       - { id: protocols.suppression-dispersal,     component: node }
 
   - phase: 5
@@ -153,6 +152,11 @@ phases:
       - { id: network.BlockResponse,                component: protocol }
       - { id: network.RescueGrant,                  component: protocol }
       - { id: network.SignedRescueGrant,            component: protocol }
+      - { id: network.MigrationGrant,               component: protocol }
+      # Déplacé de la phase 4 le 2026-12-09 : transfert direct, bascule et
+      # annulation passent par l'échange de blocs (SPEC_GAPS, migration-noeud).
+      - { id: protocols.migration-noeud,            component: node+connector, depends_on: [crypto.k-dispersal, protocols.dispersion-transactionnelle, protocols.echange-blocs, network.MigrationGrant, protocols.write-queue] }
+      - { id: securite.rotation-attachement,        component: protocol+node+connector, depends_on: [crypto.k-attach, crypto.k-dispersal, protocols.echange-blocs, protocols.dispersion-transactionnelle, protocols.espace-secours, protocols.canal-noeud] }
 
   - phase: 7
     name: "Agilité cryptographique (post-quantique) — optionnel pour un MVP"

@@ -40,8 +40,11 @@ la spec décrivait *ce qui* circule — voir
 
 | Émetteur → destinataire | Requêtes | Identifiant (`credential`) |
 |---|---|---|
-| Connecteur → son Nœud | `GetBlock`, `PutBlock`, `CommitRoot`, `ReportIncident`, `RenewGrant` | `UserCredential` |
-| Connecteur → nouveau Nœud | `Delegate` | `UserCredential` (attachement au nouveau Nœud) |
+| Connecteur → son Nœud | `GetBlock`, `PutBlock`, `CommitRoot`, `ReportIncident`, `RenewGrant`, `RotateAttachment` ([`securite.rotation-attachement`](../05-securite/rotation-attachement.md)) | `UserCredential` |
+| Appareil d'une identité révoquée par rotation → son Nœud | `FetchRotation` seulement ([`securite.incidents-compromissions#autres-appareils`](../05-securite/incidents-compromissions.md#autres-appareils)) | `UserCredential` de l'ancienne identité ; remise au seul `PeerId` destinataire |
+| Connecteur → nouveau Nœud | `Delegate`, `StartMigration`, `MigrationStatus`, `HandoffDispersal`, `CancelMigration` | `UserCredential` (attachement au nouveau Nœud) |
+| Connecteur → ancien Nœud | `FreezeForMigration`, `ConcludeMigration`, `CancelMigration` | `UserCredential` (ancien attachement) |
+| Nouveau Nœud → ancien Nœud | `ListBlocks`, `GetBlock` (blocs de l'Utilisateur, lecture seule) | `MigrationCredential` |
 | Nœud → partenaire | `StoreFragment`, `Challenge`, `FetchFragment`, `Tombstone` | aucun : identité Noise du Nœud |
 | Connecteur → partenaire de son Nœud | `FetchFragment` (Nœud injoignable), `Challenge` (audit, [`securite.audit-dispersion`](../05-securite/audit-dispersion.md)) | `RescueCredential` |
 | Nouveau Nœud → partenaire de l'ancien | `FetchFragment` seulement | `DelegatedCredential` |
@@ -183,6 +186,84 @@ délégation par `grant_pub`, `expires_at` non dépassé et au plus celui de
 l'autorisation, `PeerId` du demandeur = `delegate_node_id`. Aucune clé de
 l'ancien Nœud n'est nécessaire.
 
+### Migration vers un nouveau Nœud {: #migration }
+
+Ajout du 2026-12-09 ([`protocols.migration-noeud`](migration-noeud.md)).
+Le nouveau Nœud lit chez l'ancien les blocs d'un Utilisateur sous son
+autorisation signée :
+
+```
+--8<-- "network/MigrationCredential.table.md"
+```
+
+Vérifications de l'ancien Nœud, avant tout accès disque : signature
+Ed25519 de `SignedMigrationGrant` par `user_id` (un Utilisateur qu'il
+héberge), `old_node_id` = le sien, `PeerId` du demandeur = `new_node_id`,
+`expires_at` non dépassé (24 h au plus après `issued_at`), `migration_id`
+non révoqué ; sinon `Unauthorized`. `ListBlocks` liste alors les blocs de
+cet Utilisateur et `GetBlock` les sert ; toute autre requête est refusée.
+Débit : celui de l'autorisation de secours (64 requêtes par seconde,
+rafale 256, par `migration_id`), sinon `RateLimited`.
+
+Requêtes du Connecteur :
+
+```
+--8<-- "network/StartMigration.table.md"
+```
+```
+--8<-- "network/HandoffDispersal.table.md"
+```
+```
+--8<-- "network/CancelMigration.table.md"
+```
+```
+--8<-- "network/FreezeForMigration.table.md"
+```
+```
+--8<-- "network/ConcludeMigration.table.md"
+```
+```
+--8<-- "network/MigrationNotice.table.md"
+```
+
+`MigrationStatus` (sans champ) et `StartMigration` répondent :
+
+```
+--8<-- "network/MigrationProgress.table.md"
+```
+
+Après `FreezeForMigration`, toute écriture de l'Utilisateur chez l'ancien
+Nœud (`PutBlock`, `CommitRoot`) reçoit `Failure` `Migrated`, dont
+`migration_notice` porte le `SignedMigrationNotice` ; après
+`ConcludeMigration`, toute requête de l'Utilisateur le reçoit, pendant
+6 mois.
+
+### Rotation du sel d'attachement {: #rotation-attachement }
+
+Ajout du 2026-12-09 ([`securite.rotation-attachement`](../05-securite/rotation-attachement.md)) :
+
+```
+--8<-- "network/RotateAttachment.table.md"
+```
+
+Pendant la période de transition, un `UserCredential` calculé sous
+l'ancien sel reçoit `Failure` `SaltRotated`, avec le sel courant dans
+`new_salt` ; aucune autre requête n'est servie sous l'ancien sel.
+
+### Rotation d'identité : enveloppes et succession {: #rotation-identite }
+
+Ajout du 2026-12-09 :
+
+```
+--8<-- "network/RotationEnvelope.table.md"
+```
+```
+--8<-- "network/UserSuccession.table.md"
+```
+```
+--8<-- "network/SignedUserSuccession.table.md"
+```
+
 ## Conservation des fragments d'un Nœud silencieux
 
 Un partenaire conserve les fragments d'un Nœud qui ne le contacte plus
@@ -216,6 +297,21 @@ Au-delà, les données ne sont plus garanties (limite résiduelle de
 communiqué par un Nœud plus ancien) donnent la taille du lecteur monté et
 l'espace affiché par le Connecteur. Un `CommitRoot` dont
 `new_root = base_root` ne change rien : il sert à lire cet état.
+
+### CommitRoot durable {: #commitroot-durable }
+
+Ajout du 2026-12-09 (campagne de bout en bout, cas CHA-01 et CHA-03 :
+après un arrêt brutal, le Nœud revenait à une racine antérieure à celle
+qu'il avait confirmée). Un `CommitRoot` accepté est **écrit sur disque
+avant la réponse** : le Nœud l'ajoute à un journal des validations
+(racine remplacée, nouvelle racine, descripteur, instant) et attend
+l'écriture. S'il ne peut pas écrire, il répond `Maintenance` et ne confirme
+rien. Au démarrage, le journal est rejoué sur l'état chargé, validation par
+validation, seulement dans la suite exacte de cet état (rejeu sans effet
+s'il est répété) ; il est effacé à chaque sauvegarde complète de l'état.
+Une validation confirmée ne recule donc jamais, quel que soit l'instant de
+l'arrêt. Les blocs, eux, sont déjà écrits sur disque à leur réception
+([`protocols.stockage-physique`](stockage-physique.md)).
 
 ### Descripteur de racine {: #descripteur-de-racine }
 

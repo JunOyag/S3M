@@ -12,10 +12,10 @@ use super::*;
 #[deprecated(since = "2.0.0", note = "Use associated constants instead. This will no longer be generated in 2021.")]
 pub const ENUM_MIN_REQUEST_BODY: u8 = 0;
 #[deprecated(since = "2.0.0", note = "Use associated constants instead. This will no longer be generated in 2021.")]
-pub const ENUM_MAX_REQUEST_BODY: u8 = 32;
+pub const ENUM_MAX_REQUEST_BODY: u8 = 40;
 #[deprecated(since = "2.0.0", note = "Use associated constants instead. This will no longer be generated in 2021.")]
 #[allow(non_camel_case_types)]
-pub const ENUM_VALUES_REQUEST_BODY: [RequestBody; 33] = [
+pub const ENUM_VALUES_REQUEST_BODY: [RequestBody; 41] = [
   RequestBody::NONE,
   RequestBody::GetBlock,
   RequestBody::PutBlock,
@@ -49,6 +49,14 @@ pub const ENUM_VALUES_REQUEST_BODY: [RequestBody; 33] = [
   RequestBody::CancelPending,
   RequestBody::ListDevices,
   RequestBody::ListFragments,
+  RequestBody::StartMigration,
+  RequestBody::MigrationStatus,
+  RequestBody::HandoffDispersal,
+  RequestBody::CancelMigration,
+  RequestBody::FreezeForMigration,
+  RequestBody::ConcludeMigration,
+  RequestBody::RotateAttachment,
+  RequestBody::FetchRotation,
 ];
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
@@ -89,9 +97,17 @@ impl RequestBody {
   pub const CancelPending: Self = Self(30);
   pub const ListDevices: Self = Self(31);
   pub const ListFragments: Self = Self(32);
+  pub const StartMigration: Self = Self(33);
+  pub const MigrationStatus: Self = Self(34);
+  pub const HandoffDispersal: Self = Self(35);
+  pub const CancelMigration: Self = Self(36);
+  pub const FreezeForMigration: Self = Self(37);
+  pub const ConcludeMigration: Self = Self(38);
+  pub const RotateAttachment: Self = Self(39);
+  pub const FetchRotation: Self = Self(40);
 
   pub const ENUM_MIN: u8 = 0;
-  pub const ENUM_MAX: u8 = 32;
+  pub const ENUM_MAX: u8 = 40;
   pub const ENUM_VALUES: &'static [Self] = &[
     Self::NONE,
     Self::GetBlock,
@@ -126,6 +142,14 @@ impl RequestBody {
     Self::CancelPending,
     Self::ListDevices,
     Self::ListFragments,
+    Self::StartMigration,
+    Self::MigrationStatus,
+    Self::HandoffDispersal,
+    Self::CancelMigration,
+    Self::FreezeForMigration,
+    Self::ConcludeMigration,
+    Self::RotateAttachment,
+    Self::FetchRotation,
   ];
   /// Returns the variant's name or "" if unknown.
   pub fn variant_name(self) -> Option<&'static str> {
@@ -163,6 +187,14 @@ impl RequestBody {
       Self::CancelPending => Some("CancelPending"),
       Self::ListDevices => Some("ListDevices"),
       Self::ListFragments => Some("ListFragments"),
+      Self::StartMigration => Some("StartMigration"),
+      Self::MigrationStatus => Some("MigrationStatus"),
+      Self::HandoffDispersal => Some("HandoffDispersal"),
+      Self::CancelMigration => Some("CancelMigration"),
+      Self::FreezeForMigration => Some("FreezeForMigration"),
+      Self::ConcludeMigration => Some("ConcludeMigration"),
+      Self::RotateAttachment => Some("RotateAttachment"),
+      Self::FetchRotation => Some("FetchRotation"),
       _ => None,
     }
   }
