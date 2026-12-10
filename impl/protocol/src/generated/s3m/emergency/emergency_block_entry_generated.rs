@@ -28,6 +28,7 @@ impl<'a> flatbuffers::Follow<'a> for EmergencyBlockEntry<'a> {
 impl<'a> EmergencyBlockEntry<'a> {
   pub const VT_BLOCK_HASH: flatbuffers::VOffsetT = 4;
   pub const VT_PARTNER_ID: flatbuffers::VOffsetT = 6;
+  pub const VT_SIZE_: flatbuffers::VOffsetT = 8;
 
   #[inline]
   pub unsafe fn init_from_table(table: flatbuffers::Table<'a>) -> Self {
@@ -39,6 +40,7 @@ impl<'a> EmergencyBlockEntry<'a> {
     args: &'args EmergencyBlockEntryArgs<'args>
   ) -> flatbuffers::WIPOffset<EmergencyBlockEntry<'bldr>> {
     let mut builder = EmergencyBlockEntryBuilder::new(_fbb);
+    builder.add_size_(args.size_);
     if let Some(x) = args.block_hash { builder.add_block_hash(x); }
     builder.add_partner_id(args.partner_id);
     builder.finish()
@@ -59,6 +61,13 @@ impl<'a> EmergencyBlockEntry<'a> {
     // which contains a valid value in this slot
     unsafe { self._tab.get::<u16>(EmergencyBlockEntry::VT_PARTNER_ID, Some(0)).unwrap()}
   }
+  #[inline]
+  pub fn size_(&self) -> u32 {
+    // Safety:
+    // Created from valid Table for this object
+    // which contains a valid value in this slot
+    unsafe { self._tab.get::<u32>(EmergencyBlockEntry::VT_SIZE_, Some(0)).unwrap()}
+  }
 }
 
 impl flatbuffers::Verifiable for EmergencyBlockEntry<'_> {
@@ -70,6 +79,7 @@ impl flatbuffers::Verifiable for EmergencyBlockEntry<'_> {
     v.visit_table(pos)?
      .visit_field::<flatbuffers::ForwardsUOffset<flatbuffers::Vector<'_, u8>>>("block_hash", Self::VT_BLOCK_HASH, false)?
      .visit_field::<u16>("partner_id", Self::VT_PARTNER_ID, false)?
+     .visit_field::<u32>("size_", Self::VT_SIZE_, false)?
      .finish();
     Ok(())
   }
@@ -77,6 +87,7 @@ impl flatbuffers::Verifiable for EmergencyBlockEntry<'_> {
 pub struct EmergencyBlockEntryArgs<'a> {
     pub block_hash: Option<flatbuffers::WIPOffset<flatbuffers::Vector<'a, u8>>>,
     pub partner_id: u16,
+    pub size_: u32,
 }
 impl<'a> Default for EmergencyBlockEntryArgs<'a> {
   #[inline]
@@ -84,6 +95,7 @@ impl<'a> Default for EmergencyBlockEntryArgs<'a> {
     EmergencyBlockEntryArgs {
       block_hash: None,
       partner_id: 0,
+      size_: 0,
     }
   }
 }
@@ -100,6 +112,10 @@ impl<'a: 'b, 'b> EmergencyBlockEntryBuilder<'a, 'b> {
   #[inline]
   pub fn add_partner_id(&mut self, partner_id: u16) {
     self.fbb_.push_slot::<u16>(EmergencyBlockEntry::VT_PARTNER_ID, partner_id, 0);
+  }
+  #[inline]
+  pub fn add_size_(&mut self, size_: u32) {
+    self.fbb_.push_slot::<u32>(EmergencyBlockEntry::VT_SIZE_, size_, 0);
   }
   #[inline]
   pub fn new(_fbb: &'b mut flatbuffers::FlatBufferBuilder<'a>) -> EmergencyBlockEntryBuilder<'a, 'b> {
@@ -121,6 +137,7 @@ impl core::fmt::Debug for EmergencyBlockEntry<'_> {
     let mut ds = f.debug_struct("EmergencyBlockEntry");
       ds.field("block_hash", &self.block_hash());
       ds.field("partner_id", &self.partner_id());
+      ds.field("size_", &self.size_());
       ds.finish()
   }
 }

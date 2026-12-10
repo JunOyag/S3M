@@ -72,6 +72,9 @@ pub struct Manifest {
     pub partners: Vec<Partner>,
     /// `(hash du bloc, node_id du partenaire)`.
     pub blocks: Vec<(Id, Id)>,
+    /// Taille de chaque bloc déposé (`EmergencyBlockEntry.size`, ajout du
+    /// 2026-12-10) ; absente : inconnue (entrée antérieure).
+    pub sizes: std::collections::BTreeMap<Id, u32>,
     pub roots: Vec<RootChange>,
     /// Racine sur laquelle les changements ont été construits.
     pub base_fs_root_hash: Id,
@@ -86,6 +89,27 @@ impl Manifest {
             return None;
         }
         self.roots.iter().max_by_key(|r| r.timestamp)
+    }
+
+    /// Par Nœud de secours détenant au moins un bloc pour lequel `taken`
+    /// est faux (pas encore repris par le Nœud principal) : `(node_id,
+    /// blocs, octets connus)`, dans l'ordre des partenaires
+    /// (`protocols.espace-secours#suivi-connecteur`).
+    pub fn not_taken_by_partner(&self, taken: &dyn Fn(&Id) -> bool) -> Vec<(Id, u64, u64)> {
+        let mut out: Vec<(Id, u64, u64)> = Vec::new();
+        for (h, n) in self.blocks.iter().filter(|(h, _)| !taken(h)) {
+            let size = u64::from(self.sizes.get(h).copied().unwrap_or(0));
+            match out.iter_mut().find(|(m, _, _)| m == n) {
+                Some(e) => {
+                    e.1 += 1;
+                    e.2 += size;
+                }
+                None => out.push((*n, 1, size)),
+            }
+        }
+        let rank = |n: &Id| self.partners.iter().position(|p| p.node_id == *n).unwrap_or(usize::MAX);
+        out.sort_by_key(|(n, _, _)| rank(n));
+        out
     }
 
     /// Hashes déposés chez `node_id`.
@@ -130,12 +154,14 @@ pub fn encode_manifest(m: &Manifest) -> Vec<u8> {
         .iter()
         .filter_map(|(h, n)| Some((h, index(n)?)))
         .map(|(h, i)| {
+            let hash = *h;
             let h = b.create_vector(h);
             fbe::EmergencyBlockEntry::create(
                 &mut b,
                 &fbe::EmergencyBlockEntryArgs {
                     block_hash: Some(h),
                     partner_id: i as u16,
+                    size_: m.sizes.get(&hash).copied().unwrap_or(0),
                 },
             )
         })
@@ -212,11 +238,16 @@ pub fn decode_manifest(buf: &[u8]) -> Result<Manifest, DhtError> {
         ));
     }
     let mut blocks = Vec::new();
+    let mut sizes = std::collections::BTreeMap::new();
     for e in m.blocks().iter().flatten() {
         let Some((_, p)) = partners.iter().find(|(i, _)| *i == e.partner_id()) else {
             return Err(DhtError::Format("partner_id inconnu"));
         };
-        blocks.push((id_of(e.block_hash())?, p.node_id));
+        let h = id_of(e.block_hash())?;
+        if e.size_() > 0 {
+            sizes.insert(h, e.size_());
+        }
+        blocks.push((h, p.node_id));
     }
     let mut roots = Vec::new();
     for x in m.mutations().iter().flatten() {
@@ -238,6 +269,7 @@ pub fn decode_manifest(buf: &[u8]) -> Result<Manifest, DhtError> {
         user_id: id_of(m.user_id())?,
         partners: partners.into_iter().map(|(_, p)| p).collect(),
         blocks,
+        sizes,
         roots,
         base_fs_root_hash: id_of(m.base_fs_root_hash())?,
         timestamp: m.timestamp(),
@@ -316,6 +348,9 @@ pub fn merge_manifest(current: Option<&Manifest>, mine: &Manifest) -> Manifest {
         if !out.blocks.contains(b) {
             out.blocks.push(*b);
         }
+    }
+    for (h, n) in &mine.sizes {
+        out.sizes.entry(*h).or_insert(*n);
     }
     for r in &mine.roots {
         if !out.roots.contains(r) {

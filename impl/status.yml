@@ -379,12 +379,12 @@ entries:
       (bash impl/protocol/gen.sh), lié par le Nœud et le Connecteur.
   emergency.EmergencyBlockEntry:
     kind: schema
-    status: in_progress
+    status: done
     owner: claude-code
     tests:
       - schemas::every_generated_table_builds_and_verifies
     notes: >-
-      Ajout du 2026-12-10 : champ size (uint32, 0 = inconnue) — régénérer les types (bash impl/protocol/gen.sh).
+      Ajout du 2026-12-10 : champ size (uint32, 0 = inconnue), généré en size_ par flatc ; s3m_protocol::emergency::Manifest.sizes.
       Type Rust généré par flatc 23.5.26 dans impl/protocol/src/generated
       (bash impl/protocol/gen.sh), lié par le Nœud et le Connecteur.
   emergency.EmergencyManifest:
@@ -660,12 +660,12 @@ entries:
       (bash impl/protocol/gen.sh), lié par le Nœud et le Connecteur.
   node.NodeConfig:
     kind: schema
-    status: in_progress
+    status: done
     owner: claude-code
     tests:
       - schemas::every_generated_table_builds_and_verifies
     notes: >-
-      Ajout du 2026-12-10 : emergency_reserve_rate (uint16, 100 = 1 %) et emergency_per_depositor_bytes (1 Gio) ; emergency_backup_capacity ignoré — régénérer les types (bash impl/protocol/gen.sh).
+      Ajout du 2026-12-10 : emergency_reserve_rate (uint16, 100 = 1 %) et emergency_per_depositor_bytes (1 Gio) ; emergency_backup_capacity ignoré ; types régénérés.
       Type Rust généré par flatc 23.5.26 dans impl/protocol/src/generated
       (bash impl/protocol/gen.sh), lié par le Nœud et le Connecteur.
   node.NodeManifest:

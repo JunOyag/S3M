@@ -13,6 +13,7 @@ fn manifest(base: u8, ts: u64, root: u8, partner: u8) -> Manifest {
             port: 4001,
         }],
         blocks: vec![([root; 32], p)],
+        sizes: [([root; 32], 65_536)].into_iter().collect(),
         roots: vec![RootChange {
             timestamp: ts,
             new_root: [root; 32],
@@ -113,4 +114,35 @@ fn deposit_and_release_signatures_are_bound_to_their_inputs() {
         &hashes[..32],
         &signature
     ));
+}
+
+/// Suivi côté Connecteur (`protocols.espace-secours#suivi-connecteur`) :
+/// blocs pas encore repris par le Nœud principal, par Nœud de secours,
+/// avec leur volume ; la taille survit à la fusion et à l'aller-retour.
+#[test]
+fn blocks_not_taken_are_counted_per_rescue_node_with_their_size() {
+    let mut m = manifest(2, 10, 3, 4);
+    let q = [5; 32];
+    m.partners.push(Partner {
+        node_id: q,
+        ip: String::new(),
+        port: 0,
+    });
+    m.blocks.push(([6; 32], q));
+    m.blocks.push(([8; 32], [4; 32]));
+    m.sizes.insert([8; 32], 1000);
+    // [6; 32] : taille inconnue (dépôt antérieur).
+    let all = m.not_taken_by_partner(&|_| false);
+    assert_eq!(all, vec![([4; 32], 2, 65_536 + 1000), (q, 1, 0)]);
+    let some = m.not_taken_by_partner(&|h| *h == [3; 32] || *h == [6; 32]);
+    assert_eq!(some, vec![([4; 32], 1, 1000)]);
+    assert!(m.not_taken_by_partner(&|_| true).is_empty());
+    let back = decode_manifest(&encode_manifest(&m)).unwrap();
+    assert_eq!(back.sizes, m.sizes);
+    let mut other = manifest(2, 11, 9, 4);
+    other.sizes.insert([3; 32], 1);
+    let merged = merge_manifest(Some(&m), &other);
+    assert_eq!(merged.sizes.get(&[8; 32]), Some(&1000));
+    assert_eq!(merged.sizes.get(&[3; 32]), Some(&65_536), "taille déjà connue gardée");
+    assert_eq!(merged.sizes.get(&[9; 32]), Some(&65_536));
 }
