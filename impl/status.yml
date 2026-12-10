@@ -716,7 +716,7 @@ entries:
       (bash impl/protocol/gen.sh), lié par le Nœud et le Connecteur.
   protocols.acces-applicatif:
     kind: narrative
-    status: done
+    status: in_progress
     owner: claude-code
     tests:
       - access::paths_resolve_through_directories
@@ -730,6 +730,7 @@ entries:
       - folder_sync::changes_are_read_after_two_quiet_seconds
       - cloud_folder::folder_shows_placeholders_hydrates_and_records_local_changes
     notes: >-
+      Spec du 2026-12-10, à implémenter : #mode-web (réglage `web`, tableau de bord seul, ni lecteur ni dossier synchronisé).
       Moteur (access.rs, drive.rs : vue fusionnée distant + modifications
       locales journalisées, synchronisation copy-on-write puis CommitRoot) et
       backend WinFsp (winfsp_backend.rs, feature mount) livrés et essayés de
