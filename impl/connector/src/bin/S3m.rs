@@ -845,6 +845,10 @@ fn main() {
                 } else if e.id == *id.files.id() {
                     if let Some(m) = id.shared.as_ref().and_then(|s| daemon::files_location(s)) {
                         open(&m);
+                    } else if let Some(u) = &id.url {
+                        // Accès web : l'Explorateur du tableau de bord.
+                        let sep = if u.contains('#') { '&' } else { '#' };
+                        open(&format!("{u}{sep}page=explorateur"));
                     }
                 } else if let Some(sh) = &id.shared {
                     if e.id == *id.sync.id() {
