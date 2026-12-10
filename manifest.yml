@@ -1344,7 +1344,7 @@ pages:
     path: 07-deploiement/packaging.md
     title: "Packaging & Interface (Dashboards)"
     section: "§7.3"
-    refs: [protocols.write-queue, protocols.espace-secours, securite.blacklist-fraude]
+    refs: [protocols.write-queue, protocols.espace-secours, securite.blacklist-fraude, protocols.acces-applicatif]
 
 
   - id: deploiement.pseudos
