@@ -2,10 +2,11 @@
 //! (Phase 4). Réf. spec : docs/04-protocols/espace-secours.md.
 //!
 //! - **En tant que partenaire de secours** : un Nœud accepte des dépôts
-//!   d'urgence de tiers dans la limite de `U_backup` déposants,
-//!   `E_secours = U_backup × Q_max / n_secours` octets et
-//!   `Q_max / n_secours` par déposant ; une identité VDF ne tient qu'une
-//!   clé de secours à la fois ; libération signée, sans rejeu ; purge des
+//!   d'urgence de tiers dans la limite de
+//!   `E_secours = taux × volume total` (1 % par défaut,
+//!   `#dimensionnement`), du plafond par déposant (1 Gio par défaut) et de
+//!   la place libre sur ses volumes ; une identité VDF ne tient qu'une clé
+//!   de secours à la fois ; libération signée, sans rejeu ; purge des
 //!   dépôts oubliés après 15 552 000 s.
 //! - **Au retour du Nœud hébergeur** : il recalcule `emergency_dht_key` pour
 //!   chaque Utilisateur rattaché, récupère les blocs et les intègre par
@@ -23,16 +24,30 @@ use crate::quota_sync::{integrate, Integration, PendingWrite};
 pub const DEPOSIT_RETENTION_S: u64 = 15_552_000;
 const GIB: u64 = 1 << 30;
 
+/// Taux de réserve par défaut, en dix-millièmes du volume total (1 %).
+pub const DEFAULT_RATE_BP: u16 = 100;
+/// Taux maximal (10 %).
+pub const MAX_RATE_BP: u16 = 1000;
+/// Pas de réglage du taux (0,1 %).
+pub const RATE_STEP_BP: u16 = 10;
+
 /// Erreurs d'admission.
 #[derive(Debug, PartialEq, Eq, thiserror::Error)]
 pub enum ReservationError {
-    #[error("capacité d'accueil atteinte")]
-    TooManyUsers,
     #[error("espace réservé au secours épuisé")]
     NoSpace,
+    #[error("plafond du déposant atteint")]
+    DepositorCap,
+    #[error("place libre insuffisante sur les volumes")]
+    DiskFull,
     #[error("identité VDF déjà liée à une autre clé de secours")]
     IdentityInUse,
 }
+
+/// Taux refusé (hors de 0 à 10 %, ou pas un multiple de 0,1 %).
+#[derive(Debug, PartialEq, Eq, thiserror::Error)]
+#[error("taux de réserve invalide : de 0 à 10 %, par pas de 0,1 %")]
+pub struct InvalidRate;
 
 /// Dépôt d'un Utilisateur en détresse, identifié par sa clé de secours.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -48,82 +63,126 @@ pub struct Depositor {
     pub last_release: u64,
 }
 
-fn default_max_users() -> u32 {
-    20
+fn default_rate() -> u16 {
+    DEFAULT_RATE_BP
 }
 fn default_per_depositor() -> u64 {
     GIB
 }
 
-/// Réserve d'accueil pour tiers en détresse.
+/// Réserve d'accueil pour tiers en détresse
+/// (`protocols.espace-secours#dimensionnement`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct EmergencyReserve {
-    /// `U_backup`.
-    #[serde(default = "default_max_users")]
-    pub max_users: u32,
-    /// `E_secours`.
+    /// Taux de réserve en dix-millièmes du volume total (100 = 1 %).
+    #[serde(default = "default_rate")]
+    pub rate_bp: u16,
+    /// `E_secours = rate_bp × volume total / 10 000` (calculé).
+    #[serde(default)]
     pub reserved_bytes: u64,
-    /// `Q_max / n_secours`.
+    /// Plafond par déposant (`Q_max / n_secours` par défaut).
     #[serde(default = "default_per_depositor")]
     pub per_depositor_bytes: u64,
+    /// Volume total du Nœud (somme des capacités des volumes actifs).
+    #[serde(default)]
+    pub capacity_bytes: u64,
+    /// Ancien `U_backup` (avant le 2026-12-10), lu une fois pour la reprise.
+    #[serde(default, skip_serializing)]
+    max_users: Option<u32>,
     /// Par `emergency_pub` (hex).
     #[serde(default)]
     depositors: BTreeMap<String, Depositor>,
 }
 
 impl Default for EmergencyReserve {
-    /// Valeurs par défaut : `U_backup = 20`, 1 Gio par déposant, 20 Gio.
+    /// Valeurs par défaut : 1 % du volume total, 1 Gio par déposant.
     fn default() -> Self {
-        Self::with_cap(20, GIB)
+        Self {
+            rate_bp: DEFAULT_RATE_BP,
+            reserved_bytes: 0,
+            per_depositor_bytes: GIB,
+            capacity_bytes: 0,
+            max_users: None,
+            depositors: BTreeMap::new(),
+        }
     }
 }
 
 impl EmergencyReserve {
-    /// Réserve sans plafond par déposant.
-    pub fn new(max_users: u32, reserved_bytes: u64) -> Self {
+    /// Réserve de taille fixe (sans volume connu), plafond par déposant
+    /// `per_depositor_bytes`.
+    pub fn new(reserved_bytes: u64, per_depositor_bytes: u64) -> Self {
         Self {
-            max_users,
             reserved_bytes,
-            per_depositor_bytes: u64::MAX,
-            depositors: BTreeMap::new(),
-        }
-    }
-
-    /// Réserve dimensionnée : `E_secours = U_backup × par déposant`.
-    pub fn with_cap(max_users: u32, per_depositor_bytes: u64) -> Self {
-        Self {
-            max_users,
-            reserved_bytes: u64::from(max_users).saturating_mul(per_depositor_bytes),
             per_depositor_bytes,
-            depositors: BTreeMap::new(),
+            ..Self::default()
         }
     }
 
-    /// Change les limites (les dépôts en place sont conservés).
-    pub fn set_limits(&mut self, max_users: u32, per_depositor_bytes: u64) {
-        self.max_users = max_users;
+    /// Réserve au taux `rate_bp` d'un volume total `capacity_bytes`.
+    pub fn with_rate(rate_bp: u16, capacity_bytes: u64) -> Self {
+        let mut r = Self {
+            rate_bp,
+            ..Self::default()
+        };
+        r.set_capacity(capacity_bytes);
+        r
+    }
+
+    /// `E_secours` pour un taux et un volume total.
+    pub fn reserve_for(rate_bp: u16, capacity_bytes: u64) -> u64 {
+        (u128::from(capacity_bytes) * u128::from(rate_bp) / 10_000) as u64
+    }
+
+    /// Nouveau volume total : `E_secours` recalculé.
+    pub fn set_capacity(&mut self, capacity_bytes: u64) {
+        self.capacity_bytes = capacity_bytes;
+        self.reserved_bytes = Self::reserve_for(self.rate_bp, capacity_bytes);
+    }
+
+    /// Change le taux et le plafond par déposant (les dépôts en place sont
+    /// conservés, même au-delà de la nouvelle réserve).
+    pub fn set_limits(&mut self, rate_bp: u16, per_depositor_bytes: u64) -> Result<(), InvalidRate> {
+        if rate_bp > MAX_RATE_BP || !rate_bp.is_multiple_of(RATE_STEP_BP) {
+            return Err(InvalidRate);
+        }
+        self.rate_bp = rate_bp;
         self.per_depositor_bytes = per_depositor_bytes;
-        self.reserved_bytes = u64::from(max_users).saturating_mul(per_depositor_bytes);
+        self.set_capacity(self.capacity_bytes);
+        Ok(())
+    }
+
+    /// Reprise d'une réserve enregistrée avant le 2026-12-10 : « 0
+    /// utilisateur accueilli » devient un taux de 0 %.
+    pub fn migrate_legacy(&mut self) {
+        if self.max_users.take() == Some(0) {
+            self.rate_bp = 0;
+            self.set_capacity(self.capacity_bytes);
+        }
+    }
+
+    /// Espace occupé au-delà de la réserve (taux abaissé) : aucun nouveau
+    /// dépôt tant que c'est le cas.
+    pub fn over_reserve(&self) -> bool {
+        self.used_bytes() > self.reserved_bytes
     }
 
     /// Accepte un dépôt de `bytes` pour l'Utilisateur `user` (identifié par
-    /// sa clé de secours, jamais par un Connecteur).
-    pub fn accept(&mut self, user: [u8; 32], bytes: u64) -> Result<(), ReservationError> {
+    /// sa clé de secours, jamais par un Connecteur), `free_bytes` étant la
+    /// place encore libre sur les volumes.
+    pub fn accept(&mut self, user: [u8; 32], bytes: u64, free_bytes: u64) -> Result<(), ReservationError> {
+        if self.used_bytes().saturating_add(bytes) > self.reserved_bytes {
+            return Err(ReservationError::NoSpace);
+        }
         let k = hex::encode(user);
-        if !self.depositors.contains_key(&k) && self.depositors.len() as u32 >= self.max_users {
-            return Err(ReservationError::TooManyUsers);
+        let held = self.depositors.get(&k).map_or(0, |d| d.bytes);
+        if held.saturating_add(bytes) > self.per_depositor_bytes {
+            return Err(ReservationError::DepositorCap);
         }
-        if self.used_bytes() + bytes > self.reserved_bytes {
-            return Err(ReservationError::NoSpace);
+        if bytes > free_bytes {
+            return Err(ReservationError::DiskFull);
         }
-        let d = self.depositors.entry(k).or_default();
-        if d.bytes + bytes > self.per_depositor_bytes {
-            if d.bytes == 0 {
-                self.depositors.remove(&hex::encode(user));
-            }
-            return Err(ReservationError::NoSpace);
-        }
-        d.bytes += bytes;
+        self.depositors.entry(k).or_default().bytes += bytes;
         Ok(())
     }
 
@@ -134,6 +193,7 @@ impl EmergencyReserve {
         user: [u8; 32],
         identity: &[u8; 32],
         bytes: u64,
+        free_bytes: u64,
         now: u64,
     ) -> Result<(), ReservationError> {
         let (k, id) = (hex::encode(user), hex::encode(identity));
@@ -144,7 +204,7 @@ impl EmergencyReserve {
         {
             return Err(ReservationError::IdentityInUse);
         }
-        self.accept(user, bytes)?;
+        self.accept(user, bytes, free_bytes)?;
         let d = self.depositors.get_mut(&k).expect("accepté");
         d.identity = id;
         d.last_deposit = now;

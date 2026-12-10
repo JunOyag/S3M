@@ -289,10 +289,13 @@ const LABELS = {
 
   // ---- Espace de secours (Nœud)
   "espace de secours": ["Espace de secours", "Place réservée à d'autres utilisateurs dont le Nœud est momentanément injoignable."],
-  "utilisateurs accueillis": ["Utilisateurs accueillis", "En cours / au plus."],
-  "utilisateurs accueillis au plus": ["Utilisateurs accueillis au plus", "0 pour ne rien accueillir."],
+  "utilisateurs accueillis": ["Utilisateurs accueillis", "Utilisateurs dont des dépôts sont gardés ici."],
+  "taux de réserve (%)": ["Taux de réserve (%)", "Part du volume total réservée aux dépôts d'urgence (1 % par défaut, de 0 à 10 %)."],
   "espace par utilisateur (Gio)": ["Espace par utilisateur (Gio)", ""],
-  "espace réservé (octets)": ["Espace réservé", "Utilisateurs au plus × espace par utilisateur."],
+  "espace réservé (octets)": ["Espace réservé", "Taux de réserve × volume total."],
+  "place libre sur les volumes (octets)": ["Place libre sur les volumes", "Un dépôt est refusé s'il n'y a plus la place de l'écrire."],
+  "blocs non repris par votre Nœud": ["Blocs non repris par votre Nœud", "Blocs déposés chez des Nœuds de secours pendant une absence de votre Nœud et pas encore repris par lui."],
+  "volume (octets, blocs)": ["Volume", "Volume et nombre de blocs gardés par ce Nœud de secours."],
   "espace occupé (octets)": ["Espace occupé", ""],
   "plafond par utilisateur (octets)": ["Plafond par utilisateur", ""],
   "déposants": ["Utilisateurs accueillis", ""],
@@ -799,6 +802,12 @@ const DUR_KEY = /\((s|secondes)\)$/;
 const DAYS_KEY = /\((jours|j)\)$/;
 
 function fmt(k, v) {
+  // `… (octets, blocs)` : [octets, blocs] → « 128 Ko (2 blocs) ».
+  if (Array.isArray(v) && v.length === 2 && k && /\(octets, blocs\)$/.test(k)) {
+    const n = T(v[1] === 1 ? "emergency.one_block" : "emergency.n_blocks", { n: v[1] });
+    // Taille inconnue (dépôt antérieur) : nombre de blocs seul.
+    return v[0] > 0 ? bytes(v[0]) + " (" + n + ")" : n;
+  }
   if (typeof v === "number" && k) {
     if (DUR_KEY.test(k)) return humanDuration(v);
     if (DAYS_KEY.test(k)) return humanDuration(v * 86400);
@@ -1616,6 +1625,14 @@ function actionForm(a, done) {
     }
     if (tip) l.title = tip;
     if (type === "durée") l.title = (tip ? tip + "\n" : "") + DUR_HELP;
+    // `inactifs` : { champ: explication } — champ grisé, non modifiable,
+    // l'explication en infobulle.
+    const off = (a["inactifs"] || {})[name];
+    if (off) {
+      i.disabled = true;
+      l.classList.add("inactive");
+      l.title = off;
+    }
     f.appendChild(l);
     return i;
   });
@@ -1633,6 +1650,8 @@ function actionForm(a, done) {
   if (scanned) f.appendChild(scanButton(scanned));
   const b = el("button", a["libellé"], a["style"]);
   b.type = "submit";
+  // Tous les champs inactifs : rien à envoyer.
+  if (inputs.length && inputs.every((x) => x.disabled)) b.disabled = true;
   f.appendChild(b);
   f.addEventListener("submit", async (ev) => {
     ev.preventDefault();
