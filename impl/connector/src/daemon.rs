@@ -781,9 +781,15 @@ pub struct Shared {
     pub wake: tokio::sync::Notify,
     /// Synchronisation en cours.
     pub syncing: std::sync::atomic::AtomicBool,
-    /// Synchronisation demandée par [`sync_now`] : une tâche tourne déjà, elle
+    /// Synchronisation demandée par [`sync_now`] : la tâche qui tourne
     /// refera un tour (jamais une tâche par fichier).
     pub sync_requested: std::sync::atomic::AtomicBool,
+    /// Tâche de [`sync_now`] en cours.
+    pub sync_running: std::sync::atomic::AtomicBool,
+    /// Une seule [`sync_drive`] à la fois (tâche de [`sync_now`] et
+    /// surveillance) : deux envois d'avance simultanés enverraient chacun
+    /// les mêmes fichiers.
+    pub sync_gate: Mutex<()>,
     pub user_entry: Mutex<UserEntryState>,
     pub attach: Mutex<AttachState>,
     /// Client DHT (si `dht_bootstrap`), pour relire l'entrée du Nœud.
@@ -2240,14 +2246,25 @@ pub fn sync_now(sh: &Arc<Shared>) {
     sh.scheduler.lock().unwrap().sync_now();
     // Une seule tâche à la fois : les demandes reçues pendant un tour (un
     // dossier importé en fait une par fichier) en font faire un de plus.
-    if sh.sync_requested.swap(true, SeqCst) {
+    // « Demandée » et « en cours » sont deux états distincts : la tâche
+    // efface la demande au début de chaque tour, tout en restant en cours.
+    sh.sync_requested.store(true, SeqCst);
+    if sh.sync_running.swap(true, SeqCst) {
         return;
     }
     spawn_tracked(&sh.clone(), async move {
-        while sh.sync_requested.swap(false, SeqCst) {
-            watch_once(&sh).await;
-            let s2 = sh.clone();
-            let _ = tokio::task::spawn_blocking(move || sync_drive(&s2)).await;
+        loop {
+            while sh.sync_requested.swap(false, SeqCst) {
+                watch_once(&sh).await;
+                let s2 = sh.clone();
+                let _ = tokio::task::spawn_blocking(move || sync_drive(&s2)).await;
+            }
+            sh.sync_running.store(false, SeqCst);
+            // Demande arrivée entre le dernier tour et la fin : reprise ici,
+            // sauf si une nouvelle tâche s'en charge déjà.
+            if !sh.sync_requested.load(SeqCst) || sh.sync_running.swap(true, SeqCst) {
+                break;
+            }
         }
     });
 }
@@ -3715,6 +3732,7 @@ fn send_releases(sh: &Shared, drive: &mut crate::drive::Drive) {
 
 pub fn sync_drive(sh: &Shared) -> Option<Result<usize, DriveError>> {
     let d = sh.drive.as_ref()?;
+    let _gate = sh.sync_gate.lock().unwrap_or_else(|e| e.into_inner());
     use std::sync::atomic::Ordering::Relaxed;
     {
         let mut drive = d.lock().unwrap();
@@ -4380,6 +4398,8 @@ pub async fn start(
         device_id,
         syncing: Default::default(),
         sync_requested: Default::default(),
+        sync_running: Default::default(),
+        sync_gate: Mutex::new(()),
         user_entry: Mutex::new(UserEntryState::default()),
         attach: Mutex::new(AttachState::default()),
         dht: std::sync::OnceLock::new(),
