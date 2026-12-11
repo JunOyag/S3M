@@ -3524,24 +3524,25 @@ fn state_path(c: &Config) -> PathBuf {
 }
 
 /// Sauvegarde l'état courant.
-/// Mesures de flux et d'espace (`protocols.mesures-flux`) : capacités
-/// échantillonnées à chaque tour ; comptes de dispersion recopiés et
-/// registre enregistré toutes les 5 minutes.
-fn usage_tick(sh: &Shared, d: &DispersalState, now: u64, every_5_min: bool) {
-    let counts = every_5_min.then(|| crate::usage::DispersalCounts::of(d));
+/// Mesures (`protocols.mesures-flux`) : comptes de dispersion recopiés après
+/// les contrôles et après chaque cycle de dispersion.
+fn usage_counts(sh: &Shared, d: &DispersalState) {
+    let counts = crate::usage::DispersalCounts::of(d);
+    let book = sh.service.lock().unwrap().usage.clone();
+    book.lock().unwrap().counts = counts;
+}
+
+/// Mesures : capacités échantillonnées toutes les 30 s, indépendamment du
+/// tour de maintenance (qui peut durer plusieurs minutes) ; registre
+/// enregistré toutes les 5 minutes.
+fn usage_tick(sh: &Shared, now: u64, save: bool) {
     let (book, view) = {
         let s = sh.service.lock().unwrap();
         (s.usage.clone(), crate::usage::ServiceView::of(&s))
     };
     let mut b = book.lock().unwrap();
-    if let Some(c) = counts {
-        b.counts = c;
-    }
-    if b.counts.users.is_empty() && b.counts.partners.is_empty() {
-        b.counts = crate::usage::DispersalCounts::of(d);
-    }
     b.sample(now, &view);
-    if every_5_min {
+    if save {
         if let Err(e) = b.save(&sh.config.data_dir) {
             eprintln!("saving usage measures: {e}");
         }
@@ -3769,6 +3770,13 @@ pub async fn start_with(
         .pointer
         .as_deref()
         .and_then(|p| hex::decode(p).ok());
+    // Comptes de dispersion des mesures dès le démarrage, sans attendre la
+    // fin du premier tour de maintenance (`protocols.mesures-flux#noeud`).
+    {
+        let counts = crate::usage::DispersalCounts::of(&dispersal);
+        let book = service.lock().unwrap().usage.clone();
+        book.lock().unwrap().counts = counts;
+    }
     let shared = Arc::new(Shared {
         service,
         addrs: Arc::new(Mutex::new(addrs)),
@@ -4009,6 +4017,16 @@ pub async fn start_with(
         });
     }
     let sh = shared.clone();
+    let usage_clock = clock.clone();
+    tokio::spawn(async move {
+        let mut n: u64 = 0;
+        loop {
+            tokio::time::sleep(Duration::from_secs(30)).await;
+            n += 1;
+            usage_tick(&sh, usage_clock(), n.is_multiple_of(10));
+        }
+    });
+    let sh = shared.clone();
     tokio::spawn(async move {
         let mut tick: u64 = 0;
         let mut last = (clock(), std::time::Instant::now());
@@ -4088,6 +4106,7 @@ pub async fn start_with(
                     )
                     .await;
                     *sh.last_upkeep.lock().unwrap() = Some((now, up));
+                    usage_counts(&sh, &d);
                     // Opérations différées arrivées à échéance (rotation, purge, retrait du 2FA).
                     run_due_node_ops(&sh, crate::daemon::unix_now());
                     refresh_capacity(&sh);
@@ -4115,6 +4134,7 @@ pub async fn start_with(
                     }
                     let report =
                         run_cycle(&sh.service, &mut d, &fabric, &sh.config.dispersal, now).await;
+                    usage_counts(&sh, &d);
                     let erased = crate::dispersal_engine::purge_released(&sh.service, &mut d, now);
                     if erased > 0 {
                         crate::daemon::note(
@@ -4132,7 +4152,6 @@ pub async fn start_with(
                     persist_dispersal(&sh, &mut d, now, false);
                     *sh.last_cycle.lock().unwrap() = Some((now, report));
                 }
-                usage_tick(&sh, &d, now, tick.is_multiple_of(10));
             }
             if tick.is_multiple_of(120) {
                 let _ = refresh_successors(&sh.service, &fabric.dht).await;

@@ -911,6 +911,7 @@ entries:
       - usage::rescue_fetch_counts_down_and_pending
       - usage::book_survives_save_and_load
       - exchange::usage_report_is_the_users_share_only
+      - usage::dispersal_state_feeds_dispersed_and_partner_fragments
       - usage::kinds_follow_credential_and_body
       - usage::host_link_partner_latency_and_rescue_deposits
       - usage::prune_drops_idle_rescue_nodes_and_left_hosts

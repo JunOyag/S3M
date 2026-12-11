@@ -119,7 +119,7 @@ function nodeModel(d) {
     const n = (d.devices || []).length;
     const f = sumFlows((d.devices || []).map((x) => x.flow));
     m.devices.push({ key: "device:all", title: tr("Connecteurs"), badge: T("flux.n_devices", { n }), lines: flowLines(f), details: [], charts: [] });
-    m.links.push({ from: "device:all", to: "host:self", flow: f, latency_ms: 0, key: "link:device:all" });
+    m.links.push({ from: "device:all", to: "host:self", flow: f, latency_ms: 0, key: "link:device:all", chip: true });
   } else {
     for (const x of d.devices || []) {
       const key = "device:" + x.peer;
@@ -131,7 +131,7 @@ function nodeModel(d) {
         details: [[tr("Appareil"), x.peer], [tr("Adresse IP"), x.ip || "—"], [tr("Pays"), x.country || "—"], [tr("Latence"), ms(x.latency_ms)]],
         charts: [],
       });
-      m.links.push({ from: key, to: "host:self", flow: x.flow, latency_ms: x.latency_ms, key: "link:" + key });
+      m.links.push({ from: key, to: "host:self", flow: x.flow, latency_ms: x.latency_ms, key: "link:" + key, chip: m.devices.length <= 3 });
     }
   }
   const h = d.host || {};
@@ -174,7 +174,7 @@ function hostCard(key, title, role, maintenance, h, total) {
     lines: [
       tr("utilisée") + " " + blocks(h.used_blocks),
       tr("disponible") + " " + blocks(free),
-      tr("dispersée") + " " + blocks(h.dispersed_blocks) + " — " + tr("cible") + " 3 × " + pct(h.dispersed_blocks || 0, target),
+      tr("dispersée") + " " + blocks(h.dispersed_blocks) + " — " + T("flux.of_target", { pct: pct(h.dispersed_blocks || 0, target) }),
       tr("non dispersée") + " " + blocks(h.undispersed_blocks),
     ],
     off: h.off,
@@ -217,6 +217,8 @@ function topPartners(m, parts, host) {
   parts.sort((a, b) => b.volume - a.volume);
   const shown = expanded ? parts : parts.slice(0, TOP_PARTNERS);
   for (const p of shown) {
+    const f = p.flow || {};
+    p.lines = [...p.lines, "↑ " + bytes(f.up_24h) + "  ↓ " + bytes(f.down_24h) + " " + tr("sur 24 h") + (f.rate_up || f.rate_down ? " · " + rate((f.rate_up || 0) + (f.rate_down || 0)) : "")];
     m.partners.push(p);
     m.links.push({ from: host, to: p.key, flow: p.flow, latency_ms: p.latency_ms, key: "link:" + p.key });
   }
@@ -256,7 +258,7 @@ function connectorModel(d) {
     const card = hostCard(key, h.name || short(h.node_id), role, h.maintenance, h, false);
     card.off = !h.reachable;
     m.hosts.push(card);
-    if (h.reachable) m.links.push({ from: "device:self", to: key, flow: h.link, latency_ms: h.link && h.link.latency_ms, key: "link:" + key, charts: flowCharts(h.link) });
+    if (h.reachable) m.links.push({ from: "device:self", to: key, flow: h.link, latency_ms: h.link && h.link.latency_ms, key: "link:" + key, charts: flowCharts(h.link), chip: true });
     if (!h.reachable) continue;
     const parts = (h.partners || []).map((p) => ({
       key: "partner:" + p.node_id,
@@ -303,6 +305,14 @@ function cardNode(c) {
     n.append(m);
   }
   for (const l of c.lines || []) n.append(el("div", "l", l));
+  n.addEventListener("mouseenter", () => {
+    hovered = c.key;
+    drawLinks();
+  });
+  n.addEventListener("mouseleave", () => {
+    hovered = null;
+    drawLinks();
+  });
   n.addEventListener("click", () => {
     if (c.others) {
       expanded = true;
@@ -331,21 +341,47 @@ function cardByKey(key) {
   return document.querySelector('.card[data-key="' + CSS.escape(key) + '"]');
 }
 
+// Liens : départs répartis sur la hauteur de la carte source (dans l'ordre
+// des cibles), deux traits côte à côte (montant, descendant) d'épaisseur
+// liée au débit. Seuls les liens `chip` portent une étiquette, encadrée au
+// milieu de l'espace entre colonnes ; les autres donnent leurs chiffres dans
+// la carte de destination.
+let hovered = null;
 function drawLinks() {
   const svg = document.getElementById("links");
-  const stage = document.getElementById("stage").getBoundingClientRect();
+  const stageEl = document.getElementById("stage");
+  const stage = stageEl.getBoundingClientRect();
   svg.setAttribute("width", stage.width);
   svg.setAttribute("height", stage.height);
   svg.replaceChildren();
+  stageEl.querySelectorAll(".chip").forEach((c) => c.remove());
   const ns = "http://www.w3.org/2000/svg";
-  const max = Math.max(1, ...model.links.map((l) => (l.flow ? (l.flow.rate_up || 0) + (l.flow.rate_down || 0) : 0)));
-  const width = (r) => 1.5 + (7 * Math.log10(1 + (r || 0))) / Math.log10(1 + max);
-  for (const l of model.links) {
+  const live = model.links.filter((l) => {
     const a = cardByKey(l.from);
     const b = cardByKey(l.to);
-    if (!a || !b || a.classList.contains("off") || b.classList.contains("off")) continue;
-    const ra = a.getBoundingClientRect();
-    const rb = b.getBoundingClientRect();
+    return a && b && !a.classList.contains("off") && !b.classList.contains("off");
+  });
+  const max = Math.max(1, ...live.map((l) => (l.flow ? Math.max(l.flow.rate_up || 0, l.flow.rate_down || 0) : 0)));
+  const width = (r) => 1.5 + (6 * Math.log10(1 + (r || 0))) / Math.log10(1 + max);
+  // Ordre des cibles de chaque source, pour répartir les départs.
+  const bySource = new Map();
+  for (const l of live.filter((x) => !x.vertical)) {
+    if (!bySource.has(l.from)) bySource.set(l.from, []);
+    bySource.get(l.from).push(l);
+  }
+  const startY = new Map();
+  for (const [from, list] of bySource) {
+    const ra = cardByKey(from).getBoundingClientRect();
+    list.sort((x, y) => cardByKey(x.to).getBoundingClientRect().top - cardByKey(y.to).getBoundingClientRect().top);
+    const pad = Math.min(18, ra.height / 4);
+    list.forEach((l, i) => {
+      const y = list.length === 1 ? ra.top + ra.height / 2 : ra.top + pad + ((ra.height - 2 * pad) * i) / (list.length - 1);
+      startY.set(l.key, y - stage.top);
+    });
+  }
+  for (const l of live) {
+    const ra = cardByKey(l.from).getBoundingClientRect();
+    const rb = cardByKey(l.to).getBoundingClientRect();
     let x1, y1, x2, y2, d;
     if (l.vertical) {
       x1 = ra.left + ra.width / 2 - stage.left;
@@ -355,7 +391,7 @@ function drawLinks() {
       d = (o) => `M${x1 + o},${y1} L${x2 + o},${y2}`;
     } else {
       x1 = ra.right - stage.left;
-      y1 = ra.top + ra.height / 2 - stage.top;
+      y1 = startY.get(l.key);
       x2 = rb.left - stage.left;
       y2 = rb.top + rb.height / 2 - stage.top;
       const mx = (x1 + x2) / 2;
@@ -364,35 +400,50 @@ function drawLinks() {
     const f = l.flow || {};
     const wu = width(f.rate_up);
     const wd = width(f.rate_down);
-    for (const [cls, w, o] of [["up", wu, -(wd / 2 + 1)], ["down", wd, wu / 2 + 1]]) {
+    const focus = selected === l.key || (hovered && (hovered === l.from || hovered === l.to));
+    const dim = hovered && !focus;
+    for (const [color, w, o] of [["var(--up)", wu, -(wd / 2 + 0.5)], ["var(--down)", wd, wu / 2 + 0.5]]) {
       const p = document.createElementNS(ns, "path");
       p.setAttribute("d", d(o));
       p.setAttribute("fill", "none");
-      p.setAttribute("stroke", cls === "up" ? "var(--up)" : "var(--down)");
+      p.setAttribute("stroke", color);
       p.setAttribute("stroke-width", w);
-      p.setAttribute("opacity", selected === l.key ? "1" : ".75");
+      p.setAttribute("stroke-linecap", "round");
+      p.setAttribute("opacity", focus ? "1" : dim ? ".15" : ".6");
       svg.append(p);
     }
     const hit = document.createElementNS(ns, "path");
     hit.setAttribute("d", d(0));
     hit.setAttribute("class", "hit");
-    hit.setAttribute("stroke-width", 16);
+    hit.setAttribute("stroke-width", 14);
     hit.setAttribute("fill", "none");
+    const tip = document.createElementNS(ns, "title");
+    tip.textContent = linkText(l).join("\n");
+    hit.append(tip);
     hit.addEventListener("click", () => open(l.key));
     svg.append(hit);
-    const t = document.createElementNS(ns, "text");
-    t.setAttribute("class", "label");
-    t.setAttribute("x", (x1 + x2) / 2);
-    t.setAttribute("y", (y1 + y2) / 2 - 8);
-    t.setAttribute("text-anchor", "middle");
-    const parts = [];
-    if (l.label) parts.push(l.label);
-    if (l.latency_ms) parts.push(ms(l.latency_ms));
-    if (f.rate_up || f.rate_down) parts.push("↑ " + rate(f.rate_up) + " ↓ " + rate(f.rate_down));
-    parts.push(tr("24 h") + " ↑ " + bytes(f.up_24h) + " ↓ " + bytes(f.down_24h));
-    t.textContent = parts.join(" · ");
-    svg.append(t);
+    if (l.chip) {
+      const c = el("div", "chip" + (dim ? " dim" : ""));
+      for (const line of linkText(l)) c.append(el("div", null, line));
+      c.addEventListener("click", () => open(l.key));
+      stageEl.append(c);
+      const cx = (x1 + x2) / 2;
+      const cy = (y1 + y2) / 2;
+      c.style.left = cx - c.offsetWidth / 2 + "px";
+      c.style.top = cy - c.offsetHeight - 6 + "px";
+    }
   }
+}
+
+// Chiffres d'un lien : latence, débits actuels, volumes sur 24 h.
+function linkText(l) {
+  const f = l.flow || {};
+  const out = [];
+  if (l.label) out.push(l.label);
+  if (l.latency_ms) out.push(tr("latence") + " " + ms(l.latency_ms));
+  if (f.rate_up || f.rate_down) out.push("↑ " + rate(f.rate_up) + "  ↓ " + rate(f.rate_down));
+  out.push(tr("24 h") + "  ↑ " + bytes(f.up_24h) + "  ↓ " + bytes(f.down_24h));
+  return out;
 }
 
 function open(key) {
