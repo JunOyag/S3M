@@ -5249,6 +5249,12 @@ async fn always_free_tick(sh: &Shared) {
     let _ = tokio::task::block_in_place(|| free_space_action(sh, &json!({ "élément": "/" })));
 }
 
+/// Contenu local à libérer à la fermeture de S3m et au démarrage suivant une
+/// fermeture brutale (`deploiement.packaging`, « Toujours libérer l'espace »).
+pub fn frees_on_quit(sh: &Shared) -> bool {
+    sh.always_free.load(std::sync::atomic::Ordering::Relaxed) && access_mode(&sh.config) == "dossier"
+}
+
 fn set_always_free(sh: &Shared, v: &Value) -> Result<Value, String> {
     if access_mode(&sh.config) != "dossier" {
         return Err(ALWAYS_FREE_FOLDER_ONLY.into());

@@ -322,6 +322,35 @@ enum UserEvent {
     Relaunch(usize),
     /// Identité démontée (modifications restées en attente).
     Unmounted(usize, usize),
+    /// Espace libéré avant de quitter : modifications pas encore envoyées
+    /// (`None` : délai dépassé).
+    QuitReady(Option<usize>),
+}
+
+/// Délai de la libération à la fermeture, et à la fin de session Windows.
+const QUIT_FREE_LIMIT: Duration = Duration::from_secs(30);
+const SESSION_END_FREE_LIMIT: Duration = Duration::from_secs(4);
+
+/// Libère le contenu local des identités `todo` (« Toujours libérer
+/// l'espace »), en parallèle et dans la limite `limit` ; rend le nombre de
+/// modifications pas encore envoyées, `None` si le délai est dépassé.
+fn free_before_quit(todo: Vec<Arc<Shared>>, limit: Duration) -> Option<usize> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    let n = todo.len();
+    for sh in todo {
+        let tx = tx.clone();
+        std::thread::spawn(move || {
+            let (pending, msg) = daemon::prepare_unmount(&sh);
+            log(&format!("free on quit: {}", en(&msg)));
+            let _ = tx.send(pending);
+        });
+    }
+    let deadline = Instant::now() + limit;
+    let mut total = 0;
+    for _ in 0..n {
+        total += rx.recv_timeout(deadline.saturating_duration_since(Instant::now())).ok()?;
+    }
+    Some(total)
 }
 
 /// Menu de l'icône, aligné à droite du curseur (il s'ouvre vers la gauche,
@@ -852,6 +881,8 @@ fn main() {
 
     let mut tray: Option<TrayIcon> = None;
     let mut last_overall: Option<(TrayState, String)> = None;
+    // Fermeture en cours (libération de l'espace), puis faite.
+    let (mut quitting, mut freed) = (false, false);
     event_loop.run(move |event, _, flow| {
         *flow = ControlFlow::WaitUntil(Instant::now() + Duration::from_secs(2));
         let many = idents.len() > 1;
@@ -905,6 +936,14 @@ fn main() {
                     open(&url);
                 }
                 id.url = Some(url);
+                // Fermeture brutale précédente : contenu encore présent libéré.
+                if daemon::frees_on_quit(&sh) {
+                    let s2 = sh.clone();
+                    rt.spawn_blocking(move || {
+                        let (_, msg) = daemon::prepare_unmount(&s2);
+                        log(&format!("free at start: {}", en(&msg)));
+                    });
+                }
                 id.shared = Some(sh);
                 id.failed = false;
                 id.sub.raw(&id.name());
@@ -931,6 +970,7 @@ fn main() {
                         // achève la mise de côté.
                         log(&format!("node change without restart impossible (identity {}): {}", id.num, en(&e.to_string())));
                         restart_with(CHANGE_NODE_ENV, &id.dir);
+                        freed = true;
                         *flow = ControlFlow::Exit;
                     }
                 }
@@ -952,6 +992,27 @@ fn main() {
                 id.status.tr("Erreur au démarrage (voir les journaux)");
                 say(id, &format!("S3m n'a pas pu démarrer : {e}"));
             }
+            Event::UserEvent(UserEvent::QuitReady(r)) => {
+                match r {
+                    Some(0) => {}
+                    Some(n) => notify(&format!(
+                        "{n} modification(s) pas encore envoyée(s) restent lisibles sur cet ordinateur jusqu'à leur envoi."
+                    )),
+                    None => notify("Libération de l'espace interrompue après 30 s : des fichiers restent lisibles sur cet ordinateur."),
+                }
+                freed = true;
+                *flow = ControlFlow::Exit;
+            }
+            // Fin de session Windows (et fermeture) : dernière libération.
+            Event::LoopDestroyed if !freed => {
+                freed = true;
+                let todo: Vec<Arc<Shared>> =
+                    idents.iter().filter_map(|id| id.shared.clone()).filter(|s| daemon::frees_on_quit(s)).collect();
+                if !todo.is_empty() {
+                    log("session end: freeing local content");
+                    let _ = free_before_quit(todo, SESSION_END_FREE_LIMIT);
+                }
+            }
             Event::UserEvent(UserEvent::TrayMenu(x, y)) => {
                 if let Some(t) = &tray {
                     show_menu(t.window_handle() as isize, menu.hpopupmenu(), x, y);
@@ -959,8 +1020,25 @@ fn main() {
             }
             Event::UserEvent(UserEvent::Menu(e)) => {
                 if e.id == quit.id() {
+                    if quitting {
+                        return;
+                    }
                     log("stop requested");
-                    *flow = ControlFlow::Exit;
+                    let todo: Vec<Arc<Shared>> =
+                        idents.iter().filter_map(|id| id.shared.clone()).filter(|s| daemon::frees_on_quit(s)).collect();
+                    if todo.is_empty() {
+                        freed = true;
+                        *flow = ControlFlow::Exit;
+                        return;
+                    }
+                    // « Toujours libérer l'espace » : rien de lisible une fois S3m quitté.
+                    quitting = true;
+                    status.tr("Libération de l'espace…");
+                    let proxy = proxy.clone();
+                    std::thread::spawn(move || {
+                        let r = free_before_quit(todo, QUIT_FREE_LIMIT);
+                        let _ = proxy.send_event(UserEvent::QuitReady(r));
+                    });
                     return;
                 } else if let Some(&(l, _)) = lang_items.iter().find(|(_, c)| c.id() == &e.id) {
                     for (x, c) in &lang_items {
@@ -1057,6 +1135,7 @@ fn main() {
                     log(&format!("archiving requested (identity {})", id.num));
                     say(id, "Identité archivée : S3m redémarre sans elle. Rien n'est effacé ; menu « Identités archivées » pour la réactiver.");
                     restart_with(REMOVE_ENV, &id.dir);
+                    freed = true;
                     *flow = ControlFlow::Exit;
                 } else if e.id == *id.dash.id() {
                     if let Some(u) = &id.url {
