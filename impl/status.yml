@@ -304,6 +304,8 @@ entries:
       - app_lang::dashboard_default_is_the_wizard_choice_else_the_app_language
       - free_dispersed::a_file_is_freed_only_once_every_block_is_held_and_dispersed
       - free_dispersed::freeing_keeps_a_file_until_the_node_has_dispersed_it
+      - console_lang::node_console_is_english_by_default_and_follows_the_lang_option
+      - console_lang::node_dashboard_defaults_to_english
     notes: >-
       2026-12-11 : option « Libérer l'espace uniquement après dispersion
       totale » livrée (Connecteur, mode expert, décochée par défaut ; toute
@@ -315,7 +317,7 @@ entries:
       (30 s au plus), à la fin de session Windows (4 s) et au démarrage suivant
       une fermeture brutale ; modifications non envoyées gardées et signalées.
 
-      2026-12-11 (Connecteur livré ; Nœud à faire : --lang de s3m-node, lang.js du tableau de bord) : #langues révisé — langue propre
+      2026-12-11 (Connecteur et Nœud livrés ; s3m-node : --lang, console en textes sources traduits, anglais inchangé par défaut, --lang transmis au redémarrage ; lang.js du Nœud : en) : #langues révisé — langue propre
       de S3m.exe (boîte de dialogue au premier lancement, English par défaut,
       sous-menu « Langue », notifications dans cette langue), tableau de bord
       dans la langue de S3m sauf choix du navigateur, assistant avec

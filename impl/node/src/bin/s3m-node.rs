@@ -15,6 +15,10 @@
 //!                              temporaire et assistant, deploiement.appairage-admin)
 //! ```
 //!
+//! Option `--lang <fr|en|ko>`, à toute place
+//! (`deploiement.packaging#langue-console`) : langue de la sortie console,
+//! anglais par défaut ; les fichiers du journal restent en anglais.
+//!
 //! Option `--net <mainnet|testnet>`, à toute place (`network.reseaux`) :
 //! réseau du processus, mainnet par défaut. Les données sont rangées dans
 //! `<data_dir>/<réseau>/` et `<volume>/<réseau>/`.
@@ -23,6 +27,7 @@ use std::path::{Path, PathBuf};
 
 use s3m_node::daemon::{start_with, Config, VolumeSpec, ASSETS};
 use s3m_node::local_http::Switch;
+use s3m_protocol::i18n::tr;
 
 fn init(dir: &Path, identity: bool) -> Result<(), Box<dyn std::error::Error>> {
     std::fs::create_dir_all(dir)?;
@@ -83,14 +88,11 @@ fn init(dir: &Path, identity: bool) -> Result<(), Box<dyn std::error::Error>> {
             s3m_node::daemon::new_identity_marker(&dir.join("node.seed")),
             b"",
         )?;
-        println!(
-            "New identity written to {}",
-            dir.join("node.seed").display()
-        );
+        println!("{}", tr(&format!("Nouvelle identité écrite dans {}", dir.join("node.seed").display())));
     } else {
-        println!("On first start, the node offers a new identity or the restoration of an existing one.");
+        println!("{}", tr("Au premier lancement, le Nœud propose une nouvelle identité ou la restauration d'une identité existante."));
     }
-    println!("Configuration: {}", dir.join("node.json").display());
+    println!("{}", tr(&format!("Configuration : {}", dir.join("node.json").display())));
     Ok(())
 }
 
@@ -165,7 +167,7 @@ async fn run(path: &Path) -> Result<(), Box<dyn std::error::Error>> {
             Err(e) => return Err(e.into()),
         }
     };
-    println!("Dashboard: {url}");
+    println!("{}", tr(&format!("Tableau de bord : {url}")));
     // Coffre local (`deploiement.packaging#coffre-local`) : phrase en
     // clair rangée dans le coffre du système ; sous phrase de passe, le
     // Nœud attend d'être déverrouillé (ici ou à distance).
@@ -189,15 +191,15 @@ async fn run(path: &Path) -> Result<(), Box<dyn std::error::Error>> {
         Ok(s) => s,
         Err(e) => {
             // Le tableau de bord reste ouvert pour expliquer l'arrêt.
-            eprintln!("error: {}", s3m_protocol::i18n::english(&e.to_string()));
-            eprintln!("Dashboard: {url} (Ctrl+C to quit)");
+            eprintln!("{}", tr(&format!("erreur : {e}")));
+            eprintln!("{}", tr(&format!("Tableau de bord : {url} (Ctrl+C pour quitter)")));
             let _ = tokio::signal::ctrl_c().await;
             return Err(e.into());
         }
     };
-    println!("Node {} started.", shared.peer_id);
+    println!("{}", tr(&format!("Nœud {} démarré.", shared.peer_id)));
     if let Some(a) = &shared.blocks_addr {
-        println!("Block exchange: {a}");
+        println!("{}", tr(&format!("Échange de blocs : {a}")));
     }
     let restart = tokio::select! {
         _ = tokio::signal::ctrl_c() => false,
@@ -239,6 +241,8 @@ fn relaunch(config: &Path) -> Result<(), Box<dyn std::error::Error>> {
         .arg(config)
         .arg("--net")
         .arg(s3m_protocol::network::current().name())
+        .arg("--lang")
+        .arg(s3m_protocol::i18n::ui_lang().code())
         .env(RESTARTED_ENV, "1")
         .stdin(if words.is_some() { std::process::Stdio::piped() } else { std::process::Stdio::null() })
         .spawn()?;
@@ -246,7 +250,7 @@ fn relaunch(config: &Path) -> Result<(), Box<dyn std::error::Error>> {
         use std::io::Write;
         let _ = writeln!(stdin, "{}", w.trim());
     }
-    println!("Restart: new process {}", child.id());
+    println!("{}", tr(&format!("Redémarrage : nouveau processus {}", child.id())));
     if let Some(pid) = config.parent().map(|d| d.join("node.pid")) {
         if pid.exists() {
             let _ = std::fs::write(pid, child.id().to_string());
@@ -260,13 +264,13 @@ fn relaunch(config: &Path) -> Result<(), Box<dyn std::error::Error>> {
 fn blacklist_clear(config: &Path) -> Result<(), Box<dyn std::error::Error>> {
     let c = load_config(config)?;
     if !s3m_node::dispersal_db::exists(&c.data_dir) {
-        println!("Blacklist empty (no dispersal state).");
+        println!("{}", tr("Liste noire vide (aucun état de dispersion)."));
         return Ok(());
     }
     let mut st = s3m_node::daemon::load_dispersal(&c)?;
     let n = st.clear_blacklist();
     s3m_node::daemon::save_dispersal(&c, &mut st)?;
-    println!("{n} node(s) removed from the blacklist.");
+    println!("{}", tr(&format!("{n} Nœud(s) retiré(s) de la liste noire.")));
     Ok(())
 }
 
@@ -345,10 +349,10 @@ fn reconcile(root: &Path) -> Result<(), Box<dyn std::error::Error>> {
         }
         let cleared = st.clear_blacklist();
         s3m_node::daemon::save_dispersal(&n.config, &mut st)?;
-        println!(
-            "{}: {forgotten} missing fragment(s) forgotten, {cleared} node(s) removed from the blacklist",
+        println!("{}", tr(&format!(
+            "{} : {forgotten} fragment(s) introuvable(s) oublié(s), {cleared} Nœud(s) retiré(s) de la liste noire",
             n.name
-        );
+        )));
     }
     Ok(())
 }
@@ -356,11 +360,20 @@ fn reconcile(root: &Path) -> Result<(), Box<dyn std::error::Error>> {
 #[tokio::main]
 async fn main() {
     let mut args: Vec<String> = std::env::args().skip(1).collect();
+    // Langue de la sortie console (`deploiement.packaging#langue-console`) :
+    // anglais par défaut.
+    match s3m_protocol::i18n::take_lang_arg(&mut args) {
+        Ok(l) => s3m_protocol::i18n::set_ui_lang(l.unwrap_or_default()),
+        Err(e) => {
+            eprintln!("{}", tr(&format!("erreur : {e}")));
+            std::process::exit(2);
+        }
+    }
     if let Err(e) = take_network(&mut args) {
-        eprintln!("error: {}", s3m_protocol::i18n::english(&e.to_string()));
+        eprintln!("{}", tr(&format!("erreur : {e}")));
         std::process::exit(2);
     }
-    println!("Network: {}", s3m_protocol::network::current());
+    println!("{}", tr(&format!("Réseau : {}", s3m_protocol::network::current())));
     let result: Result<(), Box<dyn std::error::Error>> = match args.as_slice() {
         [cmd, dir] if cmd == "init" => init(Path::new(dir), false),
         [cmd, dir, flag] if cmd == "init" && flag == "--identite" => init(Path::new(dir), true),
@@ -371,7 +384,7 @@ async fn main() {
                 .unwrap_or(0);
             match s3m_node::geo::update_with_fallback(Path::new(dir), now) {
                 Ok(m) => {
-                    println!("Geolocation: {}", s3m_protocol::i18n::english(&m));
+                    println!("{}", tr(&format!("Géolocalisation : {m}")));
                     Ok(())
                 }
                 Err(e) => Err(e.into()),
@@ -387,11 +400,11 @@ async fn main() {
             Err(e) => Err(e.into()),
         },
         _ => Err(
-            "usage : s3m-node [--net mainnet|testnet] init <répertoire> [--identite] | geoip-update <répertoire de données> | blacklist-clear <config.json> | essais-reconcilier <racine> | <config.json>".into(),
+            "usage : s3m-node [--net mainnet|testnet] [--lang fr|en|ko] init <répertoire> [--identite] | geoip-update <répertoire de données> | blacklist-clear <config.json> | essais-reconcilier <racine> | <config.json>".into(),
         ),
     };
     if let Err(e) = result {
-        eprintln!("error: {}", s3m_protocol::i18n::english(&e.to_string()));
+        eprintln!("{}", tr(&format!("erreur : {e}")));
         std::process::exit(1);
     }
 }

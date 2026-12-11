@@ -54,6 +54,9 @@ fn check(st: &AppState, h: &HeaderMap) -> Result<(), Response> {
         .map_err(reject)
 }
 
+/// `lang.js` servi par le Nœud.
+pub const DEFAULT_LANG_JS: &str = "window.S3M_DEFAULT_LANG = \"en\";\n";
+
 async fn asset(State(st): State<AppState>, h: HeaderMap, path: Option<Path<String>>) -> Response {
     // Les fichiers statiques ne portent aucun secret : seuls Origin/Host
     // sont contrôlés (le jeton arrive par le fragment d'URL).
@@ -64,6 +67,18 @@ async fn asset(State(st): State<AppState>, h: HeaderMap, path: Option<Path<Strin
         return reject(e);
     }
     let want = path.map(|p| p.0).unwrap_or_else(|| "index.html".into());
+    // Langue par défaut du tableau de bord du Nœud, faute de choix dans le
+    // navigateur : l'anglais (`deploiement.packaging#langue-tableau-de-bord`).
+    if want == "lang.js" {
+        return (
+            [
+                (header::CONTENT_TYPE, "text/javascript; charset=utf-8"),
+                (header::CACHE_CONTROL, "no-store"),
+            ],
+            DEFAULT_LANG_JS,
+        )
+            .into_response();
+    }
     match st.assets.iter().find(|(p, _, _)| *p == want) {
         Some((_, mime, body)) => (
             [
