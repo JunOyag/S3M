@@ -371,3 +371,70 @@ fn release_and_list_blocks_roundtrip_and_are_bounded() {
     };
     assert_eq!(decode_response(&encode_response(&resp)).unwrap(), resp);
 }
+
+/// `protocols.mesures-flux#getusage` : requête et rapport, historiques compris.
+#[test]
+fn usage_request_and_report_roundtrip() {
+    for subject in [
+        UsageSubject::Current,
+        UsageSubject::Host,
+        UsageSubject::Partner([7; 32]),
+        UsageSubject::Rescue([8; 32]),
+    ] {
+        let r = Request { credential: None, body: Body::GetUsage { subject, latency_ms: 42 } };
+        assert_eq!(decode_request(&encode_request(&r)).unwrap(), r);
+    }
+    let series = |v: u64| Some(UsageSeries { end_at: 600, values: vec![v; s3m_protocol::usage::SLOTS] });
+    let report = UsageReport {
+        maintenance: true,
+        migration: MigrationRole::MovingIn,
+        device_ip: "203.0.113.7".into(),
+        device_country: "FR".into(),
+        used_blocks: 5_120,
+        quota_blocks: 16_384,
+        dispersed_blocks: 15_000,
+        undispersed_blocks: 120,
+        used_history: series(u64::MAX),
+        dispersed_history: None,
+        partners: vec![PartnerUsage {
+            node_id: [1; 32],
+            name: "Orion".into(),
+            country: "DE".into(),
+            reachable: true,
+            latency_ms: 31,
+            rate_up: 1,
+            rate_down: 2,
+            up_24h: 3,
+            down_24h: 4,
+            fragments: 5,
+            fragments_history: series(5),
+            up_history: None,
+            down_history: series(1),
+        }],
+        rescue: vec![RescueUsage {
+            node_id: [2; 32],
+            fetching: true,
+            pending_blocks: 9,
+            down_24h: 10,
+            pending_history: None,
+            down_history: series(2),
+        }],
+    };
+    let wire = encode_response(&Response::Usage(report.clone()));
+    // Un historique complet de partenaire tient largement sous 1 Mio.
+    assert!(wire.len() < MAX_MESSAGE_BYTES / 8);
+    assert_eq!(decode_response(&wire).unwrap(), Response::Usage(report));
+}
+
+#[test]
+fn usage_subject_without_node_id_is_malformed() {
+    use s3m_protocol::fb::exchange as fb;
+    let mut b = flatbuffers::FlatBufferBuilder::new();
+    let o = fb::GetUsage::create(&mut b, &fb::GetUsageArgs { history: fb::UsageSubject::Partner, subject_id: None, latency_ms: 0 });
+    let root = fb::BlockRequest::create(
+        &mut b,
+        &fb::BlockRequestArgs { version: VERSION, body_type: fb::RequestBody::GetUsage, body: Some(o.as_union_value()), ..Default::default() },
+    );
+    fb::finish_block_request_buffer(&mut b, root);
+    assert_eq!(decode_request(b.finished_data()), Err(Refusal::Malformed));
+}

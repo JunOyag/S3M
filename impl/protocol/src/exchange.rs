@@ -318,6 +318,99 @@ pub enum Body {
     RotateAttachment {
         new_salt: Vec<u8>,
     },
+    /// Mesures de flux et d'espace de l'Utilisateur
+    /// (`protocols.mesures-flux#getusage`).
+    GetUsage {
+        subject: UsageSubject,
+        /// Latence vers ce Nœud mesurée par le Connecteur (0 : inconnue).
+        latency_ms: u32,
+    },
+}
+
+/// Historique demandé par `GetUsage` : un seul acteur par requête.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum UsageSubject {
+    /// Valeurs actuelles, sans historique.
+    #[default]
+    Current,
+    Host,
+    Partner(Id),
+    Rescue(Id),
+}
+
+impl UsageSubject {
+    pub fn wants_history(&self) -> bool {
+        !matches!(self, UsageSubject::Current)
+    }
+}
+
+/// `UsageSeries` : 288 tranches, la plus ancienne d'abord.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct UsageSeries {
+    pub end_at: u64,
+    pub values: Vec<u64>,
+}
+
+impl From<&crate::usage::Series> for UsageSeries {
+    fn from(s: &crate::usage::Series) -> Self {
+        UsageSeries { end_at: s.end_at, values: s.values.clone() }
+    }
+}
+
+/// Rôle du Nœud dans une migration de l'Utilisateur.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum MigrationRole {
+    #[default]
+    None,
+    MovingOut,
+    MovingIn,
+}
+
+/// `PartnerUsage` : part de l'Utilisateur chez un partenaire.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct PartnerUsage {
+    pub node_id: Id,
+    pub name: String,
+    pub country: String,
+    pub reachable: bool,
+    pub latency_ms: u32,
+    pub rate_up: u64,
+    pub rate_down: u64,
+    pub up_24h: u64,
+    pub down_24h: u64,
+    pub fragments: u64,
+    pub fragments_history: Option<UsageSeries>,
+    pub up_history: Option<UsageSeries>,
+    pub down_history: Option<UsageSeries>,
+}
+
+/// `RescueUsage` : dépôts de l'Utilisateur chez un Nœud de secours.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct RescueUsage {
+    pub node_id: Id,
+    /// `false` : en attente ; `true` : récupération en cours.
+    pub fetching: bool,
+    pub pending_blocks: u64,
+    pub down_24h: u64,
+    pub pending_history: Option<UsageSeries>,
+    pub down_history: Option<UsageSeries>,
+}
+
+/// `UsageReport` : réponse à `GetUsage`, part de l'Utilisateur seulement.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct UsageReport {
+    pub maintenance: bool,
+    pub migration: MigrationRole,
+    pub device_ip: String,
+    pub device_country: String,
+    pub used_blocks: u64,
+    pub quota_blocks: u64,
+    pub dispersed_blocks: u64,
+    pub undispersed_blocks: u64,
+    pub used_history: Option<UsageSeries>,
+    pub dispersed_history: Option<UsageSeries>,
+    pub partners: Vec<PartnerUsage>,
+    pub rescue: Vec<RescueUsage>,
 }
 
 /// Dernière connexion d'un appareil vue par le Nœud
@@ -455,9 +548,28 @@ pub enum Response {
     SaltRotated {
         new_salt: Vec<u8>,
     },
+    /// Réponse à `GetUsage`.
+    Usage(UsageReport),
 }
 
 // ------------------------------------------------------------------ codage
+
+fn usage_series_fb<'a>(
+    b: &mut FlatBufferBuilder<'a>,
+    s: &Option<UsageSeries>,
+) -> Option<flatbuffers::WIPOffset<fb::UsageSeries<'a>>> {
+    s.as_ref().map(|s| {
+        let v = b.create_vector(&s.values);
+        fb::UsageSeries::create(b, &fb::UsageSeriesArgs { end_at: s.end_at, values: Some(v) })
+    })
+}
+
+fn usage_series_of(s: Option<fb::UsageSeries<'_>>) -> Option<UsageSeries> {
+    s.map(|s| UsageSeries {
+        end_at: s.end_at(),
+        values: s.values().map(|v| v.iter().collect()).unwrap_or_default(),
+    })
+}
 
 fn signed_grant_fb<'a>(
     b: &mut FlatBufferBuilder<'a>,
@@ -932,6 +1044,20 @@ pub fn encode_request(r: &Request) -> Vec<u8> {
             );
             (fb::RequestBody::RotateAttachment, o.as_union_value())
         }
+        Body::GetUsage { subject, latency_ms } => {
+            let (history, sid) = match subject {
+                UsageSubject::Current => (fb::UsageSubject::Current, None),
+                UsageSubject::Host => (fb::UsageSubject::Host, None),
+                UsageSubject::Partner(id) => (fb::UsageSubject::Partner, Some(id)),
+                UsageSubject::Rescue(id) => (fb::UsageSubject::Rescue, Some(id)),
+            };
+            let sid = sid.map(|id| b.create_vector(&id[..]));
+            let o = fb::GetUsage::create(
+                &mut b,
+                &fb::GetUsageArgs { history, subject_id: sid, latency_ms: *latency_ms },
+            );
+            (fb::RequestBody::GetUsage, o.as_union_value())
+        }
     };
     let root = fb::BlockRequest::create(
         &mut b,
@@ -1272,6 +1398,18 @@ pub fn decode_request(buf: &[u8]) -> Result<Request, Refusal> {
         fb::RequestBody::RotateAttachment => Body::RotateAttachment {
             new_salt: bytes(r.body_as_rotate_attachment().ok_or(m)?.new_salt()),
         },
+        fb::RequestBody::GetUsage => {
+            let x = r.body_as_get_usage().ok_or(m)?;
+            let sid = || id(&bytes(x.subject_id()));
+            let subject = match x.history() {
+                fb::UsageSubject::Current => UsageSubject::Current,
+                fb::UsageSubject::Host => UsageSubject::Host,
+                fb::UsageSubject::Partner => UsageSubject::Partner(sid()?),
+                fb::UsageSubject::Rescue => UsageSubject::Rescue(sid()?),
+                _ => return Err(m),
+            };
+            Body::GetUsage { subject, latency_ms: x.latency_ms() }
+        }
         _ => return Err(m),
     };
     Ok(Request { credential, body })
@@ -1556,6 +1694,86 @@ pub fn encode_response(r: &Response) -> Vec<u8> {
             );
             (fb::ResponseBody::Failure, o.as_union_value())
         }
+        Response::Usage(u) => {
+            let partners: Vec<_> = u
+                .partners
+                .iter()
+                .map(|p| {
+                    let nid = b.create_vector(&p.node_id[..]);
+                    let name = b.create_string(&p.name);
+                    let country = b.create_string(&p.country);
+                    let fh = usage_series_fb(&mut b, &p.fragments_history);
+                    let uh = usage_series_fb(&mut b, &p.up_history);
+                    let dh = usage_series_fb(&mut b, &p.down_history);
+                    fb::PartnerUsage::create(
+                        &mut b,
+                        &fb::PartnerUsageArgs {
+                            node_id: Some(nid),
+                            name: Some(name),
+                            country: Some(country),
+                            reachable: p.reachable,
+                            latency_ms: p.latency_ms,
+                            rate_up: p.rate_up,
+                            rate_down: p.rate_down,
+                            up_24h: p.up_24h,
+                            down_24h: p.down_24h,
+                            fragments: p.fragments,
+                            fragments_history: fh,
+                            up_history: uh,
+                            down_history: dh,
+                        },
+                    )
+                })
+                .collect();
+            let partners = b.create_vector(&partners);
+            let rescue: Vec<_> = u
+                .rescue
+                .iter()
+                .map(|r| {
+                    let nid = b.create_vector(&r.node_id[..]);
+                    let ph = usage_series_fb(&mut b, &r.pending_history);
+                    let dh = usage_series_fb(&mut b, &r.down_history);
+                    fb::RescueUsage::create(
+                        &mut b,
+                        &fb::RescueUsageArgs {
+                            node_id: Some(nid),
+                            state: if r.fetching { fb::RescueFetchState::Fetching } else { fb::RescueFetchState::Waiting },
+                            pending_blocks: r.pending_blocks,
+                            down_24h: r.down_24h,
+                            pending_history: ph,
+                            down_history: dh,
+                        },
+                    )
+                })
+                .collect();
+            let rescue = b.create_vector(&rescue);
+            let ip = b.create_string(&u.device_ip);
+            let country = b.create_string(&u.device_country);
+            let uh = usage_series_fb(&mut b, &u.used_history);
+            let dh = usage_series_fb(&mut b, &u.dispersed_history);
+            let o = fb::UsageReport::create(
+                &mut b,
+                &fb::UsageReportArgs {
+                    state: if u.maintenance { fb::HostRunState::Maintenance } else { fb::HostRunState::Online },
+                    migration: match u.migration {
+                        MigrationRole::None => fb::UserMigrationRole::NoMigration,
+                        MigrationRole::MovingOut => fb::UserMigrationRole::MovingOut,
+                        MigrationRole::MovingIn => fb::UserMigrationRole::MovingIn,
+                    },
+                    device_ip: Some(ip),
+                    device_country: Some(country),
+                    used_blocks: u.used_blocks,
+                    quota_blocks: u.quota_blocks,
+                    dispersed_blocks: u.dispersed_blocks,
+                    undispersed_blocks: u.undispersed_blocks,
+                    used_history: uh,
+                    dispersed_history: dh,
+                    partners: Some(partners),
+                    rescue: Some(rescue),
+                },
+            );
+            (fb::ResponseBody::UsageReport, o.as_union_value())
+        }
     };
     let root = fb::BlockResponse::create(
         &mut b,
@@ -1764,6 +1982,58 @@ pub fn decode_response(buf: &[u8]) -> Result<Response, Refusal> {
                 rebuilt: x.rebuilt(),
                 missing: x.missing(),
                 needs_handoff: x.needs_handoff(),
+            })
+        }
+        fb::ResponseBody::UsageReport => {
+            let x = r.body_as_usage_report().ok_or(m)?;
+            let migration = match x.migration() {
+                fb::UserMigrationRole::NoMigration => MigrationRole::None,
+                fb::UserMigrationRole::MovingOut => MigrationRole::MovingOut,
+                fb::UserMigrationRole::MovingIn => MigrationRole::MovingIn,
+                _ => return Err(m),
+            };
+            let mut partners = Vec::new();
+            for p in x.partners().into_iter().flatten() {
+                partners.push(PartnerUsage {
+                    node_id: id(&bytes(p.node_id()))?,
+                    name: p.name().unwrap_or("").to_string(),
+                    country: p.country().unwrap_or("").to_string(),
+                    reachable: p.reachable(),
+                    latency_ms: p.latency_ms(),
+                    rate_up: p.rate_up(),
+                    rate_down: p.rate_down(),
+                    up_24h: p.up_24h(),
+                    down_24h: p.down_24h(),
+                    fragments: p.fragments(),
+                    fragments_history: usage_series_of(p.fragments_history()),
+                    up_history: usage_series_of(p.up_history()),
+                    down_history: usage_series_of(p.down_history()),
+                });
+            }
+            let mut rescue = Vec::new();
+            for q in x.rescue().into_iter().flatten() {
+                rescue.push(RescueUsage {
+                    node_id: id(&bytes(q.node_id()))?,
+                    fetching: q.state() == fb::RescueFetchState::Fetching,
+                    pending_blocks: q.pending_blocks(),
+                    down_24h: q.down_24h(),
+                    pending_history: usage_series_of(q.pending_history()),
+                    down_history: usage_series_of(q.down_history()),
+                });
+            }
+            Response::Usage(UsageReport {
+                maintenance: x.state() == fb::HostRunState::Maintenance,
+                migration,
+                device_ip: x.device_ip().unwrap_or("").to_string(),
+                device_country: x.device_country().unwrap_or("").to_string(),
+                used_blocks: x.used_blocks(),
+                quota_blocks: x.quota_blocks(),
+                dispersed_blocks: x.dispersed_blocks(),
+                undispersed_blocks: x.undispersed_blocks(),
+                used_history: usage_series_of(x.used_history()),
+                dispersed_history: usage_series_of(x.dispersed_history()),
+                partners,
+                rescue,
             })
         }
         _ => return Err(m),
