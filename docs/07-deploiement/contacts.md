@@ -49,6 +49,12 @@ chaque lecture.
   sans pseudo).
 - Modifier l'identifiant d'un contact = supprimer l'ancien (marque) et
   créer le nouveau.
+- **Jamais soi-même** (ajout du 2026-12-11) : un contact qui porte le
+  `user_id` de l'identité elle-même (`pub_user`) n'est jamais affiché et
+  est retiré à chaque fusion, sans marque. L'ajout manuel, « Ajouter aux
+  contacts » et l'import le refusent déjà
+  ([`deploiement.packaging`](packaging.md#contacts)) ; cette règle retire
+  ceux qui avaient été enregistrés avant.
 
 ## Publication et lecture {: #publication }
 

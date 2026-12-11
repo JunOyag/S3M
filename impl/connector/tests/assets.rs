@@ -12,6 +12,11 @@ fn check(name: &str, assets: &[Asset]) {
     let html = std::str::from_utf8(index).unwrap();
     for part in html.split("<script src=\"").skip(1) {
         let file = &part[..part.find('"').unwrap()];
+        // Langue par défaut : produite par le serveur local à chaque requête
+        // (`local_http`, `deploiement.packaging#langue-tableau-de-bord`).
+        if file == "lang.js" {
+            continue;
+        }
         assert!(has(file), "{name} : {file} chargé par index.html mais non servi");
     }
     assert!(has("i18n.js"), "{name} : i18n.js absent");

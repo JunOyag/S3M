@@ -22,6 +22,10 @@ pub struct Contact {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Contacts {
     pub list: Vec<Contact>,
+    /// Identifiant de l'identité elle-même (hex) : jamais un contact
+    /// (`deploiement.contacts#fusion`, `deploiement.packaging#contacts`).
+    #[serde(skip)]
+    pub own: Option<String>,
 }
 
 /// Identifiant S3m saisi : 64 caractères hexadécimaux.
@@ -40,6 +44,15 @@ impl Contacts {
             .unwrap_or_default()
     }
 
+    /// Carnet de l'identité `pub_user` : son propre identifiant en est
+    /// retiré et sera refusé ensuite.
+    pub fn for_identity(mut self, pub_user: &[u8; 32]) -> Self {
+        let id = hex::encode(pub_user);
+        self.list.retain(|c| c.user_id != id);
+        self.own = Some(id);
+        self
+    }
+
     pub fn save(&self, dir: &Path) -> std::io::Result<()> {
         let p = dir.join(CONTACTS_FILE);
         let tmp = p.with_extension("json.tmp");
@@ -56,6 +69,9 @@ impl Contacts {
     ) -> Result<(), String> {
         let pseudo = s3m_protocol::pseudo::sanitize(pseudo.trim());
         let id = hex::encode(parse_user_id(user_id)?);
+        if self.own.as_deref() == Some(id.as_str()) {
+            return Err("c'est votre propre identifiant".into());
+        }
         let prev = previous.map(|p| p.trim().to_lowercase());
         let other = |c: &Contact| prev.as_deref() != Some(c.user_id.as_str());
         if self.list.iter().any(|c| other(c) && c.user_id == id) {
@@ -130,7 +146,8 @@ impl Contacts {
     }
 
     /// Fusionne des contacts importés : identifiants absents ajoutés (pseudo
-    /// abandonné s'il est déjà pris), présents laissés tels quels. Rend
+    /// abandonné s'il est déjà pris), présents et son propre identifiant
+    /// ignorés. Rend
     /// `(ajoutés, ignorés)`.
     pub fn merge(&mut self, other: &Contacts) -> (usize, usize) {
         let (mut added, mut skipped) = (0, 0);
@@ -149,7 +166,7 @@ impl Contacts {
     /// Contacts lus depuis un export (`{ "list": [...] }` ou une liste).
     pub fn parse(text: &str) -> Result<Contacts, String> {
         serde_json::from_str::<Contacts>(text)
-            .or_else(|_| serde_json::from_str::<Vec<Contact>>(text).map(|list| Contacts { list }))
+            .or_else(|_| serde_json::from_str::<Vec<Contact>>(text).map(|list| Contacts { list, own: None }))
             .map_err(|_| "contenu non reconnu : export de contacts S3m attendu".to_string())
     }
 

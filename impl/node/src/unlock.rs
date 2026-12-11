@@ -69,7 +69,7 @@ pub async fn wait(config: &Config, switch: &Arc<Switch>) -> Result<(), String> {
         })
     };
     switch.set(st_fn, act_fn, None);
-    println!("Node locked: passphrase expected (local dashboard or remote administration).");
+    println!("{}", s3m_protocol::i18n::tr("Nœud verrouillé : phrase de passe attendue (tableau de bord local ou administration à distance)."));
     let server = match (config.remote_admin, vault::unlock_key(&config.seed_file)) {
         (true, Some(k)) => {
             let key = libp2p::identity::Keypair::ed25519_from_bytes(k).map_err(|e| e.to_string())?;
@@ -85,11 +85,11 @@ pub async fn wait(config: &Config, switch: &Arc<Switch>) -> Result<(), String> {
             .await
             {
                 Ok(s) => {
-                    println!("Remote unlock: peer id {}", peer.unwrap_or_default());
+                    println!("{}", s3m_protocol::i18n::tr(&format!("Déverrouillage à distance : peer id {}", peer.unwrap_or_default())));
                     Some(s)
                 }
                 Err(e) => {
-                    eprintln!("remote unlock unavailable: {e}");
+                    eprintln!("{}", s3m_protocol::i18n::tr(&format!("déverrouillage à distance indisponible : {e}")));
                     None
                 }
             }

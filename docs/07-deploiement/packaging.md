@@ -158,7 +158,8 @@ commun à toutes les identités du poste).
 **Toujours en anglais** (ajout du 2026-12-04) : les lignes du journal —
 fichiers sur disque, onglet Journal, « Événements récents » des contrôles,
 journal des volumes — sont écrites en anglais, quelle que soit la langue
-du tableau de bord (fichiers sans caractères accentués, lisibles par tout
+du tableau de bord ou de S3m (seule la sortie console des exécutables
+suit `--lang`, [langues](#langue-console)) (fichiers sans caractères accentués, lisibles par tout
 support). Un texte français du catalogue repris dans une ligne (erreur,
 état, notification) y est mis en anglais
 (`s3m_protocol::i18n::english`). Le tableau de bord ne traduit pas ces
@@ -331,7 +332,8 @@ blocs, par exemple « 320 Mio (5 120 blocs) ».
 - **Nœud** : image conteneurisée officielle Docker (et binaire autonome),
   NAS/serveurs domestiques/Raspberry Pi.
   Tous les exécutables prennent `--net <mainnet|testnet>` (mainnet par
-  défaut, [`network.reseaux`](../01-network-dht/reseaux.md#executables)).
+  défaut, [`network.reseaux`](../01-network-dht/reseaux.md#executables)),
+  ainsi que `--lang <fr|en|ko>` ([langues](#langue-console)).
   Pour des essais, `s3m-node init <répertoire> --identite` crée un Nœud
   avec une identité neuve, sans assistant ; les scripts `impl/essais/`
   (`creer-noeuds.ps1`, `lancer-noeuds.ps1`, `arreter-noeuds.ps1`) créent,
@@ -371,12 +373,16 @@ synchronisation courantes :
 - **Menu** : état ; ouvrir le lecteur ; ouvrir le tableau de bord ;
   synchroniser maintenant ; suspendre / reprendre la synchronisation (les
   modifications restent journalisées localement) ; démarrer avec Windows ;
-  ouvrir les journaux ; quitter (démonte le lecteur).
+  langue (sous-menu, [langue de S3m](#langue-application)) ; ouvrir les
+  journaux ; quitter (démonte le lecteur).
 - **Notifications Windows** pour les événements importants : conflit de
   synchronisation, Nœud injoignable depuis plus de 10 minutes puis de
   nouveau joignable, rattachement automatique accepté ou refusé, erreur de
-  synchronisation persistante.
-- **Assistant de premier lancement** (aucune configuration) : création de
+  synchronisation persistante. Menu, notifications et boîtes de dialogue
+  sont dans la [langue de S3m](#langue-application).
+- **Assistant de premier lancement** (aucune configuration), dans la
+  langue de S3m avec le sélecteur de langue affiché
+  ([langues](#langue-tableau-de-bord)) : création de
   la [phrase de récupération](../03-crypto/identity-derivation.md#phrase-seule)
   (24 mots), ou reprise d'une identité existante par ses 24 mots, recherche des
   Nœuds du réseau local
@@ -556,7 +562,11 @@ aux contacts » (identifiant lu dans l'autorisation). « Mon identifiant » :
 identifiant, empreinte et QR code à communiquer. « Exporter » (à côté de
 « Ajouter un contact ») télécharge `contacts-s3m.json` ; « Importer »
 ouvre le choix d'un fichier JSON (contacts déjà présents gardés, pseudo
-déjà pris abandonné). Même panneau en mode simple et en mode expert ; la
+déjà pris abandonné). **Son propre identifiant est refusé** (ajout du
+2026-12-11) : à l'ajout manuel et à l'édition (« c'est votre propre
+identifiant »), par « Ajouter aux contacts », et à l'import, où il compte
+parmi les contacts ignorés. Ceux déjà enregistrés sont retirés à la
+fusion ([`deploiement.contacts`](contacts.md#fusion)). Même panneau en mode simple et en mode expert ; la
 fiche d'un contact ne propose plus de partager (c'est l'Explorateur qui
 partage). Ajout du 2026-11-26 : la fenêtre
 « Ajouter un contact » propose « Scanner un QR code » (caméra du PC ou du
@@ -579,8 +589,8 @@ identités Utilisateur, chacune comme un Connecteur complet et indépendant.
 - **Rangement** : chaque identité a son dossier
   `%APPDATA%\S3m\identites\<n>` (n = 1, 2…) avec sa configuration, sa
   phrase de récupération, ses données et sa clé d'appareil ; le dossier de
-  l'application ne garde que les journaux (`logs`), le verrou (`s3m.lock`)
-  et `setup.url`. Rien ne relie deux identités vues de l'extérieur.
+  l'application ne garde que les journaux (`logs`), le verrou (`s3m.lock`),
+  `setup.url` et la [langue de S3m](#langue-application) (`langue`). Rien ne relie deux identités vues de l'extérieur.
   Depuis le 2026-12-02, l'identité d'origine y est rangée comme les
   autres (`identites\1`) : au démarrage, S3m y déplace les fichiers
   d'identité restés à la racine (rien n'est déplacé si l'un d'eux est
@@ -911,9 +921,64 @@ Ajout du 2026-11-28.
 
 ### Langues {: #langues }
 
-Ajout du 2026-11-28. Le sélecteur de langue de l'en-tête (drapeaux)
-propose Français, English et 한국어. Le choix est mémorisé dans le
-navigateur et suivi par l'Explorateur.
+Ajout du 2026-11-28, révisé le 2026-12-11. Trois langues : Français,
+English et 한국어 (codes `fr`, `en`, `ko`). **L'anglais est la langue par
+défaut** partout où rien n'a été choisi.
+
+#### Langue de S3m {: #langue-application }
+
+`S3m.exe` a sa propre langue, commune à toutes les identités et
+indépendante d'elles. Elle s'applique au menu de l'icône, aux
+notifications Windows et aux boîtes de dialogue.
+
+- **Premier lancement** (fichier `langue` absent du dossier de
+  l'application) : avant tout le reste, une boîte de dialogue Windows
+  demande la langue, English présélectionné. La fermer sans choisir vaut
+  English. Le choix est écrit dans `langue` (`fr`, `en` ou `ko`).
+- **Changer** : sous-menu « Langue » du menu de l'icône (une coche sur la
+  langue courante). Le menu est reconstruit aussitôt, les notifications
+  suivantes sortent dans la nouvelle langue. Les tableaux de bord dont la
+  langue n'a jamais été choisie la suivent (voir ci-dessous) ; les autres
+  gardent la leur.
+- Les notifications sont rendues dans cette langue à partir des clés du
+  catalogue, et non plus en français.
+
+#### Langue d'un tableau de bord {: #langue-tableau-de-bord }
+
+- **Sélecteur** de l'en-tête (drapeaux), comme avant : le choix est
+  mémorisé dans le navigateur (`localStorage`, clé `s3m-lang`), propre à
+  l'adresse du tableau de bord, donc à chaque identité (chacune a son
+  port, conservé, [API locale](#api-locale)). Il n'est pas synchronisé
+  entre appareils. Il est suivi par l'Explorateur.
+- **Ordre** : ce choix l'emporte ; à défaut, le tableau de bord du
+  Connecteur prend la langue de S3m (donnée par l'état du moteur), et
+  celui du Nœud l'anglais. La langue du navigateur n'est plus consultée.
+- **Assistant de premier lancement** (premier lancement et « Ajouter une
+  identité… ») : s'ouvre dans la langue de S3m, avec le sélecteur affiché.
+  Une langue choisie dans l'assistant reste celle du tableau de bord de
+  l'identité créée ou reprise. L'assistant n'est pas servi à l'adresse du
+  futur tableau de bord : il transmet ce choix avec « Démarrer sous cette
+  identité », et le moteur le range dans `langue-tableau-de-bord` du
+  dossier de données de l'identité. Il tient lieu de langue de S3m pour
+  ce tableau de bord, et le choix du navigateur l'emporte toujours. L'assistant du Nœud s'ouvre en anglais,
+  avec le sélecteur affiché.
+
+#### Option `--lang` {: #langue-console }
+
+`s3m-node`, `s3m-connector` et `S3m` prennent `--lang <fr|en|ko>`. Une
+autre valeur est refusée au lancement, avec la liste des valeurs
+admises.
+
+- `s3m-node` et `s3m-connector` écrivent sur leur sortie standard en
+  anglais par défaut ; `--lang` en change la langue.
+- `S3m` : `--lang` fixe la [langue de S3m](#langue-application) comme le
+  sous-menu « Langue » (enregistrée dans `langue`) ; au premier lancement,
+  la boîte de dialogue n'est alors pas affichée.
+
+Les fichiers du journal restent en anglais (ci-dessous et
+[journal](#journal)).
+
+#### Traductions {: #traductions }
 
 - **Catalogue** dans `impl/connector/dashboard/i18n/` : une ligne
   `[clé anglaise, français, anglais, coréen]` par libellé.
@@ -923,7 +988,7 @@ navigateur et suivi par l'Explorateur.
     `{0}`, `{1}`, dont l'ordre peut changer d'une langue à l'autre.
 - **Dans le code du tableau de bord**, un texte composé s'écrit
   `T("explorer.selected", { n, size })` : il sort dans la langue choisie,
-  et en français par défaut.
+  et en anglais par défaut (en français avant le 2026-12-11).
 - **Aucun texte français en transit** (ajout du 2026-11-28) : les moteurs
   convertissent chaque texte au catalogue en clé anglaise avant de
   l'envoyer, sous la forme `⟦clé⟧` ou `⟦clé|{"n":"3"}⟧`. Les paramètres sont
@@ -938,7 +1003,8 @@ navigateur et suivi par l'Explorateur.
     et le type des opérations différées (`ListPending`) partent en clés. Un
     texte saisi par l'opérateur part tel quel.
   - **Lecture** : le Connecteur relit ces clés en français pour sa logique
-    locale et ses notifications Windows (`render_fr`). Le tableau de bord
+    locale (`render_fr`), et dans la [langue de S3m](#langue-application)
+    pour ses notifications Windows. Le tableau de bord
     les décode dans la langue choisie, y compris en français.
 - **Contrôles** : les tests du Nœud et du Connecteur vérifient qu'aucun
   texte français ne reste dans l'état converti (`assert_no_french`).
@@ -1031,6 +1097,38 @@ Ajout du 2026-11-27, Nœud et Connecteur :
   désactivée, avec une infobulle : seul un dossier synchronisé garde des
   données écrites physiquement sur le disque local (accès et dépôts plus
   rapides).
+  - **À la fermeture de S3m** (ajout du 2026-12-11) : « Quitter S3m »
+    libère d'abord le contenu local des identités qui ont l'option,
+    comme « Libérer l'espace » sur tout le dossier : les fichiers déjà
+    reçus par le Nœud sont libérés même s'ils ne sont pas encore
+    dispersés (sauf avec l'option suivante), ceux gardés hors connexion
+    restent. Pendant ce temps, le
+    menu affiche « Libération de l'espace… » ; au-delà de 30 s, S3m
+    quitte quand même et le signale.
+  - Les fichiers dont les modifications ne sont pas encore envoyées au
+    Nœud ne peuvent pas être libérés sans perte : ils restent, et une
+    notification dit combien restent lisibles jusqu'à leur envoi.
+  - **Fin de session ou arrêt de Windows** : même libération, limitée
+    à 4 s (Windows ne laisse que quelques secondes).
+  - **Fermeture brutale** (plantage, coupure de courant) : la libération
+    est faite dès le démarrage suivant de l'identité.
+- **« Libérer l'espace uniquement après dispersion totale »** (ajout du
+  2026-12-11 ; Connecteur, mode expert, Accès aux fichiers, tout accès ;
+  décochée par défaut) : un fichier ne quitte l'appareil qu'une fois tous
+  ses blocs reçus par le Nœud et dispersés chez ses partenaires, d'après
+  l'état des blocs que le Nœud rend
+  ([copie locale](../04-protocols/dispersion-transactionnelle.md#copie-locale)).
+  Tant que le Nœud détient la seule autre copie, celle de l'appareil
+  reste. La règle vaut pour toute libération : « Libérer l'espace »
+  (Paramètres, Explorateur), libération automatique, « Toujours libérer
+  l'espace » et fermeture de S3m. Nœud injoignable : rien n'est libéré.
+  - Le bilan d'une libération ajoute « N fichier(s) gardé(s) en attente
+    de dispersion ».
+  - À la fermeture de S3m, une notification dit combien de fichiers pas
+    encore dispersés restent lisibles ; ils sont libérés au lancement
+    suivant (même règle).
+  - Une infobulle explique l'option : plus sûr, mais un fichier récent
+    reste lisible sur l'appareil quelques minutes de plus.
 - **Barre des tâches** : quand l'icône est dans la moitié droite de
   l'écran, le menu s'ouvre à gauche du curseur.
 

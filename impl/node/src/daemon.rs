@@ -2311,7 +2311,7 @@ pub fn persist_dispersal(sh: &Shared, d: &mut DispersalState, now: u64, force: b
     let was = h.failing_since.is_some();
     crate::dispersal_db::persist(&sh.config.data_dir, d, &mut h, now, force);
     match (was, h.failing_since.is_some()) {
-        (false, true) => eprintln!("saving dispersal state: {}", h.last_error),
+        (false, true) => eprintln!("{}", s3m_protocol::i18n::tr(&format!("enregistrement de l'état de dispersion : {}", h.last_error))),
         (true, false) => {
             drop(h);
             note(sh, "dispersal state saved again in the storage database; backup copy removed");
@@ -3546,7 +3546,7 @@ fn usage_tick(sh: &Shared, now: u64, save: bool) {
     b.sample(now, &view);
     if save {
         if let Err(e) = b.save(&sh.config.data_dir) {
-            eprintln!("saving usage measures: {e}");
+            eprintln!("{}", s3m_protocol::i18n::tr(&format!("enregistrement des mesures d'usage : {e}")));
         }
     }
 }
@@ -3637,7 +3637,7 @@ pub async fn start_with(
     service.root_log = Some(crate::root_log::RootLog::new(&config.data_dir));
     let replayed = service.replay_root_log();
     if replayed > 0 {
-        eprintln!("{replayed} file version(s) recovered from the commit log");
+        eprintln!("{}", s3m_protocol::i18n::tr(&format!("{replayed} version(s) de fichier récupérée(s) depuis le journal des validations")));
     }
     crate::inactivity::credit_downtime(&mut service, saved.saved_at, system_clock()());
     // Long arrêt (ou heure reculée) : à confirmer avant toute suppression.
@@ -3825,7 +3825,7 @@ pub async fn start_with(
         let weak = Arc::downgrade(&shared);
         crate::service_lock::set_report(move |m| match weak.upgrade() {
             Some(sh) => note(&sh, m),
-            None => eprintln!("{}", s3m_protocol::i18n::english(&m)),
+            None => eprintln!("{}", s3m_protocol::i18n::tr(&m)),
         });
     }
     {
@@ -3886,7 +3886,7 @@ pub async fn start_with(
         .await
         {
             Ok(s) => *shared.admin.lock().unwrap() = Some(s),
-            Err(e) => eprintln!("remote administration unavailable: {e}"),
+            Err(e) => eprintln!("{}", s3m_protocol::i18n::tr(&format!("administration à distance indisponible : {e}"))),
         }
     }
 
@@ -4188,7 +4188,7 @@ pub async fn start_with(
                 }
             }
             if let Err(e) = save(&sh) {
-                eprintln!("saving state: {e}");
+                eprintln!("{}", s3m_protocol::i18n::tr(&format!("enregistrement de l'état : {e}")));
             }
         }
     });

@@ -66,3 +66,28 @@ fn contacts_are_added_edited_resolved_and_removed() {
     assert_eq!(Contacts::load(&dir), c);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn own_identifier_is_never_a_contact() {
+    let own = [0x11u8; 32];
+    let own_hex = hex::encode(own);
+    // Enregistré avant le correctif : retiré au chargement de l'identité.
+    let mut c = Contacts::default();
+    c.upsert(None, "Moi", &own_hex).unwrap();
+    c.upsert(None, "Alice", A).unwrap();
+    let mut c = c.for_identity(&own);
+    assert_eq!(c.list.len(), 1);
+    assert!(c.pseudo_of(&own_hex).is_none());
+    // Ajout manuel et édition refusés.
+    let e = c.upsert(None, "Moi", &own_hex.to_uppercase()).unwrap_err();
+    assert_eq!(e, "c'est votre propre identifiant");
+    assert!(c.upsert(Some(A), "Alice", &own_hex).is_err());
+    // Import : compté parmi les ignorés.
+    let mut other = Contacts::default();
+    other.upsert(None, "Moi", &own_hex).unwrap();
+    other.upsert(None, "Bob", B).unwrap();
+    assert_eq!(c.merge(&other), (1, 1));
+    assert!(c.list.iter().all(|x| x.user_id != own_hex));
+    // L'identifiant propre n'est pas écrit dans l'export.
+    assert!(!serde_json::to_string(&c).unwrap().contains(&own_hex));
+}

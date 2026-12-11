@@ -66,6 +66,7 @@ async fn a_block_lost_before_dispersal_is_sent_again() {
         n_secours: 4,
         free_after_days: 0,
         always_free: false,
+        free_dispersed_only: false,
         keep_offline: vec![],
         cache_dir: None,
         cache_max_bytes: s3m_connector::block_cache::DEFAULT_MAX_BYTES,

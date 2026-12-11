@@ -68,6 +68,7 @@ async fn the_whole_space_goes_back_and_a_node_rollback_is_refused() {
         n_secours: 4,
         free_after_days: 0,
         always_free: false,
+        free_dispersed_only: false,
         keep_offline: vec![],
         cache_dir: None,
         cache_max_bytes: s3m_connector::block_cache::DEFAULT_MAX_BYTES,

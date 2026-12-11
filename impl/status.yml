@@ -298,7 +298,34 @@ entries:
       - sync_flood::importing_many_files_never_deadlocks_the_connector
       - drive::presealed_content_is_reused_and_superseded_content_released
       - daemon::partners_stay_online_in_the_dashboard_during_a_cycle
+      - contacts::own_identifier_is_never_a_contact
+      - console_lang::console_texts_are_english_by_default_and_follow_the_lang_option
+      - app_lang::app_language_comes_from_the_option_then_the_file_then_the_first_launch_dialog
+      - app_lang::dashboard_default_is_the_wizard_choice_else_the_app_language
+      - free_dispersed::a_file_is_freed_only_once_every_block_is_held_and_dispersed
+      - free_dispersed::freeing_keeps_a_file_until_the_node_has_dispersed_it
+      - console_lang::node_console_is_english_by_default_and_follows_the_lang_option
+      - console_lang::node_dashboard_defaults_to_english
     notes: >-
+      2026-12-11 : option « Libérer l'espace uniquement après dispersion
+      totale » livrée (Connecteur, mode expert, décochée par défaut ; toute
+      libération : fichier gardé tant que ses blocs ne sont pas tous
+      dispersés d'après BlockStatus ; bilan et notification de fermeture
+      comptent les fichiers gardés).
+
+      2026-12-11 : « Toujours libérer l'espace » appliqué à la fermeture de S3m
+      (30 s au plus), à la fin de session Windows (4 s) et au démarrage suivant
+      une fermeture brutale ; modifications non envoyées gardées et signalées.
+
+      2026-12-11 (Connecteur et Nœud livrés ; s3m-node : --lang, console en textes sources traduits, anglais inchangé par défaut, --lang transmis au redémarrage ; lang.js du Nœud : en) : #langues révisé — langue propre
+      de S3m.exe (boîte de dialogue au premier lancement, English par défaut,
+      sous-menu « Langue », notifications dans cette langue), tableau de bord
+      dans la langue de S3m sauf choix du navigateur, assistant avec
+      sélecteur, Nœud en anglais par défaut, --lang fr|en|ko pour
+      s3m-node, s3m-connector (console) et S3m (langue de S3m) ;
+      #contacts : son propre identifiant refusé (ajout, import) et retiré à
+      la fusion (deploiement.contacts#fusion).
+
       2026-12-11 : #unite-allocation livré (section « Espace » du Connecteur en taille et en blocs de 64 Kio, « 320 Mio (5 120 blocs) », avec l'explication des petits fichiers) ; écrans #flux livrés avec protocols.mesures-flux (flux.html commun, mode expert).
 
       2026-12-10 : #acces-web livré (choix « Web » dans l'assistant et les Paramètres ; suffixe « (accès web uniquement) » traduit dans le titre du tableau de bord, en français dans le sous-menu de l'icône comme le reste du menu ; « Ouvrir les fichiers » ouvre l'Explorateur) ; « Toujours libérer l'espace » coché, grisé et désactivé hors dossier synchronisé (option de formulaire `inactifs`), décoché au passage en dossier, sans effet ailleurs ; #espace-de-secours-ecrans livré (Nœud : taux de réserve, volume en Mio/Gio dans l'aide, place libre, alerte de dépassement ; Connecteur : « Blocs non repris par votre Nœud », fenêtre Détails « 128 Ko (2 blocs) »).
