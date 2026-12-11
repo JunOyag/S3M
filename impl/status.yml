@@ -303,6 +303,10 @@ entries:
       - app_lang::app_language_comes_from_the_option_then_the_file_then_the_first_launch_dialog
       - app_lang::dashboard_default_is_the_wizard_choice_else_the_app_language
     notes: >-
+      2026-12-11 : option « Libérer l'espace uniquement après dispersion
+      totale » spécifiée (toute libération : fichier gardé tant que ses
+      blocs ne sont pas tous dispersés d'après BlockStatus).
+
       2026-12-11 : « Toujours libérer l'espace » appliqué à la fermeture de S3m
       (30 s au plus), à la fin de session Windows (4 s) et au démarrage suivant
       une fermeture brutale ; modifications non envoyées gardées et signalées.
