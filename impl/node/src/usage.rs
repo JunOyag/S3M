@@ -167,11 +167,17 @@ impl DispersalCounts {
         let mut ids: Vec<Id> = real.keys().copied().collect();
         ids.extend(state.upkeep.fillers.keys().filter_map(|p| id_of(p)));
         ids.extend(state.partnering.peers.keys().filter_map(|p| id_of(p)));
+        ids.extend(state.upkeep.latency_ms.keys().filter_map(|p| id_of(p)));
         for p in ids {
             let k = hx(&p);
             let fill = state.upkeep.fillers.get(&k).map_or(0, |v| v.len() as u64);
             let peer = state.partnering.peers.get(&k);
-            let lat = peer.map_or(0, |x| x.latency_ms.round().max(0.0) as u32);
+            // Latence du score des partenaires ; à défaut, celle des contrôles.
+            let lat = peer
+                .map(|x| x.latency_ms.round().max(0.0) as u32)
+                .filter(|v| *v > 0)
+                .or_else(|| state.upkeep.latency_ms.get(&k).map(|v| (*v).min(u32::MAX as u64) as u32))
+                .unwrap_or(0);
             c.partners.insert(p, (real.get(&p).copied().unwrap_or(0), fill, lat));
             if let Some(x) = peer.filter(|x| !x.ip.is_empty()) {
                 c.partner_ips.insert(p, x.ip.clone());
@@ -341,6 +347,13 @@ impl UsageBook {
         let counts = self.counts.clone();
         let reachable = self.reachable.clone();
         let uu = self.user(u);
+        // Comptes de dispersion les plus récents, sans attendre l'échantillon.
+        if let Some((n, per)) = counts.users.get(u) {
+            uu.dispersed.set(now, *n);
+            for (p, f) in per {
+                uu.partners.entry(hx(p)).or_default().fragments.set(now, *f);
+            }
+        }
         if subject.wants_history() {
             if uu.last_history != 0 && now < uu.last_history + HISTORY_MIN_INTERVAL_SECONDS {
                 return Err(Refusal::RateLimited);
@@ -705,6 +718,25 @@ mod tests {
         let c = UsageBook::load(&dir);
         assert_eq!(c.users[&hx(&U)].devices[&hx(b"dev")].flow.down.total(1_000 + SLOT_SECONDS), 20);
         std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn dispersal_state_feeds_dispersed_and_partner_fragments() {
+        use crate::dispersal_engine::{StripeRec, UserDispersal};
+        let mut st = DispersalState::default();
+        let rec = StripeRec {
+            id: "00".into(),
+            data: vec![],
+            padding: vec![],
+            parity: (0..3).map(|i| (4 + i, "ab".into(), hx(&P))).collect(),
+            salt: None,
+        };
+        st.users.insert(hx(&U), UserDispersal { stripes: vec![rec.clone(), rec], ..Default::default() });
+        let mut b = UsageBook { counts: DispersalCounts::of(&st), ..Default::default() };
+        b.sample(1_000, &view(&[(U, 8 * BLOCK_BYTES)], &[(P, 100)]));
+        let r = b.report(&U, UsageSubject::Current, 1_000, base(), &HashMap::new(), &|_| String::new()).unwrap();
+        assert_eq!(r.dispersed_blocks, 6);
+        assert_eq!(r.partners[0].fragments, 6);
     }
 
     #[tokio::test]

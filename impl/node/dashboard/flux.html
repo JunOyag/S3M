@@ -19,8 +19,12 @@
   #bar .muted { color: var(--muted); font-size: 12px; }
   #stage { position: relative; padding: 8px 14px 18px; }
   #links { position: absolute; inset: 0; pointer-events: none; overflow: visible; }
+  #links { z-index: 0; }
   #links .hit { pointer-events: stroke; cursor: pointer; stroke: transparent; }
-  #cols { display: grid; grid-template-columns: minmax(200px, 1fr) minmax(220px, 1fr) minmax(220px, 1.1fr); column-gap: 120px; position: relative; }
+  #cols { display: grid; grid-template-columns: minmax(200px, 1fr) minmax(220px, 1fr) minmax(220px, 1.1fr); column-gap: 180px; position: relative; }
+  .chip { position: absolute; z-index: 2; background: var(--card); border: 1px solid var(--border); border-radius: 6px; padding: 3px 7px; font-size: 11px; line-height: 1.35; color: var(--muted); white-space: nowrap; cursor: pointer; font-variant-numeric: tabular-nums; }
+  .chip:hover { border-color: var(--accent); color: var(--fg); }
+  .chip.dim { opacity: .3; }
   .col { display: flex; flex-direction: column; gap: 12px; }
   .card { background: var(--card); border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; cursor: pointer; position: relative; z-index: 1; }
   .card:hover { border-color: var(--accent); }
