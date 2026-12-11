@@ -1097,6 +1097,20 @@ Ajout du 2026-11-27, Nœud et Connecteur :
   désactivée, avec une infobulle : seul un dossier synchronisé garde des
   données écrites physiquement sur le disque local (accès et dépôts plus
   rapides).
+  - **À la fermeture de S3m** (ajout du 2026-12-11) : « Quitter S3m »
+    libère d'abord le contenu local des identités qui ont l'option,
+    comme « Libérer l'espace » sur tout le dossier : les fichiers déjà
+    reçus par le Nœud sont libérés même s'ils ne sont pas encore
+    dispersés, ceux gardés hors connexion restent. Pendant ce temps, le
+    menu affiche « Libération de l'espace… » ; au-delà de 30 s, S3m
+    quitte quand même et le signale.
+  - Les fichiers dont les modifications ne sont pas encore envoyées au
+    Nœud ne peuvent pas être libérés sans perte : ils restent, et une
+    notification dit combien restent lisibles jusqu'à leur envoi.
+  - **Fin de session ou arrêt de Windows** : même libération, limitée
+    à 4 s (Windows ne laisse que quelques secondes).
+  - **Fermeture brutale** (plantage, coupure de courant) : la libération
+    est faite dès le démarrage suivant de l'identité.
 - **Barre des tâches** : quand l'icône est dans la moitié droite de
   l'écran, le menu s'ouvre à gauche du curseur.
 
