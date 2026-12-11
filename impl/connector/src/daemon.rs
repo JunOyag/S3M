@@ -1561,7 +1561,7 @@ fn save_usage(sh: &Shared) {
     let mut m = meter.lock().unwrap();
     m.prune(now, &hosts, &pending);
     if let Err(e) = m.save(&sh.config.data_dir) {
-        eprintln!("saving usage measures: {e}");
+        eprintln!("{}", s3m_protocol::i18n::tr(&format!("enregistrement des mesures d'usage : {e}")));
     }
 }
 
@@ -2881,7 +2881,7 @@ async fn adopt_known_root(sh: &Shared) {
     // suffit (`crypto.k-self#k-root`).
     if let Some(root) = root_from_node(sh, cur).or_else(|| root_from_set_aside(sh, cur)) {
         if with_drive(d, move |g| g.adopt_root(root).unwrap_or(false)).await {
-            eprintln!("file version recovered");
+            eprintln!("{}", s3m_protocol::i18n::tr("version de fichier récupérée"));
         }
     }
 }
@@ -2933,7 +2933,7 @@ pub async fn follow_remote_root(sh: &Arc<Shared>) -> bool {
     let Some(root) = root_from_node(sh, cur) else { return false };
     let adopted = with_drive(d, move |g| g.follow_root(ours, root).unwrap_or(false)).await;
     if adopted {
-        eprintln!("files changed on another device: new version adopted");
+        eprintln!("{}", s3m_protocol::i18n::tr("fichiers modifiés sur un autre appareil : nouvelle version adoptée"));
     }
     adopted
 }
@@ -2985,7 +2985,7 @@ pub fn ensure_keys(sh: &Shared) {
     keys.insert(v, master);
     drive.set_keys(keys.clone(), v);
     let Ok(b) = drive.read(crate::keychain::TREE_PATH, 0, usize::MAX) else {
-        eprintln!("keyring not found in the space: old files unreadable");
+        eprintln!("{}", s3m_protocol::i18n::tr("trousseau introuvable dans l'espace : anciens fichiers illisibles"));
         return;
     };
     let Some(kc) = crate::keychain::Keychain::decode(&b) else { return };
@@ -2993,9 +2993,9 @@ pub fn ensure_keys(sh: &Shared) {
         Ok(all) => {
             drive.set_keys(all, kc.version.max(v));
             let _ = kc.save(&sh.config.data_dir);
-            eprintln!("keyring recovered from the space: {} old key(s)", kc.chain.len());
+            eprintln!("{}", s3m_protocol::i18n::tr(&format!("trousseau récupéré depuis l'espace : {} ancienne(s) clé(s)", kc.chain.len())));
         }
-        Err(e) => eprintln!("{}", s3m_protocol::i18n::english(&e.to_string())),
+        Err(e) => eprintln!("{}", s3m_protocol::i18n::tr(&e.to_string())),
     }
 }
 
@@ -3451,7 +3451,7 @@ pub async fn rotation_tick(sh: &Shared) {
         Ok((_, ops)) => {
             if !ops.iter().any(|o| o.id == pending.id) {
                 let _ = std::fs::remove_file(&p);
-                eprintln!("scheduled identity change cancelled");
+                eprintln!("{}", s3m_protocol::i18n::tr("changement d'identité programmé annulé"));
             }
         }
         Err(crate::exchange::ExchangeError::Refused(s3m_protocol::exchange::Refusal::Unauthorized)) => {
@@ -3460,10 +3460,10 @@ pub async fn rotation_tick(sh: &Shared) {
             let r = tokio::task::block_in_place(|| apply_rotation(sh, &pending.words, &salt, None));
             match r {
                 Ok(()) => {
-                    eprintln!("identity change executed by the node: new identity applied");
+                    eprintln!("{}", s3m_protocol::i18n::tr("changement d'identité exécuté par le Nœud : nouvelle identité appliquée"));
                     sh.restart_identity.store(true, std::sync::atomic::Ordering::SeqCst);
                 }
-                Err(e) => eprintln!("identity change: {}", s3m_protocol::i18n::english(&e.to_string())),
+                Err(e) => eprintln!("{}", s3m_protocol::i18n::tr(&format!("changement d'identité : {e}"))),
             }
         }
         Err(_) => {}
@@ -3488,7 +3488,7 @@ pub fn ensure_tree_keychain(sh: &Shared) {
         return;
     }
     if d.create(p, false).is_ok() && d.write(p, 0, &kc.encode()).is_ok() {
-        eprintln!("keyring rewritten in the space");
+        eprintln!("{}", s3m_protocol::i18n::tr("trousseau réécrit dans l'espace"));
     }
 }
 
@@ -3740,7 +3740,7 @@ pub fn sync_drive(sh: &Shared) -> Option<Result<usize, DriveError>> {
         if !sh.mass_change.load(Relaxed) && drive.modified_existing(MASS_CHANGE) >= MASS_CHANGE {
             sh.mass_change.store(true, Relaxed);
             sh.paused.store(true, Relaxed);
-            eprintln!("mass change: sync paused");
+            eprintln!("{}", s3m_protocol::i18n::tr("changement massif : synchronisation suspendue"));
             return Some(Ok(0));
         }
     }
@@ -3775,7 +3775,7 @@ pub fn sync_drive(sh: &Shared) -> Option<Result<usize, DriveError>> {
     if matches!(r, Err(DriveError::Conflict)) {
         if let Some(copies) = resolve_conflict(sh, &mut drive) {
             if !copies.is_empty() {
-                eprintln!("conflict resolved, copies kept: {}", copies.join(", "));
+                eprintln!("{}", s3m_protocol::i18n::tr(&format!("conflit résolu, copies gardées : {}", copies.join(", "))));
                 sh.drive_status.lock().unwrap().conflict_copies = copies;
             }
             r = drive.sync();
@@ -3849,7 +3849,7 @@ fn adopt_attach_salt(sh: &Shared, salt: &[u8]) -> Result<(), String> {
     if let Some(dir) = path.parent() {
         let _ = std::fs::write(dir.join("attach.salt"), hex::encode(salt));
     }
-    eprintln!("previous attachment salt recovered: the identity restarts");
+    eprintln!("{}", s3m_protocol::i18n::tr("ancien sel de rattachement retrouvé : l'identité redémarre"));
     sh.restart_identity
         .store(true, std::sync::atomic::Ordering::SeqCst);
     Ok(())
@@ -4075,7 +4075,7 @@ pub async fn watch_once(sh: &Shared) {
             probe = sh.session.probe().await;
             if !matches!(probe, Err(ExchangeError::Network(_))) {
                 if let Err(e) = save_learned_node_addr(&sh.config.data_dir, &a) {
-                    eprintln!("node address: {}", s3m_protocol::i18n::english(&e.to_string()));
+                    eprintln!("{}", s3m_protocol::i18n::tr(&format!("adresse du Nœud : {e}")));
                 }
                 break;
             }
@@ -4970,9 +4970,9 @@ fn retire_stale_folders(sh: &Shared) {
     if let Some(dir) = sh.config.source.as_deref().and_then(Path::parent) {
         for old in stale_folders(dir, &folders_in_use(&sh.config)) {
             match crate::cloud_folder::retire(&old) {
-                Ok(true) => eprintln!("old synced folder removed: {}", old.display()),
+                Ok(true) => eprintln!("{}", s3m_protocol::i18n::tr(&format!("ancien dossier synchronisé retiré : {}", old.display()))),
                 Ok(false) => {}
-                Err(e) => eprintln!("old folder {}: {}", old.display(), s3m_protocol::i18n::english(&e.to_string())),
+                Err(e) => eprintln!("{}", s3m_protocol::i18n::tr(&format!("ancien dossier {} : {e}", old.display()))),
             }
         }
     }
@@ -6123,7 +6123,7 @@ fn follow_migration_notice(sh: &Shared, notice: &[u8]) {
     }
     let Some(addr) = n.new_node_addrs.iter().find_map(|a| with_p2p(a, &n.new_node_id).ok()) else { return };
     if write_node_config(sh, &hex::encode(n.new_node_id), &addr.to_string(), &n.new_salt).is_ok() {
-        eprintln!("identity moved to another node from another device: following");
+        eprintln!("{}", s3m_protocol::i18n::tr("identité déplacée vers un autre Nœud depuis un autre appareil : suivi"));
         sh.restart_identity.store(true, std::sync::atomic::Ordering::SeqCst);
     }
 }
@@ -6204,7 +6204,7 @@ async fn node_move_step(sh: &Arc<Shared>, job: &mut crate::migration::Job, now: 
             return Ok(());
         }
         let e = errors.join(" ; ");
-        eprintln!("node move: {e}");
+        eprintln!("{}", s3m_protocol::i18n::tr(&format!("déplacement vers un autre Nœud : {e}")));
         return Err(e);
     }
     // Catalogue confié au Nœud abandonné (annulation, ou bascule refusée) :
@@ -6399,7 +6399,7 @@ async fn switch_to_new_node(sh: &Arc<Shared>, new: &NodeSession, job: &mut crate
     job.conclude_pending = true;
     job.finished_at = now;
     job.save(&sh.config.data_dir).map_err(|e| e.to_string())?;
-    eprintln!("node change done: the identity restarts on its new node");
+    eprintln!("{}", s3m_protocol::i18n::tr("changement de Nœud terminé : l'identité redémarre sur son nouveau Nœud"));
     sh.restart_identity.store(true, std::sync::atomic::Ordering::SeqCst);
     Ok(())
 }
@@ -6492,12 +6492,12 @@ fn adopt_salt(sh: &Shared, salt: &[u8], why: &str) -> bool {
     let addr = sh.session.node_addr().to_string();
     match write_node_config(sh, &hex::encode(sh.pub_node), &addr, salt) {
         Ok(()) => {
-            eprintln!("attachment key: {why}; identity restarting");
+            eprintln!("{}", s3m_protocol::i18n::tr(&format!("clé de rattachement : {why} ; redémarrage de l'identité")));
             sh.restart_identity.store(true, std::sync::atomic::Ordering::SeqCst);
             true
         }
         Err(e) => {
-            eprintln!("attachment key: {why}, configuration not written: {e}");
+            eprintln!("{}", s3m_protocol::i18n::tr(&format!("clé de rattachement : {why}, configuration non écrite : {e}")));
             false
         }
     }
@@ -6510,7 +6510,7 @@ async fn salt_rotation_tick(sh: &Shared, probe: &Result<Vec<u8>, ExchangeError>,
     let dir = sh.config.data_dir.clone();
     // Autre appareil, ou configuration restaurée : le Nœud donne le sel courant.
     if let Err(ExchangeError::SaltRotated(new)) = probe {
-        return adopt_salt(sh, new, "renewed from another device");
+        return adopt_salt(sh, new, "renouvelée depuis un autre appareil");
     }
     let job = SaltJob::load(&dir);
     if let Some(mut j) = job.clone().filter(|j| j.pending()) {
@@ -6561,7 +6561,7 @@ async fn salt_rotation_tick(sh: &Shared, probe: &Result<Vec<u8>, ExchangeError>,
         j.acked_at = now;
         j.error = None;
         let _ = j.save(&dir);
-        return adopt_salt(sh, &new, "renewed");
+        return adopt_salt(sh, &new, "renouvelée");
     }
     if !matches!(probe, Err(ExchangeError::Refused(Refusal::Unauthorized))) {
         if job.as_ref().is_some_and(|j| !j.recent(now)) {
@@ -6577,7 +6577,7 @@ async fn salt_rotation_tick(sh: &Shared, probe: &Result<Vec<u8>, ExchangeError>,
             if matches!(s.probe().await, Ok(_) | Err(ExchangeError::Refused(Refusal::NotFound))) {
                 if let Ok(next) = SaltJob::new(&old, &old, Reason::Resume, now) {
                     let _ = next.save(&dir);
-                    eprintln!("attachment key: node restored with the previous key; renewing again");
+                    eprintln!("{}", s3m_protocol::i18n::tr("clé de rattachement : Nœud restauré avec l'ancienne clé ; nouveau renouvellement"));
                 }
                 return false;
             }
@@ -6588,7 +6588,7 @@ async fn salt_rotation_tick(sh: &Shared, probe: &Result<Vec<u8>, ExchangeError>,
     if let Some(client) = sh.dht.get() {
         if let Some(plain) = crate::publish::read_user_entry(client, &sh.priv_user, &sh.pub_user).await {
             if let Some(a) = plain.attachments.iter().find(|a| a.node_id == sh.pub_node) {
-                return adopt_salt(sh, &a.salt, "current key read from the directory");
+                return adopt_salt(sh, &a.salt, "clé courante lue dans l'annuaire");
             }
         }
     }

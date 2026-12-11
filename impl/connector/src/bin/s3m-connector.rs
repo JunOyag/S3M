@@ -55,18 +55,18 @@ fn init(dir: &Path) -> Result<(), Box<dyn std::error::Error>> {
     };
     let cfg = dir.join("connector.json");
     std::fs::write(&cfg, serde_json::to_string_pretty(&config)?)?;
-    println!(
-        "Recovery phrase written to {}: copy it somewhere off this machine.",
+    println!("{}", s3m_protocol::i18n::tr(&format!(
+        "Phrase de récupération écrite dans {} : copiez-la hors de cet ordinateur.",
         seed.display()
-    );
-    println!("Automatic attachment enabled: if the node allows it, its operator has nothing to do.");
-    println!("Otherwise, send this to the node operator (action \"Attach a user\"):");
+    )));
+    println!("{}", s3m_protocol::i18n::tr("Rattachement automatique activé : si le Nœud l'accepte, son opérateur n'a rien à faire."));
+    println!("{}", s3m_protocol::i18n::tr("Sinon, transmettez ceci à l'opérateur du Nœud (action « Rattacher un utilisateur ») :"));
     println!("  user_id: {}", hex::encode(pub_user));
     println!("  salt:    {salt}");
-    println!(
-        "Then fill in the node address and node_id in {}.",
+    println!("{}", s3m_protocol::i18n::tr(&format!(
+        "Renseignez ensuite l'adresse et le node_id du Nœud dans {}.",
         cfg.display()
-    );
+    )));
     Ok(())
 }
 
@@ -109,8 +109,8 @@ async fn run(path: &Path, net: s3m_protocol::network::Network) -> Result<(), Box
     loop {
         let c = Config::load(path)?;
         let (shared, url) = start_protected(c.for_network(net).with_trusted_bootstrap(net)).await?;
-        println!("Connector started.");
-        println!("Dashboard: {url}");
+        println!("{}", s3m_protocol::i18n::tr("Connecteur démarré."));
+        println!("{}", s3m_protocol::i18n::tr(&format!("Tableau de bord : {url}")));
         let restart = async {
             while !shared.restart_identity.load(SeqCst) {
                 tokio::time::sleep(std::time::Duration::from_secs(1)).await;
@@ -120,7 +120,7 @@ async fn run(path: &Path, net: s3m_protocol::network::Network) -> Result<(), Box
             _ = tokio::signal::ctrl_c() => return Ok(()),
             _ = restart => {}
         }
-        println!("Restarting the identity with its updated configuration.");
+        println!("{}", s3m_protocol::i18n::tr("Redémarrage de l'identité avec sa configuration mise à jour."));
         stop(shared).await;
     }
 }
@@ -128,25 +128,34 @@ async fn run(path: &Path, net: s3m_protocol::network::Network) -> Result<(), Box
 #[tokio::main]
 async fn main() {
     let mut args: Vec<String> = std::env::args().skip(1).collect();
+    // Langue de la console (`deploiement.packaging#langue-console`) :
+    // `--lang <fr|en|ko>`, anglais par défaut.
+    match s3m_protocol::i18n::take_lang_arg(&mut args) {
+        Ok(l) => s3m_protocol::i18n::set_ui_lang(l.unwrap_or_default()),
+        Err(e) => {
+            eprintln!("{}", s3m_protocol::i18n::tr(&format!("erreur : {e}")));
+            std::process::exit(2);
+        }
+    }
     // Réseau (`network.reseaux`) : `--net <mainnet|testnet>`, mainnet par défaut.
     let net = match s3m_connector::daemon::take_network(&mut args) {
         Ok(n) => n,
         Err(e) => {
-            eprintln!("error: {}", s3m_protocol::i18n::english(&e.to_string()));
+            eprintln!("{}", s3m_protocol::i18n::tr(&format!("erreur : {e}")));
             std::process::exit(2);
         }
     };
-    println!("Network: {net}");
+    println!("{}", s3m_protocol::i18n::tr(&format!("Réseau : {net}")));
     let result: Result<(), Box<dyn std::error::Error>> = match args.as_slice() {
         [cmd, dir] if cmd == "init" => init(Path::new(dir)),
         [config] => match config_arg(config) {
             Err(e) => Err(e.into()),
             Ok(path) => run(&path, net).await,
         },
-        _ => Err("usage : s3m-connector [--net mainnet|testnet] init <répertoire> | s3m-connector [--net mainnet|testnet] <config.json>".into()),
+        _ => Err("usage : s3m-connector [--net mainnet|testnet] [--lang fr|en|ko] init <répertoire> | s3m-connector [--net mainnet|testnet] [--lang fr|en|ko] <config.json>".into()),
     };
     if let Err(e) = result {
-        eprintln!("error: {}", s3m_protocol::i18n::english(&e.to_string()));
+        eprintln!("{}", s3m_protocol::i18n::tr(&format!("erreur : {e}")));
         std::process::exit(1);
     }
 }

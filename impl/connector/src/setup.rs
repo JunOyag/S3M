@@ -672,6 +672,18 @@ pub async fn serve_setup(dir: PathBuf) -> Result<(String, oneshot::Receiver<Path
             let access = state.lock().unwrap().access.clone();
             match write_config(&dir, &p, &addr, &access) {
                 Ok(path) => {
+                    // Langue choisie dans l'assistant : celle du tableau de
+                    // bord de l'identité (`deploiement.packaging#langue-tableau-de-bord`).
+                    if let Some(l) = v
+                        .get("langue choisie")
+                        .and_then(|x| x.as_str())
+                        .and_then(s3m_protocol::i18n::Lang::parse)
+                    {
+                        if let Ok(c) = crate::daemon::Config::load(&path) {
+                            let _ = std::fs::create_dir_all(&c.data_dir);
+                            let _ = std::fs::write(c.data_dir.join(crate::local_http::DASHBOARD_LANG_FILE), l.code());
+                        }
+                    }
                     let mut s = state.lock().unwrap();
                     s.done = Some(path.clone());
                     if let Some(tx) = s.notify.take() {

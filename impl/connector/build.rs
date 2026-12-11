@@ -7,6 +7,7 @@ fn main() {
     {
         println!("cargo:rerun-if-changed=assets/s3m.rc");
         println!("cargo:rerun-if-changed=assets/s3m.ico");
+        println!("cargo:rerun-if-changed=assets/s3m.manifest");
         let _ = embed_resource::compile("assets/s3m.rc", embed_resource::NONE);
     }
 }

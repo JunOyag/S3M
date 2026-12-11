@@ -8,6 +8,7 @@
 //! pilotage, notifications Windows.
 #![cfg_attr(not(test), windows_subsystem = "windows")]
 
+use std::cell::RefCell;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
@@ -16,9 +17,10 @@ use std::time::{Duration, Instant};
 
 use s3m_connector::daemon::{self, Config, Shared, TrayState, TrayView};
 use s3m_connector::setup::{app_dir, config_path, serve_setup};
+use s3m_protocol::i18n::{self, Lang};
 use tao::event::{Event, StartCause};
 use tao::event_loop::{ControlFlow, EventLoopBuilder};
-use tray_icon::menu::{CheckMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem, Submenu};
+use tray_icon::menu::{CheckMenuItem, Menu, MenuEvent, MenuId, MenuItem, PredefinedMenuItem, Submenu};
 use tray_icon::menu::ContextMenu;
 use tray_icon::{Icon, MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
 
@@ -30,6 +32,156 @@ static LOG: Mutex<Option<std::fs::File>> = Mutex::new(None);
 /// Journal toujours en anglais : texte français du catalogue traduit.
 fn en(s: &str) -> String {
     s3m_protocol::i18n::english(s)
+}
+
+/// Texte français du catalogue dans la langue de S3m
+/// (`deploiement.packaging#langue-application`).
+fn t(s: &str) -> String {
+    i18n::tr(s)
+}
+
+/// Séparateur « nom : texte » de la langue de S3m.
+fn colon() -> &'static str {
+    if i18n::ui_lang() == Lang::Fr {
+        " : "
+    } else {
+        ": "
+    }
+}
+
+/// Un élément de menu et le texte source de son libellé (`None` : nom
+/// propre, jamais traduit), pour le changement de langue à chaud.
+enum Label {
+    Item(MenuItem),
+    Check(CheckMenuItem),
+    Sub(Submenu),
+}
+
+impl Label {
+    fn id(&self) -> &MenuId {
+        match self {
+            Label::Item(m) => m.id(),
+            Label::Check(m) => m.id(),
+            Label::Sub(m) => m.id(),
+        }
+    }
+
+    fn set(&self, text: &str) {
+        match self {
+            Label::Item(m) => m.set_text(text),
+            Label::Check(m) => m.set_text(text),
+            Label::Sub(m) => m.set_text(text),
+        }
+    }
+}
+
+thread_local! {
+    static LABELS: RefCell<Vec<(Label, Option<String>)>> = const { RefCell::new(Vec::new()) };
+}
+
+fn remember(l: Label, src: Option<&str>) {
+    LABELS.with(|v| {
+        let mut v = v.borrow_mut();
+        v.retain(|(x, _)| x.id() != l.id());
+        v.push((l, src.map(str::to_string)));
+    });
+}
+
+/// Libellés de menu dans la langue de S3m.
+trait Tr {
+    /// Texte source français, traduit et retraduit au changement de langue.
+    fn tr(&self, src: &str);
+    /// Texte affiché tel quel (pseudo, empreinte).
+    fn raw(&self, text: &str);
+}
+
+macro_rules! tr_impl {
+    ($t:ty, $v:ident) => {
+        impl Tr for $t {
+            fn tr(&self, src: &str) {
+                self.set_text(t(src));
+                remember(Label::$v(self.clone()), Some(src));
+            }
+            fn raw(&self, text: &str) {
+                self.set_text(text);
+                remember(Label::$v(self.clone()), None);
+            }
+        }
+    };
+}
+tr_impl!(MenuItem, Item);
+tr_impl!(CheckMenuItem, Check);
+tr_impl!(Submenu, Sub);
+
+fn item(src: &str, enabled: bool) -> MenuItem {
+    let m = MenuItem::new(t(src), enabled, None);
+    remember(Label::Item(m.clone()), Some(src));
+    m
+}
+
+fn submenu(src: &str, enabled: bool) -> Submenu {
+    let m = Submenu::new(t(src), enabled);
+    remember(Label::Sub(m.clone()), Some(src));
+    m
+}
+
+/// Tous les libellés retraduits (langue changée).
+fn retranslate() {
+    LABELS.with(|v| {
+        for (l, src) in v.borrow().iter() {
+            if let Some(s) = src {
+                l.set(&t(s));
+            }
+        }
+    });
+}
+
+/// Boîte de dialogue du premier lancement : langue de S3m, English
+/// présélectionné ; `None` si elle est fermée sans choix.
+fn ask_language() -> Option<Lang> {
+    use windows::core::PCWSTR;
+    use windows::Win32::UI::Controls::{
+        TaskDialogIndirect, TASKDIALOGCONFIG, TASKDIALOG_BUTTON, TDCBF_OK_BUTTON,
+        TDF_ALLOW_DIALOG_CANCELLATION,
+    };
+    use windows::Win32::UI::WindowsAndMessaging::IDOK;
+    if headless() {
+        return None;
+    }
+    let wide = |s: &str| s.encode_utf16().chain([0]).collect::<Vec<u16>>();
+    // Langue encore inconnue : textes dans les trois langues.
+    let title = wide("S3m");
+    let main = wide("Choose your language · Choisissez votre langue · 언어를 선택하세요");
+    let content = wide(
+        "You can change it later: S3m icon menu, Language.
+         Modifiable ensuite : menu de l'icône S3m, Langue.
+         나중에 S3m 아이콘 메뉴의 언어에서 바꿀 수 있습니다.",
+    );
+    let order = [Lang::En, Lang::Fr, Lang::Ko];
+    let names: Vec<Vec<u16>> = order.iter().map(|l| wide(l.name())).collect();
+    let radios: Vec<TASKDIALOG_BUTTON> = names
+        .iter()
+        .enumerate()
+        .map(|(i, n)| TASKDIALOG_BUTTON { nButtonID: 100 + i as i32, pszButtonText: PCWSTR(n.as_ptr()) })
+        .collect();
+    let cfg = TASKDIALOGCONFIG {
+        cbSize: std::mem::size_of::<TASKDIALOGCONFIG>() as u32,
+        dwFlags: TDF_ALLOW_DIALOG_CANCELLATION,
+        dwCommonButtons: TDCBF_OK_BUTTON,
+        pszWindowTitle: PCWSTR(title.as_ptr()),
+        pszMainInstruction: PCWSTR(main.as_ptr()),
+        pszContent: PCWSTR(content.as_ptr()),
+        cRadioButtons: radios.len() as u32,
+        pRadioButtons: radios.as_ptr(),
+        nDefaultRadioButton: 100,
+        ..Default::default()
+    };
+    let (mut button, mut radio) = (0i32, 0i32);
+    unsafe { TaskDialogIndirect(&cfg, Some(&mut button as *mut i32), Some(&mut radio as *mut i32), None) }.ok()?;
+    if button != IDOK.0 {
+        return None;
+    }
+    order.get(usize::try_from(radio - 100).ok()?).copied()
 }
 
 fn log(msg: &str) {
@@ -59,15 +211,25 @@ fn headless() -> bool {
     std::env::var_os("S3M_HEADLESS").is_some()
 }
 
+/// Notification Windows dans la langue de S3m (journal en anglais).
 fn notify(text: &str) {
-    log(&format!("notification: {}", en(text)));
+    notify_as(None, text);
+}
+
+/// Notification préfixée d'un nom (identité), jamais traduit.
+fn notify_as(prefix: Option<&str>, text: &str) {
+    let (shown, logged) = match prefix {
+        Some(p) => (format!("{p}{}{}", colon(), t(text)), format!("{p}: {}", en(text))),
+        None => (t(text), en(text)),
+    };
+    log(&format!("notification: {logged}"));
     if headless() {
         return;
     }
     let _ =
         tauri_winrt_notification::Toast::new(tauri_winrt_notification::Toast::POWERSHELL_APP_ID)
             .title("S3m")
-            .text1(text)
+            .text1(&shown)
             .show();
 }
 
@@ -214,18 +376,18 @@ struct Ident {
 
 impl Ident {
     fn new(num: u32, dir: PathBuf) -> Self {
-        let status = MenuItem::new("Démarrage…", false, None);
-        let files = MenuItem::new("Ouvrir mes fichiers", false, None);
-        let dash = MenuItem::new("Ouvrir le tableau de bord", false, None);
-        let sync = MenuItem::new("Synchroniser maintenant", false, None);
-        let pause = MenuItem::new("Suspendre la synchronisation", false, None);
-        let change = MenuItem::new("Changer de Nœud…", true, None);
+        let status = item("Démarrage…", false);
+        let files = item("Ouvrir mes fichiers", false);
+        let dash = item("Ouvrir le tableau de bord", false);
+        let sync = item("Synchroniser maintenant", false);
+        let pause = item("Suspendre la synchronisation", false);
+        let change = item("Changer de Nœud…", true);
         let mounted = s3m_connector::identities::is_mounted(&dir);
-        let mount = MenuItem::new(if mounted { UNMOUNT_TEXT } else { MOUNT_TEXT }, true, None);
+        let mount = item(if mounted { UNMOUNT_TEXT } else { MOUNT_TEXT }, true);
         // L'identité d'origine ne se retire que s'il en reste une autre
         // (activé à chaque tour).
-        let remove = Some(MenuItem::new(ARCHIVE_TEXT, num > 1, None));
-        let sub = Submenu::new(format!("Identité {num}"), true);
+        let remove = Some(item(ARCHIVE_TEXT, num > 1));
+        let sub = submenu(&format!("Identité {num}"), true);
         let _ = sub.append_items(&[
             &status,
             &PredefinedMenuItem::separator(),
@@ -267,17 +429,17 @@ impl Ident {
     fn name(&self) -> String {
         match &self.shared {
             Some(sh) => daemon::identity_label(sh),
-            None => format!("Identité {}", self.num),
+            None => t(&format!("Identité {}", self.num)),
         }
     }
 
     /// Démontée : affichée comme telle, menu réduit à « Monter ».
     fn show_unmounted(&self) {
-        self.status.set_text("Démontée : fichiers inaccessibles sur cet ordinateur");
+        self.status.tr("Démontée : fichiers inaccessibles sur cet ordinateur");
         for item in [&self.files, &self.dash, &self.sync, &self.pause, &self.change] {
             item.set_enabled(false);
         }
-        self.mount.set_text(MOUNT_TEXT);
+        self.mount.tr(MOUNT_TEXT);
         self.mount.set_enabled(true);
     }
 
@@ -363,7 +525,7 @@ fn begin_unmount(
     id.url = None;
     id.last = None;
     id.failed = false;
-    id.status.set_text("Démontage : libération des copies locales…");
+    id.status.tr("Démontage : libération des copies locales…");
     for item in [&id.files, &id.dash, &id.sync, &id.pause, &id.change, &id.mount] {
         item.set_enabled(false);
     }
@@ -401,27 +563,46 @@ fn confirm_purge(label: &str) -> bool {
     if headless() {
         return true;
     }
-    let text = format!(
-        "Supprimer définitivement « {label} » de ce poste ?\n\n\
-         Le dossier de cette identité est effacé, y compris sa phrase de \
-         récupération (24 mots). Seule cette phrase, si vous l'avez notée, \
-         permettra ensuite de retrouver l'accès à vos données.\n\n\
-         Sans aucun appareil connecté sous cette identité, ses entrées dans \
-         l'annuaire du réseau S3m expirent au bout de 6 mois : restaurez-la \
-         avec sa phrase avant ce délai pour retrouver vos données.\n\n\
-         Cette suppression est irréversible."
-    );
+    let text = [
+        format!("Supprimer définitivement « {label} » de ce poste ?"),
+        "Le dossier de cette identité est effacé, y compris sa phrase de récupération (24 mots). \
+         Seule cette phrase, si vous l'avez notée, permettra ensuite de retrouver l'accès à vos données."
+            .to_string(),
+        "Sans aucun appareil connecté sous cette identité, ses entrées dans l'annuaire du réseau S3m \
+         expirent au bout de 6 mois : restaurez-la avec sa phrase avant ce délai pour retrouver vos données."
+            .to_string(),
+        "Cette suppression est irréversible.".to_string(),
+    ]
+    .iter()
+    .map(|x| t(x))
+    .collect::<Vec<_>>()
+    .join("\n\n");
     let wide = |s: &str| s.encode_utf16().chain([0]).collect::<Vec<u16>>();
-    let (t, c) = (wide(&text), wide("S3m — suppression définitive"));
+    let (body, c) = (wide(&text), wide(&t("S3m — suppression définitive")));
     let r = unsafe {
         MessageBoxW(
             None,
-            PCWSTR(t.as_ptr()),
+            PCWSTR(body.as_ptr()),
             PCWSTR(c.as_ptr()),
             MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2 | MB_SETFOREGROUND | MB_TOPMOST,
         )
     };
     r == IDYES
+}
+
+/// Nom d'une identité archivée : pseudo, sinon « Identité n ».
+fn archived_who(ar: &s3m_connector::identities::Archived) -> String {
+    if ar.pseudo.is_empty() {
+        t(&format!("Identité {}", ar.num))
+    } else {
+        ar.pseudo.clone()
+    }
+}
+
+/// Libellé d'une identité archivée, dans la langue de S3m.
+fn archived_label(ar: &s3m_connector::identities::Archived) -> String {
+    let date = s3m_connector::identities::date_fr(ar.retired_at);
+    format!("{} — {}", archived_who(ar), t(&format!("archivée le {date}")))
 }
 
 /// (Re)construit le menu « Identités archivées » (grisé s'il est vide).
@@ -430,9 +611,10 @@ fn fill_archives(menu: &Submenu, items: &mut Vec<ArchivedItem>, app: &Path) {
         let _ = menu.remove(&it.sub);
     }
     for ar in s3m_connector::identities::archived(app) {
-        let sub = Submenu::new(ar.label(), true);
-        let restore = MenuItem::new("Réactiver", true, None);
-        let purge = MenuItem::new("Supprimer définitivement…", true, None);
+        let sub = Submenu::new(archived_label(&ar), true);
+        remember(Label::Sub(sub.clone()), None);
+        let restore = item("Réactiver", true);
+        let purge = item("Supprimer définitivement…", true);
         let _ = sub.append_items(&[&restore, &purge]);
         let _ = menu.append(&sub);
         items.push(ArchivedItem {
@@ -459,8 +641,7 @@ fn begin_change(
     id.url = None;
     id.last = None;
     id.failed = false;
-    id.status
-        .set_text("Changement de Nœud : arrêt de l'identité…");
+    id.status.tr("Changement de Nœud : arrêt de l'identité…");
     for item in [&id.files, &id.dash, &id.sync, &id.pause, &id.change] {
         item.set_enabled(false);
     }
@@ -497,8 +678,7 @@ fn begin_relaunch(
         return;
     };
     id.last = None;
-    id.status
-        .set_text("Accès aux fichiers : redémarrage de l'identité…");
+    id.status.tr("Accès aux fichiers : redémarrage de l'identité…");
     for item in [&id.files, &id.sync, &id.pause] {
         item.set_enabled(false);
     }
@@ -525,11 +705,21 @@ fn remove_identity(app: &Path, dir: &Path) {
 fn main() {
     // Réseau (`network.reseaux`) : `--net <mainnet|testnet>`, mainnet par défaut.
     let mut args: Vec<String> = std::env::args().skip(1).collect();
+    // Langue de S3m (`deploiement.packaging#langue-application`) :
+    // `--lang <fr|en|ko>`, sinon fichier `langue`, sinon boîte de dialogue.
+    let lang_arg = match i18n::take_lang_arg(&mut args) {
+        Ok(l) => l,
+        Err(e) => {
+            notify_as(Some("S3m"), &e);
+            return;
+        }
+    };
     if let Err(e) = daemon::take_network(&mut args) {
-        notify(&format!("S3m : {e}"));
+        notify_as(Some("S3m"), &e);
         return;
     }
     let dir = app_dir();
+    i18n::set_ui_lang(lang_arg.or_else(|| s3m_connector::app_lang::load(&dir)).unwrap_or_default());
     let _ = std::fs::create_dir_all(dir.join("logs"));
     *LOG.lock().unwrap() = std::fs::OpenOptions::new()
         .create(true)
@@ -578,6 +768,9 @@ fn main() {
         return;
     };
     log("starting");
+    let lang = s3m_connector::app_lang::resolve(&dir, lang_arg, ask_language);
+    i18n::set_ui_lang(lang);
+    log(&format!("language: {}", lang.code()));
     if let Some(d) = &changing {
         match s3m_connector::setup::set_aside_config(d, clock()) {
             Ok(()) => log(&format!("node change ({}): previous configuration set aside", d.display())),
@@ -612,14 +805,24 @@ fn main() {
         }));
     }
 
-    let status = MenuItem::new("Démarrage…", false, None);
-    let add = MenuItem::new("Ajouter une identité…", true, None);
-    let archive_menu = Submenu::new("Identités archivées", false);
+    let status = item("Démarrage…", false);
+    let add = item("Ajouter une identité…", true);
+    let archive_menu = submenu("Identités archivées", false);
     let mut archives: Vec<ArchivedItem> = Vec::new();
     fill_archives(&archive_menu, &mut archives, &dir);
-    let autostart = CheckMenuItem::new("Démarrer avec Windows", true, autostart_enabled(), None);
-    let logs = MenuItem::new("Ouvrir les journaux", true, None);
-    let quit = MenuItem::new("Quitter S3m", true, None);
+    let autostart = CheckMenuItem::new(t("Démarrer avec Windows"), true, autostart_enabled(), None);
+    remember(Label::Check(autostart.clone()), Some("Démarrer avec Windows"));
+    // Langue de S3m : une coche sur la langue courante.
+    let lang_menu = submenu("Langue", true);
+    let lang_items: Vec<(Lang, CheckMenuItem)> = Lang::ALL
+        .into_iter()
+        .map(|l| (l, CheckMenuItem::new(l.name(), true, l == lang, None)))
+        .collect();
+    for (_, c) in &lang_items {
+        let _ = lang_menu.append(c);
+    }
+    let logs = item("Ouvrir les journaux", true);
+    let quit = item("Quitter S3m", true);
     let menu = Menu::new();
     let mut idents: Vec<Ident> = s3m_connector::identities::list(&dir)
         .into_iter()
@@ -634,6 +837,7 @@ fn main() {
         &add,
         &archive_menu,
         &autostart,
+        &lang_menu,
         &logs,
         &PredefinedMenuItem::separator(),
         &quit,
@@ -654,7 +858,7 @@ fn main() {
         // Notification préfixée du nom de l'identité s'il y en a plusieurs.
         let say = |id: &Ident, text: &str| {
             if many {
-                notify(&format!("{} : {text}", id.name()))
+                notify_as(Some(&id.name()), text)
             } else {
                 notify(text)
             }
@@ -666,7 +870,7 @@ fn main() {
                     // Ouvert par S3m (UserEvent::TrayMenu) : vers la gauche
                     // quand l'icône est dans la moitié droite de l'écran.
                     .with_menu_on_right_click(false)
-                    .with_tooltip("S3m — démarrage…")
+                    .with_tooltip(format!("S3m — {}", t("démarrage…")))
                     .with_icon(icon(TrayState::Starting))
                     .build()
                     .ok();
@@ -674,8 +878,8 @@ fn main() {
             Event::UserEvent(UserEvent::Setup(i, url)) => {
                 let id = &mut idents[i];
                 log(&format!("setup wizard (identity {})", id.num));
-                id.status.set_text("Configuration initiale à terminer");
-                id.dash.set_text("Ouvrir l'assistant de configuration");
+                id.status.tr("Configuration initiale à terminer");
+                id.dash.tr("Ouvrir l'assistant de configuration");
                 id.dash.set_enabled(true);
                 id.url = Some(url.clone());
                 open(&url);
@@ -684,7 +888,7 @@ fn main() {
             Event::UserEvent(UserEvent::ConfigReady(i, path)) => {
                 let id = &mut idents[i];
                 log(&format!("configuration written (identity {})", id.num));
-                id.dash.set_text("Ouvrir le tableau de bord");
+                id.dash.tr("Ouvrir le tableau de bord");
                 id.after_setup = true;
                 start_connector(&rt, i, path, proxy.clone());
             }
@@ -703,7 +907,7 @@ fn main() {
                 id.url = Some(url);
                 id.shared = Some(sh);
                 id.failed = false;
-                id.sub.set_text(id.name());
+                id.sub.raw(&id.name());
                 log(&format!("connector started (identity {}: {})", id.num, id.name()));
                 for item in [&id.dash, &id.sync, &id.pause] {
                     item.set_enabled(true);
@@ -745,7 +949,7 @@ fn main() {
                 let id = &mut idents[i];
                 log(&format!("failure (identity {}): {}", id.num, en(&e.to_string())));
                 id.failed = true;
-                id.status.set_text("Erreur au démarrage (voir les journaux)");
+                id.status.tr("Erreur au démarrage (voir les journaux)");
                 say(id, &format!("S3m n'a pas pu démarrer : {e}"));
             }
             Event::UserEvent(UserEvent::TrayMenu(x, y)) => {
@@ -757,6 +961,22 @@ fn main() {
                 if e.id == quit.id() {
                     log("stop requested");
                     *flow = ControlFlow::Exit;
+                    return;
+                } else if let Some(&(l, _)) = lang_items.iter().find(|(_, c)| c.id() == &e.id) {
+                    for (x, c) in &lang_items {
+                        c.set_checked(*x == l);
+                    }
+                    if l != i18n::ui_lang() {
+                        i18n::set_ui_lang(l);
+                        let _ = s3m_connector::app_lang::save(&dir, l);
+                        log(&format!("language: {}", l.code()));
+                        retranslate();
+                        for id in &idents {
+                            id.sub.raw(&id.name());
+                        }
+                        fill_archives(&archive_menu, &mut archives, &dir);
+                        last_overall = None;
+                    }
                     return;
                 } else if e.id == logs.id() {
                     open(&dir.join("logs").display().to_string());
@@ -784,7 +1004,7 @@ fn main() {
                     match s3m_connector::identities::restore(&dir, &ar.dir) {
                         Ok((n, d)) => {
                             log(&format!("identity restored: {} -> {}", ar.dir.display(), d.display()));
-                            notify(&format!("{} restaurée (identité {n}).", ar.label().split(" — ").next().unwrap_or("Identité")));
+                            notify_as(Some(&archived_who(&ar)), &format!("identité restaurée (identité {n})."));
                             let id = Ident::new(n, d.clone());
                             let _ = menu.insert(&id.sub, 2 + idents.len());
                             idents.push(id);
@@ -824,8 +1044,8 @@ fn main() {
                         log(&format!("mount requested (identity {})", id.num));
                         let _ = s3m_connector::identities::set_mounted(&id.dir, true);
                         id.mounted = true;
-                        id.mount.set_text(UNMOUNT_TEXT);
-                        id.status.set_text("Démarrage…");
+                        id.mount.tr(UNMOUNT_TEXT);
+                        id.status.tr("Démarrage…");
                         id.change.set_enabled(true);
                         launch(&rt, i, id.dir.clone(), proxy.clone());
                     }
@@ -857,7 +1077,7 @@ fn main() {
                     } else if e.id == *id.pause.id() {
                         let now = !sh.paused.load(Ordering::Relaxed);
                         sh.paused.store(now, Ordering::Relaxed);
-                        id.pause.set_text(if now { "Reprendre la synchronisation" } else { "Suspendre la synchronisation" });
+                        id.pause.tr(if now { "Reprendre la synchronisation" } else { "Suspendre la synchronisation" });
                         log(if now { "sync paused" } else { "sync resumed" });
                     }
                 }
@@ -873,7 +1093,7 @@ fn main() {
                     // Pseudo changé depuis le tableau de bord : nom du sous-menu.
                     let name = id.name();
                     if name != id.label {
-                        id.sub.set_text(&name);
+                        id.sub.raw(&name);
                         id.label = name;
                     }
                     if sh.change_node.load(Ordering::SeqCst) {
@@ -889,9 +1109,9 @@ fn main() {
                     }
                     let v = daemon::tray_view(&sh);
                     if id.last.as_ref() != Some(&v) {
-                        id.status.set_text(&v.text);
+                        id.status.tr(&v.text);
                         id.files.set_enabled(v.mounted);
-                        id.sub.set_text(id.name());
+                        id.sub.raw(&id.name());
                         // Notifications sur les transitions importantes.
                         let prev = id.last.clone();
                         if v.conflict && !prev.as_ref().is_some_and(|p| p.conflict) {
@@ -930,8 +1150,7 @@ fn main() {
                         // Au démarrage : messages non lus en attente.
                         if prev.is_none() && v.unread_messages > 0 {
                             let n = v.unread_messages;
-                            say(id, &format!("Vous avez {n} message{} non lu{} de votre Nœud.",
-                                if n > 1 { "s" } else { "" }, if n > 1 { "s" } else { "" }));
+                            say(id, &format!("Vous avez {n} message(s) non lu(s) de votre Nœud."));
                         }
                         if prev.as_ref().is_some_and(|p| v.messages_received > p.messages_received) {
                             let text: String = v.last_message.clone().unwrap_or_default().chars().take(120).collect();
@@ -959,17 +1178,17 @@ fn main() {
                 let others = s3m_connector::identities::needing_attention(&states).saturating_sub(1);
                 let text = match idents.iter().find(|id| id.state() == worst) {
                     Some(id) => {
-                        let t = id.last.as_ref().map(|v| v.text.clone()).unwrap_or_else(|| "démarrage…".into());
+                        let text = t(id.last.as_ref().map(|v| v.text.as_str()).unwrap_or("démarrage…"));
                         match (many, others) {
-                            (false, _) => t,
-                            (true, 0) => format!("{} : {t}", id.name()),
-                            (true, n) => format!("{} : {t} (+{n} autre{})", id.name(), if n > 1 { "s" } else { "" }),
+                            (false, _) => text,
+                            (true, 0) => format!("{}{}{text}", id.name(), colon()),
+                            (true, n) => format!("{}{}{text} ({})", id.name(), colon(), t(&format!("+{n} autre(s)"))),
                         }
                     }
-                    None => "démarrage…".into(),
+                    None => t("démarrage…"),
                 };
                 if last_overall.as_ref() != Some(&(worst, text.clone())) {
-                    status.set_text(if many { format!("{} identités — {text}", idents.len()) } else { text.clone() });
+                    status.raw(&if many { format!("{} — {text}", t(&format!("{} identités", idents.len()))) } else { text.clone() });
                     if let Some(t) = &tray {
                         let _ = t.set_icon(Some(icon(worst)));
                         let tip: String = format!("S3m — {text}").chars().take(120).collect();
