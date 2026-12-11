@@ -169,13 +169,14 @@ function hostCard(key, title, role, maintenance, h, total) {
   return {
     key,
     title,
-    badge: [role, maintenance ? tr("en maintenance") : tr("en ligne")].filter(Boolean).join(" · "),
+    badge: [role, h.off ? T("flux.offline") : maintenance ? tr("en maintenance") : tr("en ligne")].filter(Boolean).join(" · "),
     meter: { value: h.used_blocks || 0, max: h.quota_blocks || 0 },
     lines: [
       tr("utilisée") + " " + blocks(h.used_blocks),
       tr("disponible") + " " + blocks(free),
       tr("dispersée") + " " + blocks(h.dispersed_blocks) + " — " + T("flux.of_target", { pct: pct(h.dispersed_blocks || 0, target) }),
       tr("non dispersée") + " " + blocks(h.undispersed_blocks),
+      ...(h.off ? [T("flux.last_known")] : []),
     ],
     off: h.off,
     details: [
@@ -245,7 +246,7 @@ function connectorModel(d) {
     badge: c.fingerprint || "",
     lines: [
       (c.ip || "—") + (c.country ? " · " + c.country : ""),
-      c.online ? tr("en ligne") : tr("hors ligne"),
+      c.online ? tr("en ligne") : T("flux.offline"),
       tr("zone d'urgence") + " " + bytes(z.used) + " / " + bytes((z.used || 0) + (z.available || 0)),
     ],
     meter: { value: z.used || 0, max: (z.used || 0) + (z.available || 0) },
@@ -255,8 +256,7 @@ function connectorModel(d) {
   for (const h of d.hosts || []) {
     const key = "host:" + h.node_id;
     const role = { moving_out: tr("Déménagement"), moving_in: tr("Emménagement") }[h.migration];
-    const card = hostCard(key, h.name || short(h.node_id), role, h.maintenance, h, false);
-    card.off = !h.reachable;
+    const card = hostCard(key, h.name || short(h.node_id), role, h.maintenance, { ...h, off: !h.reachable }, false);
     m.hosts.push(card);
     if (h.reachable) m.links.push({ from: "device:self", to: key, flow: h.link, latency_ms: h.link && h.link.latency_ms, key: "link:" + key, charts: flowCharts(h.link), chip: true });
     if (!h.reachable) continue;
