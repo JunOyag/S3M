@@ -1116,9 +1116,17 @@ pages:
     path: 04-protocols/historique-versions.md
     title: "Historique des Versions et Retour Arrière"
     section: "§5.2"
-    refs: [protocols.echange-blocs, crypto.k-self, protocols.write-queue, protocols.acces-applicatif]
+    refs: [protocols.echange-blocs, crypto.k-self, protocols.write-queue, protocols.acces-applicatif, protocols.canal-noeud, network.DeviceRecord, network.UserEntryPlaintext]
     verified_by:
       - history::a_past_version_is_browsed_restored_then_purged
+      - mass_change::a_mass_change_is_held_by_the_other_devices_restored_then_approved
+      - mass_change::a_remote_mass_change_freezes_the_space_and_names_the_origin_device
+      - mass_change::a_restore_goes_through_the_freeze_which_stays_until_lifted
+      - mass_change::the_origin_device_may_approve_and_the_root_is_not_frozen_again
+      - mass_change::a_held_local_change_freezes_then_its_next_commit_is_approved
+      - mass_change::the_freeze_and_the_committing_device_survive_a_restart
+      - mass_change::freeze_messages_roundtrip
+      - mass_change::threshold_defaults_floors_and_merges_by_date
   - id: protocols.ecriture-differee
     kind: narrative
     path: 04-protocols/ecriture-differee.md
