@@ -1271,7 +1271,7 @@ fn connector_summary(v: &Value) -> Value {
         .as_u64()
         .unwrap_or(0);
     let (space, space_state) = match (
-        p("/espace/libre (octets)").as_u64(),
+        p("/espace/libre (octets, blocs)/0").as_u64(),
         p("/espace/% utilisé").as_f64(),
     ) {
         (Some(free), Some(pct)) => (
@@ -1949,16 +1949,22 @@ fn gib_text(b: u64) -> String {
 }
 
 /// Espace de l'Utilisateur chez son Nœud (`RootState`).
+/// Unité d'allocation expliquée dans la section « Espace ».
+pub const SPACE_UNIT_NOTE: &str = "L'espace se compte en blocs de 64 Kio : chaque fichier occupe un nombre entier de blocs, le dernier compté en entier même s'il n'est rempli qu'en partie. Les petits fichiers consomment donc plus que leur taille : un fichier de 1 Kio occupe 64 Kio (1 bloc), et 1 000 fichiers de 2 Kio occupent 62,5 Mio (1 000 blocs) au lieu d'environ 2 Mio.";
+
 fn space_status(sh: &Shared) -> Value {
     match sh.session.space() {
         None => json!("non communiqué par le Nœud"),
         Some((quota, used)) => {
             let pct = (used as f64 * 1000.0 / quota.max(1) as f64).round() / 10.0;
+            // Tailles et blocs de 64 Kio (`deploiement.packaging#unite-allocation`).
+            let pair = |o: u64| json!([o, o.div_ceil(65_536)]);
             json!({
-                "libre (octets)": quota.saturating_sub(used),
-                "total (octets)": quota,
-                "utilisé (octets)": used,
+                "libre (octets, blocs)": pair(quota.saturating_sub(used)),
+                "total (octets, blocs)": pair(quota),
+                "utilisé (octets, blocs)": pair(used),
                 "% utilisé": pct,
+                "_note": SPACE_UNIT_NOTE,
             })
         }
     }

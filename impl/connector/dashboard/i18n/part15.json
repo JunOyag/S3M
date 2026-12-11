@@ -406,5 +406,29 @@
   "récupération",
   "retrieval",
   "가져오기"
+ ],
+ [
+  "space.unit_note",
+  "L'espace se compte en blocs de 64 Kio : chaque fichier occupe un nombre entier de blocs, le dernier compté en entier même s'il n'est rempli qu'en partie. Les petits fichiers consomment donc plus que leur taille : un fichier de 1 Kio occupe 64 Kio (1 bloc), et 1 000 fichiers de 2 Kio occupent 62,5 Mio (1 000 blocs) au lieu d'environ 2 Mio.",
+  "Space is counted in 64 KiB blocks: each file takes a whole number of blocks, the last one counted in full even if it is only partly filled. Small files therefore use more than their size: a 1 KiB file takes 64 KiB (1 block), and 1,000 files of 2 KiB take 62.5 MiB (1,000 blocks) instead of about 2 MiB.",
+  "공간은 64 KiB 블록 단위로 계산됩니다. 각 파일은 정수 개의 블록을 차지하며, 마지막 블록은 일부만 채워져도 전체로 계산됩니다. 따라서 작은 파일은 실제 크기보다 많은 공간을 사용합니다. 1 KiB 파일은 64 KiB(1블록)를 차지하고, 2 KiB 파일 1,000개는 약 2 MiB가 아니라 62.5 MiB(1,000블록)를 차지합니다."
+ ],
+ [
+  "space.free_help_blocks",
+  "Espace encore disponible, en taille et en blocs de 64 Kio.",
+  "Space still available, in size and in 64 KiB blocks.",
+  "아직 사용 가능한 공간(크기 및 64 KiB 블록)."
+ ],
+ [
+  "space.total_help_blocks",
+  "Quota attribué par le Nœud, en taille et en blocs de 64 Kio.",
+  "Quota granted by the Node, in size and in 64 KiB blocks.",
+  "노드가 부여한 할당량(크기 및 64 KiB 블록)."
+ ],
+ [
+  "space.used_help_blocks",
+  "Espace occupé par vos fichiers chez le Nœud, en taille et en blocs de 64 Kio.",
+  "Space taken by your files on the Node, in size and in 64 KiB blocks.",
+  "노드에서 파일이 차지하는 공간(크기 및 64 KiB 블록)."
  ]
 ]
