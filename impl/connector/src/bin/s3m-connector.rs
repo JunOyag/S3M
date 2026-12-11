@@ -47,6 +47,7 @@ fn init(dir: &Path) -> Result<(), Box<dyn std::error::Error>> {
         n_secours: s3m_connector::emergency::DEFAULT_N_SECOURS,
         free_after_days: 0,
         always_free: false,
+        free_dispersed_only: false,
         keep_offline: vec![],
         cache_dir: None,
         cache_max_bytes: s3m_connector::block_cache::DEFAULT_MAX_BYTES,

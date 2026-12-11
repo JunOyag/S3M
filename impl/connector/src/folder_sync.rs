@@ -127,4 +127,7 @@ impl Debounce {
 pub struct Freed {
     pub files: u64,
     pub bytes: u64,
+    /// Fichiers gardés : pas encore dispersés par le Nœud (« Libérer
+    /// l'espace uniquement après dispersion totale »).
+    pub kept: u64,
 }

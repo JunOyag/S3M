@@ -57,6 +57,9 @@ pub struct Folder {
     options: FolderOptions,
 }
 
+/// Filtre des fichiers libérables (chemin du lecteur).
+pub type MayFree = Arc<dyn Fn(&str) -> bool + Send + Sync>;
+
 /// Réglages du dossier synchronisé.
 #[derive(Clone, Default)]
 pub struct FolderOptions {
@@ -73,6 +76,9 @@ pub struct FolderOptions {
     /// Nœud injoignable : un fichier absent de l'appareil est refusé
     /// aussitôt (l'Explorateur Windows ne reste pas bloqué).
     pub offline: Option<Arc<dyn Fn() -> bool + Send + Sync>>,
+    /// Fichier libérable (chemin du lecteur) : « Libérer l'espace
+    /// uniquement après dispersion totale ». Absent : tous.
+    pub may_free: Option<MayFree>,
 }
 
 /// `chemin` est `racine` ou se trouve dessous (chemins du lecteur).
@@ -285,7 +291,9 @@ impl Folder {
         }
         let map = self.hydrated.lock().unwrap().clone();
         let keep = self.options.keep.lock().unwrap().clone();
-        let r = free_space(&self.root, &self.root, Some(age), now, &map, &keep);
+        let all = |_: &str| true;
+        let gate: &dyn Fn(&str) -> bool = self.options.may_free.as_deref().unwrap_or(&all);
+        let r = free_space_if(&self.root, &self.root, Some(age), now, &map, &keep, gate);
         *self.options.last_free.lock().unwrap() = Some((now, r));
     }
 
@@ -836,6 +844,20 @@ pub fn free_space(
     hydrated: &HashMap<String, u64>,
     keep: &[String],
 ) -> Freed {
+    free_space_if(root, dir, older_than_s, now, hydrated, keep, &|_| true)
+}
+
+/// [`free_space`], seulement pour les fichiers que `may_free` accepte
+/// (chemin du lecteur) ; les autres sont comptés dans `kept`.
+pub fn free_space_if(
+    root: &Path,
+    dir: &Path,
+    older_than_s: Option<u64>,
+    now: u64,
+    hydrated: &HashMap<String, u64>,
+    keep: &[String],
+    may_free: &dyn Fn(&str) -> bool,
+) -> Freed {
     use std::os::windows::fs::MetadataExt;
     let mut out = Freed::default();
     // Un seul fichier : traité comme le contenu d'un dossier à une entrée.
@@ -883,6 +905,11 @@ pub fn free_space(
             // Seulement un fantôme à jour (contenu déjà chez le Nœud).
             let Ok(f) = open(&p, true) else { continue };
             if placeholder_state(&f) != Some(true) {
+                continue;
+            }
+            // Pas encore dispersé : gardé.
+            if !drive_path(root, &p).is_none_or(|dp| may_free(&dp)) {
+                out.kept += 1;
                 continue;
             }
             let ok =

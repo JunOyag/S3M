@@ -109,6 +109,10 @@ pub struct Config {
     /// dispersée chez ses partenaires (sauf éléments gardés hors connexion).
     #[serde(default)]
     pub always_free: bool,
+    /// « Libérer l'espace uniquement après dispersion totale » : un fichier
+    /// n'est retiré de l'appareil qu'une fois tous ses blocs dispersés.
+    #[serde(default)]
+    pub free_dispersed_only: bool,
     /// Dossier synchronisé : fichiers et dossiers gardés sur cet appareil
     /// (chemins du lecteur), jamais libérés.
     #[serde(default)]
@@ -730,6 +734,10 @@ pub struct Shared {
     pub free_after_s: Arc<std::sync::atomic::AtomicU64>,
     /// « Toujours libérer l'espace » (réglable à chaud).
     pub always_free: std::sync::atomic::AtomicBool,
+    /// « Libérer l'espace uniquement après dispersion totale » (à chaud).
+    pub free_dispersed_only: std::sync::atomic::AtomicBool,
+    /// Runtime du démon (appels réseau depuis un fil hors runtime).
+    pub runtime: tokio::runtime::Handle,
     /// Dernière libération automatique : `(instant, bilan)`.
     pub last_free: Arc<Mutex<Option<(u64, crate::folder_sync::Freed)>>>,
     /// Gardés sur cet appareil (chemins du lecteur), modifiable à chaud.
@@ -1037,7 +1045,7 @@ pub fn status(sh: &Shared) -> Value {
                                   { "titre": "Avancé", "sections": ["journal"] }],
           "configurer": { "journal": "Journal" } },
         { "id": "parametres", "titre": "Paramètres", "sections": ["configuration", "stockage local"],
-          "actions": ["set_pseudo", "set_node_label", "set_access", "set_always_free", "set_auto_free", "set_log_retention", "set_cache", "clear_cache", "set_audit"], "onglets": true }
+          "actions": ["set_pseudo", "set_node_label", "set_access", "set_always_free", "set_free_dispersed_only", "set_auto_free", "set_log_retention", "set_cache", "clear_cache", "set_audit"], "onglets": true }
     ]);
     simple_pages(sh, &mut v, new_phrase.is_some(), setup.is_some());
     v
@@ -1146,7 +1154,7 @@ fn simple_pages(sh: &Shared, v: &mut Value, new_phrase: bool, setup: bool) {
             "actions": ["mark_all_read"] }));
     }
     pages.push(json!({ "id": "parametres", "titre": "Paramètres", "sections": ["configuration", "stockage local"],
-          "actions": ["set_pseudo", "set_node_label", "set_access", "set_always_free", "set_auto_free", "set_log_retention", "set_cache", "clear_cache", "set_audit"], "onglets": true }));
+          "actions": ["set_pseudo", "set_node_label", "set_access", "set_always_free", "set_free_dispersed_only", "set_auto_free", "set_log_retention", "set_cache", "clear_cache", "set_audit"], "onglets": true }));
     v["pages simples"] = json!(pages);
 }
 
@@ -1925,7 +1933,11 @@ fn status_base(sh: &Shared) -> Value {
                   // Périphérique ou Web : cochée, grisée et désactivée.
                   "valeurs": { "toujours libérer l'espace": access_mode(&sh.config) != "dossier" || sh.always_free.load(std::sync::atomic::Ordering::Relaxed) },
                   "inactifs": if access_mode(&sh.config) == "dossier" { json!({}) } else { json!({ "toujours libérer l'espace": ALWAYS_FREE_FOLDER_ONLY }) },
-                  "aide": { "toujours libérer l'espace": "Ne garde aucun contenu de fichier sur cet appareil une fois reçu par votre Nœud et dispersé chez ses partenaires : un voleur de l'ordinateur ne trouve rien quand S3m n'est pas lancé. Chaque ouverture retélécharge le fichier ; hors connexion, seuls les éléments « gardés sur cet appareil » restent lisibles." } }],
+                  "aide": { "toujours libérer l'espace": "Ne garde aucun contenu de fichier sur cet appareil une fois reçu par votre Nœud et dispersé chez ses partenaires : un voleur de l'ordinateur ne trouve rien quand S3m n'est pas lancé. Chaque ouverture retélécharge le fichier ; hors connexion, seuls les éléments « gardés sur cet appareil » restent lisibles." } },
+                { "nom": "set_free_dispersed_only", "titre": "Configuration — Fichiers", "libellé": "Enregistrer la règle de libération", "expert": true,
+                  "champs": [FREE_DISPERSED_ONLY], "types": { FREE_DISPERSED_ONLY: "bool" },
+                  "valeurs": { FREE_DISPERSED_ONLY: sh.free_dispersed_only.load(std::sync::atomic::Ordering::Relaxed) },
+                  "aide": { FREE_DISPERSED_ONLY: FREE_DISPERSED_ONLY_HELP } }],
         "écriture d'urgence": emergency_status(sh, now),
         "nœuds à configurer sur le réseau local": lan_to_configure_status(sh),
         "nœuds proposés": proposed_status(sh),
@@ -4422,6 +4434,8 @@ pub async fn start(
         move_session: Mutex::new(None),
         free_after_s: Arc::new(config.free_after_days.saturating_mul(86_400).into()),
         always_free: config.always_free.into(),
+        free_dispersed_only: config.free_dispersed_only.into(),
+        runtime: tokio::runtime::Handle::current(),
         last_free: Default::default(),
         keep_offline: Arc::new(Mutex::new(config.keep_offline.clone())),
         mount_point: Mutex::new(config.mount_point.clone()),
@@ -4479,6 +4493,7 @@ pub async fn start(
                 | "export_contacts" | "import_contacts" => contact_action(&sh, name, &v),
                 "free_space" => free_space_action(&sh, &v),
                 "set_always_free" => set_always_free(&sh, &v),
+                "set_free_dispersed_only" => set_free_dispersed_only(&sh, &v),
                 "release_old_versions" => release_old_versions(&sh),
                 "set_auto_free" => set_auto_free(&sh, &v),
                 "keep_offline" => keep_action(&sh, &v, true),
@@ -4681,13 +4696,13 @@ where
 /// lisible ne reste sur l'appareil, sauf les éléments gardés hors connexion
 /// et les modifications pas encore envoyées). Rend `(modifications en
 /// attente, message de libération)`.
-pub fn prepare_unmount(sh: &Shared) -> (usize, String) {
+/// `(modifications pas encore envoyées, fichiers gardés en attente de
+/// dispersion, bilan)`.
+pub fn prepare_unmount(sh: &Shared) -> (usize, usize, String) {
     let pending = sh.drive.as_ref().map_or(0, |d| d.lock().unwrap().pending());
-    let msg = free_space_action(sh, &json!({ "élément": "/" }))
-        .ok()
-        .and_then(|v| v["message"].as_str().map(str::to_string))
-        .unwrap_or_default();
-    (pending, msg)
+    let r = free_space_action(sh, &json!({ "élément": "/" })).unwrap_or_default();
+    let waiting = r["en attente de dispersion"].as_u64().unwrap_or(0) as usize;
+    (pending, waiting, r["message"].as_str().unwrap_or_default().to_string())
 }
 
 pub async fn stop(sh: Arc<Shared>) {
@@ -5151,17 +5166,61 @@ pub fn drive_free(sh: &Shared, v: &Value) -> Result<Value, String> {
         })
     };
     let files = d.lock().unwrap().files_under(&path);
-    let (mut n, mut bytes) = (0u64, 0u64);
+    let (mut n, mut bytes, mut waiting) = (0u64, 0u64, 0u64);
     for f in files.iter().filter(|f| !kept(f)) {
+        // Rien de local : rien à garder ni à demander au Nœud.
+        if !d.lock().unwrap().is_local(f) {
+            continue;
+        }
+        if !may_free(sh, f) {
+            waiting += 1;
+            continue;
+        }
         let b = d.lock().unwrap().free_local(f);
         if b > 0 {
             n += 1;
             bytes += b;
         }
     }
-    Ok(json!({ "ok": true, "message": format!(
-        "{n} fichier(s) libéré(s), {:.1} Mo : ils restent visibles et reviennent à l'ouverture",
-        bytes as f64 / 1_048_576.0) }))
+    Ok(freed_reply(n, bytes, waiting))
+}
+
+/// Bilan d'une libération d'espace.
+fn freed_reply(files: u64, bytes: u64, waiting: u64) -> Value {
+    let mut m = format!(
+        "{files} fichier(s) libéré(s), {:.1} Mo : ils restent visibles et reviennent à l'ouverture",
+        bytes as f64 / 1_048_576.0
+    );
+    if waiting > 0 {
+        m.push_str(&format!(" ; {waiting} fichier(s) gardé(s) en attente de dispersion"));
+    }
+    json!({ "ok": true, "message": m, "en attente de dispersion": waiting })
+}
+
+/// Tous les blocs `blocks` sont reçus par le Nœud et dispersés chez ses
+/// partenaires, d'après `status` (réponse `BlockStatus` : `(détenu, pas
+/// encore dispersé)` par bloc, `None` : Nœud injoignable).
+pub fn all_dispersed(
+    blocks: &[BlockHash],
+    status: impl Fn(&[BlockHash]) -> Option<Vec<(bool, bool)>>,
+) -> bool {
+    blocks.chunks(s3m_protocol::exchange::MAX_RELEASE_BLOCKS).all(|c| {
+        status(c).is_some_and(|s| s.len() == c.len() && s.iter().all(|&(held, pending)| held && !pending))
+    })
+}
+
+/// Le fichier `path` (chemin du lecteur) peut quitter cet appareil : option
+/// « Libérer l'espace uniquement après dispersion totale » décochée, ou
+/// tous ses blocs dispersés. Nœud injoignable : gardé.
+pub fn may_free(sh: &Shared, path: &str) -> bool {
+    if !sh.free_dispersed_only.load(std::sync::atomic::Ordering::Relaxed) {
+        return true;
+    }
+    let Some(d) = sh.drive.as_ref() else { return true };
+    let Some(blocks) = d.lock().unwrap().file_blocks(path) else {
+        return false;
+    };
+    all_dispersed(&blocks, |c| sh.wait(sh.session.block_status(c)).ok())
 }
 
 /// Écrit une clé de `connector.json`.
@@ -5208,17 +5267,16 @@ fn free_space_action(sh: &Shared, v: &Value) -> Result<Value, String> {
         return Err(format!("élément introuvable : {}", dir.display()));
     }
     let keep = sh.keep_offline.lock().unwrap().clone();
-    let f = crate::cloud_folder::free_space(
+    let f = crate::cloud_folder::free_space_if(
         &root,
         &dir,
         None,
         (sh.clock)(),
         &Default::default(),
         &keep,
+        &|p| may_free(sh, p),
     );
-    Ok(json!({ "ok": true, "message": format!(
-        "{} fichier(s) libéré(s), {:.1} Mo : ils restent visibles et reviennent à l'ouverture",
-        f.files, f.bytes as f64 / 1_048_576.0) }))
+    Ok(freed_reply(f.files, f.bytes, f.kept))
 }
 
 #[cfg(not(all(windows, feature = "folder")))]
@@ -5253,6 +5311,20 @@ async fn always_free_tick(sh: &Shared) {
 /// fermeture brutale (`deploiement.packaging`, « Toujours libérer l'espace »).
 pub fn frees_on_quit(sh: &Shared) -> bool {
     sh.always_free.load(std::sync::atomic::Ordering::Relaxed) && access_mode(&sh.config) == "dossier"
+}
+
+/// Option « Libérer l'espace uniquement après dispersion totale ».
+pub const FREE_DISPERSED_ONLY: &str = "libérer l'espace uniquement après dispersion totale";
+/// Son infobulle.
+pub const FREE_DISPERSED_ONLY_HELP: &str = "Un fichier ne quitte cet appareil (« Libérer l'espace », libération automatique, « Toujours libérer l'espace », fermeture de S3m) qu'une fois tous ses blocs reçus par votre Nœud et dispersés chez ses partenaires : la copie de cet appareil n'est jamais retirée tant que votre Nœud détient la seule autre. Plus sûr, mais un fichier récent reste lisible sur cet appareil quelques minutes de plus ; Nœud injoignable, rien n'est libéré.";
+
+fn set_free_dispersed_only(sh: &Shared, v: &Value) -> Result<Value, String> {
+    let on = v.get(FREE_DISPERSED_ONLY).and_then(Value::as_bool).unwrap_or(false);
+    write_config_key(sh, "free_dispersed_only", json!(on))?;
+    sh.free_dispersed_only.store(on, std::sync::atomic::Ordering::Relaxed);
+    Ok(json!({ "ok": true, "message": if on {
+        "Un fichier ne sera retiré de cet appareil qu'une fois dispersé par votre Nœud"
+    } else { "Un fichier reçu par votre Nœud peut être retiré de cet appareil avant sa dispersion" } }))
 }
 
 fn set_always_free(sh: &Shared, v: &Value) -> Result<Value, String> {
@@ -5320,6 +5392,10 @@ fn mount_folder(sh: &Arc<Shared>) -> bool {
         offline: {
             let sh = sh.clone();
             Some(Arc::new(move || crate::explorer::remote_unreadable(&sh)))
+        },
+        may_free: {
+            let sh = sh.clone();
+            Some(Arc::new(move |p: &str| may_free(&sh, p)))
         },
     };
     let r = crate::cloud_folder::start_with(&root, drive, on_write, options).map(|stop| {
@@ -5483,6 +5559,15 @@ pub fn admin_node(node_addr: &str, data_dir: &std::path::Path, v: &Value) -> Res
 // ------------------------------------------------- écriture d'urgence
 
 impl Shared {
+    /// Attend `f` depuis n'importe quel fil (runtime ou non).
+    pub fn wait<F: std::future::Future>(&self, f: F) -> F::Output {
+        if tokio::runtime::Handle::try_current().is_ok() {
+            tokio::task::block_in_place(|| self.runtime.block_on(f))
+        } else {
+            self.runtime.block_on(f)
+        }
+    }
+
     /// Lettre courante du lecteur monté.
     pub fn mount_point(&self) -> Option<String> {
         self.mount_point.lock().unwrap().clone()

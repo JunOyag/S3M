@@ -324,7 +324,7 @@ enum UserEvent {
     Unmounted(usize, usize),
     /// Espace libéré avant de quitter : modifications pas encore envoyées
     /// (`None` : délai dépassé).
-    QuitReady(Option<usize>),
+    QuitReady(Option<(usize, usize)>),
 }
 
 /// Délai de la libération à la fermeture, et à la fin de session Windows.
@@ -333,24 +333,27 @@ const SESSION_END_FREE_LIMIT: Duration = Duration::from_secs(4);
 
 /// Libère le contenu local des identités `todo` (« Toujours libérer
 /// l'espace »), en parallèle et dans la limite `limit` ; rend le nombre de
-/// modifications pas encore envoyées, `None` si le délai est dépassé.
-fn free_before_quit(todo: Vec<Arc<Shared>>, limit: Duration) -> Option<usize> {
+/// modifications pas encore envoyées et celui des fichiers gardés en
+/// attente de dispersion, `None` si le délai est dépassé.
+fn free_before_quit(todo: Vec<Arc<Shared>>, limit: Duration) -> Option<(usize, usize)> {
     let (tx, rx) = std::sync::mpsc::channel();
     let n = todo.len();
     for sh in todo {
         let tx = tx.clone();
         std::thread::spawn(move || {
-            let (pending, msg) = daemon::prepare_unmount(&sh);
+            let (pending, waiting, msg) = daemon::prepare_unmount(&sh);
             log(&format!("free on quit: {}", en(&msg)));
-            let _ = tx.send(pending);
+            let _ = tx.send((pending, waiting));
         });
     }
     let deadline = Instant::now() + limit;
-    let mut total = 0;
+    let (mut pending, mut waiting) = (0, 0);
     for _ in 0..n {
-        total += rx.recv_timeout(deadline.saturating_duration_since(Instant::now())).ok()?;
+        let (p, w) = rx.recv_timeout(deadline.saturating_duration_since(Instant::now())).ok()?;
+        pending += p;
+        waiting += w;
     }
-    Some(total)
+    Some((pending, waiting))
 }
 
 /// Menu de l'icône, aligné à droite du curseur (il s'ouvre vers la gauche,
@@ -564,7 +567,7 @@ fn begin_unmount(
     };
     rt.spawn(async move {
         let s2 = sh.clone();
-        let (pending, msg) = tokio::task::spawn_blocking(move || daemon::prepare_unmount(&s2))
+        let (pending, _, msg) = tokio::task::spawn_blocking(move || daemon::prepare_unmount(&s2))
             .await
             .unwrap_or_default();
         log(&format!("unmount: {}", en(&msg)));
@@ -940,7 +943,7 @@ fn main() {
                 if daemon::frees_on_quit(&sh) {
                     let s2 = sh.clone();
                     rt.spawn_blocking(move || {
-                        let (_, msg) = daemon::prepare_unmount(&s2);
+                        let (_, _, msg) = daemon::prepare_unmount(&s2);
                         log(&format!("free at start: {}", en(&msg)));
                     });
                 }
@@ -994,10 +997,18 @@ fn main() {
             }
             Event::UserEvent(UserEvent::QuitReady(r)) => {
                 match r {
-                    Some(0) => {}
-                    Some(n) => notify(&format!(
-                        "{n} modification(s) pas encore envoyée(s) restent lisibles sur cet ordinateur jusqu'à leur envoi."
-                    )),
+                    Some((pending, waiting)) => {
+                        if pending > 0 {
+                            notify(&format!(
+                                "{pending} modification(s) pas encore envoyée(s) restent lisibles sur cet ordinateur jusqu'à leur envoi."
+                            ));
+                        }
+                        if waiting > 0 {
+                            notify(&format!(
+                                "{waiting} fichier(s) pas encore dispersé(s) par votre Nœud restent lisibles sur cet ordinateur jusqu'au prochain lancement de S3m."
+                            ));
+                        }
+                    }
                     None => notify("Libération de l'espace interrompue après 30 s : des fichiers restent lisibles sur cet ordinateur."),
                 }
                 freed = true;
