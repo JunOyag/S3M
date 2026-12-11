@@ -125,7 +125,7 @@
 ["volumes.declared_lost", "volume {volume_id} déclaré perdu : {blocks} blocs ({fragments} fragments de partenaires) à reconstruire", "volume {volume_id} declared lost: {blocks} blocks ({fragments} partner fragments) to rebuild", "볼륨 {volume_id} 손실 선언: 재구성할 블록 {blocks}개(파트너 조각 {fragments}개)"],
 ["volumes.wiped", "volume {volume_id} effacé et retiré", "volume {volume_id} wiped and removed", "볼륨 {volume_id} 지우고 제거함"],
 ["volumes.drained", "volume {0} vidé et retiré", "volume {0} drained and removed", "볼륨 {0} 비우고 제거함"],
-["contacts.imported", "{added} contact(s) ajouté(s), {skipped} déjà présent(s)", "{added} contact(s) added, {skipped} already present", "연락처 {added}개 추가, {skipped}개 이미 있음"],
+["contacts.imported", "{added} contact(s) ajouté(s), {skipped} ignoré(s)", "{added} contact(s) added, {skipped} skipped", "연락처 {added}개 추가, {skipped}개 건너뜀"],
 ["emergency.deposits", "{deposits} bloc(s) chez les partenaires", "{deposits} block(s) at the partners", "파트너에 블록 {deposits}개"],
 ["network.local_detail", "{detail} · réseau local", "{detail} · local network", "{detail} · 로컬 네트워크"],
 ["explorer.not_a_folder", "{dir} n'est pas un dossier", "{dir} is not a folder", "{dir}은(는) 폴더가 아닙니다"],
