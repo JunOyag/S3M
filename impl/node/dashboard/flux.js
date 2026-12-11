@@ -89,10 +89,15 @@ const ADAPTERS = {
 };
 
 // Historique demandé au Connecteur pour l'acteur ouvert (un seul à la fois).
+// Un lien demande l'historique de l'acteur auquel il mène ; la carte des
+// Nœuds de secours, celui du premier Nœud de secours listé.
 function selectedSubject() {
   if (!selected) return null;
-  const [kind, id] = selected.split(":");
-  return kind === "host" || kind === "partner" || kind === "rescue" ? { kind, id } : null;
+  let parts = selected.split(":");
+  if (parts[0] === "link") parts = parts.slice(1);
+  const [kind, id] = parts;
+  if (kind === "rescue") return model && model.rescue && model.rescue.subjectId ? { kind, id: model.rescue.subjectId } : null;
+  return (kind === "host" || kind === "partner") && id ? { kind, id } : null;
 }
 
 function flowLines(f) {
@@ -198,6 +203,7 @@ function rescueCard(list, total) {
   }
   return {
     key: "rescue",
+    subjectId: list[0].node_id,
     title: tr("Nœuds de secours"),
     badge: String(list.length),
     lines: items.map((x) => x[0] + " — " + x[1]),

@@ -1090,7 +1090,26 @@ pages:
     title: "Mesures de Flux et d'Espace"
     section: "§7.3"
     refs: [protocols.echange-blocs, node.PartnerAccount, protocols.espace-secours, protocols.migration-noeud, protocols.erasure-coding, protocols.write-queue, securite.audit-dispersion, deploiement.packaging]
-
+    verified_by:
+      - usage::slots_align_on_300_seconds
+      - usage::volume_sums_within_slot_and_zero_fills_gaps
+      - usage::capacity_keeps_last_value_across_gaps
+      - usage::window_holds_24_hours
+      - usage::rate_is_ten_second_average
+      - usage::latency_is_one_eighth_moving_average
+      - exchange::usage_request_and_report_roundtrip
+      - exchange::usage_subject_without_node_id_is_malformed
+      - usage::partner_bytes_go_to_total_and_only_to_the_attributed_user
+      - usage::report_never_carries_negotiated_capacity_or_padding
+      - usage::history_is_for_one_subject_and_rate_limited
+      - usage::erasure_rules
+      - usage::rescue_fetch_counts_down_and_pending
+      - usage::book_survives_save_and_load
+      - exchange::usage_report_is_the_users_share_only
+      - usage::kinds_follow_credential_and_body
+      - usage::host_link_partner_latency_and_rescue_deposits
+      - usage::prune_drops_idle_rescue_nodes_and_left_hosts
+      - usage::node_id_is_read_back_from_peer_id
   - id: protocols.historique-versions
     kind: narrative
     path: 04-protocols/historique-versions.md

@@ -38,6 +38,7 @@ pub mod setup;
 pub mod share_ops;
 pub mod shares;
 pub mod unsent;
+pub mod usage;
 #[cfg(all(windows, feature = "mount"))]
 pub mod winfsp_backend;
 pub mod write_back;
