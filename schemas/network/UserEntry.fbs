@@ -50,6 +50,8 @@ table UserEntryPlaintext {
   contacts: [ContactRecord];      // ajout 2026-11-23 (deploiement.contacts) : 200 au plus, marques comprises
   padding: [ubyte];               // ajout 2026-11-23 : zéros, clair complété au multiple de 4 096 o
   devices: [DeviceRecord];        // ajout 2026-11-26 : 32 au plus
+  mass_change_threshold: uint32;  // ajout 2026-12-11 (protocols.historique-versions#seuil) : 0 : 100
+  mass_change_threshold_at: uint64; // dernière modification du seuil (fusion entre appareils)
 }
 
 /// Entrée DHT User (§3.9). TTL 315 360 000 s ; republication réactive, ou de secours après 31 536 000 s.

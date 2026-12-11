@@ -394,6 +394,19 @@ table GetUsage {
   latency_ms: uint32;         // latence vers ce Nœud mesurée par le Connecteur (0 : inconnue)
 }
 
+// Ajouts du 2026-12-11 (protocols.historique-versions#blocage) : Connecteur →
+// son Nœud (UserCredential). Réponse : RootState.
+// Bloque l'espace : suspect_root doit être la racine courante ; vide :
+// modification retenue sur le demandeur, poste d'origine.
+table FreezeSpace {
+  suspect_root: [ubyte];
+  changed: uint32;            // éléments existants modifiés ou supprimés
+}
+// Lève le blocage ; approve : la racine suspecte devient approved_root.
+table UnfreezeSpace {
+  approve: bool = false;
+}
+
 union RequestBody {
   GetBlock, PutBlock, CommitRoot, ReportIncident, RenewGrant, Delegate,
   StoreFragment, Challenge, FetchFragment, Tombstone,
@@ -406,7 +419,8 @@ union RequestBody {
   StartMigration, MigrationStatus, HandoffDispersal, CancelMigration,
   FreezeForMigration, ConcludeMigration,
   RotateAttachment, FetchRotation,
-  GetUsage
+  GetUsage,
+  FreezeSpace, UnfreezeSpace
 }
 
 // Requête : une par flux libp2p request-response.

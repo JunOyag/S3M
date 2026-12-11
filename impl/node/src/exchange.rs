@@ -262,6 +262,11 @@ pub struct NodeService {
     pub root_history: HashMap<Id, Vec<s3m_protocol::exchange::RootVersion>>,
     /// Instant de validation de la racine courante.
     pub root_since: HashMap<Id, u64>,
+    /// `PeerId` de l'appareil qui a validé la racine courante
+    /// (`protocols.historique-versions#blocage`).
+    pub root_by: HashMap<Id, Vec<u8>>,
+    /// Blocage après une modification massive, par Utilisateur.
+    pub space_guards: HashMap<Id, crate::space_guard::Guard>,
     /// Conservation de l'historique (s) ; 0 : aucun.
     pub history_retention_s: u64,
     /// Journal des validations de racine, écrit avant chaque réponse
@@ -409,6 +414,8 @@ impl NodeService {
             last_active: Default::default(),
             root_history: Default::default(),
             root_since: Default::default(),
+            root_by: Default::default(),
+            space_guards: Default::default(),
             history_retention_s: HISTORY_DAYS * 86_400,
             root_log: None,
             undispersed: Default::default(),
@@ -1214,10 +1221,23 @@ impl NodeService {
                 // Une lecture neutre d'un appareil sans racine (`0 → 0`) ne
                 // consomme pas l'adoption.
                 let cur = self.users.get(&u).ok_or(Refusal::Unauthorized)?.root;
+                // Espace bloqué après une modification massive : seul un
+                // retour arrière vers une version gardée change la racine,
+                // quelle que soit la base (`protocols.historique-versions#blocage`).
+                let mut restore = false;
+                if let Some(a) = self.space_guards.get(&u).and_then(|g| g.alert.clone()) {
+                    let neutral = base == [0; 32] && new == [0; 32];
+                    restore = new != cur
+                        && new != [0; 32]
+                        && self.root_history.get(&u).is_some_and(|h| h.iter().any(|v| v.root == new));
+                    if !neutral && new != cur && !restore {
+                        return Ok(Response::SpaceFrozen(a));
+                    }
+                }
                 let adopt = new != [0; 32] && self.adopt_next_root.contains(&u);
                 // Aucune racine connue (Utilisateur restauré ou repris, même
                 // après un redémarrage du Nœud) : la sienne est adoptée.
-                let committed = adopt || cur == base || cur == [0; 32];
+                let committed = restore || adopt || cur == base || cur == [0; 32];
                 if committed {
                     // Sur disque avant la réponse : un arrêt brutal ne fait
                     // jamais reculer une racine confirmée (`root_log`).
@@ -1229,6 +1249,7 @@ impl NodeService {
                                 root: hex::encode(new),
                                 seal: hex::encode(&root_seal),
                                 at: now,
+                                by: hex::encode(from),
                             })
                             .map_err(|_| Refusal::Maintenance)?;
                         }
@@ -1236,21 +1257,70 @@ impl NodeService {
                     if adopt {
                         self.adopt_next_root.remove(&u);
                     }
-                    self.apply_root(u, new, root_seal, now);
+                    self.apply_root(u, new, root_seal, now, from);
+                    // Modification retenue acceptée : cette racine du poste
+                    // d'origine est l'acceptée.
+                    if cur != new && new != [0; 32] {
+                        let approved = self.space_guards.get_mut(&u).filter(|g| g.approve_next == from).map(|g| {
+                            g.approve_next.clear();
+                            g.approved_root = new.to_vec();
+                        });
+                        if approved.is_some() {
+                            self.save_guards()?;
+                        }
+                    }
                     // Bascule faite (`protocols.migration-noeud#bascule`, étape 4) :
                     // la migration entrante est close, sa transmission oubliée.
                     if new != [0; 32] {
                         self.migrations.incoming.remove(&hex::encode(u));
                     }
                 }
-                let acc = &self.users[&u];
-                Ok(Response::RootState {
-                    committed,
-                    current_root: acc.root.to_vec(),
-                    quota_bytes: acc.quota_bytes,
-                    used_bytes: acc.used_bytes,
-                    current_root_seal: self.root_seals.get(&u).cloned().unwrap_or_default(),
-                })
+                Ok(self.root_state(&u, committed))
+            }
+            Body::FreezeSpace { suspect_root, changed } => {
+                let u = self.user(cred, from, local)?;
+                let cur = self.users.get(&u).ok_or(Refusal::Unauthorized)?.root;
+                let g = self.space_guards.entry(u).or_default();
+                // Déjà bloqué, version déjà remplacée ou déjà acceptée : rien.
+                let freeze = g.alert.is_none()
+                    && (suspect_root.is_empty() || (suspect_root == cur && suspect_root != g.approved_root));
+                if freeze {
+                    let origin = if suspect_root.is_empty() {
+                        from.to_vec()
+                    } else {
+                        self.root_by.get(&u).cloned().unwrap_or_default()
+                    };
+                    let a = s3m_protocol::exchange::MassChangeAlert {
+                        suspect_root,
+                        origin_peer_id: origin,
+                        reported_by: from.to_vec(),
+                        frozen_at: now,
+                        changed,
+                    };
+                    let text = crate::space_guard::freeze_notice(&a);
+                    self.space_guards.entry(u).or_default().alert = Some(a);
+                    self.save_guards()?;
+                    let priv_node = self.priv_node();
+                    let _ = self.channel.post_info_to(&priv_node, &u, &text, now);
+                }
+                Ok(self.root_state(&u, false))
+            }
+            Body::UnfreezeSpace { approve } => {
+                let u = self.user(cred, from, local)?;
+                let g = self.space_guards.entry(u).or_default();
+                if let Some(a) = g.alert.take() {
+                    if approve {
+                        if a.suspect_root.is_empty() {
+                            g.approve_next = a.origin_peer_id;
+                        } else {
+                            g.approved_root = a.suspect_root;
+                        }
+                    }
+                    self.save_guards()?;
+                    let priv_node = self.priv_node();
+                    let _ = self.channel.post_info_to(&priv_node, &u, &crate::space_guard::unfreeze_notice(approve), now);
+                }
+                Ok(self.root_state(&u, false))
             }
             Body::ReportIncident { hash } => {
                 self.user(cred, from, local)?;
@@ -1905,6 +1975,8 @@ impl NodeService {
         self.root_seals.remove(&old);
         mv(&mut self.root_history, &old, new);
         mv(&mut self.root_since, &old, new);
+        mv(&mut self.root_by, &old, new);
+        mv(&mut self.space_guards, &old, new);
         mv(&mut self.inactivity_days, &old, new);
         mv(&mut self.user_labels, &old, new);
         mv(&mut self.last_user_ip, &old, new);
@@ -1932,9 +2004,34 @@ impl NodeService {
         self.renamed_users.push((old, new));
     }
 
+    /// État de la racine renvoyé au Connecteur, avec le blocage en cours.
+    fn root_state(&self, u: &Id, committed: bool) -> Response {
+        let acc = &self.users[u];
+        let g = self.space_guards.get(u);
+        Response::RootState {
+            committed,
+            current_root: acc.root.to_vec(),
+            quota_bytes: acc.quota_bytes,
+            used_bytes: acc.used_bytes,
+            current_root_seal: self.root_seals.get(u).cloned().unwrap_or_default(),
+            alert: g.and_then(|g| g.alert.clone()),
+            approved_root: g.map(|g| g.approved_root.clone()).unwrap_or_default(),
+        }
+    }
+
+    /// Blocages écrits sur disque avant la réponse (`space_guard`) ; aucun
+    /// dans les tests en mémoire.
+    fn save_guards(&self) -> Result<(), Refusal> {
+        match &self.root_log {
+            Some(log) => crate::space_guard::save(log.dir(), &self.space_guards).map_err(|_| Refusal::Maintenance),
+            None => Ok(()),
+        }
+    }
+
     /// Applique une validation de racine acceptée : version remplacée
-    /// gardée dans l'historique, descripteur mis à jour.
-    fn apply_root(&mut self, u: Id, new: Id, root_seal: Vec<u8>, now: u64) {
+    /// gardée dans l'historique, descripteur mis à jour ; `by` : `PeerId`
+    /// de l'appareil qui l'a validée (vide : inconnu).
+    fn apply_root(&mut self, u: Id, new: Id, root_seal: Vec<u8>, now: u64, by: &[u8]) {
         let Some(acc) = self.users.get_mut(&u) else { return };
         let changed = acc.root != new;
         let old = acc.root;
@@ -1949,11 +2046,17 @@ impl NodeService {
                     root_seal: seal,
                     valid_from: from,
                     replaced_at: now,
+                    committed_by: self.root_by.get(&u).cloned().unwrap_or_default(),
                 },
             );
         }
         if changed {
             self.root_since.insert(u, now);
+            if by.is_empty() {
+                self.root_by.remove(&u);
+            } else {
+                self.root_by.insert(u, by.to_vec());
+            }
         }
         self.prune_history(&u, now);
         // Descripteur : remplacé s'il est fourni ; effacé si la
@@ -1987,7 +2090,7 @@ impl NodeService {
                 continue;
             }
             self.adopt_next_root.remove(&u);
-            self.apply_root(u, root, seal, r.at);
+            self.apply_root(u, root, seal, r.at, &hex::decode(&r.by).unwrap_or_default());
             n += 1;
         }
         n
@@ -2431,6 +2534,8 @@ pub fn body_kind(b: &Body) -> &'static str {
         Body::ConcludeMigration { .. } => "ConcludeMigration",
         Body::RotateAttachment { .. } => "RotateAttachment",
         Body::GetUsage { .. } => "GetUsage",
+        Body::FreezeSpace { .. } => "FreezeSpace",
+        Body::UnfreezeSpace { .. } => "UnfreezeSpace",
     }
 }
 

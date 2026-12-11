@@ -14,7 +14,18 @@ enum ErrorCode : ubyte {
   Replayed = 6,        // avis de suppression non plus récent que le dernier appliqué
   Maintenance = 7,     // Nœud en maintenance après la perte d'un volume (securite.integrite-autoreparation#maintenance)
   Migrated = 8,        // Utilisateur parti vers un autre Nœud (Failure.migration_notice ; protocols.migration-noeud)
-  SaltRotated = 9      // preuve sous l'ancien sel d'attachement, période de transition (Failure.new_salt ; securite.rotation-attachement)
+  SaltRotated = 9,     // preuve sous l'ancien sel d'attachement, période de transition (Failure.new_salt ; securite.rotation-attachement)
+  SpaceFrozen = 10     // ajout du 2026-12-11 : espace bloqué après une modification massive (Failure.mass_change ; protocols.historique-versions#blocage)
+}
+
+// Ajout du 2026-12-11 (protocols.historique-versions#modification-massive) :
+// blocage de l'espace d'un Utilisateur après une modification massive.
+table MassChangeAlert {
+  suspect_root: [ubyte];      // racine jugée massive ; vide : modification retenue sur le poste d'origine
+  origin_peer_id: [ubyte];    // PeerId de l'appareil à l'origine
+  reported_by: [ubyte];       // PeerId de l'appareil qui a demandé le blocage
+  frozen_at: uint64;          // secondes Unix
+  changed: uint32;            // éléments existants modifiés ou supprimés (selon le demandeur)
 }
 
 table Failure {
@@ -23,6 +34,8 @@ table Failure {
   migration_notice: [ubyte];
   // Ajout du 2026-12-09 : avec SaltRotated, sel d'attachement courant (16 o).
   new_salt: [ubyte];
+  // Ajout du 2026-12-11 : avec SpaceFrozen, le blocage en cours.
+  mass_change: MassChangeAlert;
 }
 // GetBlock, FetchFragment, EmergencyGet
 table BlockData {
@@ -42,6 +55,10 @@ table RootState {
   // Ajout du 2026-11-25 : descripteur scellé de current_root, tel que confié
   // par le Connecteur (crypto.k-self#k-root) ; vide : aucun.
   current_root_seal: [ubyte];
+  // Ajouts du 2026-12-11 (protocols.historique-versions#blocage) : blocage en
+  // cours (absent : aucun) ; dernière racine massive acceptée par l'Utilisateur.
+  alert: MassChangeAlert;
+  approved_root: [ubyte];
 }
 // StoreFragment
 table FragmentReceipt {
@@ -109,6 +126,7 @@ table RootVersion {
   root_seal: [ubyte];        // descripteur scellé (crypto.k-self#k-root) ; vide : inconnu
   valid_from: uint64;        // validée le (Unix ; 0 : inconnu)
   replaced_at: uint64;       // remplacée le (Unix)
+  committed_by: [ubyte];     // ajout du 2026-12-11 : PeerId de l'appareil qui l'a validée ; vide : inconnu
 }
 table RootList {
   versions: [RootVersion];

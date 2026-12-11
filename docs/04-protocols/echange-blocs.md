@@ -40,7 +40,7 @@ la spec décrivait *ce qui* circule — voir
 
 | Émetteur → destinataire | Requêtes | Identifiant (`credential`) |
 |---|---|---|
-| Connecteur → son Nœud | `GetBlock`, `PutBlock`, `CommitRoot`, `ReportIncident`, `RenewGrant`, `RotateAttachment` ([`securite.rotation-attachement`](../05-securite/rotation-attachement.md)) | `UserCredential` |
+| Connecteur → son Nœud | `GetBlock`, `PutBlock`, `CommitRoot`, `ReportIncident`, `RenewGrant`, `RotateAttachment` ([`securite.rotation-attachement`](../05-securite/rotation-attachement.md)), `FreezeSpace`, `UnfreezeSpace` ([`protocols.historique-versions#blocage`](historique-versions.md#blocage)) | `UserCredential` |
 | Appareil d'une identité révoquée par rotation → son Nœud | `FetchRotation` seulement ([`securite.incidents-compromissions#autres-appareils`](../05-securite/incidents-compromissions.md#autres-appareils)) | `UserCredential` de l'ancienne identité ; remise au seul `PeerId` destinataire |
 | Connecteur → nouveau Nœud | `Delegate`, `StartMigration`, `MigrationStatus`, `HandoffDispersal`, `CancelMigration` | `UserCredential` (attachement au nouveau Nœud) |
 | Connecteur → ancien Nœud | `FreezeForMigration`, `ConcludeMigration`, `CancelMigration` | `UserCredential` (ancien attachement) |

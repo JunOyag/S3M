@@ -572,9 +572,9 @@ impl Drive {
         self.retention_s = s;
     }
 
-    /// Fichiers existants modifiés parmi les modifications en attente
-    /// (garde-fou contre un rançongiciel) ; compté seulement au-delà de
-    /// `min` modifications.
+    /// Éléments existants modifiés ou supprimés parmi les modifications en
+    /// attente (`protocols.historique-versions#seuil`) ; compté seulement
+    /// au-delà de `min` modifications.
     pub fn modified_existing(&mut self, min: usize) -> usize {
         if self.journal.changes.len() < min {
             return 0;
@@ -583,7 +583,7 @@ impl Drive {
             .journal
             .changes
             .iter()
-            .filter(|(_, c)| matches!(c, Change::File { .. }))
+            .filter(|(_, c)| matches!(c, Change::File { .. } | Change::Deleted))
             .map(|(k, _)| k.clone())
             .collect();
         let root = self.root.clone();
