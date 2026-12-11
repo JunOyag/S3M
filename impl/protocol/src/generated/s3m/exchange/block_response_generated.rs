@@ -382,6 +382,21 @@ impl<'a> BlockResponse<'a> {
     }
   }
 
+  #[inline]
+  #[allow(non_snake_case)]
+  pub fn body_as_usage_report(&self) -> Option<UsageReport<'a>> {
+    if self.body_type() == ResponseBody::UsageReport {
+      self.body().map(|t| {
+       // Safety:
+       // Created from a valid Table for this object
+       // Which contains a valid union in this slot
+       unsafe { UsageReport::init_from_table(t) }
+     })
+    } else {
+      None
+    }
+  }
+
 }
 
 impl flatbuffers::Verifiable for BlockResponse<'_> {
@@ -415,6 +430,7 @@ impl flatbuffers::Verifiable for BlockResponse<'_> {
           ResponseBody::DeviceList => v.verify_union_variant::<flatbuffers::ForwardsUOffset<DeviceList>>("ResponseBody::DeviceList", pos),
           ResponseBody::MigrationProgress => v.verify_union_variant::<flatbuffers::ForwardsUOffset<MigrationProgress>>("ResponseBody::MigrationProgress", pos),
           ResponseBody::RotationEnvelope => v.verify_union_variant::<flatbuffers::ForwardsUOffset<RotationEnvelope>>("ResponseBody::RotationEnvelope", pos),
+          ResponseBody::UsageReport => v.verify_union_variant::<flatbuffers::ForwardsUOffset<UsageReport>>("ResponseBody::UsageReport", pos),
           _ => Ok(()),
         }
      })?
@@ -618,6 +634,13 @@ impl core::fmt::Debug for BlockResponse<'_> {
         },
         ResponseBody::RotationEnvelope => {
           if let Some(x) = self.body_as_rotation_envelope() {
+            ds.field("body", &x)
+          } else {
+            ds.field("body", &"InvalidFlatbuffer: Union discriminant does not match value.")
+          }
+        },
+        ResponseBody::UsageReport => {
+          if let Some(x) = self.body_as_usage_report() {
             ds.field("body", &x)
           } else {
             ds.field("body", &"InvalidFlatbuffer: Union discriminant does not match value.")
