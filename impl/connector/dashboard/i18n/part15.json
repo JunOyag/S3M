@@ -1,0 +1,410 @@
+[
+ [
+  "flux.title",
+  "Flux et espace",
+  "Flows and space",
+  "흐름 및 공간"
+ ],
+ [
+  "flux.n_blocks",
+  "{n} blocs",
+  "{n} blocks",
+  "{n}개 블록"
+ ],
+ [
+  "flux.n_devices",
+  "{n} appareil(s)",
+  "{n} device(s)",
+  "기기 {n}대"
+ ],
+ [
+  "flux.n_others",
+  "+ {n} autres",
+  "+ {n} others",
+  "+ {n}개 더"
+ ],
+ [
+  "flux.24h",
+  "24 h",
+  "24 h",
+  "24시간"
+ ],
+ [
+  "flux.ip_address",
+  "Adresse IP",
+  "IP address",
+  "IP 주소"
+ ],
+ [
+  "flux.ip_country",
+  "Adresse IP / pays",
+  "IP address / country",
+  "IP 주소 / 국가"
+ ],
+ [
+  "flux.show_for",
+  "Afficher pour",
+  "Show for",
+  "표시 대상"
+ ],
+ [
+  "flux.negotiated_capacity",
+  "Capacité négociée",
+  "Negotiated capacity",
+  "협의된 용량"
+ ],
+ [
+  "flux.this_node",
+  "Ce Nœud",
+  "This Node",
+  "이 노드"
+ ],
+ [
+  "flux.connectors",
+  "Connecteurs",
+  "Connectors",
+  "커넥터"
+ ],
+ [
+  "flux.down_24h",
+  "Descendant 24 h",
+  "Down 24 h",
+  "다운로드 24시간"
+ ],
+ [
+  "flux.down_over_24h",
+  "Descendant sur 24 h",
+  "Down over 24 h",
+  "24시간 다운로드"
+ ],
+ [
+  "flux.dispersed_cap",
+  "Dispersée",
+  "Dispersed",
+  "분산됨"
+ ],
+ [
+  "flux.dispersed",
+  "dispersée",
+  "dispersed",
+  "분산됨"
+ ],
+ [
+  "flux.available_cap",
+  "Disponible",
+  "Available",
+  "사용 가능"
+ ],
+ [
+  "flux.available",
+  "disponible",
+  "available",
+  "사용 가능"
+ ],
+ [
+  "flux.available_padding_cap",
+  "Disponible (remplissage)",
+  "Available (padding)",
+  "사용 가능(채움)"
+ ],
+ [
+  "flux.available_padding",
+  "disponible (remplissage)",
+  "available (padding)",
+  "사용 가능(채움)"
+ ],
+ [
+  "flux.current_rate",
+  "Débit actuel",
+  "Current rate",
+  "현재 속도"
+ ],
+ [
+  "flux.down_rate",
+  "Débit descendant",
+  "Download rate",
+  "다운로드 속도"
+ ],
+ [
+  "flux.up_rate",
+  "Débit montant",
+  "Upload rate",
+  "업로드 속도"
+ ],
+ [
+  "flux.moving_out",
+  "Déménagement",
+  "Moving out",
+  "이전 나감"
+ ],
+ [
+  "flux.moving_in",
+  "Emménagement",
+  "Moving in",
+  "이전 들어옴"
+ ],
+ [
+  "flux.deposited_cap",
+  "Déposé",
+  "Deposited",
+  "맡김"
+ ],
+ [
+  "flux.deposited",
+  "déposé",
+  "deposited",
+  "맡김"
+ ],
+ [
+  "flux.user_fragments_cap",
+  "Fragments de l'utilisateur",
+  "User's fragments",
+  "사용자의 조각"
+ ],
+ [
+  "flux.user_fragments",
+  "fragments de l'utilisateur",
+  "user's fragments",
+  "사용자의 조각"
+ ],
+ [
+  "flux.latency",
+  "Latence",
+  "Latency",
+  "지연 시간"
+ ],
+ [
+  "flux.connector_latency_cap",
+  "Latence connecteur",
+  "Connector latency",
+  "커넥터 지연 시간"
+ ],
+ [
+  "flux.connector_latency",
+  "latence connecteur",
+  "connector latency",
+  "커넥터 지연 시간"
+ ],
+ [
+  "flux.node_latency_cap",
+  "Latence nœud",
+  "Node latency",
+  "노드 지연 시간"
+ ],
+ [
+  "flux.node_latency",
+  "latence nœud",
+  "node latency",
+  "노드 지연 시간"
+ ],
+ [
+  "flux.connector_links",
+  "Liens Connecteurs",
+  "Connector links",
+  "커넥터 연결"
+ ],
+ [
+  "flux.my_fragments_cap",
+  "Mes fragments",
+  "My fragments",
+  "내 조각"
+ ],
+ [
+  "flux.my_fragments",
+  "mes fragments",
+  "my fragments",
+  "내 조각"
+ ],
+ [
+  "flux.up_24h",
+  "Montant 24 h",
+  "Up 24 h",
+  "업로드 24시간"
+ ],
+ [
+  "flux.up_over_24h",
+  "Montant sur 24 h",
+  "Up over 24 h",
+  "24시간 업로드"
+ ],
+ [
+  "flux.undispersed_cap",
+  "Non dispersée",
+  "Not dispersed",
+  "분산 안 됨"
+ ],
+ [
+  "flux.undispersed",
+  "non dispersée",
+  "not dispersed",
+  "분산 안 됨"
+ ],
+ [
+  "flux.whole_node_padding",
+  "Nœud entier : disponible (remplissage)",
+  "Whole Node: available (padding)",
+  "노드 전체: 사용 가능(채움)"
+ ],
+ [
+  "flux.whole_node_negotiated",
+  "Nœud entier : négociée",
+  "Whole Node: negotiated",
+  "노드 전체: 협의됨"
+ ],
+ [
+  "flux.whole_node_used",
+  "Nœud entier : utilisée",
+  "Whole Node: used",
+  "노드 전체: 사용됨"
+ ],
+ [
+  "flux.users_share",
+  "Part des volumes pour les utilisateurs",
+  "Share of the volumes for users",
+  "사용자에게 할당된 볼륨 몫"
+ ],
+ [
+  "flux.fetched",
+  "Récupéré",
+  "Retrieved",
+  "가져옴"
+ ],
+ [
+  "flux.used_cap",
+  "Utilisée",
+  "Used",
+  "사용됨"
+ ],
+ [
+  "flux.used",
+  "utilisée",
+  "used",
+  "사용됨"
+ ],
+ [
+  "flux.volumes_up_down",
+  "Volumes (montant / descendant)",
+  "Volumes (up / down)",
+  "전송량(업로드 / 다운로드)"
+ ],
+ [
+  "flux.emergency_available",
+  "Zone d'urgence disponible",
+  "Emergency zone available",
+  "비상 영역 사용 가능"
+ ],
+ [
+  "flux.emergency_used",
+  "Zone d'urgence utilisée",
+  "Emergency zone used",
+  "비상 영역 사용됨"
+ ],
+ [
+  "flux.emergency_zone",
+  "zone d'urgence",
+  "emergency zone",
+  "비상 영역"
+ ],
+ [
+  "flux.no_device_24h",
+  "aucun appareil dans les dernières 24 h",
+  "no device in the last 24 h",
+  "최근 24시간 동안 기기 없음"
+ ],
+ [
+  "flux.target",
+  "cible",
+  "target",
+  "목표"
+ ],
+ [
+  "flux.click_to_expand",
+  "cliquer pour déplier",
+  "click to expand",
+  "클릭하여 펼치기"
+ ],
+ [
+  "flux.last_request",
+  "dernière requête",
+  "last request",
+  "마지막 요청"
+ ],
+ [
+  "flux.down",
+  "descendant",
+  "down",
+  "다운로드"
+ ],
+ [
+  "flux.up",
+  "montant",
+  "up",
+  "업로드"
+ ],
+ [
+  "flux.rate",
+  "débit",
+  "rate",
+  "속도"
+ ],
+ [
+  "flux.deposits",
+  "dépôts",
+  "deposits",
+  "맡김"
+ ],
+ [
+  "flux.waiting_fetch",
+  "en attente de récupération",
+  "waiting to be retrieved",
+  "가져오기 대기 중"
+ ],
+ [
+  "flux.fetching",
+  "en cours de récupération",
+  "being retrieved",
+  "가져오는 중"
+ ],
+ [
+  "flux.in_maintenance",
+  "en maintenance",
+  "under maintenance",
+  "유지 관리 중"
+ ],
+ [
+  "flux.never_measured",
+  "jamais mesurée",
+  "never measured",
+  "측정된 적 없음"
+ ],
+ [
+  "flux.now",
+  "maintenant",
+  "now",
+  "지금"
+ ],
+ [
+  "flux.updated",
+  "mis à jour",
+  "updated",
+  "업데이트됨"
+ ],
+ [
+  "flux.negotiated",
+  "négociée",
+  "negotiated",
+  "협의됨"
+ ],
+ [
+  "flux.no_history_yet",
+  "pas encore d'historique",
+  "no history yet",
+  "아직 기록 없음"
+ ],
+ [
+  "flux.retrieval",
+  "récupération",
+  "retrieval",
+  "가져오기"
+ ]
+]
