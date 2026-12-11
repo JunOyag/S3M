@@ -138,6 +138,11 @@ réel : le respect du quota
 ([`node.UserQuota`](../02-schemas/node/UserQuota.md)), rejet par timestamp
 croissant exactement comme [`protocols.quota-sync`](quota-sync.md).
 
+**Rythme** (ajout du 2026-12-11) : un premier tour 30 s après le démarrage
+du Nœud, puis un tour toutes les 5 minutes. Le premier tour est sauté s'il
+reste une [restauration](../07-deploiement/disaster-recovery.md) à faire :
+les dépôts attendent alors le tour suivant.
+
 ## Découverte et réconciliation FS {: #decouverte-et-reconciliation }
 
 Autonome côté Connecteur : n'importe quel Connecteur de l'Utilisateur peut
