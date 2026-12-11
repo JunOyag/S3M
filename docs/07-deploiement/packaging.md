@@ -1101,7 +1101,8 @@ Ajout du 2026-11-27, Nœud et Connecteur :
     libère d'abord le contenu local des identités qui ont l'option,
     comme « Libérer l'espace » sur tout le dossier : les fichiers déjà
     reçus par le Nœud sont libérés même s'ils ne sont pas encore
-    dispersés, ceux gardés hors connexion restent. Pendant ce temps, le
+    dispersés (sauf avec l'option suivante), ceux gardés hors connexion
+    restent. Pendant ce temps, le
     menu affiche « Libération de l'espace… » ; au-delà de 30 s, S3m
     quitte quand même et le signale.
   - Les fichiers dont les modifications ne sont pas encore envoyées au
@@ -1111,6 +1112,23 @@ Ajout du 2026-11-27, Nœud et Connecteur :
     à 4 s (Windows ne laisse que quelques secondes).
   - **Fermeture brutale** (plantage, coupure de courant) : la libération
     est faite dès le démarrage suivant de l'identité.
+- **« Libérer l'espace uniquement après dispersion totale »** (ajout du
+  2026-12-11 ; Connecteur, mode expert, Accès aux fichiers, tout accès ;
+  décochée par défaut) : un fichier ne quitte l'appareil qu'une fois tous
+  ses blocs reçus par le Nœud et dispersés chez ses partenaires, d'après
+  l'état des blocs que le Nœud rend
+  ([copie locale](../04-protocols/dispersion-transactionnelle.md#copie-locale)).
+  Tant que le Nœud détient la seule autre copie, celle de l'appareil
+  reste. La règle vaut pour toute libération : « Libérer l'espace »
+  (Paramètres, Explorateur), libération automatique, « Toujours libérer
+  l'espace » et fermeture de S3m. Nœud injoignable : rien n'est libéré.
+  - Le bilan d'une libération ajoute « N fichier(s) gardé(s) en attente
+    de dispersion ».
+  - À la fermeture de S3m, une notification dit combien de fichiers pas
+    encore dispersés restent lisibles ; ils sont libérés au lancement
+    suivant (même règle).
+  - Une infobulle explique l'option : plus sûr, mais un fichier récent
+    reste lisible sur l'appareil quelques minutes de plus.
 - **Barre des tâches** : quand l'icône est dans la moitié droite de
   l'écran, le menu s'ouvre à gauche du curseur.
 
