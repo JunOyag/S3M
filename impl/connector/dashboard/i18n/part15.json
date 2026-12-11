@@ -430,5 +430,23 @@
   "Espace occupé par vos fichiers chez le Nœud, en taille et en blocs de 64 Kio.",
   "Space taken by your files on the Node, in size and in 64 KiB blocks.",
   "노드에서 파일이 차지하는 공간(크기 및 64 KiB 블록)."
+ ],
+ [
+  "flux.of_target",
+  "{pct} de la cible (3 × utilisée)",
+  "{pct} of the target (3 × used)",
+  "목표의 {pct}(사용량의 3배)"
+ ],
+ [
+  "flux.over_24h",
+  "sur 24 h",
+  "over 24 h",
+  "24시간 동안"
+ ],
+ [
+  "flux.latency_lc",
+  "latence",
+  "latency",
+  "지연 시간"
  ]
 ]
