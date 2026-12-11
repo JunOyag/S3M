@@ -12,10 +12,10 @@ use super::*;
 #[deprecated(since = "2.0.0", note = "Use associated constants instead. This will no longer be generated in 2021.")]
 pub const ENUM_MIN_REQUEST_BODY: u8 = 0;
 #[deprecated(since = "2.0.0", note = "Use associated constants instead. This will no longer be generated in 2021.")]
-pub const ENUM_MAX_REQUEST_BODY: u8 = 40;
+pub const ENUM_MAX_REQUEST_BODY: u8 = 41;
 #[deprecated(since = "2.0.0", note = "Use associated constants instead. This will no longer be generated in 2021.")]
 #[allow(non_camel_case_types)]
-pub const ENUM_VALUES_REQUEST_BODY: [RequestBody; 41] = [
+pub const ENUM_VALUES_REQUEST_BODY: [RequestBody; 42] = [
   RequestBody::NONE,
   RequestBody::GetBlock,
   RequestBody::PutBlock,
@@ -57,6 +57,7 @@ pub const ENUM_VALUES_REQUEST_BODY: [RequestBody; 41] = [
   RequestBody::ConcludeMigration,
   RequestBody::RotateAttachment,
   RequestBody::FetchRotation,
+  RequestBody::GetUsage,
 ];
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
@@ -105,9 +106,10 @@ impl RequestBody {
   pub const ConcludeMigration: Self = Self(38);
   pub const RotateAttachment: Self = Self(39);
   pub const FetchRotation: Self = Self(40);
+  pub const GetUsage: Self = Self(41);
 
   pub const ENUM_MIN: u8 = 0;
-  pub const ENUM_MAX: u8 = 40;
+  pub const ENUM_MAX: u8 = 41;
   pub const ENUM_VALUES: &'static [Self] = &[
     Self::NONE,
     Self::GetBlock,
@@ -150,6 +152,7 @@ impl RequestBody {
     Self::ConcludeMigration,
     Self::RotateAttachment,
     Self::FetchRotation,
+    Self::GetUsage,
   ];
   /// Returns the variant's name or "" if unknown.
   pub fn variant_name(self) -> Option<&'static str> {
@@ -195,6 +198,7 @@ impl RequestBody {
       Self::ConcludeMigration => Some("ConcludeMigration"),
       Self::RotateAttachment => Some("RotateAttachment"),
       Self::FetchRotation => Some("FetchRotation"),
+      Self::GetUsage => Some("GetUsage"),
       _ => None,
     }
   }

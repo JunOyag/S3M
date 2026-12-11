@@ -133,10 +133,14 @@ pub mod s3m {
     pub use self::freeze_for_migration_generated::*;
     mod get_block_generated;
     pub use self::get_block_generated::*;
+    mod get_usage_generated;
+    pub use self::get_usage_generated::*;
     mod grant_issued_generated;
     pub use self::grant_issued_generated::*;
     mod handoff_dispersal_generated;
     pub use self::handoff_dispersal_generated::*;
+    mod host_run_state_generated;
+    pub use self::host_run_state_generated::*;
     mod list_blocks_generated;
     pub use self::list_blocks_generated::*;
     mod list_devices_generated;
@@ -169,6 +173,8 @@ pub mod s3m {
     pub use self::ownership_answer_generated::*;
     mod ownership_query_generated;
     pub use self::ownership_query_generated::*;
+    mod partner_usage_generated;
+    pub use self::partner_usage_generated::*;
     mod partnership_answer_generated;
     pub use self::partnership_answer_generated::*;
     mod pending_list_generated;
@@ -201,8 +207,12 @@ pub mod s3m {
     pub use self::request_body_generated::*;
     mod rescue_credential_generated;
     pub use self::rescue_credential_generated::*;
+    mod rescue_fetch_state_generated;
+    pub use self::rescue_fetch_state_generated::*;
     mod rescue_grant_generated;
     pub use self::rescue_grant_generated::*;
+    mod rescue_usage_generated;
+    pub use self::rescue_usage_generated::*;
     mod response_body_generated;
     pub use self::response_body_generated::*;
     mod revoke_share_generated;
@@ -245,10 +255,18 @@ pub mod s3m {
     pub use self::stored_generated::*;
     mod tombstone_generated;
     pub use self::tombstone_generated::*;
+    mod usage_report_generated;
+    pub use self::usage_report_generated::*;
+    mod usage_series_generated;
+    pub use self::usage_series_generated::*;
+    mod usage_subject_generated;
+    pub use self::usage_subject_generated::*;
     mod user_credential_generated;
     pub use self::user_credential_generated::*;
     mod user_message_generated;
     pub use self::user_message_generated::*;
+    mod user_migration_role_generated;
+    pub use self::user_migration_role_generated::*;
     mod user_succession_generated;
     pub use self::user_succession_generated::*;
   } // exchange
