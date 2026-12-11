@@ -776,15 +776,21 @@ tableaux de bord : en mode simple, il n'apparaît ni dans le menu ni par
 
   Les Nœuds de secours forment une carte à part, sous le Connecteur. Une
   flèche va du Connecteur vers eux (dépôts), une autre d'eux vers le Nœud
-  hôte (récupération).
+  hôte (récupération). Quand le Nœud hôte est injoignable, la carte
+  montre aussi les Nœuds de secours prévus, sans dépôt pour l'instant.
 - **Liens** :
   - un trait par lien, d'épaisseur proportionnelle au débit actuel ;
   - le montant en bleu, le descendant en orange ;
   - latence, débit et volume sur 24 h écrits sur le lien ;
-  - un lien n'est pas tracé si l'un de ses bouts est injoignable
+  - un lien n'est pas tracé si l'un de ses bouts est injoignable. Seule
+    exception : un Nœud hôte injoignable garde ses liens vers ses
+    partenaires, en pointillés, et le Connecteur reçoit un lien direct vers
+    chacun d'eux
     ([joignabilité](../04-protocols/mesures-flux.md#joignabilite)).
 - **Acteur injoignable** : grisé, bord en pointillés, dernières valeurs
-  connues.
+  connues avec leur date. Une valeur inconnue n'est pas affichée.
+- **Langue** : celle du tableau de bord (choix du navigateur, sinon
+  langue de S3m).
 - **Partenaires nombreux** : les 8 au plus gros volume sur 24 h sont
   affichés, les autres regroupés dans une carte « + n autres », qui se
   déplie au clic.

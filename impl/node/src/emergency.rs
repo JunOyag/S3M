@@ -283,6 +283,12 @@ pub fn emergency_keys(attached_k_attach: &[[u8; 32]]) -> Vec<[u8; 32]> {
     attached_k_attach.iter().map(emergency_dht_key).collect()
 }
 
+/// Tour d'intégration au retour, la boucle tournant toutes les 30 s : au
+/// premier tour, sauf restauration à faire, puis toutes les 5 minutes.
+pub fn return_due(tick: u64, restoring: bool) -> bool {
+    tick.is_multiple_of(10) || (tick == 1 && !restoring)
+}
+
 /// Intégration au retour : blocs de secours par timestamp croissant,
 /// jusqu'au quota libre de l'Utilisateur.
 pub fn integrate_emergency(
