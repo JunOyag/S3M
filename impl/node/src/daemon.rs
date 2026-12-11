@@ -783,6 +783,16 @@ pub const ASSETS: &[Asset] = &[
         include_bytes!("../dashboard/bip39.js"),
     ),
     (
+        "flux.html",
+        "text/html; charset=utf-8",
+        include_bytes!("../dashboard/flux.html"),
+    ),
+    (
+        "flux.js",
+        "text/javascript; charset=utf-8",
+        include_bytes!("../dashboard/flux.js"),
+    ),
+    (
         "map.html",
         "text/html; charset=utf-8",
         include_bytes!("../dashboard/map.html"),
@@ -1015,6 +1025,7 @@ pub fn status(sh: &Shared, now: u64) -> Value {
           "sections": ["partenaires", "recherche de partenaires"], "actions": ["add_partner", "rehabilitate_partners"],
           "configurer": { "partenaires": "Partenaires", "recherche de partenaires": "Partenaires" } },
         { "id": "carte", "titre": "Carte du monde", "cadre": "map.html", "sections": [], "actions": [] },
+        { "id": "flux", "titre": "Flux et espace", "cadre": "flux.html", "sections": [], "actions": [] },
         { "id": "volumes", "titre": "Disques",
           "sections": ["volumes", "liste des actions", "imports de volumes", "journal des volumes"],
           "actions": ["volume_apply", "volume_draft_clear"] },
@@ -2509,7 +2520,7 @@ fn push_banner(v: &mut Value, b: Value) {
 }
 
 
-fn unix_now() -> u64 {
+pub(crate) fn unix_now() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs())
@@ -2757,6 +2768,9 @@ fn act_inner(sh: &Shared, name: &str, v: Value) -> Result<Value, String> {
             "Nouveau 2FA : scannez le nouveau QR code ; l'ancien et les sessions à distance ne valent plus"
         } }));
     }
+    if name == "usage" {
+        return usage_view(sh, &v);
+    }
     if let Some(r) = channel_action(sh, name, &v) {
         return r;
     }
@@ -2949,6 +2963,53 @@ fn act_inner(sh: &Shared, name: &str, v: Value) -> Result<Value, String> {
 }
 
 /// Actions du canal Nœud ↔ Utilisateurs (`protocols.canal-noeud`).
+/// Écran « Flux et espace » (`deploiement.packaging#flux`) : total de tous
+/// les Utilisateurs, ou part de `user` (hex).
+fn usage_view(sh: &Shared, v: &Value) -> Result<Value, String> {
+    use crate::usage::{DashboardContext, BLOCK_BYTES};
+    let user = match v.get("user").and_then(Value::as_str).filter(|u| !u.is_empty()) {
+        Some(u) => Some(unhex32(u)?),
+        None => None,
+    };
+    let s = sh.service.lock().unwrap();
+    let mut device_ip = HashMap::new();
+    for (u, m) in &s.device_seen {
+        for (peer, (_, ip)) in m {
+            device_ip.insert((hex::encode(u), peer.clone()), (ip.clone(), s.country_of(ip)));
+        }
+    }
+    let migration = s
+        .users
+        .keys()
+        .map(|u| {
+            use s3m_protocol::exchange::MigrationRole;
+            let r = match s.migration_role(u) {
+                MigrationRole::None => "none",
+                MigrationRole::MovingOut => "moving_out",
+                MigrationRole::MovingIn => "moving_in",
+            };
+            (*u, r)
+        })
+        .collect();
+    let locate = |ip: &str| s.country_of(ip);
+    let ctx = DashboardContext {
+        names: s.partner_names.clone(),
+        labels: s.user_labels.iter().map(|(u, l)| (hex::encode(u), l.clone())).collect(),
+        locate: &locate,
+        device_ip,
+        quota_blocks: s.users.iter().map(|(u, a)| (*u, a.quota_bytes / BLOCK_BYTES)).collect(),
+        undispersed: s.undispersed.iter().map(|(u, b)| (*u, b.len() as u64)).collect(),
+        migration,
+        users_room_blocks: s.users_cap().unwrap_or_else(|| s.quotas_total(None)) / BLOCK_BYTES,
+    };
+    let book = s.usage.clone();
+    let mut out = book.lock().unwrap().dashboard(unix_now(), user.as_ref(), &ctx);
+    out["maintenance"] = json!(s.maintenance);
+    out["host"]["name"] = json!(s.name.clone().unwrap_or_default());
+    out["host"]["fingerprint"] = json!(s3m_protocol::pseudo::fingerprint(&s.node_id()));
+    Ok(out)
+}
+
 fn channel_action(sh: &Shared, name: &str, v: &Value) -> Option<Result<Value, String>> {
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -3465,6 +3526,31 @@ fn state_path(c: &Config) -> PathBuf {
 }
 
 /// Sauvegarde l'état courant.
+/// Mesures (`protocols.mesures-flux`) : comptes de dispersion recopiés après
+/// les contrôles et après chaque cycle de dispersion.
+fn usage_counts(sh: &Shared, d: &DispersalState) {
+    let counts = crate::usage::DispersalCounts::of(d);
+    let book = sh.service.lock().unwrap().usage.clone();
+    book.lock().unwrap().counts = counts;
+}
+
+/// Mesures : capacités échantillonnées toutes les 30 s, indépendamment du
+/// tour de maintenance (qui peut durer plusieurs minutes) ; registre
+/// enregistré toutes les 5 minutes.
+fn usage_tick(sh: &Shared, now: u64, save: bool) {
+    let (book, view) = {
+        let s = sh.service.lock().unwrap();
+        (s.usage.clone(), crate::usage::ServiceView::of(&s))
+    };
+    let mut b = book.lock().unwrap();
+    b.sample(now, &view);
+    if save {
+        if let Err(e) = b.save(&sh.config.data_dir) {
+            eprintln!("saving usage measures: {e}");
+        }
+    }
+}
+
 pub fn save(sh: &Shared) -> Result<(), DaemonError> {
     // Capture et mise de côté du journal des validations sous le même
     // verrou : rien n'est validé entre les deux.
@@ -3536,6 +3622,8 @@ pub async fn start_with(
         }
     }
     let mut service = NodeService::with_store(seed, Box::new(store));
+    // Mesures de flux et d'espace des 24 dernières heures (`protocols.mesures-flux#historique`).
+    *service.usage.lock().unwrap() = crate::usage::UsageBook::load(&config.data_dir);
     service.attach_policy = config.attach;
     service.partner_policy = config.partner_policy;
     service.record_user_ips = config.record_user_ips;
@@ -3684,6 +3772,13 @@ pub async fn start_with(
         .pointer
         .as_deref()
         .and_then(|p| hex::decode(p).ok());
+    // Comptes de dispersion des mesures dès le démarrage, sans attendre la
+    // fin du premier tour de maintenance (`protocols.mesures-flux#noeud`).
+    {
+        let counts = crate::usage::DispersalCounts::of(&dispersal);
+        let book = service.lock().unwrap().usage.clone();
+        book.lock().unwrap().counts = counts;
+    }
     let shared = Arc::new(Shared {
         service,
         addrs: Arc::new(Mutex::new(addrs)),
@@ -3924,6 +4019,16 @@ pub async fn start_with(
         });
     }
     let sh = shared.clone();
+    let usage_clock = clock.clone();
+    tokio::spawn(async move {
+        let mut n: u64 = 0;
+        loop {
+            tokio::time::sleep(Duration::from_secs(30)).await;
+            n += 1;
+            usage_tick(&sh, usage_clock(), n.is_multiple_of(10));
+        }
+    });
+    let sh = shared.clone();
     tokio::spawn(async move {
         let mut tick: u64 = 0;
         let mut last = (clock(), std::time::Instant::now());
@@ -4003,6 +4108,7 @@ pub async fn start_with(
                     )
                     .await;
                     *sh.last_upkeep.lock().unwrap() = Some((now, up));
+                    usage_counts(&sh, &d);
                     // Opérations différées arrivées à échéance (rotation, purge, retrait du 2FA).
                     run_due_node_ops(&sh, crate::daemon::unix_now());
                     refresh_capacity(&sh);
@@ -4030,6 +4136,7 @@ pub async fn start_with(
                     }
                     let report =
                         run_cycle(&sh.service, &mut d, &fabric, &sh.config.dispersal, now).await;
+                    usage_counts(&sh, &d);
                     let erased = crate::dispersal_engine::purge_released(&sh.service, &mut d, now);
                     if erased > 0 {
                         crate::daemon::note(

@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>Flux et espace</title>
+<link rel="icon" href="logo.png">
+<style>
+  :root { --bg: #f7f6f2; --card: #ffffff; --border: #cfcec6; --fg: #1d1d1b; --muted: #6b6b66;
+          --up: #2f6fb3; --down: #d9822b; --cap: #5b8c5a; --off: #9a9a94; --accent: #2e7d4f; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #161615; --card: #22221f; --border: #46463f; --fg: #ecece8; --muted: #9a9a94;
+            --up: #6aa5e6; --down: #f0a45a; --cap: #7fbf7d; --off: #6b6b66; --accent: #5fc48a; }
+  }
+  html, body { margin: 0; background: var(--bg); color: var(--fg); font: 14px/1.4 system-ui, sans-serif; }
+  #bar { display: flex; gap: 12px; align-items: center; padding: 10px 14px; flex-wrap: wrap; }
+  #bar h1 { font-size: 16px; margin: 0 12px 0 0; }
+  #bar .muted { color: var(--muted); font-size: 12px; }
+  #stage { position: relative; padding: 8px 14px 18px; }
+  #links { position: absolute; inset: 0; pointer-events: none; overflow: visible; }
+  #links { z-index: 0; }
+  #links .hit { pointer-events: stroke; cursor: pointer; stroke: transparent; }
+  #cols { display: grid; grid-template-columns: minmax(200px, 1fr) minmax(220px, 1fr) minmax(220px, 1.1fr); column-gap: 180px; position: relative; }
+  .chip { position: absolute; z-index: 2; background: var(--card); border: 1px solid var(--border); border-radius: 6px; padding: 3px 7px; font-size: 11px; line-height: 1.35; color: var(--muted); white-space: nowrap; cursor: pointer; font-variant-numeric: tabular-nums; }
+  .chip:hover { border-color: var(--accent); color: var(--fg); }
+  .chip.dim { opacity: .3; }
+  .col { display: flex; flex-direction: column; gap: 12px; }
+  .card { background: var(--card); border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; cursor: pointer; position: relative; z-index: 1; }
+  .card:hover { border-color: var(--accent); }
+  .card.selected { outline: 2px solid var(--accent); }
+  .card.off { opacity: .6; border-style: dashed; }
+  .card h3 { margin: 0 0 4px; font-size: 14px; display: flex; gap: 6px; align-items: baseline; }
+  .card h3 .badge.fp { font-family: ui-monospace, Consolas, monospace; letter-spacing: .02em; }
+  .card h3 .badge { font-size: 11px; font-weight: normal; color: var(--muted); border: 1px solid var(--border); border-radius: 4px; padding: 0 4px; }
+  .card .l { font-size: 12px; color: var(--muted); }
+  .card .l b { color: var(--fg); font-weight: 600; }
+  .card.rescue { margin-top: 18px; border-style: dotted; }
+  .meter { height: 6px; background: var(--border); border-radius: 3px; overflow: hidden; margin: 3px 0; }
+  .meter > span { display: block; height: 100%; background: var(--cap); }
+  .label { font-size: 11px; fill: var(--muted); }
+  #detail { margin: 0 14px 14px; background: var(--card); border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; display: none; }
+  #detail h2 { font-size: 15px; margin: 0 0 6px; }
+  #detail .close { float: right; cursor: pointer; border: 0; background: none; color: var(--muted); font-size: 18px; }
+  #detail dl { display: grid; grid-template-columns: max-content 1fr; gap: 2px 12px; margin: 0 0 8px; font-size: 13px; }
+  #detail dt { color: var(--muted); }
+  .chart { margin: 8px 0; }
+  .chart h4 { margin: 0 0 2px; font-size: 13px; }
+  .chart .row { display: grid; grid-template-columns: 1fr 76px; max-width: 976px; }
+  .chart .plot { position: relative; height: 100px; cursor: crosshair; }
+  .chart svg { width: 100%; height: 100%; display: block; }
+  .chart .grid { fill: var(--border); }
+  .chart .up { fill: var(--up); } .chart .down { fill: var(--down); } .chart .cap { fill: var(--cap); }
+  .chart .scale { position: relative; font-size: 10px; color: var(--muted); }
+  .chart .scale span { position: absolute; left: 6px; transform: translateY(-50%); white-space: nowrap; }
+  .chart .xticks { display: flex; justify-content: space-between; font-size: 10px; color: var(--muted); }
+  .chart .guide, .chart .tip { display: none; position: absolute; pointer-events: none; }
+  .chart .hover .guide, .chart .hover .tip { display: block; }
+  .chart .guide { top: 0; bottom: 0; width: 1px; background: var(--muted); }
+  .chart .tip { top: 4px; z-index: 2; background: var(--card); border: 1px solid var(--border); border-radius: 6px; padding: 4px 8px; font-size: 12px; white-space: nowrap; box-shadow: 0 2px 8px rgba(0,0,0,.4); }
+  table { border-collapse: collapse; margin: 0 14px 18px; font-size: 13px; min-width: 60%; }
+  th, td { border-bottom: 1px solid var(--border); padding: 4px 8px; text-align: left; }
+  th { color: var(--muted); font-weight: normal; }
+  tr.group td { font-weight: 600; padding-top: 10px; }
+  tr.row { cursor: pointer; } tr.row:hover td { background: color-mix(in srgb, var(--accent) 10%, transparent); }
+  .num { text-align: right; font-variant-numeric: tabular-nums; }
+  .error { color: #b23a32; padding: 10px 14px; }
+  .legend { font-size: 12px; color: var(--muted); }
+  .legend i { display: inline-block; width: 18px; height: 4px; vertical-align: middle; margin: 0 4px 0 10px; }
+</style>
+</head>
+<body>
+<div id="bar">
+  <h1>Flux et espace</h1>
+  <span id="selector"></span>
+  <span class="legend"><i style="background: var(--up)"></i>montant<i style="background: var(--down)"></i>descendant</span>
+  <span class="muted" id="stamp"></span>
+</div>
+<div id="err" class="error" hidden></div>
+<div id="stage"><svg id="links"></svg><div id="cols"><div class="col" id="c0"></div><div class="col" id="c1"></div><div class="col" id="c2"></div></div></div>
+<div id="detail"><button class="close" id="close" title="Fermer">×</button><div id="detail-body"></div></div>
+<div id="table"></div>
+<script src="i18n.js"></script>
+<script src="flux.js"></script>
+</body>
+</html>

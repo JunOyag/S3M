@@ -46,5 +46,6 @@ pub mod phrase_proof;
 pub mod pseudo;
 pub mod share;
 pub mod snapshot;
+pub mod usage;
 #[cfg(feature = "vault")]
 pub mod vault;

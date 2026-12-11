@@ -1013,6 +1013,7 @@ pub fn status(sh: &Shared) -> Value {
           "sections": ["migration", "nœuds de destination"],
           "actions": ["start_node_move", "cancel_node_move", "dismiss_node_move", "retour_noeud"] },
         { "id": "explorateur", "titre": "Mes fichiers", "cadre": "explorer.html", "sections": [], "actions": [] },
+        { "id": "flux", "titre": "Flux et espace", "cadre": "flux.html?source=connector", "sections": [], "actions": [] },
         { "id": "contacts", "titre": "Contacts", "sections": ["contacts", "mon identifiant"],
           "actions": [] },
         { "id": "partages", "titre": "Partages",
@@ -1270,7 +1271,7 @@ fn connector_summary(v: &Value) -> Value {
         .as_u64()
         .unwrap_or(0);
     let (space, space_state) = match (
-        p("/espace/libre (octets)").as_u64(),
+        p("/espace/libre (octets, blocs)/0").as_u64(),
         p("/espace/% utilisé").as_f64(),
     ) {
         (Some(free), Some(pct)) => (
@@ -1508,6 +1509,215 @@ fn set_node_name(sh: &Shared, name: Option<String>) {
     }
 }
 
+/// Sessions des Nœuds hôtes : le Nœud rattaché, et le nouveau pendant une
+/// migration.
+fn host_sessions(sh: &Shared) -> Vec<([u8; 32], NodeSession, bool)> {
+    let mut v = vec![(sh.pub_node, sh.session.clone(), true)];
+    if let Some((_, s)) = sh.move_session.lock().unwrap().clone() {
+        if let Some(n) = s.node_id().filter(|n| *n != sh.pub_node) {
+            v.push((n, s, false));
+        }
+    }
+    v
+}
+
+/// `GetUsage` sans historique à chaque Nœud hôte joignable ; un Nœud qui
+/// ignore la requête (`Malformed`) n'est plus interrogé.
+async fn poll_usage(sh: &Shared, main_reachable: bool) {
+    use s3m_protocol::exchange::UsageSubject;
+    let meter = sh.session.client().meter();
+    for (node, s, main) in host_sessions(sh) {
+        let k = hex::encode(node);
+        if (main && !main_reachable) || meter.lock().unwrap().unsupported.contains(&k) {
+            continue;
+        }
+        match s.get_usage(UsageSubject::Current).await {
+            Ok(r) => {
+                let now = (sh.clock)();
+                meter.lock().unwrap().reports.insert(k, (now, r));
+            }
+            Err(ExchangeError::Refused(Refusal::Malformed)) => {
+                meter.lock().unwrap().unsupported.insert(k);
+            }
+            Err(_) => {}
+        }
+    }
+}
+
+/// Enregistre les mesures de l'appareil (toutes les 5 minutes) après
+/// effacement de ce qui ne sert plus.
+fn save_usage(sh: &Shared) {
+    let now = (sh.clock)();
+    let hosts: Vec<[u8; 32]> = host_sessions(sh).iter().map(|x| x.0).collect();
+    let pending: std::collections::BTreeSet<String> =
+        sh.emergency.lock().unwrap().not_taken.iter().map(|x| x.0.clone()).collect();
+    let meter = sh.session.client().meter();
+    let mut m = meter.lock().unwrap();
+    m.prune(now, &hosts, &pending);
+    if let Err(e) = m.save(&sh.config.data_dir) {
+        eprintln!("saving usage measures: {e}");
+    }
+}
+
+fn series_json(s: &s3m_protocol::exchange::UsageSeries) -> Value {
+    json!({ "end_at": s.end_at, "values": s.values })
+}
+
+fn opt_series(s: &Option<s3m_protocol::exchange::UsageSeries>) -> Value {
+    s.as_ref().map_or(Value::Null, series_json)
+}
+
+/// Écran « Flux et espace » du Connecteur (`deploiement.packaging#flux`) :
+/// mesures de cet appareil et derniers rapports des Nœuds hôtes ; avec
+/// `subject` (`{kind, id}`), l'historique de cet acteur est demandé au Nœud.
+fn usage_view(sh: &Shared, v: &Value) -> Result<Value, String> {
+    use s3m_protocol::exchange::{MigrationRole, UsageReport, UsageSubject};
+    use s3m_protocol::usage::Series;
+    let now = (sh.clock)();
+    let meter = sh.session.client().meter();
+    let hosts = host_sessions(sh);
+    let main_up = sh.health.lock().unwrap().reachable == Some(true);
+    // Historique demandé : un seul acteur, au Nœud qui le connaît.
+    let subject = v.get("subject").filter(|x| !x.is_null()).and_then(|x| {
+        let id = <[u8; 32]>::try_from(hex::decode(x.get("id")?.as_str()?).ok()?).ok()?;
+        Some(match x.get("kind")?.as_str()? {
+            "host" => (Some(id), UsageSubject::Host),
+            "partner" => (None, UsageSubject::Partner(id)),
+            "rescue" => (None, UsageSubject::Rescue(id)),
+            _ => return None,
+        })
+    });
+    let mut fresh: Option<([u8; 32], UsageReport)> = None;
+    if let Some((target, subj)) = subject {
+        let reports = meter.lock().unwrap().reports.clone();
+        let knows = |n: &[u8; 32]| {
+            let k = hex::encode(n);
+            target.is_some_and(|t| t == *n)
+                || reports.get(&k).is_some_and(|(_, r)| match subj {
+                    UsageSubject::Partner(p) => r.partners.iter().any(|x| x.node_id == p),
+                    UsageSubject::Rescue(p) => r.rescue.iter().any(|x| x.node_id == p),
+                    _ => false,
+                })
+        };
+        if let Some((n, s, _)) = hosts.iter().find(|(n, _, _)| knows(n)).or(hosts.first()) {
+            if let Ok(r) = tokio::runtime::Handle::current().block_on(s.get_usage(subj)) {
+                fresh = Some((*n, r));
+            }
+        }
+    }
+    let m = meter.lock().unwrap().clone();
+    let names = sh.names.lock().unwrap().clone();
+    let main_report = m.reports.get(&hex::encode(sh.pub_node)).map(|x| x.1.clone());
+    let mut host_list = Vec::new();
+    let mut node_rescue: Vec<s3m_protocol::exchange::RescueUsage> = Vec::new();
+    for (node, s, main) in &hosts {
+        let k = hex::encode(node);
+        let cached = m.reports.get(&k);
+        let reachable = if *main { main_up } else { cached.is_some_and(|(t, _)| now.saturating_sub(*t) <= 3 * MESSAGES_POLL_S) };
+        let report = match &fresh {
+            Some((n, r)) if n == node => Some(r.clone()),
+            _ => cached.map(|x| x.1.clone()),
+        };
+        // Sans rapport (Nœud injoignable ou d'une version antérieure) : le
+        // dernier espace connu de la session.
+        let r = report.clone().unwrap_or_else(|| {
+            let (quota, used) = s.space().unwrap_or((0, 0));
+            UsageReport { used_blocks: used.div_ceil(65_536), quota_blocks: quota / 65_536, ..Default::default() }
+        });
+        if reachable {
+            node_rescue.extend(r.rescue.iter().cloned());
+        }
+        let link_meter = if *main { m.clone() } else { s.client().meter().lock().unwrap().clone() };
+        let link = link_meter.links.get(&k).cloned().unwrap_or_default();
+        let partners: Vec<Value> = r
+            .partners
+            .iter()
+            .map(|p| {
+                let lat = m.partner_latency.get(&hex::encode(p.node_id)).copied().unwrap_or_default();
+                json!({
+                    "node_id": hex::encode(p.node_id), "name": p.name, "country": p.country,
+                    "fingerprint": s3m_protocol::pseudo::fingerprint(&p.node_id),
+                    "reachable": p.reachable, "latency_ms": p.latency_ms,
+                    "connector_latency_ms": lat.ms, "connector_latency_at": lat.at,
+                    "fragments": p.fragments, "fragments_history": opt_series(&p.fragments_history),
+                    "rate_up": p.rate_up, "rate_down": p.rate_down, "up_24h": p.up_24h, "down_24h": p.down_24h,
+                    "up_history": opt_series(&p.up_history), "down_history": opt_series(&p.down_history),
+                })
+            })
+            .collect();
+        let name = if *main {
+            [names.node_label.clone(), names.node_name.clone().unwrap_or_default()].into_iter().find(|x| !x.is_empty()).unwrap_or_default()
+        } else {
+            String::new()
+        };
+        let full = matches!(&subject, Some((Some(t), UsageSubject::Host)) if t == node);
+        host_list.push(json!({
+            "node_id": k, "name": name, "fingerprint": s3m_protocol::pseudo::fingerprint(node), "reachable": reachable, "supported": !m.unsupported.contains(&k),
+            "maintenance": r.maintenance,
+            "migration": match r.migration { MigrationRole::None => "none", MigrationRole::MovingOut => "moving_out", MigrationRole::MovingIn => "moving_in" },
+            "used_blocks": r.used_blocks, "quota_blocks": r.quota_blocks,
+            "dispersed_blocks": r.dispersed_blocks, "undispersed_blocks": r.undispersed_blocks,
+            "used": opt_series(&r.used_history), "dispersed": opt_series(&r.dispersed_history),
+            "link": {
+                "latency_ms": link.latency.ms,
+                "rate_up": link.flow.rate_up.get(now), "rate_down": link.flow.rate_down.get(now),
+                "up_24h": link.flow.up.total(now), "down_24h": link.flow.down.total(now),
+                "up": full.then(|| link.flow.up.at(now)).map_or(Value::Null, |s| json!({ "end_at": s.end_at, "values": s.values })),
+                "down": full.then(|| link.flow.down.at(now)).map_or(Value::Null, |s| json!({ "end_at": s.end_at, "values": s.values })),
+            },
+            "partners": partners,
+        }));
+    }
+    // Nœuds de secours : suivi local des blocs non repris, dépôts mesurés
+    // ici, état et récupération selon le Nœud hôte.
+    let local = sh.emergency.lock().unwrap().not_taken.clone();
+    let mut ids: Vec<String> = local.iter().map(|x| x.0.clone()).collect();
+    ids.extend(m.rescue_up.keys().cloned());
+    ids.extend(node_rescue.iter().map(|r| hex::encode(r.node_id)));
+    ids.sort();
+    ids.dedup();
+    let rescue_subject = match &subject {
+        Some((_, UsageSubject::Rescue(r))) => Some(hex::encode(r)),
+        _ => None,
+    };
+    let rescue: Vec<Value> = ids
+        .iter()
+        .map(|k| {
+            let l = local.iter().find(|x| &x.0 == k);
+            let n = node_rescue.iter().find(|r| &hex::encode(r.node_id) == k);
+            let up = m.rescue_up.get(k).cloned().unwrap_or_else(Series::volume);
+            let full = rescue_subject.as_deref() == Some(k.as_str());
+            json!({
+                "node_id": k,
+                "fingerprint": hex::decode(k).map(|b| s3m_protocol::pseudo::fingerprint(&b)).unwrap_or_default(),
+                "fetching": n.is_some_and(|r| r.fetching),
+                "pending_blocks": n.map(|r| r.pending_blocks).or(l.map(|x| x.2)).unwrap_or(0),
+                "declared_bytes": l.map_or(0, |x| x.3),
+                "up_24h": up.total(now),
+                "down_24h": n.map_or(0, |r| r.down_24h),
+                "up": if full { json!({ "end_at": up.at(now).end_at, "values": up.at(now).values }) } else { Value::Null },
+                "down": n.map_or(Value::Null, |r| opt_series(&r.down_history)),
+                "pending": n.map_or(Value::Null, |r| opt_series(&r.pending_history)),
+            })
+        })
+        .collect();
+    let q = queue_status(sh);
+    let used = q.get("volume en attente (octets)").and_then(Value::as_u64).unwrap_or(0);
+    let budget = sh.config.q_max_bytes;
+    Ok(json!({
+        "connector": {
+            "pseudo": names.pseudo,
+            "fingerprint": s3m_protocol::pseudo::fingerprint(&sh.pub_user),
+            "ip": main_report.as_ref().map(|r| r.device_ip.clone()).unwrap_or_default(),
+            "country": main_report.as_ref().map(|r| r.device_country.clone()).unwrap_or_default(),
+            "online": main_up,
+            "emergency": { "used": used, "available": budget.saturating_sub(used) },
+        },
+        "hosts": host_list,
+        "rescue": rescue,
+    }))
+}
+
 /// Délai de relève des messages du Nœud, indépendant de la surveillance
 /// (`protocols.canal-noeud`).
 pub const MESSAGES_POLL_S: u64 = 30;
@@ -1741,16 +1951,22 @@ fn gib_text(b: u64) -> String {
 }
 
 /// Espace de l'Utilisateur chez son Nœud (`RootState`).
+/// Unité d'allocation expliquée dans la section « Espace ».
+pub const SPACE_UNIT_NOTE: &str = "L'espace se compte en blocs de 64 Kio : chaque fichier occupe un nombre entier de blocs, le dernier compté en entier même s'il n'est rempli qu'en partie. Les petits fichiers consomment donc plus que leur taille : un fichier de 1 Kio occupe 64 Kio (1 bloc), et 1 000 fichiers de 2 Kio occupent 62,5 Mio (1 000 blocs) au lieu d'environ 2 Mio.";
+
 fn space_status(sh: &Shared) -> Value {
     match sh.session.space() {
         None => json!("non communiqué par le Nœud"),
         Some((quota, used)) => {
             let pct = (used as f64 * 1000.0 / quota.max(1) as f64).round() / 10.0;
+            // Tailles et blocs de 64 Kio (`deploiement.packaging#unite-allocation`).
+            let pair = |o: u64| json!([o, o.div_ceil(65_536)]);
             json!({
-                "libre (octets)": quota.saturating_sub(used),
-                "total (octets)": quota,
-                "utilisé (octets)": used,
+                "libre (octets, blocs)": pair(quota.saturating_sub(used)),
+                "total (octets, blocs)": pair(quota),
+                "utilisé (octets, blocs)": pair(used),
                 "% utilisé": pct,
+                "_note": SPACE_UNIT_NOTE,
             })
         }
     }
@@ -3976,6 +4192,16 @@ pub const ASSETS: &[Asset] = &[
         include_bytes!("../dashboard/logo.png"),
     ),
     (
+        "flux.html",
+        "text/html; charset=utf-8",
+        include_bytes!("../../node/dashboard/flux.html"),
+    ),
+    (
+        "flux.js",
+        "text/javascript; charset=utf-8",
+        include_bytes!("../../node/dashboard/flux.js"),
+    ),
+    (
         "explorer.html",
         "text/html; charset=utf-8",
         include_bytes!("../dashboard/explorer.html"),
@@ -4192,6 +4418,8 @@ pub async fn start(
         clock,
     });
     rescue.attach(Arc::downgrade(&shared));
+    // Mesures de flux des 24 dernières heures (`protocols.mesures-flux#historique`).
+    *shared.session.client().meter().lock().unwrap() = crate::usage::Meter::load(&shared.config.data_dir);
     crate::share_ops::install_tree(&shared);
     // Références faibles : le tableau de bord ne retient pas une identité
     // arrêtée.
@@ -4224,6 +4452,7 @@ pub async fn start(
                 return r;
             }
             match name {
+                "usage" => usage_view(&sh, &v),
                 "set_mount_point" => set_mount_point(&sh, &v),
                 "set_access" => set_access(&sh, &v),
                 "add_contact" | "edit_contact" | "delete_contact" | "copy_my_id"
@@ -4394,11 +4623,18 @@ pub async fn start(
     // Messages du Nœud : relevés toutes les 30 s quand il est joignable.
     let sh = shared.clone();
     spawn_tracked(&shared, async move {
+        let mut tick: u64 = 0;
         loop {
             tokio::time::sleep(Duration::from_secs(MESSAGES_POLL_S)).await;
+            tick += 1;
             let reachable = sh.health.lock().unwrap().reachable == Some(true);
             if reachable {
                 poll_messages(&sh).await;
+            }
+            // Mesures du Nœud au même rythme (`protocols.mesures-flux#getusage`).
+            poll_usage(&sh, reachable).await;
+            if tick.is_multiple_of(10) {
+                save_usage(&sh);
             }
         }
     });

@@ -110,6 +110,7 @@ pub fn forget_user(
 ) {
     let mut s = service.lock().unwrap();
     s.users.remove(u);
+    s.usage.lock().unwrap().forget_user(u);
     s.store.remove_owner(Space::UserBlock, u);
     s.root_seals.remove(u);
     s.root_history.remove(u);

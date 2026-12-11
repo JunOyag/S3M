@@ -19,6 +19,16 @@ pub const ASSETS: &[Asset] = &[
         include_bytes!("../../node/dashboard/map.html"),
     ),
     (
+        "flux.html",
+        "text/html; charset=utf-8",
+        include_bytes!("../../node/dashboard/flux.html"),
+    ),
+    (
+        "flux.js",
+        "text/javascript; charset=utf-8",
+        include_bytes!("../../node/dashboard/flux.js"),
+    ),
+    (
         "map.js",
         "text/javascript; charset=utf-8",
         include_bytes!("../../node/dashboard/map.js"),
