@@ -298,8 +298,12 @@ entries:
       - sync_flood::importing_many_files_never_deadlocks_the_connector
       - drive::presealed_content_is_reused_and_superseded_content_released
       - daemon::partners_stay_online_in_the_dashboard_during_a_cycle
+      - contacts::own_identifier_is_never_a_contact
+      - console_lang::console_texts_are_english_by_default_and_follow_the_lang_option
+      - app_lang::app_language_comes_from_the_option_then_the_file_then_the_first_launch_dialog
+      - app_lang::dashboard_default_is_the_wizard_choice_else_the_app_language
     notes: >-
-      2026-12-11 (spécifié, à implémenter) : #langues révisé — langue propre
+      2026-12-11 (Connecteur livré ; Nœud à faire : --lang de s3m-node, lang.js du tableau de bord) : #langues révisé — langue propre
       de S3m.exe (boîte de dialogue au premier lancement, English par défaut,
       sous-menu « Langue », notifications dans cette langue), tableau de bord
       dans la langue de S3m sauf choix du navigateur, assistant avec

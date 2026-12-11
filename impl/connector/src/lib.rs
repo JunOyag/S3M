@@ -4,6 +4,7 @@
 //! Un module = un id `component: connector` de `impl/layers.yml`.
 
 pub mod access;
+pub mod app_lang;
 pub mod audit;
 pub mod block_cache;
 pub mod admin_client;

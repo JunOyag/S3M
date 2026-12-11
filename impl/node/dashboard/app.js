@@ -566,8 +566,21 @@ async function callAction(nom, body) {
   return r.json().catch(() => ({}));
 }
 
+// Assistant de premier lancement : la langue choisie dans ce navigateur
+// devient celle du tableau de bord de l'identité, servi à une autre adresse
+// (`deploiement.packaging#langue-tableau-de-bord`).
+function withWizardLang(nom, body) {
+  if (nom !== "start") return body;
+  let l = null;
+  try {
+    l = localStorage.getItem("s3m-lang");
+  } catch (_) {}
+  return l ? Object.assign({}, body, { "langue choisie": l }) : body;
+}
+
 // Rend `true` si l'action a réussi.
 async function runAction(nom, body, button, label) {
+  body = withWizardLang(nom, body);
   let ok = false;
   if (button) button.disabled = true;
   try {
