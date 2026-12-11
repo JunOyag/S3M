@@ -3005,6 +3005,8 @@ fn usage_view(sh: &Shared, v: &Value) -> Result<Value, String> {
     let book = s.usage.clone();
     let mut out = book.lock().unwrap().dashboard(unix_now(), user.as_ref(), &ctx);
     out["maintenance"] = json!(s.maintenance);
+    out["host"]["name"] = json!(s.name.clone().unwrap_or_default());
+    out["host"]["fingerprint"] = json!(s3m_protocol::pseudo::fingerprint(&s.node_id()));
     Ok(out)
 }
 

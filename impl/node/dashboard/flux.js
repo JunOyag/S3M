@@ -136,11 +136,11 @@ function nodeModel(d) {
   }
   const h = d.host || {};
   const role = { moving_out: tr("Déménagement"), moving_in: tr("Emménagement") }[h.migration];
-  m.hosts.push(hostCard("host:self", tr("Ce Nœud"), role, d.maintenance, h, total));
+  m.hosts.push(hostCard("host:self", h.name || tr("Ce Nœud"), role, d.maintenance, h, total));
   const parts = (d.partners || []).map((p) => {
     const key = "partner:" + p.node_id;
     const lines = [tr("latence nœud") + " " + ms(p.latency_ms)];
-    const details = [[tr("Nœud"), p.node_id], [tr("Pays"), p.country || "—"], [tr("Latence nœud"), ms(p.latency_ms)]];
+    const details = [[tr("Nœud"), p.node_id], [tr("Empreinte"), p.fingerprint || "—"], [tr("Pays"), p.country || "—"], [tr("Latence nœud"), ms(p.latency_ms)]];
     const charts = [];
     if (total) {
       lines.push(tr("négociée") + " " + blocks(p.negotiated), tr("utilisée") + " " + blocks(p.fragments), tr("disponible (remplissage)") + " " + blocks(p.padding));
@@ -155,7 +155,7 @@ function nodeModel(d) {
       }
       charts.push({ title: tr("Fragments de l'utilisateur"), cap: p.fragments_history });
     }
-    return { key, title: p.name || short(p.node_id), badge: p.country || "", lines, off: p.reachable === false, details, charts, volume: (p.flow.up_24h || 0) + (p.flow.down_24h || 0), flow: p.flow, latency_ms: p.latency_ms };
+    return { key, title: p.name || tr("Nœud"), fp: p.fingerprint || short(p.node_id), badge: p.country || "", lines, off: p.reachable === false, details, charts, volume: (p.flow.up_24h || 0) + (p.flow.down_24h || 0), flow: p.flow, latency_ms: p.latency_ms };
   });
   topPartners(m, parts, "host:self");
   m.rescue = rescueCard(d.rescue || [], total);
@@ -169,6 +169,7 @@ function hostCard(key, title, role, maintenance, h, total) {
   return {
     key,
     title,
+    fp: h.fingerprint || "",
     badge: [role, h.off ? T("flux.offline") : maintenance ? tr("en maintenance") : tr("en ligne")].filter(Boolean).join(" · "),
     meter: { value: h.used_blocks || 0, max: h.quota_blocks || 0 },
     lines: [
@@ -180,6 +181,7 @@ function hostCard(key, title, role, maintenance, h, total) {
     ],
     off: h.off,
     details: [
+      ...(h.fingerprint ? [[tr("Empreinte"), h.fingerprint]] : []),
       [total ? tr("Part des volumes pour les utilisateurs") : tr("Quota"), blocks(h.quota_blocks)],
       [tr("Utilisée"), blocks(h.used_blocks)],
       [tr("Disponible"), blocks(free)],
@@ -193,7 +195,7 @@ function hostCard(key, title, role, maintenance, h, total) {
 function rescueCard(list, total) {
   if (!list.length) return null;
   const items = list.map((r) => [
-    short(r.node_id),
+    r.fingerprint || short(r.node_id),
     (r.fetching ? tr("en cours de récupération") : tr("en attente de récupération")) + " · " + blocks(r.pending_blocks) + (r.declared_bytes ? " · " + tr("déposé") + " " + bytes(r.declared_bytes) : ""),
   ]);
   const charts = [];
@@ -243,7 +245,7 @@ function connectorModel(d) {
   m.devices.push({
     key: "device:self",
     title: c.pseudo || tr("Cet appareil"),
-    badge: c.fingerprint || "",
+    fp: c.fingerprint || "",
     lines: [
       (c.ip || "—") + (c.country ? " · " + c.country : ""),
       c.online ? tr("en ligne") : T("flux.offline"),
@@ -256,13 +258,14 @@ function connectorModel(d) {
   for (const h of d.hosts || []) {
     const key = "host:" + h.node_id;
     const role = { moving_out: tr("Déménagement"), moving_in: tr("Emménagement") }[h.migration];
-    const card = hostCard(key, h.name || short(h.node_id), role, h.maintenance, { ...h, off: !h.reachable }, false);
+    const card = hostCard(key, h.name || tr("Nœud"), role, h.maintenance, { ...h, off: !h.reachable }, false);
     m.hosts.push(card);
     if (h.reachable) m.links.push({ from: "device:self", to: key, flow: h.link, latency_ms: h.link && h.link.latency_ms, key: "link:" + key, charts: flowCharts(h.link), chip: true });
     if (!h.reachable) continue;
     const parts = (h.partners || []).map((p) => ({
       key: "partner:" + p.node_id,
-      title: p.name || short(p.node_id),
+      title: p.name || tr("Nœud"),
+      fp: p.fingerprint || short(p.node_id),
       badge: p.country || "",
       lines: [
         tr("latence nœud") + " " + ms(p.latency_ms),
@@ -270,7 +273,7 @@ function connectorModel(d) {
         tr("mes fragments") + " " + blocks(p.fragments),
       ],
       off: p.reachable === false,
-      details: [[tr("Nœud"), p.node_id], [tr("Pays"), p.country || "—"], [tr("Latence nœud"), ms(p.latency_ms)], [tr("Latence connecteur"), p.connector_latency_ms ? ms(p.connector_latency_ms) + " — " + when(p.connector_latency_at) : tr("jamais mesurée")], [tr("Mes fragments"), blocks(p.fragments)]],
+      details: [[tr("Nœud"), p.node_id], [tr("Empreinte"), p.fingerprint || "—"], [tr("Pays"), p.country || "—"], [tr("Latence nœud"), ms(p.latency_ms)], [tr("Latence connecteur"), p.connector_latency_ms ? ms(p.connector_latency_ms) + " — " + when(p.connector_latency_at) : tr("jamais mesurée")], [tr("Mes fragments"), blocks(p.fragments)]],
       charts: [p.fragments_history && { title: tr("Mes fragments"), cap: p.fragments_history }].filter(Boolean),
       volume: (p.up_24h || 0) + (p.down_24h || 0),
       flow: { rate_up: p.rate_up, rate_down: p.rate_down, up_24h: p.up_24h, down_24h: p.down_24h, up: p.up_history, down: p.down_history },
@@ -295,6 +298,7 @@ function cardNode(c) {
   const n = el("div", "card" + (c.off ? " off" : "") + (c.extraClass ? " " + c.extraClass : "") + (selected === c.key ? " selected" : ""));
   n.dataset.key = c.key;
   const h = el("h3", null, c.title);
+  if (c.fp) h.append(el("span", "badge fp", c.fp));
   if (c.badge) h.append(el("span", "badge", c.badge));
   n.append(h);
   if (c.meter && c.meter.max > 0) {

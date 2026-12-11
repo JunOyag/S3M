@@ -32,6 +32,11 @@ fn id_of(s: &str) -> Option<Id> {
     hex::decode(s).ok()?.try_into().ok()
 }
 
+/// Empreinte d'un Nœud désigné en hexadécimal (`deploiement.pseudos`).
+fn fp_of(s: &str) -> String {
+    id_of(s).map(|id| s3m_protocol::pseudo::fingerprint(&id)).unwrap_or_default()
+}
+
 /// Blocs occupés par `bytes` octets (arrondi au bloc supérieur).
 pub fn blocks(bytes: u64) -> u64 {
     bytes.div_ceil(BLOCK_BYTES)
@@ -448,6 +453,7 @@ impl UsageBook {
             json!({
                 "node_id": k,
                 "name": view.names.get(&p).cloned().unwrap_or_default(),
+                "fingerprint": s3m_protocol::pseudo::fingerprint(&p),
                 "country": self.counts.partner_ips.get(&p).map(|ip| (view.locate)(ip)).unwrap_or_default(),
                 "reachable": self.reachable.get(k).copied().unwrap_or(true),
                 "latency_ms": lat,
@@ -496,7 +502,7 @@ impl UsageBook {
                     .rescue
                     .iter()
                     .map(|(n, r)| json!({
-                        "node_id": n, "fetching": r.fetching, "pending_blocks": r.pending.last(),
+                        "node_id": n, "fingerprint": fp_of(n), "fetching": r.fetching, "pending_blocks": r.pending.last(),
                         "declared_bytes": r.declared_bytes, "down_24h": r.down.total(now),
                         "pending": series(&r.pending), "down": series(&r.down),
                     }))
@@ -550,7 +556,7 @@ impl UsageBook {
                 }
                 let rescue: Vec<_> = rescue
                     .into_iter()
-                    .map(|(n, (p, d, down, f))| json!({ "node_id": n, "pending_blocks": p, "declared_bytes": d, "down_24h": down, "fetching": f }))
+                    .map(|(n, (p, d, down, f))| json!({ "node_id": n, "fingerprint": fp_of(&n), "pending_blocks": p, "declared_bytes": d, "down_24h": down, "fetching": f }))
                     .collect();
                 json!({
                     "users": users, "user": null,
