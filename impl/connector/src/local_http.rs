@@ -35,6 +35,23 @@ struct AppState {
     action: ActionFn,
     map: Option<StatusFn>,
     assets: &'static [Asset],
+    /// Langue choisie dans l'assistant pour cette identité
+    /// ([`DASHBOARD_LANG_FILE`] du dossier de données), s'il y en a une.
+    lang_file: Option<std::path::PathBuf>,
+}
+
+/// Langue du tableau de bord choisie dans l'assistant de premier lancement
+/// (`deploiement.packaging#langue-tableau-de-bord`), dans le dossier de
+/// données de l'identité.
+pub const DASHBOARD_LANG_FILE: &str = "langue-tableau-de-bord";
+
+/// Langue par défaut d'un tableau de bord : celle choisie dans l'assistant
+/// pour cette identité, sinon celle du processus (langue de S3m).
+pub fn default_dashboard_lang(data_dir: Option<&std::path::Path>) -> s3m_protocol::i18n::Lang {
+    data_dir
+        .and_then(|d| std::fs::read_to_string(d.join(DASHBOARD_LANG_FILE)).ok())
+        .and_then(|s| s3m_protocol::i18n::Lang::parse(&s))
+        .unwrap_or_else(s3m_protocol::i18n::ui_lang)
 }
 
 fn hdr(h: &HeaderMap, name: header::HeaderName) -> Option<&str> {
@@ -66,6 +83,20 @@ async fn asset(State(st): State<AppState>, h: HeaderMap, path: Option<Path<Strin
         return reject(e);
     }
     let want = path.map(|p| p.0).unwrap_or_else(|| "index.html".into());
+    // Langue par défaut du tableau de bord, faute de choix dans le
+    // navigateur (`deploiement.packaging#langue-tableau-de-bord`).
+    if want == "lang.js" {
+        let lang = default_dashboard_lang(st.lang_file.as_deref().and_then(std::path::Path::parent));
+        let body = format!("window.S3M_DEFAULT_LANG = \"{}\";\n", lang.code());
+        return (
+            [
+                (header::CONTENT_TYPE, "text/javascript; charset=utf-8"),
+                (header::CACHE_CONTROL, "no-store"),
+            ],
+            body,
+        )
+            .into_response();
+    }
     match st.assets.iter().find(|(p, _, _)| *p == want) {
         Some((_, mime, body)) => (
             [
@@ -226,6 +257,7 @@ pub async fn serve_with_map(
         action: action_fn,
         map: map_fn,
         assets,
+        lang_file: keep.map(|d| d.join(DASHBOARD_LANG_FILE)),
     };
     let app = Router::new()
         .route("/", get(asset))

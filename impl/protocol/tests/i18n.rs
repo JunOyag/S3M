@@ -103,3 +103,40 @@ fn journal_is_english() {
     assert_eq!(v["lignes"][0]["événement"], "partenaire");
     assert_eq!(v["lignes"][0]["source"], "volumes");
 }
+
+#[test]
+fn texts_are_rendered_in_the_chosen_language_english_by_default() {
+    use s3m_protocol::i18n::{localize, Lang};
+    assert_eq!(Lang::default(), Lang::En);
+    assert_eq!(localize("Mode expert", Lang::En), "Expert mode");
+    assert_eq!(localize("Mode expert", Lang::Ko), "전문가 모드");
+    assert_eq!(localize("Mode expert", Lang::Fr), "Mode expert");
+    // Texte déjà à clés, et texte hors catalogue (inchangé).
+    assert_eq!(localize("⟦label.expert_mode⟧", Lang::En), "Expert mode");
+    assert_eq!(localize("zzz hors catalogue", Lang::Ko), "zzz hors catalogue");
+    // Modèle : paramètres repris.
+    assert_eq!(
+        localize("--lang : langue inconnue « xx » (fr, en ou ko)", Lang::En),
+        "--lang: unknown language “xx” (fr, en or ko)"
+    );
+    for l in Lang::ALL {
+        assert_eq!(Lang::parse(l.code()), Some(l));
+    }
+    assert_eq!(Lang::parse(" KO "), Some(Lang::Ko));
+    assert_eq!(Lang::parse("kr"), None);
+}
+
+#[test]
+fn lang_option_is_taken_from_the_arguments() {
+    use s3m_protocol::i18n::{take_lang_arg, Lang};
+    let mut a: Vec<String> = ["--net", "testnet", "--lang", "fr", "x"].map(String::from).to_vec();
+    assert_eq!(take_lang_arg(&mut a), Ok(Some(Lang::Fr)));
+    assert_eq!(a, ["--net", "testnet", "x"]);
+    let mut a = vec!["--lang=ko".to_string()];
+    assert_eq!(take_lang_arg(&mut a), Ok(Some(Lang::Ko)));
+    assert!(a.is_empty());
+    let mut a = vec!["x".to_string()];
+    assert_eq!(take_lang_arg(&mut a), Ok(None));
+    assert!(take_lang_arg(&mut vec!["--lang".into(), "kr".into()]).is_err());
+    assert!(take_lang_arg(&mut vec!["--lang".into()]).is_err());
+}

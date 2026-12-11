@@ -170,6 +170,20 @@ fn folder_shows_placeholders_hydrates_and_records_local_changes() {
     let kept = root.join("renomme.txt");
     let _ = std::fs::read(&kept).unwrap();
     s3m_connector::cloud_folder::set_keep(&kept, true).unwrap();
+    // Pas encore dispersé (« Libérer l'espace uniquement après dispersion
+    // totale ») : gardé et compté.
+    let waiting = s3m_connector::cloud_folder::free_space_if(
+        &root,
+        &root,
+        None,
+        now,
+        &recent,
+        &[],
+        &|p| p != "/docs/distant.txt",
+    );
+    assert!(!recall(&distant), "pas encore dispersé : gardé ({waiting:?})");
+    assert!(waiting.kept >= 1, "{waiting:?}");
+    let _ = std::fs::read(root.join("docs").join("a.txt")).unwrap();
     let freed = s3m_connector::cloud_folder::free_space(
         &root,
         &root,

@@ -45,6 +45,8 @@ rs += ["];", "pub static TEMPLATES: &[(&str, &str)] = &["]
 rs += [f"    ({lit(a)}, {lit(b)})," for a, b in tpls]
 rs += ["];", "/// Texte anglais de chaque clé (journaux, toujours en anglais).", "pub static ENGLISH: &[(&str, &str)] = &["]
 rs += [f"    ({lit(k)}, {lit(cat[k][1])})," for k in sorted(cat, key=lambda x: x.encode("utf-8"))]
+rs += ["];", "/// Texte coréen de chaque clé (menus, notifications et console dans la langue choisie).", "pub static KOREAN: &[(&str, &str)] = &["]
+rs += [f"    ({lit(k)}, {lit(cat[k][2])})," for k in sorted(cat, key=lambda x: x.encode("utf-8"))]
 rs += ["];", ""]
 (dash.parents[1] / "protocol" / "src" / "i18n_catalog.rs").write_text("\n".join(rs), encoding="utf-8", newline="\n")
 print(len(cat), "libellés,", len(tpls), "modèles")

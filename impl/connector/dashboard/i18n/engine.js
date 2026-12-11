@@ -10,11 +10,15 @@
     ["en", "English", '<rect width="60" height="30" fill="#012169"/><path d="M0 0l60 30M60 0L0 30" stroke="#fff" stroke-width="6"/><path d="M0 0l60 30M60 0L0 30" stroke="#c8102e" stroke-width="2"/><path d="M30 0v30M0 15h60" stroke="#fff" stroke-width="10"/><path d="M30 0v30M0 15h60" stroke="#c8102e" stroke-width="6"/>', "0 0 60 30"],
     ["ko", "한국어", '<rect width="36" height="24" fill="#fff"/><circle cx="18" cy="12" r="6" fill="#cd2e3a"/><path d="M12 12a6 6 0 0 0 12 0a3 3 0 0 0-6 0a3 3 0 0 1-6 0" fill="#0047a0"/><g stroke="#000" stroke-width="1.2"><path d="M6 4l3 4M5 5l3 4M4 6l3 4"/><path d="M30 4l-3 4M31 5l-3 4M32 6l-3 4"/><path d="M6 20l3-4M5 19l3-4M4 18l3-4"/><path d="M30 20l-3-4M31 19l-3-4M32 18l-3-4"/></g>', "0 0 36 24"],
   ];
-  let lang = "fr";
+  // Choix fait dans ce navigateur (propre à l'adresse, donc à l'identité),
+  // sinon langue de S3m donnée par le moteur (`lang.js`), sinon anglais
+  // (`deploiement.packaging#langue-tableau-de-bord`).
+  const known = (l) => LANGS.some((x) => x[0] === l);
+  let lang = known(window.S3M_DEFAULT_LANG) ? window.S3M_DEFAULT_LANG : "en";
   try {
-    lang = localStorage.getItem("s3m-lang") || (navigator.language || "fr").slice(0, 2);
+    const saved = localStorage.getItem("s3m-lang");
+    if (known(saved)) lang = saved;
   } catch (_) {}
-  if (!LANGS.some((l) => l[0] === lang)) lang = "fr";
   document.documentElement.lang = lang;
   const col = { fr: 0, en: 1, ko: 2 }[lang];
   // Libellés fixes : texte français → traduction ; modèles : expression
