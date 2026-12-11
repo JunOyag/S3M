@@ -109,4 +109,12 @@ async fn importing_many_files_never_deadlocks_the_connector() {
     }
     let s = service.lock().unwrap();
     assert!(s.users[&pub_user].used_bytes >= 40 * 200_000, "contenu reçu par le Nœud");
+    drop(s);
+    // Chaque fichier ne part qu'une fois : des synchronisations simultanées
+    // renvoyaient chacune les mêmes fichiers (~600 Mo pour 8 Mo).
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
+    let sent: u64 = sh.session.client().meter().lock().unwrap().links.values().map(|l| l.flow.up.total(now)).sum();
+    assert!(sent > 0, "envois mesurés");
+    assert!(sent < 2 * 40 * 200_000, "{sent} octets envoyés pour 8 Mo de fichiers");
+    let _ = std::fs::remove_dir_all(&dir);
 }
