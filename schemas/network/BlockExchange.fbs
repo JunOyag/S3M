@@ -378,6 +378,22 @@ table RotateAttachment {
   new_salt: [ubyte];          // 16 o d'un CSPRNG
 }
 
+// Ajout du 2026-12-10 (protocols.mesures-flux) : Connecteur → son Nœud
+// (UserCredential) : mesures de flux et d'espace de l'Utilisateur.
+// Réponse : UsageReport. Historique (288 tranches de 5 min) d'un seul acteur
+// par requête, pour tenir sous 1 048 576 o.
+enum UsageSubject : ubyte {
+  Current = 0,     // valeurs actuelles seulement
+  Host = 1,        // historiques du Nœud hôte
+  Partner = 2,     // historiques du partenaire subject_id
+  Rescue = 3       // historiques du Nœud de secours subject_id
+}
+table GetUsage {
+  history: UsageSubject = Current;
+  subject_id: [ubyte];        // node_id (32 o) avec Partner ou Rescue
+  latency_ms: uint32;         // latence vers ce Nœud mesurée par le Connecteur (0 : inconnue)
+}
+
 union RequestBody {
   GetBlock, PutBlock, CommitRoot, ReportIncident, RenewGrant, Delegate,
   StoreFragment, Challenge, FetchFragment, Tombstone,
@@ -389,7 +405,8 @@ union RequestBody {
   ListFragments,
   StartMigration, MigrationStatus, HandoffDispersal, CancelMigration,
   FreezeForMigration, ConcludeMigration,
-  RotateAttachment, FetchRotation
+  RotateAttachment, FetchRotation,
+  GetUsage
 }
 
 // Requête : une par flux libp2p request-response.

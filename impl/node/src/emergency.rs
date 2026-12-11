@@ -379,7 +379,26 @@ pub async fn integrate_returns(
         if seen.get(&u) == Some(&seq) {
             continue;
         }
-        if m.pending_root(&root).is_none() {
+        // Mesures (`protocols.mesures-flux#noeud`) : par Nœud de secours,
+        // blocs pas encore repris et somme des tailles déclarées.
+        let now = crate::daemon::unix_now();
+        let reconcile = m.pending_root(&root).is_some();
+        let book = {
+            let s = fabric.service.lock().unwrap();
+            let mut per: std::collections::HashMap<[u8; 32], (u64, u64)> = Default::default();
+            for (h, n) in &m.blocks {
+                let e = per.entry(*n).or_default();
+                if reconcile && !s.store.contains(h) {
+                    e.0 += 1;
+                }
+                e.1 += u64::from(m.sizes.get(h).copied().unwrap_or(0));
+            }
+            let book = s.usage.clone();
+            drop(s);
+            book.lock().unwrap().rescue_known(&u, now, &per);
+            book
+        };
+        if !reconcile {
             // Déjà réconciliée ou construite sur une autre racine.
             seen.insert(u, seq);
             continue;
@@ -390,11 +409,15 @@ pub async fn integrate_returns(
             if fabric.service.lock().unwrap().store.contains(h) {
                 continue;
             }
+            book.lock().unwrap().rescue_fetching(&u, partner, true);
             let Some(d) = emergency_block(fabric, &m, partner, &keys.sig_pub, h).await else {
                 r.missing += 1;
                 complete = false;
                 continue;
             };
+            book.lock()
+                .unwrap()
+                .rescue_fetched(&u, partner, crate::daemon::unix_now(), d.len() as u64);
             match fabric.service.lock().unwrap().put_user_block(&u, &d) {
                 Ok(_) => r.integrated += 1,
                 Err(s3m_protocol::exchange::Refusal::QuotaExceeded) => r.over_quota += 1,

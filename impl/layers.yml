@@ -157,6 +157,7 @@ phases:
       # annulation passent par l'échange de blocs (SPEC_GAPS, migration-noeud).
       - { id: protocols.migration-noeud,            component: node+connector, depends_on: [crypto.k-dispersal, protocols.dispersion-transactionnelle, protocols.echange-blocs, network.MigrationGrant, protocols.write-queue] }
       - { id: securite.rotation-attachement,        component: protocol+node+connector, depends_on: [crypto.k-attach, crypto.k-dispersal, protocols.echange-blocs, protocols.dispersion-transactionnelle, protocols.espace-secours, protocols.canal-noeud] }
+      - { id: protocols.mesures-flux,               component: protocol+node+connector, depends_on: [protocols.echange-blocs, protocols.espace-secours, protocols.migration-noeud, securite.audit-dispersion, deploiement.packaging] }
 
   - phase: 7
     name: "Agilité cryptographique (post-quantique) — optionnel pour un MVP"

@@ -743,7 +743,7 @@ pub async fn run_upkeep(
             let t0 = Instant::now();
             let answer = tokio::time::timeout(
                 Duration::from_millis(lat.timeout_ms()),
-                fabric.request(&pid, req),
+                crate::usage::attribute(id(user), fabric.request(&pid, req)),
             )
             .await;
             report.challenged += 1;
@@ -924,16 +924,9 @@ pub async fn run_upkeep(
                 continue;
             };
             let mut rec = d.stripes[si].clone();
-            let n = replace_fragments(
-                service,
-                fabric,
-                cfg,
-                &up,
-                &mut rec,
-                &parity,
-                &indices,
-                &mut d.retired,
-                now,
+            let n = crate::usage::attribute(
+                uid,
+                replace_fragments(service, fabric, cfg, &up, &mut rec, &parity, &indices, &mut d.retired, now),
             )
             .await;
             if n > 0 {
@@ -1126,7 +1119,11 @@ async fn relocate_exposed(
             };
             budget -= 1;
             let mut rec = d.stripes[si].clone();
-            let n = replace_with(service, fabric, cfg, &mut rec, &parity, &[i], &cands, &mut d.retired, now).await;
+            let n = crate::usage::attribute(
+                uid,
+                replace_with(service, fabric, cfg, &mut rec, &parity, &[i], &cands, &mut d.retired, now),
+            )
+            .await;
             d.stripes[si] = rec;
             changed += n;
         }
@@ -1300,7 +1297,7 @@ async fn heal_local(
                 hash: id(h).to_vec(),
             },
         };
-        if let Ok(Response::BlockData(b)) = fabric.request(&id(p), req).await {
+        if let Ok(Response::BlockData(b)) = crate::usage::attribute(*user, fabric.request(&id(p), req)).await {
             if hx(&hash_sha256(&b)) == *h {
                 shards[*i as usize] = Some(b);
                 have += 1;

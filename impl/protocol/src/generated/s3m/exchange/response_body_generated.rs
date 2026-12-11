@@ -12,10 +12,10 @@ use super::*;
 #[deprecated(since = "2.0.0", note = "Use associated constants instead. This will no longer be generated in 2021.")]
 pub const ENUM_MIN_RESPONSE_BODY: u8 = 0;
 #[deprecated(since = "2.0.0", note = "Use associated constants instead. This will no longer be generated in 2021.")]
-pub const ENUM_MAX_RESPONSE_BODY: u8 = 21;
+pub const ENUM_MAX_RESPONSE_BODY: u8 = 22;
 #[deprecated(since = "2.0.0", note = "Use associated constants instead. This will no longer be generated in 2021.")]
 #[allow(non_camel_case_types)]
-pub const ENUM_VALUES_RESPONSE_BODY: [ResponseBody; 22] = [
+pub const ENUM_VALUES_RESPONSE_BODY: [ResponseBody; 23] = [
   ResponseBody::NONE,
   ResponseBody::Failure,
   ResponseBody::BlockData,
@@ -38,6 +38,7 @@ pub const ENUM_VALUES_RESPONSE_BODY: [ResponseBody; 22] = [
   ResponseBody::DeviceList,
   ResponseBody::MigrationProgress,
   ResponseBody::RotationEnvelope,
+  ResponseBody::UsageReport,
 ];
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
@@ -67,9 +68,10 @@ impl ResponseBody {
   pub const DeviceList: Self = Self(19);
   pub const MigrationProgress: Self = Self(20);
   pub const RotationEnvelope: Self = Self(21);
+  pub const UsageReport: Self = Self(22);
 
   pub const ENUM_MIN: u8 = 0;
-  pub const ENUM_MAX: u8 = 21;
+  pub const ENUM_MAX: u8 = 22;
   pub const ENUM_VALUES: &'static [Self] = &[
     Self::NONE,
     Self::Failure,
@@ -93,6 +95,7 @@ impl ResponseBody {
     Self::DeviceList,
     Self::MigrationProgress,
     Self::RotationEnvelope,
+    Self::UsageReport,
   ];
   /// Returns the variant's name or "" if unknown.
   pub fn variant_name(self) -> Option<&'static str> {
@@ -119,6 +122,7 @@ impl ResponseBody {
       Self::DeviceList => Some("DeviceList"),
       Self::MigrationProgress => Some("MigrationProgress"),
       Self::RotationEnvelope => Some("RotationEnvelope"),
+      Self::UsageReport => Some("UsageReport"),
       _ => None,
     }
   }

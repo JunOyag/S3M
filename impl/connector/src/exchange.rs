@@ -146,7 +146,8 @@ impl request_response::Codec for FrameCodec {
 
 // ----------------------------------------------------------------- client
 
-type Reply = oneshot::Sender<Result<Response, ExchangeError>>;
+/// Réponse et taille de sa trame (o).
+type Reply = oneshot::Sender<(Result<Response, ExchangeError>, u64)>;
 /// Pile du client : échange de blocs, client de relais, perçage DCUtR et
 /// Identify (`network.traversee-nat`) — aucune écoute.
 #[derive(libp2p::swarm::NetworkBehaviour)]
@@ -170,7 +171,9 @@ fn new_port(addr: Multiaddr) -> libp2p::swarm::dial_opts::DialOpts {
 #[derive(Clone)]
 pub struct BlockClient {
     peer_id: PeerId,
-    tx: mpsc::Sender<Box<(Multiaddr, Request, Reply)>>,
+    tx: mpsc::Sender<Box<(Multiaddr, Vec<u8>, Reply)>>,
+    /// Mesures de flux de cet appareil (`protocols.mesures-flux#connecteur`).
+    meter: std::sync::Arc<std::sync::Mutex<crate::usage::Meter>>,
 }
 
 impl BlockClient {
@@ -205,7 +208,12 @@ impl BlockClient {
             .build();
         let (tx, rx) = mpsc::channel(64);
         tokio::spawn(run(swarm, rx));
-        Ok(Self { peer_id, tx })
+        Ok(Self { peer_id, tx, meter: Default::default() })
+    }
+
+    /// Mesures de flux de ce client.
+    pub fn meter(&self) -> std::sync::Arc<std::sync::Mutex<crate::usage::Meter>> {
+        self.meter.clone()
     }
 
     pub fn peer_id(&self) -> PeerId {
@@ -214,12 +222,26 @@ impl BlockClient {
 
     /// Envoie une requête (`addr` suffixée de `/p2p/<PeerId>`).
     pub async fn request(&self, addr: Multiaddr, req: Request) -> Result<Response, ExchangeError> {
+        let kind = crate::usage::Kind::of(&req);
+        let node = peer_of(&addr).as_ref().and_then(crate::usage::node_id_of);
+        let bytes = encode_request(&req);
+        let sent = bytes.len() as u64;
         let (r, rx) = oneshot::channel();
+        let start = std::time::Instant::now();
         self.tx
-            .send(Box::new((addr, req, r)))
+            .send(Box::new((addr, bytes, r)))
             .await
             .map_err(|_| ExchangeError::Stopped)?;
-        match rx.await.map_err(|_| ExchangeError::Stopped)?? {
+        let (res, got) = rx.await.map_err(|_| ExchangeError::Stopped)?;
+        if let (Some(n), true) = (node, kind != crate::usage::Kind::Other) {
+            let rtt = res.is_ok().then(|| start.elapsed().as_millis().min(u32::MAX as u128) as u32);
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.as_secs());
+            let sent = if matches!(&res, Err(ExchangeError::Network(_))) && got == 0 { 0 } else { sent };
+            self.meter.lock().unwrap().record(&n, kind, now, sent, got, rtt);
+        }
+        match res? {
             Response::Failure(e) => Err(e.into()),
             r => Ok(r),
         }
@@ -235,7 +257,7 @@ fn peer_of(addr: &Multiaddr) -> Option<PeerId> {
 
 async fn run(
     mut swarm: Swarm<Behaviour>,
-    mut rx: mpsc::Receiver<Box<(Multiaddr, Request, Reply)>>,
+    mut rx: mpsc::Receiver<Box<(Multiaddr, Vec<u8>, Reply)>>,
 ) {
     let mut waiting: HashMap<PeerId, Vec<(Vec<u8>, Reply)>> = HashMap::new();
     let mut inflight: HashMap<OutboundRequestId, Reply> = HashMap::new();
@@ -243,14 +265,13 @@ async fn run(
         tokio::select! {
             cmd = rx.recv() => {
                 let Some(b) = cmd else { return };
-                let (addr, req, reply) = *b;
+                let (addr, bytes, reply) = *b;
                 let Some(peer) = peer_of(&addr) else {
-                    let _ = reply.send(Err(ExchangeError::NoPeerId));
+                    let _ = reply.send((Err(ExchangeError::NoPeerId), 0));
                     continue;
                 };
-                let bytes = encode_request(&req);
                 if bytes.len() > MAX_MESSAGE_BYTES {
-                    let _ = reply.send(Err(Refusal::TooLarge.into()));
+                    let _ = reply.send((Err(Refusal::TooLarge.into()), 0));
                     continue;
                 }
                 if swarm.is_connected(&peer) {
@@ -262,7 +283,7 @@ async fn run(
                     if first {
                         if let Err(e) = swarm.dial(new_port(addr)) {
                             for (_, r) in waiting.remove(&peer).unwrap_or_default() {
-                                let _ = r.send(Err(ExchangeError::Network(e.to_string())));
+                                let _ = r.send((Err(ExchangeError::Network(e.to_string())), 0));
                             }
                         }
                     }
@@ -277,7 +298,7 @@ async fn run(
                 }
                 SwarmEvent::OutgoingConnectionError { peer_id: Some(p), error, .. } => {
                     for (_, r) in waiting.remove(&p).unwrap_or_default() {
-                        let _ = r.send(Err(ExchangeError::Network(error.to_string())));
+                        let _ = r.send((Err(ExchangeError::Network(error.to_string())), 0));
                     }
                 }
                 SwarmEvent::Behaviour(BehaviourEvent::Rr(request_response::Event::Message {
@@ -286,14 +307,14 @@ async fn run(
                 })) => {
                     if let Some(r) = inflight.remove(&request_id) {
                         let _ = r.send(match response {
-                            Frame::TooLarge => Err(Refusal::TooLarge.into()),
-                            Frame::Data(d) => decode_response(&d).map_err(Into::into),
+                            Frame::TooLarge => (Err(Refusal::TooLarge.into()), 0),
+                            Frame::Data(d) => (decode_response(&d).map_err(Into::into), d.len() as u64),
                         });
                     }
                 }
                 SwarmEvent::Behaviour(BehaviourEvent::Rr(request_response::Event::OutboundFailure { request_id, error, .. })) => {
                     if let Some(r) = inflight.remove(&request_id) {
-                        let _ = r.send(Err(ExchangeError::Network(error.to_string())));
+                        let _ = r.send((Err(ExchangeError::Network(error.to_string())), 0));
                     }
                 }
                 _ => {}
@@ -655,6 +676,11 @@ impl NodeSession {
         self.node_addr.lock().unwrap().clone()
     }
 
+    /// `node_id` du Nœud de cette session (d'après son `PeerId`).
+    pub fn node_id(&self) -> Option<[u8; 32]> {
+        peer_of(&self.node_addr()).as_ref().and_then(crate::usage::node_id_of)
+    }
+
     /// Change l'adresse du Nœud (même identité : la preuve reste valable).
     pub fn set_node_addr(&self, addr: Multiaddr) {
         *self.node_addr.lock().unwrap() = addr;
@@ -778,6 +804,20 @@ impl NodeSession {
                 messages,
                 node_name,
             } => Ok((messages, node_name)),
+            _ => Err(ExchangeError::Unexpected),
+        }
+    }
+
+    /// Mesures du Nœud pour cet Utilisateur (`protocols.mesures-flux#getusage`),
+    /// avec la latence que cet appareil mesure vers lui.
+    pub async fn get_usage(
+        &self,
+        subject: s3m_protocol::exchange::UsageSubject,
+    ) -> Result<s3m_protocol::exchange::UsageReport, ExchangeError> {
+        let node = peer_of(&self.node_addr()).as_ref().and_then(crate::usage::node_id_of);
+        let latency_ms = node.map_or(0, |n| self.client.meter.lock().unwrap().host_latency(&n));
+        match self.call(Body::GetUsage { subject, latency_ms }).await? {
+            Response::Usage(r) => Ok(r),
             _ => Err(ExchangeError::Unexpected),
         }
     }

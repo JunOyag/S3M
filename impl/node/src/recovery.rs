@@ -741,7 +741,7 @@ async fn recover_from(
 ) -> Result<(UserDispersal, usize), String> {
     let kdc = *kdc;
     let mut d = UserDispersal::default();
-    let root = f.data(&pointer.root_stripe, &pointer.partners).await?;
+    let root = crate::usage::attribute(user, f.data(&pointer.root_stripe, &pointer.partners)).await?;
     let clear = open_index_node(&kdc, &pointer.salt, &CURRENT_HEADER, &root[0])
         .map_err(|e| e.to_string())?;
     let manifest = decode_manifest(&clear).map_err(|e| e.to_string())?;
@@ -796,7 +796,7 @@ async fn recover_from(
             let dg = digest(&n);
             let mut members = Vec::new();
             for s in n.entries {
-                let data = f.data(&s, &table).await?;
+                let data = crate::usage::attribute(user, f.data(&s, &table)).await?;
                 let salt = s.encryption_salt.ok_or("stripe d'index sans sel")?;
                 let clear = open_index_node(&kdc, &salt, &CURRENT_HEADER, &data[0])
                     .map_err(|e| e.to_string())?;
@@ -846,7 +846,7 @@ async fn recover_from(
                     continue;
                 }
             }
-            let data = f.data(&s, &table).await?;
+            let data = crate::usage::attribute(user, f.data(&s, &table)).await?;
             {
                 for (i, b) in data.iter().enumerate() {
                     if s.blocks
