@@ -804,6 +804,9 @@ pub struct Shared {
     /// surveillance) : deux envois d'avance simultanés enverraient chacun
     /// les mêmes fichiers.
     pub sync_gate: Mutex<()>,
+    /// Nœuds de secours prévus, cherchés pendant l'absence du Nœud hôte
+    /// (`protocols.mesures-flux#connecteur`) : `(instant, node_id)`.
+    pub rescue_planned: Mutex<(u64, Vec<[u8; 32]>)>,
     pub user_entry: Mutex<UserEntryState>,
     pub attach: Mutex<AttachState>,
     /// Client DHT (si `dht_bootstrap`), pour relire l'entrée du Nœud.
@@ -1554,7 +1557,7 @@ async fn poll_usage(sh: &Shared, main_reachable: bool) {
         match s.get_usage(UsageSubject::Current).await {
             Ok(r) => {
                 let now = (sh.clock)();
-                meter.lock().unwrap().reports.insert(k, (now, r));
+                meter.lock().unwrap().remember(&k, now, r);
             }
             Err(ExchangeError::Refused(Refusal::Malformed)) => {
                 meter.lock().unwrap().unsupported.insert(k);
@@ -1627,7 +1630,7 @@ fn usage_view(sh: &Shared, v: &Value) -> Result<Value, String> {
     }
     let m = meter.lock().unwrap().clone();
     let names = sh.names.lock().unwrap().clone();
-    let main_report = m.reports.get(&hex::encode(sh.pub_node)).map(|x| x.1.clone());
+    let main_report = m.last_report(&hex::encode(sh.pub_node)).map(|x| x.1);
     let mut host_list = Vec::new();
     let mut node_rescue: Vec<s3m_protocol::exchange::RescueUsage> = Vec::new();
     for (node, s, main) in &hosts {
@@ -1635,13 +1638,16 @@ fn usage_view(sh: &Shared, v: &Value) -> Result<Value, String> {
         let cached = m.reports.get(&k);
         let reachable = if *main { main_up } else { cached.is_some_and(|(t, _)| now.saturating_sub(*t) <= 3 * MESSAGES_POLL_S) };
         let report = match &fresh {
-            Some((n, r)) if n == node => Some(r.clone()),
-            _ => cached.map(|x| x.1.clone()),
+            Some((n, r)) if n == node => Some((now, r.clone())),
+            _ => m.last_report(&k),
         };
         // Sans rapport (Nœud injoignable ou d'une version antérieure) : le
-        // dernier espace connu de la session.
-        let r = report.clone().unwrap_or_else(|| {
-            let (quota, used) = s.space().unwrap_or((0, 0));
+        // dernier espace connu de la session, sinon rien de connu.
+        let space = s.space().filter(|(quota, _)| *quota > 0);
+        let known = report.is_some() || space.is_some();
+        let known_at = report.as_ref().map(|x| x.0);
+        let r = report.map(|x| x.1).unwrap_or_else(|| {
+            let (quota, used) = space.unwrap_or((0, 0));
             UsageReport { used_blocks: used.div_ceil(65_536), quota_blocks: quota / 65_536, ..Default::default() }
         });
         if reachable {
@@ -1653,7 +1659,9 @@ fn usage_view(sh: &Shared, v: &Value) -> Result<Value, String> {
             .partners
             .iter()
             .map(|p| {
-                let lat = m.partner_latency.get(&hex::encode(p.node_id)).copied().unwrap_or_default();
+                let pk = hex::encode(p.node_id);
+                let lat = m.partner_latency.get(&pk).copied().unwrap_or_default();
+                let direct = m.partner_flow.get(&pk).cloned().unwrap_or_default();
                 json!({
                     "node_id": hex::encode(p.node_id), "name": p.name, "country": p.country,
                     "fingerprint": s3m_protocol::pseudo::fingerprint(&p.node_id),
@@ -1662,6 +1670,12 @@ fn usage_view(sh: &Shared, v: &Value) -> Result<Value, String> {
                     "fragments": p.fragments, "fragments_history": opt_series(&p.fragments_history),
                     "rate_up": p.rate_up, "rate_down": p.rate_down, "up_24h": p.up_24h, "down_24h": p.down_24h,
                     "up_history": opt_series(&p.up_history), "down_history": opt_series(&p.down_history),
+                    "direct": {
+                        "rate_up": direct.rate_up.get(now), "rate_down": direct.rate_down.get(now),
+                        "up_24h": direct.up.total(now), "down_24h": direct.down.total(now),
+                        "up": json!({ "end_at": direct.up.at(now).end_at, "values": direct.up.at(now).values }),
+                        "down": json!({ "end_at": direct.down.at(now).end_at, "values": direct.down.at(now).values }),
+                    },
                 })
             })
             .collect();
@@ -1673,6 +1687,7 @@ fn usage_view(sh: &Shared, v: &Value) -> Result<Value, String> {
         let full = matches!(&subject, Some((Some(t), UsageSubject::Host)) if t == node);
         host_list.push(json!({
             "node_id": k, "name": name, "fingerprint": s3m_protocol::pseudo::fingerprint(node), "reachable": reachable, "supported": !m.unsupported.contains(&k),
+            "known": known, "known_at": known_at,
             "maintenance": r.maintenance,
             "migration": match r.migration { MigrationRole::None => "none", MigrationRole::MovingOut => "moving_out", MigrationRole::MovingIn => "moving_in" },
             "used_blocks": r.used_blocks, "quota_blocks": r.quota_blocks,
@@ -1694,6 +1709,8 @@ fn usage_view(sh: &Shared, v: &Value) -> Result<Value, String> {
     let mut ids: Vec<String> = local.iter().map(|x| x.0.clone()).collect();
     ids.extend(m.rescue_up.keys().cloned());
     ids.extend(node_rescue.iter().map(|r| hex::encode(r.node_id)));
+    let planned: Vec<String> = sh.rescue_planned.lock().unwrap().1.iter().map(hex::encode).collect();
+    ids.extend(planned.iter().cloned());
     ids.sort();
     ids.dedup();
     let rescue_subject = match &subject {
@@ -1707,8 +1724,10 @@ fn usage_view(sh: &Shared, v: &Value) -> Result<Value, String> {
             let n = node_rescue.iter().find(|r| &hex::encode(r.node_id) == k);
             let up = m.rescue_up.get(k).cloned().unwrap_or_else(Series::volume);
             let full = rescue_subject.as_deref() == Some(k.as_str());
+            let used = l.is_some() || n.is_some() || !up.is_zero(now);
             json!({
                 "node_id": k,
+                "planned": !used && planned.contains(k),
                 "fingerprint": hex::decode(k).map(|b| s3m_protocol::pseudo::fingerprint(&b)).unwrap_or_default(),
                 "fetching": n.is_some_and(|r| r.fetching),
                 "pending_blocks": n.map(|r| r.pending_blocks).or(l.map(|x| x.2)).unwrap_or(0),
@@ -4310,6 +4329,7 @@ pub async fn watch_once(sh: &Shared) {
     }
     channel_tick(sh, now, ok).await;
     emergency_tracking_tick(sh, now, ok).await;
+    rescue_plan_tick(sh, now, ok).await;
     crate::local_storage::tick(sh, ok, now).await;
     if ok {
         unsent_tick(sh).await;
@@ -4586,6 +4606,7 @@ pub async fn start(
         sync_requested: Default::default(),
         sync_running: Default::default(),
         sync_gate: Mutex::new(()),
+        rescue_planned: Default::default(),
         user_entry: Mutex::new(UserEntryState::default()),
         attach: Mutex::new(AttachState::default()),
         dht: std::sync::OnceLock::new(),
@@ -5993,6 +6014,29 @@ async fn reconcile_emergency(sh: &Arc<Shared>, drive: &Arc<Mutex<Drive>>, now: u
 /// de secours (tous les Connecteurs de l'Utilisateur), présence vérifiée
 /// chez le Nœud ; Nœud injoignable, tous les blocs listés comptent. Un
 /// échec de lecture garde le relevé précédent.
+/// Délai entre deux recherches des Nœuds de secours prévus.
+const RESCUE_PLAN_S: u64 = 300;
+
+/// Nœuds de secours prévus (`protocols.mesures-flux#connecteur`) : cherchés
+/// pendant l'absence du Nœud hôte, au plus toutes les 5 min, et oubliés à
+/// son retour.
+async fn rescue_plan_tick(sh: &Shared, now: u64, reachable: bool) {
+    if reachable || !sh.config.emergency_write {
+        *sh.rescue_planned.lock().unwrap() = Default::default();
+        return;
+    }
+    let last = sh.rescue_planned.lock().unwrap().0;
+    if last != 0 && now.saturating_sub(last) < RESCUE_PLAN_S {
+        return;
+    }
+    let Some(dht) = sh.dht.get().cloned() else {
+        return;
+    };
+    let n = sh.config.n_secours.max(1);
+    let found = crate::emergency::discover(&dht, &sh.pub_user, &sh.pub_node, n).await;
+    *sh.rescue_planned.lock().unwrap() = (now, found.iter().map(|c| c.partner.node_id).collect());
+}
+
 async fn emergency_tracking_tick(sh: &Shared, now: u64, reachable: bool) {
     if !sh.config.emergency_write {
         return;
