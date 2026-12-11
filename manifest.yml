@@ -1084,6 +1084,13 @@ pages:
       - channel::first_announce_key_is_pinned_and_a_later_one_is_ignored
       - channel::alert_from_the_directory_is_accepted_once_and_republished_unchanged
 
+  - id: protocols.mesures-flux
+    kind: narrative
+    path: 04-protocols/mesures-flux.md
+    title: "Mesures de Flux et d'Espace"
+    section: "§7.3"
+    refs: [protocols.echange-blocs, node.PartnerAccount, protocols.espace-secours, protocols.migration-noeud, protocols.erasure-coding, protocols.write-queue, securite.audit-dispersion, deploiement.packaging]
+
   - id: protocols.historique-versions
     kind: narrative
     path: 04-protocols/historique-versions.md
@@ -1347,7 +1354,7 @@ pages:
     path: 07-deploiement/packaging.md
     title: "Packaging & Interface (Dashboards)"
     section: "§7.3"
-    refs: [protocols.write-queue, protocols.espace-secours, securite.blacklist-fraude, protocols.acces-applicatif]
+    refs: [protocols.write-queue, protocols.espace-secours, securite.blacklist-fraude, protocols.acces-applicatif, protocols.mesures-flux]
 
 
   - id: deploiement.pseudos
