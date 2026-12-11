@@ -448,5 +448,17 @@
   "latence",
   "latency",
   "지연 시간"
+ ],
+ [
+  "flux.offline",
+  "hors ligne",
+  "offline",
+  "오프라인"
+ ],
+ [
+  "flux.last_known",
+  "dernières valeurs connues",
+  "last known values",
+  "마지막으로 알려진 값"
  ]
 ]
