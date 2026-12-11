@@ -956,7 +956,11 @@ notifications Windows et aux boîtes de dialogue.
 - **Assistant de premier lancement** (premier lancement et « Ajouter une
   identité… ») : s'ouvre dans la langue de S3m, avec le sélecteur affiché.
   Une langue choisie dans l'assistant reste celle du tableau de bord de
-  l'identité créée ou reprise. L'assistant du Nœud s'ouvre en anglais,
+  l'identité créée ou reprise. L'assistant n'est pas servi à l'adresse du
+  futur tableau de bord : il transmet ce choix avec « Démarrer sous cette
+  identité », et le moteur le range dans `langue-tableau-de-bord` du
+  dossier de données de l'identité. Il tient lieu de langue de S3m pour
+  ce tableau de bord, et le choix du navigateur l'emporte toujours. L'assistant du Nœud s'ouvre en anglais,
   avec le sélecteur affiché.
 
 #### Option `--lang` {: #langue-console }
