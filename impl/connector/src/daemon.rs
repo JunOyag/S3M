@@ -1636,6 +1636,7 @@ fn usage_view(sh: &Shared, v: &Value) -> Result<Value, String> {
                 let lat = m.partner_latency.get(&hex::encode(p.node_id)).copied().unwrap_or_default();
                 json!({
                     "node_id": hex::encode(p.node_id), "name": p.name, "country": p.country,
+                    "fingerprint": s3m_protocol::pseudo::fingerprint(&p.node_id),
                     "reachable": p.reachable, "latency_ms": p.latency_ms,
                     "connector_latency_ms": lat.ms, "connector_latency_at": lat.at,
                     "fragments": p.fragments, "fragments_history": opt_series(&p.fragments_history),
@@ -1651,7 +1652,7 @@ fn usage_view(sh: &Shared, v: &Value) -> Result<Value, String> {
         };
         let full = matches!(&subject, Some((Some(t), UsageSubject::Host)) if t == node);
         host_list.push(json!({
-            "node_id": k, "name": name, "reachable": reachable, "supported": !m.unsupported.contains(&k),
+            "node_id": k, "name": name, "fingerprint": s3m_protocol::pseudo::fingerprint(node), "reachable": reachable, "supported": !m.unsupported.contains(&k),
             "maintenance": r.maintenance,
             "migration": match r.migration { MigrationRole::None => "none", MigrationRole::MovingOut => "moving_out", MigrationRole::MovingIn => "moving_in" },
             "used_blocks": r.used_blocks, "quota_blocks": r.quota_blocks,
@@ -1688,6 +1689,7 @@ fn usage_view(sh: &Shared, v: &Value) -> Result<Value, String> {
             let full = rescue_subject.as_deref() == Some(k.as_str());
             json!({
                 "node_id": k,
+                "fingerprint": hex::decode(k).map(|b| s3m_protocol::pseudo::fingerprint(&b)).unwrap_or_default(),
                 "fetching": n.is_some_and(|r| r.fetching),
                 "pending_blocks": n.map(|r| r.pending_blocks).or(l.map(|x| x.2)).unwrap_or(0),
                 "declared_bytes": l.map_or(0, |x| x.3),
