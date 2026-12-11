@@ -46,10 +46,18 @@
   #detail dt { color: var(--muted); }
   .chart { margin: 8px 0; }
   .chart h4 { margin: 0 0 2px; font-size: 13px; }
-  .chart svg { width: 100%; max-width: 900px; height: 110px; display: block; }
-  .chart .axis { stroke: var(--border); }
+  .chart .row { display: grid; grid-template-columns: 1fr 76px; max-width: 976px; }
+  .chart .plot { position: relative; height: 100px; cursor: crosshair; }
+  .chart svg { width: 100%; height: 100%; display: block; }
+  .chart .grid { fill: var(--border); }
   .chart .up { fill: var(--up); } .chart .down { fill: var(--down); } .chart .cap { fill: var(--cap); }
-  .chart .tick { font-size: 10px; fill: var(--muted); }
+  .chart .scale { position: relative; font-size: 10px; color: var(--muted); }
+  .chart .scale span { position: absolute; left: 6px; transform: translateY(-50%); white-space: nowrap; }
+  .chart .xticks { display: flex; justify-content: space-between; font-size: 10px; color: var(--muted); }
+  .chart .guide, .chart .tip { display: none; position: absolute; pointer-events: none; }
+  .chart .hover .guide, .chart .hover .tip { display: block; }
+  .chart .guide { top: 0; bottom: 0; width: 1px; background: var(--muted); }
+  .chart .tip { top: 4px; z-index: 2; background: var(--card); border: 1px solid var(--border); border-radius: 6px; padding: 4px 8px; font-size: 12px; white-space: nowrap; box-shadow: 0 2px 8px rgba(0,0,0,.4); }
   table { border-collapse: collapse; margin: 0 14px 18px; font-size: 13px; min-width: 60%; }
   th, td { border-bottom: 1px solid var(--border); padding: 4px 8px; text-align: left; }
   th { color: var(--muted); font-weight: normal; }

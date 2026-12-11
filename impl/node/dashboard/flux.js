@@ -491,71 +491,101 @@ function detail(key) {
 }
 
 // 288 barres : capacité (fin de tranche) ou volumes (montant au-dessus de
-// l'axe, descendant en dessous).
+// l'axe, descendant en dessous). Échelle graduée à droite ; le survol
+// affiche l'heure de la tranche et ses valeurs.
 function chart(c) {
   const ns = "http://www.w3.org/2000/svg";
   const wrap = el("div", "chart");
   wrap.append(el("h4", null, c.title));
-  const svg = document.createElementNS(ns, "svg");
-  const W = 288 * 3;
-  const H = 100;
-  svg.setAttribute("viewBox", `0 0 ${W} ${H + 10}`);
-  svg.setAttribute("preserveAspectRatio", "none");
   const s = c.cap || c.up || c.down;
   if (!s || !s.values) {
     wrap.append(el("div", "l", tr("pas encore d'historique")));
     return wrap;
   }
-  const end = s.end_at;
   const n = s.values.length;
+  const end = s.end_at;
   const slotStart = (i) => end - (n - i) * SLOT;
-  const bar = (x, y, h, cls, v, i) => {
+  const W = n * 3;
+  const H = 100;
+  const svg = document.createElementNS(ns, "svg");
+  svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
+  svg.setAttribute("preserveAspectRatio", "none");
+  const rect = (x, y, w, h, cls) => {
     const r = document.createElementNS(ns, "rect");
     r.setAttribute("x", x);
     r.setAttribute("y", y);
-    r.setAttribute("width", 2.4);
+    r.setAttribute("width", w);
     r.setAttribute("height", Math.max(0, h));
     r.setAttribute("class", cls);
-    const t = document.createElementNS(ns, "title");
-    t.textContent = new Date(slotStart(i) * 1000).toLocaleTimeString(LOCALE, { hour: "2-digit", minute: "2-digit" }) + " — " + v;
-    r.append(t);
     svg.append(r);
   };
+  const scale = el("div", "scale");
+  const plot = el("div", "plot");
+  // Graduation : (position verticale 0..H, valeur en octets, préfixe).
+  const tick = (y, v, prefix) => {
+    rect(0, Math.min(H - 0.5, y), W, 0.5, "grid");
+    const t = el("span", null, (prefix || "") + bytes(v));
+    t.style.top = (100 * y) / H + "%";
+    scale.append(t);
+  };
+  let values; // valeurs affichées au survol, tranche par tranche.
   if (c.cap) {
-    const max = Math.max(1, ...c.cap.values);
-    c.cap.values.forEach((v, i) => bar(i * 3, H - (H * v) / max, (H * v) / max, "cap", blocks(v), i));
-    axis(svg, H, W);
+    const top = niceTop(Math.max(...c.cap.values) * BLOCK, 4);
+    for (let k = 0; k <= 4; k++) tick(H - (H * k) / 4, (top * k) / 4);
+    c.cap.values.forEach((v, i) => {
+      const h = (H * v * BLOCK) / top;
+      rect(i * 3, H - h, 2.4, h, "cap");
+    });
+    values = (i) => [blocks(c.cap.values[i])];
   } else {
     const up = (c.up && c.up.values) || [];
     const down = (c.down && c.down.values) || [];
-    const max = Math.max(1, ...up, ...down);
-    const mid = c.up && c.down ? H / 2 : c.up ? H : 0;
-    const span = c.up && c.down ? H / 2 : H;
-    up.forEach((v, i) => bar(i * 3, mid - (span * v) / max, (span * v) / max, "up", "↑ " + bytes(v), i));
-    down.forEach((v, i) => bar(i * 3, mid, (span * v) / max, "down", "↓ " + bytes(v), i));
-    axis(svg, mid, W);
+    const both = c.up && c.down;
+    const steps = both ? 2 : 4;
+    const top = niceTop(Math.max(0, ...up, ...down), steps);
+    const mid = both ? H / 2 : c.up ? H : 0;
+    const span = both ? H / 2 : H;
+    for (let k = 0; k <= steps; k++) {
+      if (c.up) tick(mid - (span * k) / steps, (top * k) / steps, k && both ? "↑ " : "");
+      if (c.down && (k || !c.up)) tick(mid + (span * k) / steps, (top * k) / steps, k && both ? "↓ " : "");
+    }
+    up.forEach((v, i) => rect(i * 3, mid - (span * v) / top, 2.4, (span * v) / top, "up"));
+    down.forEach((v, i) => rect(i * 3, mid, 2.4, (span * v) / top, "down"));
+    values = (i) => [c.up && "↑ " + bytes(up[i]), c.down && "↓ " + bytes(down[i])].filter(Boolean);
   }
-  for (const [i, label] of [[0, "−24 h"], [144, "−12 h"], [287, tr("maintenant")]]) {
-    const t = document.createElementNS(ns, "text");
-    t.setAttribute("class", "tick");
-    t.setAttribute("x", i * 3);
-    t.setAttribute("y", H + 10);
-    t.setAttribute("text-anchor", i === 287 ? "end" : i ? "middle" : "start");
-    t.textContent = label;
-    svg.append(t);
-  }
-  wrap.append(svg);
+  const guide = el("div", "guide");
+  const tip = el("div", "tip");
+  plot.append(svg, guide, tip);
+  const hm = (t) => new Date(t * 1000).toLocaleTimeString(LOCALE, { hour: "2-digit", minute: "2-digit" });
+  plot.addEventListener("mousemove", (e) => {
+    const box = plot.getBoundingClientRect();
+    const i = Math.min(n - 1, Math.max(0, Math.floor(((e.clientX - box.left) / box.width) * n)));
+    guide.style.left = ((i + 0.5) * 100) / n + "%";
+    tip.replaceChildren(el("b", null, hm(slotStart(i)) + " – " + hm(slotStart(i) + SLOT)), ...values(i).map((v) => el("div", null, v)));
+    const left = e.clientX - box.left;
+    tip.style.left = left + 12 + "px";
+    tip.style.transform = left > box.width - 180 ? "translateX(calc(-100% - 24px))" : "";
+    plot.classList.add("hover");
+  });
+  plot.addEventListener("mouseleave", () => plot.classList.remove("hover"));
+  const ticks = el("div", "xticks");
+  ticks.append(el("span", null, "−24 h"), el("span", null, "−12 h"), el("span", null, tr("maintenant")));
+  const row = el("div", "row");
+  row.append(plot, scale, ticks);
+  wrap.append(row);
   return wrap;
 }
 
-function axis(svg, y, w) {
-  const l = document.createElementNS("http://www.w3.org/2000/svg", "line");
-  l.setAttribute("x1", 0);
-  l.setAttribute("x2", w);
-  l.setAttribute("y1", y);
-  l.setAttribute("y2", y);
-  l.setAttribute("class", "axis");
-  svg.append(l);
+// Haut d'échelle « rond » en unités binaires : `steps` graduations de
+// 1, 2, 2,5 ou 5 × 10^k de l'unité (o, Kio, Mio…) couvrant `max` octets.
+function niceTop(max, steps) {
+  if (!(max > 0)) return steps * 1024;
+  let unit = 1;
+  while (max / unit >= 1024 && unit < 1024 ** 4) unit *= 1024;
+  const raw = max / unit / steps;
+  const p = 10 ** Math.floor(Math.log10(raw));
+  const step = [1, 2, 2.5, 5, 10].map((m) => m * p).find((x) => x >= raw);
+  return step * steps * unit;
 }
 
 // Sélecteur « Afficher pour » (Nœud).
