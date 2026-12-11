@@ -460,5 +460,29 @@
   "dernières valeurs connues",
   "last known values",
   "마지막으로 알려진 값"
+ ],
+ [
+  "flux.nothing_known",
+  "aucune valeur connue",
+  "no known values",
+  "알려진 값 없음"
+ ],
+ [
+  "flux.direct",
+  "direct",
+  "direct",
+  "직접"
+ ],
+ [
+  "flux.direct_title",
+  "Échanges directs avec cet appareil",
+  "Direct exchanges with this device",
+  "이 기기와의 직접 교환"
+ ],
+ [
+  "flux.rescue_planned",
+  "prévu, aucun dépôt",
+  "planned, no deposits yet",
+  "예정됨, 아직 보관 없음"
  ]
 ]
