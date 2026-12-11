@@ -7,7 +7,7 @@
 
 use serde_json::{Map, Value};
 
-use crate::i18n_catalog::{ENGLISH, EXACT, TEMPLATES};
+use crate::i18n_catalog::{ENGLISH, EXACT, KOREAN, TEMPLATES};
 
 const OPEN: char = '⟦';
 const CLOSE: char = '⟧';
@@ -302,4 +302,104 @@ pub fn assert_no_french(v: &Value) {
 /// Texte converti s'il est au catalogue, sinon inchangé.
 pub fn keyed(s: &str) -> String {
     keyify_str(s).unwrap_or_else(|| s.to_string())
+}
+
+/// Langue d'affichage (`deploiement.packaging#langues`) : anglais par défaut.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Lang {
+    Fr,
+    #[default]
+    En,
+    Ko,
+}
+
+impl Lang {
+    pub const ALL: [Lang; 3] = [Lang::Fr, Lang::En, Lang::Ko];
+
+    /// Code ISO 639-1 : `fr`, `en`, `ko`.
+    pub fn code(self) -> &'static str {
+        match self {
+            Lang::Fr => "fr",
+            Lang::En => "en",
+            Lang::Ko => "ko",
+        }
+    }
+
+    /// Nom de la langue dans cette langue (sélecteurs).
+    pub fn name(self) -> &'static str {
+        match self {
+            Lang::Fr => "Français",
+            Lang::En => "English",
+            Lang::Ko => "한국어",
+        }
+    }
+
+    /// Code saisi (`fr`, `en`, `ko`, sans casse), `None` sinon.
+    pub fn parse(s: &str) -> Option<Lang> {
+        let s = s.trim().to_ascii_lowercase();
+        Lang::ALL.into_iter().find(|l| l.code() == s)
+    }
+
+    fn index(self) -> u8 {
+        self as u8
+    }
+}
+
+static UI_LANG: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(1);
+
+/// Langue d'affichage du processus : console (`--lang`), et pour S3m menu,
+/// notifications et tableau de bord sans choix du navigateur.
+pub fn set_ui_lang(l: Lang) {
+    UI_LANG.store(l.index(), std::sync::atomic::Ordering::Relaxed);
+}
+
+pub fn ui_lang() -> Lang {
+    match UI_LANG.load(std::sync::atomic::Ordering::Relaxed) {
+        0 => Lang::Fr,
+        2 => Lang::Ko,
+        _ => Lang::En,
+    }
+}
+
+/// Retire `--lang <code>` (ou `--lang=<code>`) des arguments
+/// (`deploiement.packaging#langue-console`) ; `None` sans option.
+pub fn take_lang_arg(args: &mut Vec<String>) -> Result<Option<Lang>, String> {
+    let mut out = None;
+    let mut i = 0;
+    while i < args.len() {
+        let v = if let Some(v) = args[i].strip_prefix("--lang=") {
+            let v = v.to_string();
+            args.remove(i);
+            v
+        } else if args[i] == "--lang" {
+            let v = args.get(i + 1).cloned().unwrap_or_default();
+            args.drain(i..(i + 2).min(args.len()));
+            v
+        } else {
+            i += 1;
+            continue;
+        };
+        out = Some(Lang::parse(&v).ok_or_else(|| format!("--lang : langue inconnue « {v} » (fr, en ou ko)"))?);
+    }
+    Ok(out)
+}
+
+/// Texte français du catalogue (ou texte à clés) dans la langue `lang` ;
+/// un texte hors catalogue reste tel quel.
+pub fn localize(s: &str, lang: Lang) -> String {
+    let k = keyed(s);
+    match lang {
+        Lang::Fr => render_fr(&k),
+        Lang::En => render(&k, &|key| lookup(ENGLISH, key)),
+        Lang::Ko => render(&k, &|key| lookup(KOREAN, key).or_else(|| lookup(ENGLISH, key))),
+    }
+}
+
+/// Texte dans la langue du processus ([`ui_lang`]).
+pub fn tr(s: &str) -> String {
+    localize(s, ui_lang())
+}
+
+fn lookup(table: &'static [(&'static str, &'static str)], key: &str) -> Option<&'static str> {
+    table.binary_search_by(|(k, _)| k.cmp(&key)).ok().map(|i| table[i].1)
 }
