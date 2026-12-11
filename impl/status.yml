@@ -891,13 +891,35 @@ entries:
       (transport : protocole d'échange, SPEC_GAPS).
   protocols.mesures-flux:
     kind: narrative
-    status: not_started
-    owner: null
-    tests: []
+    status: in_progress
+    owner: claude-code
+    tests:
+      - usage::slots_align_on_300_seconds
+      - usage::volume_sums_within_slot_and_zero_fills_gaps
+      - usage::capacity_keeps_last_value_across_gaps
+      - usage::window_holds_24_hours
+      - usage::rate_is_ten_second_average
+      - usage::latency_is_one_eighth_moving_average
+      - exchange::usage_request_and_report_roundtrip
+      - exchange::usage_subject_without_node_id_is_malformed
+      - usage::partner_bytes_go_to_total_and_only_to_the_attributed_user
+      - usage::report_never_carries_negotiated_capacity_or_padding
+      - usage::history_is_for_one_subject_and_rate_limited
+      - usage::erasure_rules
+      - usage::rescue_fetch_counts_down_and_pending
+      - usage::book_survives_save_and_load
+      - exchange::usage_report_is_the_users_share_only
     notes: >-
-      Ajouté le 2026-12-10 : GetUsage / UsageReport (BlockExchange*.fbs, à
-      régénérer par impl/protocol/gen.sh), mesures et historiques 288 × 5 min
-      côté Nœud et Connecteur ; écrans dans deploiement.packaging#flux.
+      Ajouté le 2026-12-10. Protocol (2026-12-11) : GetUsage / UsageReport
+      codés, séries 288 × 5 min, débits 10 s, latence 1/8 (s3m_protocol::usage).
+      Nœud (2026-12-11) : registre des mesures sous verrou propre
+      (s3m_node::usage, usage.json toutes les 5 min), octets comptés par la
+      boucle réseau (appareils, partenaires, joignabilité), part de chaque
+      Utilisateur par attribution des tâches (dispersion, contrôles,
+      réparation, reconstruction), Nœuds de secours suivis à la
+      récupération, GetUsage servi, écran « Flux et espace » (flux.html,
+      mode expert, action usage). Reste : Connecteur (mesures propres,
+      GetUsage toutes les 30 s, écran).
   protocols.migration-noeud:
     kind: narrative
     status: done

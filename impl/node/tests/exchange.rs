@@ -796,3 +796,49 @@ fn probe_tells_whether_new_users_are_accepted() {
     s.capacity_bytes = 1 << 30;
     assert!(!probe(&mut s), "plus de place dans les volumes pour un quota de plus");
 }
+
+/// `protocols.mesures-flux#getusage` : rapport de l'Utilisateur seul, servi
+/// en maintenance, historique d'un seul acteur, rythme limité, sujet inconnu
+/// refusé, rien pour une connexion non authentifiée.
+#[test]
+fn usage_report_is_the_users_share_only() {
+    use s3m_protocol::exchange::{MigrationRole, UsageSubject};
+    let mut s = service_with_user(NODE, 64 * 65_536);
+    s.users.get_mut(&pk(&USER)).unwrap().used_bytes = 3 * 65_536 + 1;
+    s.maintenance = true;
+    s.partners.insert(PARTNER, Default::default());
+    let other = [0x77; 32];
+    {
+        let mut b = s.usage.lock().unwrap();
+        b.counts.users.insert(pk(&USER), (6, std::collections::HashMap::from([(PARTNER, 6)])));
+        b.counts.partners.insert(PARTNER, (500, 40, 25));
+        // Octets d'un autre Utilisateur chez le même partenaire.
+        b.link(&PARTNER, Some(&other), NOW, 1_000_000, 0);
+        b.link(&PARTNER, Some(&pk(&USER)), NOW, 70_000, 0);
+        let view = s3m_node::usage::ServiceView::of(&s);
+        b.sample(NOW, &view);
+    }
+    let call = |s: &mut NodeService, subject, t| {
+        s.handle(b"c", None, b"n", user_req(&NODE, Body::GetUsage { subject, latency_ms: 18 }, b"c", b"n"), t)
+    };
+    let Response::Usage(r) = call(&mut s, UsageSubject::Current, NOW) else { panic!() };
+    assert!(r.maintenance, "servi en maintenance");
+    assert_eq!(r.migration, MigrationRole::None);
+    assert_eq!((r.used_blocks, r.quota_blocks, r.dispersed_blocks), (4, 64, 6));
+    assert_eq!(r.partners.len(), 1);
+    assert_eq!(r.partners[0].fragments, 6, "pas les 500 fragments du Nœud");
+    assert_eq!(r.partners[0].up_24h, 70_000, "pas les octets de l'autre Utilisateur");
+    assert!(r.used_history.is_none() && r.partners[0].up_history.is_none());
+    // Latence transmise par le Connecteur, gardée par appareil.
+    let ms = s.usage.lock().unwrap().users[&hex::encode(pk(&USER))].devices[&hex::encode(b"c")].latency.ms;
+    assert_eq!(ms, 18);
+    let Response::Usage(r) = call(&mut s, UsageSubject::Host, NOW) else { panic!() };
+    assert_eq!(r.used_history.unwrap().values.len(), s3m_protocol::usage::SLOTS);
+    assert_eq!(call(&mut s, UsageSubject::Partner(PARTNER), NOW + 1), Response::Failure(Refusal::RateLimited));
+    assert_eq!(call(&mut s, UsageSubject::Partner(other), NOW + 10), Response::Failure(Refusal::NotFound));
+    let Response::Usage(r) = call(&mut s, UsageSubject::Partner(PARTNER), NOW + 20) else { panic!() };
+    assert!(r.partners[0].fragments_history.is_some());
+    // Sans preuve valide : refusé.
+    let bad = s.handle(b"intrus", None, b"n", user_req(&NODE, Body::GetUsage { subject: UsageSubject::Current, latency_ms: 0 }, b"autre", b"n"), NOW + 30);
+    assert_eq!(bad, Response::Failure(Refusal::Unauthorized));
+}

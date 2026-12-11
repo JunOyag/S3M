@@ -362,6 +362,9 @@ pub struct NodeService {
     pub migrations: crate::migration::MigrationBook,
     /// Rotations du sel d'attachement (`securite.rotation-attachement`).
     pub salts: crate::salt_rotation::SaltBook,
+    /// Mesures de flux et d'espace (`protocols.mesures-flux`), sous leur
+    /// propre verrou (pris après celui du service, jamais avant).
+    pub usage: std::sync::Arc<std::sync::Mutex<crate::usage::UsageBook>>,
     /// Identités VDF déjà vérifiées pour un dépôt d'urgence.
     emergency_verified: std::collections::HashSet<Id>,
     limiter: RescueLimiter,
@@ -448,8 +451,65 @@ impl NodeService {
             share_rate: HashMap::new(),
             migrations: Default::default(),
             salts: Default::default(),
+            usage: Default::default(),
             limiter: RescueLimiter::default(),
         }
+    }
+
+    /// Pays d'une adresse IP, vide si inconnu.
+    pub fn country_of(&self, ip: &str) -> String {
+        self.locate
+            .as_ref()
+            .filter(|_| !ip.is_empty())
+            .and_then(|f| f(ip))
+            .unwrap_or_default()
+    }
+
+    /// Rôle de ce Nœud dans une migration de `u`.
+    pub fn migration_role(&self, u: &Id) -> s3m_protocol::exchange::MigrationRole {
+        use s3m_protocol::exchange::MigrationRole;
+        let k = hex::encode(u);
+        if self.migrations.incoming.contains_key(&k) {
+            MigrationRole::MovingIn
+        } else if self.migrations.frozen.contains_key(&k) {
+            MigrationRole::MovingOut
+        } else {
+            MigrationRole::None
+        }
+    }
+
+    /// `UsageReport` de `u` pour l'appareil `from`
+    /// (`protocols.mesures-flux#getusage`) ; servi aussi en maintenance.
+    pub fn usage_report(
+        &mut self,
+        u: &Id,
+        from: &[u8],
+        subject: s3m_protocol::exchange::UsageSubject,
+        latency_ms: u32,
+        now: u64,
+    ) -> Result<s3m_protocol::exchange::UsageReport, Refusal> {
+        use crate::usage::{blocks, BLOCK_BYTES};
+        let acc = self.users.get(u).ok_or(Refusal::NotFound)?;
+        let device_ip = self
+            .device_seen
+            .get(u)
+            .and_then(|m| m.get(&hex::encode(from)))
+            .map(|e| e.1.clone())
+            .unwrap_or_default();
+        let base = s3m_protocol::exchange::UsageReport {
+            maintenance: self.maintenance,
+            migration: self.migration_role(u),
+            device_country: self.country_of(&device_ip),
+            device_ip,
+            used_blocks: blocks(acc.used_bytes),
+            quota_blocks: acc.quota_bytes / BLOCK_BYTES,
+            undispersed_blocks: self.undispersed.get(u).map_or(0, |v| v.len() as u64),
+            ..Default::default()
+        };
+        let locate = |ip: &str| self.country_of(ip);
+        let mut book = self.usage.lock().unwrap();
+        book.device_latency(u, from, now, latency_ms);
+        book.report(u, subject, now, base, &self.partner_names, &locate)
     }
 
     pub fn node_id(&self) -> Id {
@@ -1054,6 +1114,10 @@ impl NodeService {
                     .unwrap_or_default();
                 devices.sort_by_key(|d| std::cmp::Reverse(d.last_at));
                 Ok(Response::DeviceList { devices })
+            }
+            Body::GetUsage { subject, latency_ms } => {
+                let u = self.user(cred, from, local)?;
+                Ok(Response::Usage(self.usage_report(&u, from, subject, latency_ms, now)?))
             }
             Body::CancelPending { id } => {
                 let u = self.user(cred, from, local)?;
@@ -1829,6 +1893,7 @@ impl NodeService {
         };
         acc.salt = new_salt;
         self.users.insert(new, acc);
+        self.usage.lock().unwrap().rename_user(&old, &new);
         self.store.rename_owner(Space::UserBlock, &old, &new);
         fn mv<V>(m: &mut HashMap<Id, V>, old: &Id, new: Id) {
             if let Some(v) = m.remove(old) {
@@ -2176,7 +2241,9 @@ pub(crate) type Reply = oneshot::Sender<Result<Response, ExchangeError>>;
 
 pub(crate) enum Cmd {
     ListenAddr(oneshot::Sender<Option<Multiaddr>>),
-    Request(Box<(Multiaddr, Request, Reply)>),
+    /// Requête, avec l'Utilisateur auquel ses octets sont attribués
+    /// (`crate::usage::attribute`).
+    Request(Box<(Multiaddr, Request, Reply, Option<Id>)>),
 }
 
 #[derive(libp2p::swarm::NetworkBehaviour)]
@@ -2271,7 +2338,7 @@ async fn request(
     req: Request,
 ) -> Result<Response, ExchangeError> {
     let (r, rx) = oneshot::channel();
-    tx.send(Cmd::Request(Box::new((addr, req, r))))
+    tx.send(Cmd::Request(Box::new((addr, req, r, crate::usage::attributed()))))
         .await
         .map_err(|_| ExchangeError::Stopped)?;
     rx.await.map_err(|_| ExchangeError::Stopped)?
@@ -2363,6 +2430,7 @@ pub fn body_kind(b: &Body) -> &'static str {
         Body::FreezeForMigration { .. } => "FreezeForMigration",
         Body::ConcludeMigration { .. } => "ConcludeMigration",
         Body::RotateAttachment { .. } => "RotateAttachment",
+        Body::GetUsage { .. } => "GetUsage",
     }
 }
 
@@ -2375,9 +2443,9 @@ fn serve(
     ip: Option<IpAddr>,
     data: &[u8],
     now: u64,
-) -> Response {
+) -> Vec<u8> {
     let req = match decode_request(data) {
-        Err(e) => return Response::Failure(e),
+        Err(e) => return encode_response(&Response::Failure(e)),
         Ok(r) => r,
     };
     let user = match &req.credential {
@@ -2395,7 +2463,18 @@ fn serve(
             sv.note_device_ip(&u, &peer.to_bytes(), &ip.to_string());
         }
     }
+    // Mesures (`protocols.mesures-flux#noeud`) : appareil d'un Utilisateur
+    // rattaché, ou partenaire (total seulement).
+    let book = sv.usage.clone();
+    let device = user.filter(|u| sv.users.contains_key(u));
+    let partner = node_id_of(&peer).filter(|n| device.is_none() && sv.partners.contains_key(n));
     drop(sv);
+    let out = encode_response(&r);
+    if let Some(u) = device {
+        book.lock().unwrap().device(&u, &peer.to_bytes(), now, data.len() as u64, out.len() as u64);
+    } else if let Some(n) = partner {
+        book.lock().unwrap().link(&n, None, now, out.len() as u64, data.len() as u64);
+    }
     let total = start.elapsed();
     if total >= SLOW_REQUEST {
         use crate::service_lock::secs;
@@ -2405,16 +2484,26 @@ fn serve(
             secs(waited)
         ));
     }
-    r
+    out
 }
+
+/// Requête en vol : réponse attendue, pair, octets envoyés, Utilisateur
+/// attribué.
+type Inflight = (Reply, PeerId, u64, Option<Id>);
+/// Requête en attente de connexion : trame, réponse, Utilisateur attribué.
+type Waiting = (Vec<u8>, Reply, Option<Id>);
 
 /// Machine d'état de l'échange de blocs, indépendante du swarm.
 pub(crate) struct ExchangeLoop {
     local: PeerId,
     service: Option<Arc<crate::service_lock::ServiceLock<NodeService>>>,
     clock: Arc<dyn Fn() -> u64 + Send + Sync>,
-    waiting: HashMap<PeerId, Vec<(Vec<u8>, Reply)>>,
-    inflight: HashMap<OutboundRequestId, Reply>,
+    waiting: HashMap<PeerId, Vec<Waiting>>,
+    /// Requêtes en vol : réponse attendue, pair, octets envoyés, Utilisateur
+    /// attribué.
+    inflight: HashMap<OutboundRequestId, Inflight>,
+    /// Mesures de flux (verrou propre, jamais celui du service).
+    usage: Option<Arc<std::sync::Mutex<crate::usage::UsageBook>>>,
     peer_ips: HashMap<PeerId, IpAddr>,
     done_tx: mpsc::UnboundedSender<Done>,
     done_rx: Option<mpsc::UnboundedReceiver<Done>>,
@@ -2427,7 +2516,9 @@ impl ExchangeLoop {
         clock: Arc<dyn Fn() -> u64 + Send + Sync>,
     ) -> Self {
         let (done_tx, done_rx) = mpsc::unbounded_channel();
+        let usage = service.as_ref().map(|s| s.lock().unwrap().usage.clone());
         Self {
+            usage,
             local,
             service,
             clock,
@@ -2455,7 +2546,7 @@ impl ExchangeLoop {
                 let _ = r.send(sw.listen_addr());
             }
             Cmd::Request(b) => {
-                let (addr, req, reply) = *b;
+                let (addr, req, reply, user) = *b;
                 let Some(peer) = peer_of(&addr) else {
                     let _ = reply.send(Err(ExchangeError::NoPeerId));
                     return;
@@ -2466,14 +2557,16 @@ impl ExchangeLoop {
                     return;
                 }
                 if sw.connected(&peer) {
+                    let n = bytes.len() as u64;
                     let id = sw.rr().send_request(&peer, Frame::Data(bytes));
-                    self.inflight.insert(id, reply);
+                    self.inflight.insert(id, (reply, peer, n, user));
                 } else {
                     let first = !self.waiting.contains_key(&peer);
-                    self.waiting.entry(peer).or_default().push((bytes, reply));
+                    self.waiting.entry(peer).or_default().push((bytes, reply, user));
                     if first {
                         if let Err(e) = sw.dial_addr(addr) {
-                            for (_, r) in self.waiting.remove(&peer).unwrap_or_default() {
+                            self.unreachable(&peer);
+                            for (_, r, _) in self.waiting.remove(&peer).unwrap_or_default() {
                                 let _ = r.send(Err(ExchangeError::Network(e.clone())));
                             }
                         }
@@ -2498,14 +2591,25 @@ impl ExchangeLoop {
                 }
             }
         }
-        for (bytes, r) in self.waiting.remove(&peer).unwrap_or_default() {
+        for (bytes, r, user) in self.waiting.remove(&peer).unwrap_or_default() {
+            let n = bytes.len() as u64;
             let id = sw.rr().send_request(&peer, Frame::Data(bytes));
-            self.inflight.insert(id, r);
+            self.inflight.insert(id, (r, peer, n, user));
+        }
+    }
+
+    /// Dernier échange avec `peer` en échec : injoignable.
+    fn unreachable(&self, peer: &PeerId) {
+        if let (Some(b), Some(n)) = (&self.usage, node_id_of(peer)) {
+            b.lock().unwrap().set_reachable(&n, false);
         }
     }
 
     pub(crate) fn on_dial_error(&mut self, peer: PeerId, error: String) {
-        for (_, r) in self.waiting.remove(&peer).unwrap_or_default() {
+        if self.waiting.contains_key(&peer) {
+            self.unreachable(&peer);
+        }
+        for (_, r, _) in self.waiting.remove(&peer).unwrap_or_default() {
             let _ = r.send(Err(ExchangeError::Network(error.clone())));
         }
     }
@@ -2529,8 +2633,8 @@ impl ExchangeLoop {
                             let (s, clock, tx) = (s.clone(), self.clock.clone(), self.done_tx.clone());
                             let (local, ip) = (self.local, self.peer_ips.get(&peer).copied());
                             tokio::task::spawn_blocking(move || {
-                                let r = serve(&s, peer, local, ip, &d, clock());
-                                let _ = tx.send((channel, Frame::Data(encode_response(&r))));
+                                let out = serve(&s, peer, local, ip, &d, clock());
+                                let _ = tx.send((channel, Frame::Data(out)));
                             });
                             return;
                         }
@@ -2543,7 +2647,16 @@ impl ExchangeLoop {
                     request_id,
                     response,
                 } => {
-                    if let Some(r) = self.inflight.remove(&request_id) {
+                    if let Some((r, peer, sent, user)) = self.inflight.remove(&request_id) {
+                        if let (Some(b), Some(n)) = (&self.usage, node_id_of(&peer)) {
+                            let got = match &response {
+                                Frame::Data(d) => d.len() as u64,
+                                Frame::TooLarge => 0,
+                            };
+                            let mut b = b.lock().unwrap();
+                            b.link(&n, user.as_ref(), (self.clock)(), sent, got);
+                            b.set_reachable(&n, true);
+                        }
                         let _ = r.send(decode_frame(response));
                     }
                 }
@@ -2551,7 +2664,8 @@ impl ExchangeLoop {
             request_response::Event::OutboundFailure {
                 request_id, error, ..
             } => {
-                if let Some(r) = self.inflight.remove(&request_id) {
+                if let Some((r, peer, _, _)) = self.inflight.remove(&request_id) {
+                    self.unreachable(&peer);
                     let _ = r.send(Err(ExchangeError::Network(error.to_string())));
                 }
             }

@@ -45,6 +45,7 @@ pub mod tombstones;
 pub mod twin;
 pub mod upkeep;
 pub mod upnp;
+pub mod usage;
 pub mod volatility;
 pub mod volumes;
 
