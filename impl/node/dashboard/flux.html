@@ -29,7 +29,8 @@
   .card { background: var(--card); border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; cursor: pointer; position: relative; z-index: 1; }
   .card:hover { border-color: var(--accent); }
   .card.selected { outline: 2px solid var(--accent); }
-  .card.off { opacity: .6; border-style: dashed; }
+  .card.off { border-style: dashed; }
+  .card.off > * { opacity: .6; }
   .card h3 { margin: 0 0 4px; font-size: 14px; display: flex; gap: 6px; align-items: baseline; }
   .card h3 .badge.fp { font-family: ui-monospace, Consolas, monospace; letter-spacing: .02em; }
   .card h3 .badge { font-size: 11px; font-weight: normal; color: var(--muted); border: 1px solid var(--border); border-radius: 4px; padding: 0 4px; }
@@ -80,6 +81,7 @@
 <div id="stage"><svg id="links"></svg><div id="cols"><div class="col" id="c0"></div><div class="col" id="c1"></div><div class="col" id="c2"></div></div></div>
 <div id="detail"><button class="close" id="close" title="Fermer">×</button><div id="detail-body"></div></div>
 <div id="table"></div>
+<script src="lang.js"></script>
 <script src="i18n.js"></script>
 <script src="flux.js"></script>
 </body>
