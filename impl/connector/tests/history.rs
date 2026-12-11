@@ -195,11 +195,19 @@ async fn a_past_version_is_browsed_restored_then_purged() {
         write_all("chiffré");
         assert_eq!(sync_drive(&sh).unwrap().unwrap(), 0);
         assert!(sh.paused.load(Relaxed) && sh.mass_change.load(Relaxed));
-        assert_eq!(tray_view(&sh).text, MASS_CHANGE_TEXT);
-        // L'Utilisateur reprend : la synchronisation passe.
-        sh.paused.store(false, Relaxed);
+        // Espace bloqué chez le Nœud, cet appareil désigné comme origine
+        // (`protocols.historique-versions#blocage`).
+        let alert = sh.session.space_guard().alert.expect("espace bloqué");
+        assert!(alert.suspect_root.is_empty());
+        assert_eq!(alert.origin_peer_id, sh.session.client().peer_id().to_bytes());
+        assert!(tray_view(&sh).text.contains("par cet appareil"));
+        // L'Utilisateur valide : blocage levé, la synchronisation passe.
+        mass_change_action(&sh, "resume_after_mass_change", &json!({})).unwrap();
+        assert!(sh.session.space_guard().alert.is_none());
         assert!(sync_drive(&sh).unwrap().unwrap() > 0);
         assert!(!sh.mass_change.load(Relaxed));
+        // La version validée est l'acceptée : aucun autre appareil ne la bloque.
+        assert_eq!(svc.lock().unwrap().space_guards[&pub_user].approved_root, sh.drive.as_ref().unwrap().lock().unwrap().root_hash().to_vec());
     })
     .await
     .unwrap();
