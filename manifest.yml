@@ -1038,6 +1038,7 @@ pages:
       - emergency::legacy_reserve_settings_are_migrated_to_a_rate
       - emergency::blocks_not_taken_are_counted_per_rescue_node_with_their_size
       - emergency::return_integration_uses_emergency_keys_and_timestamp_order_until_quota
+      - emergency::return_runs_at_first_tick_unless_restoring_then_every_five_minutes
       - emergency::manifest_roundtrips_through_the_signed_encrypted_entry
       - emergency::merge_keeps_both_connectors_and_drops_a_stale_base
       - emergency::deposit_and_release_signatures_are_bound_to_their_inputs
@@ -1110,6 +1111,7 @@ pages:
       - usage::kinds_follow_credential_and_body
       - usage::host_link_partner_latency_and_rescue_deposits
       - usage::prune_drops_idle_rescue_nodes_and_left_hosts
+      - usage::last_report_survives_a_restart_without_histories
       - usage::node_id_is_read_back_from_peer_id
   - id: protocols.historique-versions
     kind: narrative

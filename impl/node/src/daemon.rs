@@ -839,6 +839,13 @@ pub struct GeoipState {
     pub note: Option<String>,
 }
 
+/// Une restauration reste-t-elle à faire (`deploiement.disaster-recovery`) ?
+fn restore_pending(sh: &Shared) -> bool {
+    let st = sh.restore.lock().unwrap().clone();
+    st.is_some_and(|r| r.frozen() || !r.pending_users().is_empty())
+        || !sh.service.lock().unwrap().restoring.is_empty()
+}
+
 /// Espace de secours vu du dashboard (`protocols.espace-secours`).
 #[derive(Default)]
 pub struct EmergencyUi {
@@ -4184,9 +4191,11 @@ pub async fn start_with(
                 let now = clock();
                 sh.service.lock().unwrap().purge_silent_partners(now);
             }
-            // Espace de secours, toutes les 5 minutes : purge des dépôts
-            // oubliés, intégration des blocs déposés pendant une absence.
-            if tick.is_multiple_of(10) {
+            // Espace de secours, au premier tour (sauf restauration à faire)
+            // puis toutes les 5 minutes : purge des dépôts oubliés,
+            // intégration des blocs déposés pendant une absence
+            // (`protocols.espace-secours#integration-physique-au-retour-du-noeud`).
+            if crate::emergency::return_due(tick, restore_pending(&sh)) {
                 let now = clock();
                 let purged = sh.service.lock().unwrap().purge_emergency(now);
                 let mut seen = std::mem::take(&mut sh.emergency_ui.lock().unwrap().seen);

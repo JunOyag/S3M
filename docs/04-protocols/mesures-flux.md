@@ -102,6 +102,22 @@ Le Connecteur mesure seul ce qui ne concerne que cet appareil :
     avec la date de la mesure ;
   - aucune requête n'est ajoutée pour l'obtenir. Sans mesure : « jamais
     mesurée ».
+- **Volumes Connecteur ↔ partenaire** : les octets de ces mêmes requêtes,
+  montant et descendant, par partenaire (ajout du 2026-12-11). Ce sont les
+  échanges directs de cet appareil, quand le Nœud hôte ne répond plus.
+- **Dernier rapport de chaque Nœud hôte** (ajout du 2026-12-11) : le
+  Connecteur garde sur disque, avec sa date, le dernier `UsageReport` reçu,
+  sans ses historiques. Il sert à l'affichage tant que le Nœud est
+  injoignable, même après un redémarrage du Connecteur. Il est effacé quand
+  le Nœud n'est plus hôte de l'Utilisateur.
+- **Nœuds de secours prévus** (ajout du 2026-12-11) : si l'écriture
+  d'urgence est active, dès que le Nœud hôte principal est injoignable, le
+  Connecteur cherche les `n_secours`
+  candidats, selon la même
+  [sélection](espace-secours.md#selection-des-partenaires-de-secours)
+  qu'au dépôt. Il refait la recherche au plus toutes les 5 min. Ces
+  candidats sont affichés « prévus » tant qu'ils n'ont reçu aucun dépôt,
+  et ne le sont plus quand le Nœud hôte répond de nouveau.
 - **Le reste** (Nœud hôte, partenaires, récupération chez les Nœuds de
   secours) vient du Nœud, par `GetUsage` ci-dessous.
 
@@ -203,9 +219,17 @@ Réponse : `UsageReport`, la part de l'Utilisateur seulement.
 ## Joignabilité {: #joignabilite }
 
 - **Acteur injoignable** : il est grisé et garde ses dernières valeurs
-  connues.
-- **Nœud hôte injoignable** : aucun lien n'est tracé vers lui ni de lui
-  vers ses partenaires.
+  connues, avec leur date. Une valeur inconnue n'est pas affichée (jamais
+  « 0 » à sa place).
+- **Nœud hôte injoignable** (révisé le 2026-12-11) :
+  - aucun lien n'est tracé entre le Connecteur et lui ;
+  - ses liens vers ses partenaires restent tracés **en pointillés**, avec
+    les dernières valeurs connues et sans débit actuel ;
+  - les partenaires de son dernier rapport restent affichés, et un lien
+    direct Connecteur → partenaire porte les volumes que mesure le
+    Connecteur ([mesures](#connecteur)) ;
+  - les Nœuds de secours prévus ou servis sont affichés, avec le lien des
+    dépôts depuis le Connecteur.
 - **Partenaire injoignable** (`reachable = false`, d'après les derniers
   échanges du Nœud) : aucun lien n'est tracé vers lui.
 

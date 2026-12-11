@@ -164,6 +164,18 @@ function nodeModel(d) {
 }
 
 function hostCard(key, title, role, maintenance, h, total) {
+  if (h.known === false) {
+    return {
+      key,
+      title,
+      fp: h.fingerprint || "",
+      badge: [role, T("flux.offline")].filter(Boolean).join(" · "),
+      lines: [T("flux.nothing_known")],
+      off: true,
+      details: h.fingerprint ? [[tr("Empreinte"), h.fingerprint]] : [],
+      charts: [],
+    };
+  }
   const target = 3 * (h.used_blocks || 0);
   const free = Math.max(0, (h.quota_blocks || 0) - (h.used_blocks || 0));
   return {
@@ -177,7 +189,7 @@ function hostCard(key, title, role, maintenance, h, total) {
       tr("disponible") + " " + blocks(free),
       tr("dispersée") + " " + blocks(h.dispersed_blocks) + " — " + T("flux.of_target", { pct: pct(h.dispersed_blocks || 0, target) }),
       tr("non dispersée") + " " + blocks(h.undispersed_blocks),
-      ...(h.off ? [T("flux.last_known")] : []),
+      ...(h.off ? [T("flux.last_known") + (h.known_at ? " — " + when(h.known_at) : "")] : []),
     ],
     off: h.off,
     details: [
@@ -196,7 +208,7 @@ function rescueCard(list, total) {
   if (!list.length) return null;
   const items = list.map((r) => [
     r.fingerprint || short(r.node_id),
-    (r.fetching ? tr("en cours de récupération") : tr("en attente de récupération")) + " · " + blocks(r.pending_blocks) + (r.declared_bytes ? " · " + tr("déposé") + " " + bytes(r.declared_bytes) : ""),
+    r.planned ? T("flux.rescue_planned") : (r.fetching ? tr("en cours de récupération") : tr("en attente de récupération")) + " · " + blocks(r.pending_blocks) + (r.declared_bytes ? " · " + tr("déposé") + " " + bytes(r.declared_bytes) : ""),
   ]);
   const charts = [];
   for (const r of list) {
@@ -216,14 +228,20 @@ function rescueCard(list, total) {
   };
 }
 
-function topPartners(m, parts, host) {
+function topPartners(m, parts, host, stale) {
   parts.sort((a, b) => b.volume - a.volume);
   const shown = expanded ? parts : parts.slice(0, TOP_PARTNERS);
   for (const p of shown) {
     const f = p.flow || {};
     p.lines = [...p.lines, "↑ " + bytes(f.up_24h) + "  ↓ " + bytes(f.down_24h) + " " + tr("sur 24 h") + (f.rate_up || f.rate_down ? " · " + rate((f.rate_up || 0) + (f.rate_down || 0)) : "")];
     m.partners.push(p);
-    m.links.push({ from: host, to: p.key, flow: p.flow, latency_ms: p.latency_ms, key: "link:" + p.key });
+    m.links.push({ from: host, to: p.key, flow: p.flow, latency_ms: p.latency_ms, key: "link:" + p.key, stale });
+    if (stale && p.direct) {
+      const d = p.direct;
+      p.lines.push(T("flux.direct") + " ↑ " + bytes(d.up_24h) + "  ↓ " + bytes(d.down_24h));
+      p.details.push([T("flux.direct_title"), "↑ " + bytes(d.up_24h) + "  ↓ " + bytes(d.down_24h) + " " + tr("sur 24 h")]);
+      m.links.push({ from: "device:self", to: p.key, flow: d, key: "link:direct:" + p.key, charts: flowCharts(d), label: T("flux.direct") });
+    }
   }
   const rest = parts.length - shown.length;
   if (rest > 0) {
@@ -247,7 +265,7 @@ function connectorModel(d) {
     title: c.pseudo || tr("Cet appareil"),
     fp: c.fingerprint || "",
     lines: [
-      (c.ip || "—") + (c.country ? " · " + c.country : ""),
+      ...(c.ip ? [c.ip + (c.country ? " · " + c.country : "")] : []),
       c.online ? tr("en ligne") : T("flux.offline"),
       tr("zone d'urgence") + " " + bytes(z.used) + " / " + bytes((z.used || 0) + (z.available || 0)),
     ],
@@ -261,7 +279,10 @@ function connectorModel(d) {
     const card = hostCard(key, h.name || tr("Nœud"), role, h.maintenance, { ...h, off: !h.reachable }, false);
     m.hosts.push(card);
     if (h.reachable) m.links.push({ from: "device:self", to: key, flow: h.link, latency_ms: h.link && h.link.latency_ms, key: "link:" + key, charts: flowCharts(h.link), chip: true });
-    if (!h.reachable) continue;
+    // Nœud hôte injoignable : ses partenaires (dernier rapport), liens en
+    // pointillés depuis lui et liens directs depuis cet appareil
+    // (`protocols.mesures-flux#joignabilite`).
+    const stale = !h.reachable;
     const parts = (h.partners || []).map((p) => ({
       key: "partner:" + p.node_id,
       title: p.name || tr("Nœud"),
@@ -275,11 +296,12 @@ function connectorModel(d) {
       off: p.reachable === false,
       details: [[tr("Nœud"), p.node_id], [tr("Empreinte"), p.fingerprint || "—"], [tr("Pays"), p.country || "—"], [tr("Latence nœud"), ms(p.latency_ms)], [tr("Latence connecteur"), p.connector_latency_ms ? ms(p.connector_latency_ms) + " — " + when(p.connector_latency_at) : tr("jamais mesurée")], [tr("Mes fragments"), blocks(p.fragments)]],
       charts: [p.fragments_history && { title: tr("Mes fragments"), cap: p.fragments_history }].filter(Boolean),
-      volume: (p.up_24h || 0) + (p.down_24h || 0),
-      flow: { rate_up: p.rate_up, rate_down: p.rate_down, up_24h: p.up_24h, down_24h: p.down_24h, up: p.up_history, down: p.down_history },
+      volume: (p.up_24h || 0) + (p.down_24h || 0) + ((p.direct && p.direct.up_24h) || 0) + ((p.direct && p.direct.down_24h) || 0),
+      flow: stale ? { rate_up: 0, rate_down: 0, up_24h: p.up_24h, down_24h: p.down_24h } : { rate_up: p.rate_up, rate_down: p.rate_down, up_24h: p.up_24h, down_24h: p.down_24h, up: p.up_history, down: p.down_history },
+      direct: p.direct,
       latency_ms: p.latency_ms,
     }));
-    topPartners(m, parts, key);
+    topPartners(m, parts, key, stale);
   }
   m.rescue = rescueCard(d.rescue || [], false);
   if (m.rescue) {
@@ -363,7 +385,7 @@ function drawLinks() {
   const live = model.links.filter((l) => {
     const a = cardByKey(l.from);
     const b = cardByKey(l.to);
-    return a && b && !a.classList.contains("off") && !b.classList.contains("off");
+    return a && b && (l.stale || !a.classList.contains("off")) && !b.classList.contains("off");
   });
   const max = Math.max(1, ...live.map((l) => (l.flow ? Math.max(l.flow.rate_up || 0, l.flow.rate_down || 0) : 0)));
   const width = (r) => 1.5 + (6 * Math.log10(1 + (r || 0))) / Math.log10(1 + max);
@@ -413,6 +435,7 @@ function drawLinks() {
       p.setAttribute("stroke", color);
       p.setAttribute("stroke-width", w);
       p.setAttribute("stroke-linecap", "round");
+      if (l.stale) p.setAttribute("stroke-dasharray", "4 5");
       p.setAttribute("opacity", focus ? "1" : dim ? ".15" : ".6");
       svg.append(p);
     }
