@@ -891,7 +891,7 @@ entries:
       (transport : protocole d'échange, SPEC_GAPS).
   protocols.mesures-flux:
     kind: narrative
-    status: in_progress
+    status: done
     owner: claude-code
     tests:
       - usage::slots_align_on_300_seconds
@@ -909,6 +909,10 @@ entries:
       - usage::rescue_fetch_counts_down_and_pending
       - usage::book_survives_save_and_load
       - exchange::usage_report_is_the_users_share_only
+      - usage::kinds_follow_credential_and_body
+      - usage::host_link_partner_latency_and_rescue_deposits
+      - usage::prune_drops_idle_rescue_nodes_and_left_hosts
+      - usage::node_id_is_read_back_from_peer_id
     notes: >-
       Ajouté le 2026-12-10. Protocol (2026-12-11) : GetUsage / UsageReport
       codés, séries 288 × 5 min, débits 10 s, latence 1/8 (s3m_protocol::usage).
@@ -918,8 +922,13 @@ entries:
       Utilisateur par attribution des tâches (dispersion, contrôles,
       réparation, reconstruction), Nœuds de secours suivis à la
       récupération, GetUsage servi, écran « Flux et espace » (flux.html,
-      mode expert, action usage). Reste : Connecteur (mesures propres,
-      GetUsage toutes les 30 s, écran).
+      mode expert, action usage). Connecteur (2026-12-11) : octets et
+      allers-retours mesurés par le client (lien vers chaque Nœud hôte,
+      latence des partenaires par l'audit et la lecture de secours, dépôts
+      EmergencyPut), usage.json toutes les 5 min, GetUsage toutes les 30 s
+      aux Nœuds hôtes (les deux pendant une migration ; Malformed : mesures
+      propres seules), historique demandé à l'ouverture du détail, écran
+      « Flux et espace » en mode expert (flux.html du Nœud).
   protocols.migration-noeud:
     kind: narrative
     status: done
