@@ -1226,6 +1226,19 @@ impl Drive {
         out
     }
 
+    /// Blocs de la chaîne d'un fichier déjà envoyé ; `None` : introuvable,
+    /// modifié localement ou illisible.
+    pub fn file_blocks(&mut self, path: &str) -> Option<Vec<BlockHash>> {
+        let e = self.file_entry(&norm(path)).ok()?;
+        if e.first_block_hash == NO_ROOT {
+            return Some(Vec::new());
+        }
+        if let Some(c) = self.chains.get(&e.first_block_hash) {
+            return Some(c.blocks.clone());
+        }
+        self.strict_subtree(&e)
+    }
+
     /// Copie locale d'un fichier distant (sans effet s'il y est déjà).
     pub fn fetch_local(&mut self, path: &str) -> Result<(), DriveError> {
         if self.is_local(path) {

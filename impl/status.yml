@@ -302,10 +302,14 @@ entries:
       - console_lang::console_texts_are_english_by_default_and_follow_the_lang_option
       - app_lang::app_language_comes_from_the_option_then_the_file_then_the_first_launch_dialog
       - app_lang::dashboard_default_is_the_wizard_choice_else_the_app_language
+      - free_dispersed::a_file_is_freed_only_once_every_block_is_held_and_dispersed
+      - free_dispersed::freeing_keeps_a_file_until_the_node_has_dispersed_it
     notes: >-
       2026-12-11 : option « Libérer l'espace uniquement après dispersion
-      totale » spécifiée (toute libération : fichier gardé tant que ses
-      blocs ne sont pas tous dispersés d'après BlockStatus).
+      totale » livrée (Connecteur, mode expert, décochée par défaut ; toute
+      libération : fichier gardé tant que ses blocs ne sont pas tous
+      dispersés d'après BlockStatus ; bilan et notification de fermeture
+      comptent les fichiers gardés).
 
       2026-12-11 : « Toujours libérer l'espace » appliqué à la fermeture de S3m
       (30 s au plus), à la fin de session Windows (4 s) et au démarrage suivant
