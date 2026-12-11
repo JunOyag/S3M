@@ -314,6 +314,18 @@ réserve `workspace_reserve_bytes`), paramètres du délai de synchronisation
 différée, indicateur des synchronisations en attente et action
 « synchroniser maintenant ».
 
+### Espace : unité d'allocation {: #unite-allocation }
+
+Ajout du 2026-12-10. La section « Espace » (Mon Nœud en mode expert, Mon
+compte en mode simple) explique que l'espace se compte en **blocs de
+64 Kio** ([`overview.architecture`](../00-overview/architecture.md)) :
+chaque fichier occupe un nombre entier de blocs, le dernier étant compté en
+entier même s'il n'est rempli qu'en partie. Les petits fichiers consomment
+donc plus que leur taille réelle : un fichier de 1 Kio occupe 64 Kio
+(1 bloc), et 1 000 fichiers de 2 Kio occupent 62,5 Mio (1 000 blocs) au
+lieu d'environ 2 Mio. L'espace utilisé et disponible y est donné aussi en
+blocs, par exemple « 320 Mio (5 120 blocs) ».
+
 ## Déploiement
 
 - **Nœud** : image conteneurisée officielle Docker (et binaire autonome),
@@ -738,6 +750,62 @@ Ajout du 2026-12-10 ([dimensionnement](../04-protocols/espace-secours.md#dimensi
   par exemple « 128 Kio (2 blocs) ». Une taille inconnue (dépôt antérieur)
   n'est comptée que dans le nombre de blocs.
 
+### Flux et espace : écrans {: #flux }
+
+Ajout du 2026-12-10 ([`protocols.mesures-flux`](../04-protocols/mesures-flux.md)).
+L'écran « Flux et espace » n'existe qu'en **mode expert**, dans les deux
+tableaux de bord : en mode simple, il n'apparaît ni dans le menu ni par
+`#page=`.
+
+- **Schéma** : les acteurs sont des cartes placées en colonnes, de gauche à
+  droite :
+  - Connecteur ;
+  - Nœud hôte (deux cartes pendant une migration : « Déménagement » pour
+    l'ancien Nœud, « Emménagement » pour le nouveau) ;
+  - partenaires.
+
+  Les Nœuds de secours forment une carte à part, sous le Connecteur. Une
+  flèche va du Connecteur vers eux (dépôts), une autre d'eux vers le Nœud
+  hôte (récupération).
+- **Liens** :
+  - un trait par lien, d'épaisseur proportionnelle au débit actuel ;
+  - le montant en bleu, le descendant en orange ;
+  - latence, débit et volume sur 24 h écrits sur le lien ;
+  - un lien n'est pas tracé si l'un de ses bouts est injoignable
+    ([joignabilité](../04-protocols/mesures-flux.md#joignabilite)).
+- **Acteur injoignable** : grisé, bord en pointillés, dernières valeurs
+  connues.
+- **Partenaires nombreux** : les 8 au plus gros volume sur 24 h sont
+  affichés, les autres regroupés dans une carte « + n autres », qui se
+  déplie au clic.
+- **Capacités** : toujours en taille et en blocs, par exemple « 320 Mio
+  (5 120 blocs) ». La capacité dispersée rappelle sa cible (3 × utilisée)
+  et le pourcentage atteint.
+- **Détail** : un clic sur un acteur ou un lien ouvre son panneau. On y
+  trouve ses valeurs, puis un graphique de 288 barres par mesure : une
+  barre par tranche de 5 min, de −24 h à maintenant.
+  - Capacité : valeur en fin de tranche.
+  - Volumes : montant au-dessus de l'axe, descendant en dessous.
+  - Le survol d'une barre donne l'heure de la tranche et sa valeur.
+- **Connecteur** :
+  - **carte Connecteur** : pseudo et empreinte, adresse IP et pays (vus
+    par le Nœud), état (en ligne ou hors ligne), et la zone d'urgence de
+    cet appareil (utilisée, disponible) ;
+  - **carte d'un partenaire** : sa latence nœud et sa latence connecteur
+    (avec la date de la mesure), et les fragments de l'Utilisateur.
+- **Nœud** :
+  - **sélecteur « Afficher pour »** : « Tous les utilisateurs » (sommes,
+    par défaut) ou un Utilisateur. Un Utilisateur choisi donne le même
+    schéma que son Connecteur, avec une carte par appareil. Un clic sur
+    une ligne du tableau des liens le choisit aussi ;
+  - **en total**, la carte d'un partenaire montre sa capacité négociée,
+    utilisée et disponible (remplissage). Dans la vue d'un Utilisateur,
+    elle montre ses fragments, et ces trois valeurs pour le Nœud entier,
+    marquées comme telles ;
+  - **tableau « Liens Connecteurs »** sous le schéma : une ligne par
+    appareil, regroupée par Utilisateur (Pseudo / Empreinte, adresse IP /
+    pays, latence, débit actuel, volumes montant et descendant sur 24 h).
+
 ## API locale {: #api-locale }
 
 Chaque dashboard dialogue avec son moteur par une **API locale** (HTTP et
@@ -878,10 +946,13 @@ navigateur et suivi par l'Explorateur.
   code Rust qui n'ont pas encore d'entrée au catalogue. `keys_coverage.py`
   liste les titres de section ou de colonne et les infobulles sans
   traduction (ajout du 2026-11-30).
-- **Unités et nombres** (ajout du 2026-11-30) : les tailles s'affichent avec
-  l'unité de la langue (`o`, `Ko`… en français ; `B`, `KB`… en anglais ;
-  `바이트`, `KB`… en coréen) et les nombres avec le séparateur décimal de la
-  langue. Les tailles des moteurs (« 1,5 Gio ») sont converties au décodage.
+- **Unités et nombres** (ajout du 2026-11-30, révisé le 2026-12-10) : les
+  tailles s'affichent en **unités binaires** (multiples de 1 024), avec
+  l'unité de la langue : `o`, `Kio`, `Mio`, `Gio`, `Tio` en français ; `B`,
+  `KiB`, `MiB`, `GiB`, `TiB` en anglais ; `바이트`, `KiB`, `MiB`, `GiB`,
+  `TiB` en coréen. Les débits suivent la même règle (« 2,4 Mio/s »). Les
+  nombres prennent le séparateur décimal de la langue. Les tailles des
+  moteurs (« 1,5 Gio ») sont converties au décodage.
   Les durées utilisent `unit.second(s)`, `unit.minute(s)`, `unit.hour(s)`,
   `unit.day(s)`, au singulier ou au pluriel.
 - **Modèles courts** : un modèle à plusieurs paramètres et à moins de
