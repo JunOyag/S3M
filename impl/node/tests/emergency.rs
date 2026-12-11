@@ -279,3 +279,12 @@ fn legacy_reserve_settings_are_migrated_to_a_rate() {
     assert_eq!((on.rate_bp, on.reserved_bytes, on.per_depositor_bytes), (DEFAULT_RATE_BP, 1 << 30, 2 << 30));
     assert!(!serde_json::to_string(&on).unwrap().contains("max_users"));
 }
+
+#[test]
+fn return_runs_at_first_tick_unless_restoring_then_every_five_minutes() {
+    // Boucle de 30 s : premier tour 30 s après le démarrage.
+    assert!(return_due(1, false));
+    assert!(!return_due(1, true), "restauration à faire : on attend le tour suivant");
+    assert!(!return_due(2, false) && !return_due(9, false));
+    assert!(return_due(10, true) && return_due(20, false));
+}
