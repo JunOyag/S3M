@@ -376,8 +376,15 @@ pub struct SavedUser {
     /// Versions passées `(racine, descripteur, validée le, remplacée le)`.
     #[serde(default)]
     pub history: Vec<(String, String, u64, u64)>,
+    /// `PeerId` (hex) qui a validé chaque version de `history`, dans le même
+    /// ordre (`protocols.historique-versions#blocage`).
+    #[serde(default)]
+    pub history_by: Vec<String>,
     #[serde(default)]
     pub root_since: u64,
+    /// `PeerId` (hex) qui a validé la racine courante.
+    #[serde(default)]
+    pub root_by: String,
     /// 2FA et opérations différées (`securite.incidents-compromissions#2fa`).
     #[serde(default)]
     pub twofa: Option<crate::user2fa::TwoFa>,
@@ -495,7 +502,13 @@ impl SavedState {
                             .collect()
                     })
                     .unwrap_or_default(),
+                history_by: s
+                    .root_history
+                    .get(id)
+                    .map(|h| h.iter().map(|v| hx(&v.committed_by)).collect())
+                    .unwrap_or_default(),
                 root_since: s.root_since.get(id).copied().unwrap_or(0),
+                root_by: s.root_by.get(id).map(|v| hx(v)).unwrap_or_default(),
                 twofa: s.twofa.get(id).cloned(),
                 pending: s.pending_ops.get(id).cloned().unwrap_or_default(),
                 devices: s.devices.get(id).cloned().unwrap_or_default(),
@@ -608,17 +621,24 @@ impl SavedState {
                 let h = u
                     .history
                     .iter()
-                    .map(|(r, seal, from, at)| s3m_protocol::exchange::RootVersion {
+                    .enumerate()
+                    .map(|(i, (r, seal, from, at))| s3m_protocol::exchange::RootVersion {
                         root: hex::decode(r).unwrap_or_default(),
                         root_seal: hex::decode(seal).unwrap_or_default(),
                         valid_from: *from,
                         replaced_at: *at,
+                        committed_by: u.history_by.get(i).and_then(|b| hex::decode(b).ok()).unwrap_or_default(),
                     })
                     .collect();
                 s.root_history.insert(unhex32(&u.user_id)?, h);
             }
             if u.root_since > 0 {
                 s.root_since.insert(unhex32(&u.user_id)?, u.root_since);
+            }
+            if let Ok(by) = hex::decode(&u.root_by) {
+                if !by.is_empty() {
+                    s.root_by.insert(unhex32(&u.user_id)?, by);
+                }
             }
             if let Some(t) = &u.twofa {
                 s.twofa.insert(unhex32(&u.user_id)?, t.clone());
@@ -3635,6 +3655,8 @@ pub async fn start_with(
     let addrs = saved.restore(&mut service).map_err(DaemonError::Config)?;
     // Validations confirmées depuis la dernière sauvegarde (arrêt brutal).
     service.root_log = Some(crate::root_log::RootLog::new(&config.data_dir));
+    // Blocages après une modification massive : écrits avant chaque réponse.
+    service.space_guards = crate::space_guard::load(&config.data_dir);
     let replayed = service.replay_root_log();
     if replayed > 0 {
         eprintln!("{}", s3m_protocol::i18n::tr(&format!("{replayed} version(s) de fichier récupérée(s) depuis le journal des validations")));
