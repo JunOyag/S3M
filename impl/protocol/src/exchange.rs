@@ -325,6 +325,17 @@ pub enum Body {
         /// Latence vers ce Nœud mesurée par le Connecteur (0 : inconnue).
         latency_ms: u32,
     },
+    /// Bloque l'espace après une modification massive
+    /// (`protocols.historique-versions#blocage`) ; `suspect_root` vide :
+    /// modification retenue sur le demandeur.
+    FreezeSpace {
+        suspect_root: Vec<u8>,
+        changed: u32,
+    },
+    /// Lève le blocage ; `approve` : la racine suspecte est acceptée.
+    UnfreezeSpace {
+        approve: bool,
+    },
 }
 
 /// Historique demandé par `GetUsage` : un seul acteur par requête.
@@ -441,6 +452,50 @@ pub struct RootVersion {
     pub root_seal: Vec<u8>,
     pub valid_from: u64,
     pub replaced_at: u64,
+    /// `PeerId` de l'appareil qui l'a validée ; vide : inconnu.
+    pub committed_by: Vec<u8>,
+}
+
+/// Blocage de l'espace après une modification massive
+/// (`protocols.historique-versions#blocage`).
+#[derive(Debug, Clone, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
+pub struct MassChangeAlert {
+    /// Racine jugée massive ; vide : modification retenue sur le poste d'origine.
+    pub suspect_root: Vec<u8>,
+    /// `PeerId` de l'appareil à l'origine.
+    pub origin_peer_id: Vec<u8>,
+    /// `PeerId` de l'appareil qui a demandé le blocage.
+    pub reported_by: Vec<u8>,
+    pub frozen_at: u64,
+    /// Éléments existants modifiés ou supprimés, selon le demandeur.
+    pub changed: u32,
+}
+
+fn alert_fb<'a>(b: &mut FlatBufferBuilder<'a>, a: &MassChangeAlert) -> flatbuffers::WIPOffset<fb::MassChangeAlert<'a>> {
+    let s = b.create_vector(&a.suspect_root);
+    let o = b.create_vector(&a.origin_peer_id);
+    let r = b.create_vector(&a.reported_by);
+    fb::MassChangeAlert::create(
+        b,
+        &fb::MassChangeAlertArgs {
+            suspect_root: Some(s),
+            origin_peer_id: Some(o),
+            reported_by: Some(r),
+            frozen_at: a.frozen_at,
+            changed: a.changed,
+        },
+    )
+}
+
+fn alert_of(a: fb::MassChangeAlert<'_>) -> MassChangeAlert {
+    let v = |x: Option<flatbuffers::Vector<'_, u8>>| x.map(|x| x.bytes().to_vec()).unwrap_or_default();
+    MassChangeAlert {
+        suspect_root: v(a.suspect_root()),
+        origin_peer_id: v(a.origin_peer_id()),
+        reported_by: v(a.reported_by()),
+        frozen_at: a.frozen_at(),
+        changed: a.changed(),
+    }
 }
 
 /// Hashes par `ReleaseBlocks` ou par page de `ListBlocks`, au plus.
@@ -467,6 +522,10 @@ pub enum Response {
         used_bytes: u64,
         /// Descripteur scellé de `current_root` ; vide : aucun.
         current_root_seal: Vec<u8>,
+        /// Blocage en cours (`protocols.historique-versions#blocage`).
+        alert: Option<MassChangeAlert>,
+        /// Dernière racine massive acceptée par l'Utilisateur ; vide : aucune.
+        approved_root: Vec<u8>,
     },
     FragmentReceipt {
         hash: Vec<u8>,
@@ -550,6 +609,8 @@ pub enum Response {
     },
     /// Réponse à `GetUsage`.
     Usage(UsageReport),
+    /// Refus `SpaceFrozen` : espace bloqué après une modification massive.
+    SpaceFrozen(MassChangeAlert),
 }
 
 // ------------------------------------------------------------------ codage
@@ -1058,6 +1119,15 @@ pub fn encode_request(r: &Request) -> Vec<u8> {
             );
             (fb::RequestBody::GetUsage, o.as_union_value())
         }
+        Body::FreezeSpace { suspect_root, changed } => {
+            let r = (!suspect_root.is_empty()).then(|| b.create_vector(suspect_root));
+            let o = fb::FreezeSpace::create(&mut b, &fb::FreezeSpaceArgs { suspect_root: r, changed: *changed });
+            (fb::RequestBody::FreezeSpace, o.as_union_value())
+        }
+        Body::UnfreezeSpace { approve } => {
+            let o = fb::UnfreezeSpace::create(&mut b, &fb::UnfreezeSpaceArgs { approve: *approve });
+            (fb::RequestBody::UnfreezeSpace, o.as_union_value())
+        }
     };
     let root = fb::BlockRequest::create(
         &mut b,
@@ -1410,6 +1480,17 @@ pub fn decode_request(buf: &[u8]) -> Result<Request, Refusal> {
             };
             Body::GetUsage { subject, latency_ms: x.latency_ms() }
         }
+        fb::RequestBody::FreezeSpace => {
+            let x = r.body_as_freeze_space().ok_or(m)?;
+            let suspect_root = bytes(x.suspect_root());
+            if !suspect_root.is_empty() && suspect_root.len() != 32 {
+                return Err(m);
+            }
+            Body::FreezeSpace { suspect_root, changed: x.changed() }
+        }
+        fb::RequestBody::UnfreezeSpace => Body::UnfreezeSpace {
+            approve: r.body_as_unfreeze_space().ok_or(m)?.approve(),
+        },
         _ => return Err(m),
     };
     Ok(Request { credential, body })
@@ -1439,9 +1520,13 @@ pub fn encode_response(r: &Response) -> Vec<u8> {
             quota_bytes,
             used_bytes,
             current_root_seal,
+            alert,
+            approved_root,
         } => {
             let c = b.create_vector(current_root);
             let z = (!current_root_seal.is_empty()).then(|| b.create_vector(current_root_seal));
+            let al = alert.as_ref().map(|a| alert_fb(&mut b, a));
+            let ap = (!approved_root.is_empty()).then(|| b.create_vector(approved_root));
             let o = fb::RootState::create(
                 &mut b,
                 &fb::RootStateArgs {
@@ -1450,6 +1535,8 @@ pub fn encode_response(r: &Response) -> Vec<u8> {
                     quota_bytes: *quota_bytes,
                     used_bytes: *used_bytes,
                     current_root_seal: z,
+                    alert: al,
+                    approved_root: ap,
                 },
             );
             (fb::ResponseBody::RootState, o.as_union_value())
@@ -1585,6 +1672,7 @@ pub fn encode_response(r: &Response) -> Vec<u8> {
                 .map(|v| {
                     let root = b.create_vector(&v.root);
                     let seal = (!v.root_seal.is_empty()).then(|| b.create_vector(&v.root_seal));
+                    let by = (!v.committed_by.is_empty()).then(|| b.create_vector(&v.committed_by));
                     fb::RootVersion::create(
                         &mut b,
                         &fb::RootVersionArgs {
@@ -1592,6 +1680,7 @@ pub fn encode_response(r: &Response) -> Vec<u8> {
                             root_seal: seal,
                             valid_from: v.valid_from,
                             replaced_at: v.replaced_at,
+                            committed_by: by,
                         },
                     )
                 })
@@ -1677,6 +1766,18 @@ pub fn encode_response(r: &Response) -> Vec<u8> {
                 &fb::FailureArgs {
                     code: fb::ErrorCode::Migrated,
                     migration_notice: Some(n),
+                    ..Default::default()
+                },
+            );
+            (fb::ResponseBody::Failure, o.as_union_value())
+        }
+        Response::SpaceFrozen(a) => {
+            let al = alert_fb(&mut b, a);
+            let o = fb::Failure::create(
+                &mut b,
+                &fb::FailureArgs {
+                    code: fb::ErrorCode::SpaceFrozen,
+                    mass_change: Some(al),
                     ..Default::default()
                 },
             );
@@ -1807,6 +1908,8 @@ pub fn decode_response(buf: &[u8]) -> Result<Response, Refusal> {
                 Response::Migrated {
                     notice: bytes(f.migration_notice()),
                 }
+            } else if f.code() == fb::ErrorCode::SpaceFrozen {
+                Response::SpaceFrozen(f.mass_change().map(alert_of).unwrap_or_default())
             } else if f.code() == fb::ErrorCode::SaltRotated {
                 Response::SaltRotated {
                     new_salt: bytes(f.new_salt()),
@@ -1827,6 +1930,8 @@ pub fn decode_response(buf: &[u8]) -> Result<Response, Refusal> {
                 quota_bytes: s.quota_bytes(),
                 used_bytes: s.used_bytes(),
                 current_root_seal: bytes(s.current_root_seal()),
+                alert: s.alert().map(alert_of),
+                approved_root: bytes(s.approved_root()),
             }
         }
         fb::ResponseBody::FragmentReceipt => {
@@ -1909,6 +2014,7 @@ pub fn decode_response(buf: &[u8]) -> Result<Response, Refusal> {
                                 root_seal: bytes(e.root_seal()),
                                 valid_from: e.valid_from(),
                                 replaced_at: e.replaced_at(),
+                                committed_by: bytes(e.committed_by()),
                             })
                             .collect()
                     })

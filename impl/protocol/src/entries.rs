@@ -186,6 +186,11 @@ pub struct UserPlain {
     pub pseudo: String,
     /// Appareils nommés (`securite.incidents-compromissions#nouvel-appareil`).
     pub devices: Vec<DeviceRec>,
+    /// Seuil de modification massive commun aux appareils
+    /// (`protocols.historique-versions#seuil`) ; 0 : 100.
+    pub mass_change_threshold: u32,
+    /// Dernière modification du seuil : la plus récente l'emporte.
+    pub mass_change_threshold_at: u64,
 }
 
 fn encode_user_plain(u: &UserPlain) -> Vec<u8> {
@@ -253,6 +258,8 @@ fn encode_user_plain(u: &UserPlain) -> Vec<u8> {
             contacts: None,
             padding: None,
             devices,
+            mass_change_threshold: u.mass_change_threshold,
+            mass_change_threshold_at: u.mass_change_threshold_at,
         },
     );
     b.finish_minimal(p);
@@ -364,7 +371,34 @@ pub fn open_user_entry(priv_user: &[u8; 32], envelope: &[u8]) -> Result<UserPlai
                     .collect()
             })
             .unwrap_or_default(),
+        mass_change_threshold: p.mass_change_threshold(),
+        mass_change_threshold_at: p.mass_change_threshold_at(),
     })
+}
+
+/// Seuil de modification massive par défaut
+/// (`protocols.historique-versions#seuil`).
+pub const MASS_CHANGE_DEFAULT: u32 = 100;
+/// Seuil le plus bas que l'Utilisateur peut régler.
+pub const MASS_CHANGE_MIN: u32 = 10;
+
+/// Seuil en vigueur pour une valeur publiée (0 : défaut ; jamais sous le
+/// minimum).
+pub fn mass_change_threshold(published: u32) -> u32 {
+    if published == 0 {
+        MASS_CHANGE_DEFAULT
+    } else {
+        published.max(MASS_CHANGE_MIN)
+    }
+}
+
+/// Fusion du seuil entre appareils : `(valeur, date)` la plus récente.
+pub fn merge_mass_change(mine: (u32, u64), published: (u32, u64)) -> (u32, u64) {
+    if published.1 > mine.1 {
+        published
+    } else {
+        mine
+    }
 }
 
 /// `(multiaddrs du champ addrs, (ip, port) direct)` d'une entrée Node.

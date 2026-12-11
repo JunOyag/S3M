@@ -36,6 +36,8 @@ impl<'a> UserEntryPlaintext<'a> {
   pub const VT_CONTACTS: flatbuffers::VOffsetT = 18;
   pub const VT_PADDING: flatbuffers::VOffsetT = 20;
   pub const VT_DEVICES: flatbuffers::VOffsetT = 22;
+  pub const VT_MASS_CHANGE_THRESHOLD: flatbuffers::VOffsetT = 24;
+  pub const VT_MASS_CHANGE_THRESHOLD_AT: flatbuffers::VOffsetT = 26;
 
   #[inline]
   pub unsafe fn init_from_table(table: flatbuffers::Table<'a>) -> Self {
@@ -47,6 +49,8 @@ impl<'a> UserEntryPlaintext<'a> {
     args: &'args UserEntryPlaintextArgs<'args>
   ) -> flatbuffers::WIPOffset<UserEntryPlaintext<'bldr>> {
     let mut builder = UserEntryPlaintextBuilder::new(_fbb);
+    builder.add_mass_change_threshold_at(args.mass_change_threshold_at);
+    builder.add_mass_change_threshold(args.mass_change_threshold);
     if let Some(x) = args.devices { builder.add_devices(x); }
     if let Some(x) = args.padding { builder.add_padding(x); }
     if let Some(x) = args.contacts { builder.add_contacts(x); }
@@ -131,6 +135,20 @@ impl<'a> UserEntryPlaintext<'a> {
     // which contains a valid value in this slot
     unsafe { self._tab.get::<flatbuffers::ForwardsUOffset<flatbuffers::Vector<'a, flatbuffers::ForwardsUOffset<DeviceRecord>>>>(UserEntryPlaintext::VT_DEVICES, None)}
   }
+  #[inline]
+  pub fn mass_change_threshold(&self) -> u32 {
+    // Safety:
+    // Created from valid Table for this object
+    // which contains a valid value in this slot
+    unsafe { self._tab.get::<u32>(UserEntryPlaintext::VT_MASS_CHANGE_THRESHOLD, Some(0)).unwrap()}
+  }
+  #[inline]
+  pub fn mass_change_threshold_at(&self) -> u64 {
+    // Safety:
+    // Created from valid Table for this object
+    // which contains a valid value in this slot
+    unsafe { self._tab.get::<u64>(UserEntryPlaintext::VT_MASS_CHANGE_THRESHOLD_AT, Some(0)).unwrap()}
+  }
 }
 
 impl flatbuffers::Verifiable for UserEntryPlaintext<'_> {
@@ -150,6 +168,8 @@ impl flatbuffers::Verifiable for UserEntryPlaintext<'_> {
      .visit_field::<flatbuffers::ForwardsUOffset<flatbuffers::Vector<'_, flatbuffers::ForwardsUOffset<ContactRecord>>>>("contacts", Self::VT_CONTACTS, false)?
      .visit_field::<flatbuffers::ForwardsUOffset<flatbuffers::Vector<'_, u8>>>("padding", Self::VT_PADDING, false)?
      .visit_field::<flatbuffers::ForwardsUOffset<flatbuffers::Vector<'_, flatbuffers::ForwardsUOffset<DeviceRecord>>>>("devices", Self::VT_DEVICES, false)?
+     .visit_field::<u32>("mass_change_threshold", Self::VT_MASS_CHANGE_THRESHOLD, false)?
+     .visit_field::<u64>("mass_change_threshold_at", Self::VT_MASS_CHANGE_THRESHOLD_AT, false)?
      .finish();
     Ok(())
   }
@@ -165,6 +185,8 @@ pub struct UserEntryPlaintextArgs<'a> {
     pub contacts: Option<flatbuffers::WIPOffset<flatbuffers::Vector<'a, flatbuffers::ForwardsUOffset<ContactRecord<'a>>>>>,
     pub padding: Option<flatbuffers::WIPOffset<flatbuffers::Vector<'a, u8>>>,
     pub devices: Option<flatbuffers::WIPOffset<flatbuffers::Vector<'a, flatbuffers::ForwardsUOffset<DeviceRecord<'a>>>>>,
+    pub mass_change_threshold: u32,
+    pub mass_change_threshold_at: u64,
 }
 impl<'a> Default for UserEntryPlaintextArgs<'a> {
   #[inline]
@@ -180,6 +202,8 @@ impl<'a> Default for UserEntryPlaintextArgs<'a> {
       contacts: None,
       padding: None,
       devices: None,
+      mass_change_threshold: 0,
+      mass_change_threshold_at: 0,
     }
   }
 }
@@ -230,6 +254,14 @@ impl<'a: 'b, 'b> UserEntryPlaintextBuilder<'a, 'b> {
     self.fbb_.push_slot_always::<flatbuffers::WIPOffset<_>>(UserEntryPlaintext::VT_DEVICES, devices);
   }
   #[inline]
+  pub fn add_mass_change_threshold(&mut self, mass_change_threshold: u32) {
+    self.fbb_.push_slot::<u32>(UserEntryPlaintext::VT_MASS_CHANGE_THRESHOLD, mass_change_threshold, 0);
+  }
+  #[inline]
+  pub fn add_mass_change_threshold_at(&mut self, mass_change_threshold_at: u64) {
+    self.fbb_.push_slot::<u64>(UserEntryPlaintext::VT_MASS_CHANGE_THRESHOLD_AT, mass_change_threshold_at, 0);
+  }
+  #[inline]
   pub fn new(_fbb: &'b mut flatbuffers::FlatBufferBuilder<'a>) -> UserEntryPlaintextBuilder<'a, 'b> {
     let start = _fbb.start_table();
     UserEntryPlaintextBuilder {
@@ -257,6 +289,8 @@ impl core::fmt::Debug for UserEntryPlaintext<'_> {
       ds.field("contacts", &self.contacts());
       ds.field("padding", &self.padding());
       ds.field("devices", &self.devices());
+      ds.field("mass_change_threshold", &self.mass_change_threshold());
+      ds.field("mass_change_threshold_at", &self.mass_change_threshold_at());
       ds.finish()
   }
 }

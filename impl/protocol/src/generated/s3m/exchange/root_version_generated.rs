@@ -29,6 +29,7 @@ impl<'a> RootVersion<'a> {
   pub const VT_ROOT_SEAL: flatbuffers::VOffsetT = 6;
   pub const VT_VALID_FROM: flatbuffers::VOffsetT = 8;
   pub const VT_REPLACED_AT: flatbuffers::VOffsetT = 10;
+  pub const VT_COMMITTED_BY: flatbuffers::VOffsetT = 12;
 
   #[inline]
   pub unsafe fn init_from_table(table: flatbuffers::Table<'a>) -> Self {
@@ -42,6 +43,7 @@ impl<'a> RootVersion<'a> {
     let mut builder = RootVersionBuilder::new(_fbb);
     builder.add_replaced_at(args.replaced_at);
     builder.add_valid_from(args.valid_from);
+    if let Some(x) = args.committed_by { builder.add_committed_by(x); }
     if let Some(x) = args.root_seal { builder.add_root_seal(x); }
     if let Some(x) = args.root { builder.add_root(x); }
     builder.finish()
@@ -76,6 +78,13 @@ impl<'a> RootVersion<'a> {
     // which contains a valid value in this slot
     unsafe { self._tab.get::<u64>(RootVersion::VT_REPLACED_AT, Some(0)).unwrap()}
   }
+  #[inline]
+  pub fn committed_by(&self) -> Option<flatbuffers::Vector<'a, u8>> {
+    // Safety:
+    // Created from valid Table for this object
+    // which contains a valid value in this slot
+    unsafe { self._tab.get::<flatbuffers::ForwardsUOffset<flatbuffers::Vector<'a, u8>>>(RootVersion::VT_COMMITTED_BY, None)}
+  }
 }
 
 impl flatbuffers::Verifiable for RootVersion<'_> {
@@ -89,6 +98,7 @@ impl flatbuffers::Verifiable for RootVersion<'_> {
      .visit_field::<flatbuffers::ForwardsUOffset<flatbuffers::Vector<'_, u8>>>("root_seal", Self::VT_ROOT_SEAL, false)?
      .visit_field::<u64>("valid_from", Self::VT_VALID_FROM, false)?
      .visit_field::<u64>("replaced_at", Self::VT_REPLACED_AT, false)?
+     .visit_field::<flatbuffers::ForwardsUOffset<flatbuffers::Vector<'_, u8>>>("committed_by", Self::VT_COMMITTED_BY, false)?
      .finish();
     Ok(())
   }
@@ -98,6 +108,7 @@ pub struct RootVersionArgs<'a> {
     pub root_seal: Option<flatbuffers::WIPOffset<flatbuffers::Vector<'a, u8>>>,
     pub valid_from: u64,
     pub replaced_at: u64,
+    pub committed_by: Option<flatbuffers::WIPOffset<flatbuffers::Vector<'a, u8>>>,
 }
 impl<'a> Default for RootVersionArgs<'a> {
   #[inline]
@@ -107,6 +118,7 @@ impl<'a> Default for RootVersionArgs<'a> {
       root_seal: None,
       valid_from: 0,
       replaced_at: 0,
+      committed_by: None,
     }
   }
 }
@@ -133,6 +145,10 @@ impl<'a: 'b, 'b> RootVersionBuilder<'a, 'b> {
     self.fbb_.push_slot::<u64>(RootVersion::VT_REPLACED_AT, replaced_at, 0);
   }
   #[inline]
+  pub fn add_committed_by(&mut self, committed_by: flatbuffers::WIPOffset<flatbuffers::Vector<'b , u8>>) {
+    self.fbb_.push_slot_always::<flatbuffers::WIPOffset<_>>(RootVersion::VT_COMMITTED_BY, committed_by);
+  }
+  #[inline]
   pub fn new(_fbb: &'b mut flatbuffers::FlatBufferBuilder<'a>) -> RootVersionBuilder<'a, 'b> {
     let start = _fbb.start_table();
     RootVersionBuilder {
@@ -154,6 +170,7 @@ impl core::fmt::Debug for RootVersion<'_> {
       ds.field("root_seal", &self.root_seal());
       ds.field("valid_from", &self.valid_from());
       ds.field("replaced_at", &self.replaced_at());
+      ds.field("committed_by", &self.committed_by());
       ds.finish()
   }
 }

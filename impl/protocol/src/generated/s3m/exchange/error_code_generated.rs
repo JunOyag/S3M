@@ -12,10 +12,10 @@ use super::*;
 #[deprecated(since = "2.0.0", note = "Use associated constants instead. This will no longer be generated in 2021.")]
 pub const ENUM_MIN_ERROR_CODE: u8 = 0;
 #[deprecated(since = "2.0.0", note = "Use associated constants instead. This will no longer be generated in 2021.")]
-pub const ENUM_MAX_ERROR_CODE: u8 = 9;
+pub const ENUM_MAX_ERROR_CODE: u8 = 10;
 #[deprecated(since = "2.0.0", note = "Use associated constants instead. This will no longer be generated in 2021.")]
 #[allow(non_camel_case_types)]
-pub const ENUM_VALUES_ERROR_CODE: [ErrorCode; 10] = [
+pub const ENUM_VALUES_ERROR_CODE: [ErrorCode; 11] = [
   ErrorCode::NotFound,
   ErrorCode::Unauthorized,
   ErrorCode::QuotaExceeded,
@@ -26,6 +26,7 @@ pub const ENUM_VALUES_ERROR_CODE: [ErrorCode; 10] = [
   ErrorCode::Maintenance,
   ErrorCode::Migrated,
   ErrorCode::SaltRotated,
+  ErrorCode::SpaceFrozen,
 ];
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
@@ -43,9 +44,10 @@ impl ErrorCode {
   pub const Maintenance: Self = Self(7);
   pub const Migrated: Self = Self(8);
   pub const SaltRotated: Self = Self(9);
+  pub const SpaceFrozen: Self = Self(10);
 
   pub const ENUM_MIN: u8 = 0;
-  pub const ENUM_MAX: u8 = 9;
+  pub const ENUM_MAX: u8 = 10;
   pub const ENUM_VALUES: &'static [Self] = &[
     Self::NotFound,
     Self::Unauthorized,
@@ -57,6 +59,7 @@ impl ErrorCode {
     Self::Maintenance,
     Self::Migrated,
     Self::SaltRotated,
+    Self::SpaceFrozen,
   ];
   /// Returns the variant's name or "" if unknown.
   pub fn variant_name(self) -> Option<&'static str> {
@@ -71,6 +74,7 @@ impl ErrorCode {
       Self::Maintenance => Some("Maintenance"),
       Self::Migrated => Some("Migrated"),
       Self::SaltRotated => Some("SaltRotated"),
+      Self::SpaceFrozen => Some("SpaceFrozen"),
       _ => None,
     }
   }

@@ -95,6 +95,8 @@ fn user_entry_is_accepted_and_opens_with_the_user_key_only() {
         }],
         pseudo: "Perso".into(),
         devices: vec![DeviceRec { device_id: [1; 16], peer_id: vec![2; 38], name: "PC bureau".into(), added_at: 5, updated_at: 6, deleted: false }],
+        mass_change_threshold: 250,
+        mass_change_threshold_at: 7,
     };
     let (key, env) =
         user_entry_envelope(&priv_user, &pub_user, 1_000, &proof(), &plain, &[2; 12]).unwrap();

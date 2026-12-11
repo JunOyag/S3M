@@ -131,6 +131,8 @@ pub mod s3m {
     pub use self::fragment_receipt_generated::*;
     mod freeze_for_migration_generated;
     pub use self::freeze_for_migration_generated::*;
+    mod freeze_space_generated;
+    pub use self::freeze_space_generated::*;
     mod get_block_generated;
     pub use self::get_block_generated::*;
     mod get_usage_generated;
@@ -151,6 +153,8 @@ pub mod s3m {
     pub use self::list_pending_generated::*;
     mod list_roots_generated;
     pub use self::list_roots_generated::*;
+    mod mass_change_alert_generated;
+    pub use self::mass_change_alert_generated::*;
     mod message_kind_generated;
     pub use self::message_kind_generated::*;
     mod messages_generated;
@@ -255,6 +259,8 @@ pub mod s3m {
     pub use self::stored_generated::*;
     mod tombstone_generated;
     pub use self::tombstone_generated::*;
+    mod unfreeze_space_generated;
+    pub use self::unfreeze_space_generated::*;
     mod usage_report_generated;
     pub use self::usage_report_generated::*;
     mod usage_series_generated;
