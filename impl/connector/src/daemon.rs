@@ -2444,7 +2444,7 @@ fn contact_action(sh: &Shared, name: &str, v: &Value) -> Result<Value, String> {
         let (added, skipped) = c.merge(&other);
         c.save(&sh.config.data_dir).map_err(|e| e.to_string())?;
         return Ok(
-            json!({ "ok": true, "message": format!("{added} contact(s) ajouté(s), {skipped} déjà présent(s)") }),
+            json!({ "ok": true, "message": format!("{added} contact(s) ajouté(s), {skipped} ignoré(s)") }),
         );
     }
     let msg = match name {
@@ -4408,7 +4408,7 @@ pub async fn start(
         names_known: load_names(&config).is_some().into(),
         names: Mutex::new(load_names(&config).unwrap_or_default()),
         shares: crate::share_ops::load(&config.data_dir),
-        contacts: Mutex::new(crate::contacts::Contacts::load(&config.data_dir)),
+        contacts: Mutex::new(crate::contacts::Contacts::load(&config.data_dir).for_identity(&pub_user)),
         share_client: crate::exchange::BlockClient::start().ok().map(Arc::new),
         started_at: clock(),
         tasks: Mutex::new(Vec::new()),
