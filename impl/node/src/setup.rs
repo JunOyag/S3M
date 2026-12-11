@@ -196,8 +196,8 @@ pub async fn run(config: &mut Config, switch: &Arc<Switch>) -> Result<(), String
         None,
     )
     .await;
-    println!("Node to configure (temporary identity {temp}).");
-    println!("Pairing code: {code}");
+    println!("{}", s3m_protocol::i18n::tr(&format!("Nœud à configurer (identité temporaire {temp}).")));
+    println!("{}", s3m_protocol::i18n::tr(&format!("Code d'appairage : {code}")));
     match &server {
         Ok(s) => {
             let addrs: Vec<String> = s
@@ -207,10 +207,10 @@ pub async fn run(config: &mut Config, switch: &Arc<Switch>) -> Result<(), String
                 .iter()
                 .map(|a| format!("{a}/p2p/{temp}"))
                 .collect();
-            println!("Remote configuration: {}", addrs.join(" "));
+            println!("{}", s3m_protocol::i18n::tr(&format!("Configuration à distance : {}", addrs.join(" "))));
             state.lock().unwrap().listen = addrs;
         }
-        Err(e) => eprintln!("remote configuration unavailable: {e}"),
+        Err(e) => eprintln!("{}", s3m_protocol::i18n::tr(&format!("configuration à distance indisponible : {e}"))),
     }
     let _ = rx.await;
     // Laisse partir la réponse à « confirm » avant de fermer le canal.

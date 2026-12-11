@@ -151,5 +151,5 @@ fn popup(title: &str, text: &str) {
 
 #[cfg(not(windows))]
 fn popup(title: &str, text: &str) {
-    eprintln!("{}: {}", s3m_protocol::i18n::english(title), s3m_protocol::i18n::english(text));
+    eprintln!("{}: {}", s3m_protocol::i18n::tr(title), s3m_protocol::i18n::tr(text));
 }
