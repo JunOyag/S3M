@@ -299,6 +299,8 @@ entries:
       - drive::presealed_content_is_reused_and_superseded_content_released
       - daemon::partners_stay_online_in_the_dashboard_during_a_cycle
     notes: >-
+      2026-12-11 : #unite-allocation livré (section « Espace » du Connecteur en taille et en blocs de 64 Kio, « 320 Mio (5 120 blocs) », avec l'explication des petits fichiers) ; écrans #flux livrés avec protocols.mesures-flux (flux.html commun, mode expert).
+
       2026-12-10 : #acces-web livré (choix « Web » dans l'assistant et les Paramètres ; suffixe « (accès web uniquement) » traduit dans le titre du tableau de bord, en français dans le sous-menu de l'icône comme le reste du menu ; « Ouvrir les fichiers » ouvre l'Explorateur) ; « Toujours libérer l'espace » coché, grisé et désactivé hors dossier synchronisé (option de formulaire `inactifs`), décoché au passage en dossier, sans effet ailleurs ; #espace-de-secours-ecrans livré (Nœud : taux de réserve, volume en Mio/Gio dans l'aide, place libre, alerte de dépassement ; Connecteur : « Blocs non repris par votre Nœud », fenêtre Détails « 128 Ko (2 blocs) »).
 
       2026-12-02 : cache de blocs bruts du Connecteur (chiffrés, plage lue
