@@ -1712,11 +1712,26 @@ entries:
       - rollback::the_whole_space_goes_back_and_a_node_rollback_is_refused
       - exchange::attached_connector_reads_writes_and_commits_with_conflict_detection
       - exchange::every_request_and_response_roundtrips
+      - mass_change::a_mass_change_is_held_by_the_other_devices_restored_then_approved
+      - mass_change::a_remote_mass_change_freezes_the_space_and_names_the_origin_device
+      - mass_change::a_restore_goes_through_the_freeze_which_stays_until_lifted
+      - mass_change::the_origin_device_may_approve_and_the_root_is_not_frozen_again
+      - mass_change::a_held_local_change_freezes_then_its_next_commit_is_approved
+      - mass_change::the_freeze_and_the_committing_device_survive_a_restart
+      - mass_change::freeze_messages_roundtrip
+      - mass_change::threshold_defaults_floors_and_merges_by_date
     notes: >-
       node : historique des racines (exchange.rs, ListRoots / PurgeRoots,
       conservation history_days). connector : blocs remplacés gardés
       (drive.rs held, mature_held), versions et restauration (explorer.rs,
       explorer.js), purge et garde-fou de modification massive (daemon.rs).
+      Ajout du 2026-12-11 (#modification-massive) : protocol FreezeSpace /
+      UnfreezeSpace, MassChangeAlert, RootVersion.committed_by, seuil dans
+      l'entrée User ; node space_guard.rs (blocage écrit avant la réponse,
+      retour arrière admis pendant le blocage, Info au blocage) ; connector
+      contrôle avant adoption (follow_remote_root), blocage par le garde-fou
+      local, alerte nommant le poste d'origine, décisions et seuil
+      (mass_change_action).
   network.AlertEntry:
     kind: schema
     status: done

@@ -49,9 +49,10 @@ L'historique est gardé dans l'état du Nœud, pas dans son snapshot.
   plus anciennes » ou « Purger tout l'historique » (confirmation) :
   `PurgeRoots`, puis libération des blocs gardés qui ne sont plus atteints.
   « Libérer les anciennes versions » ne touche jamais l'historique.
-- **Garde-fou** : au moins 100 fichiers existants modifiés dans une même
-  synchronisation suspendent l'envoi et préviennent l'Utilisateur
-  (rançongiciel ?) ; sa reprise vaut accord pour cette synchronisation.
+- **Garde-fou** : au moins *seuil* fichiers existants modifiés ou
+  supprimés dans une même synchronisation suspendent l'envoi et bloquent
+  l'espace ([modification massive](#modification-massive)) ; la reprise vaut
+  accord pour cette synchronisation.
 
 ## Retour arrière {: #retour-arriere }
 
@@ -67,9 +68,100 @@ L'historique est gardé dans l'état du Nœud, pas dans son snapshot.
   qui falsifierait aussi son historique n'est pas détecté : risque assumé
   (§3.12).
 
+## Modification massive : blocage et alerte {: #modification-massive }
+
+Ajout du 2026-12-11. Un bug ou une erreur humaine qui modifie ou supprime
+beaucoup de fichiers d'un coup ne doit pas se propager à tous les appareils
+de l'Utilisateur. Le garde-fou du Connecteur qui écrit ne suffit pas : c'est
+précisément ce poste qui peut être défaillant. Les **autres appareils**
+contrôlent donc aussi chaque nouvelle version avant de l'adopter, et le
+**Nœud** bloque l'espace pour tous.
+
+### Seuil {: #seuil }
+
+*Seuil* : nombre de fichiers et dossiers existants modifiés ou supprimés
+(les ajouts ne comptent pas) à partir duquel une modification est massive.
+100 par défaut, réglable par l'Utilisateur (page Fichiers et
+synchronisation, 10 au moins). Le réglage est commun à tous ses appareils :
+porté par l'entrée User (`mass_change_threshold`, `mass_change_threshold_at`
+de [`network.UserEntryPlaintext`](../02-schemas/network/UserEntryPlaintext.md),
+chiffrés sous `K_self`), le plus récent l'emporte ; 0 : 100.
+
+### Détection {: #detection }
+
+- **Sur le poste qui écrit** : le garde-fou ci-dessus suspend l'envoi et
+  envoie `FreezeSpace` sans racine : le poste d'origine est le demandeur.
+- **Sur les autres appareils** : un appareil au repos qui va adopter une
+  racine écrite ailleurs ([`protocols.write-queue#appareil-au-repos`](write-queue.md#appareil-au-repos))
+  compare d'abord les deux versions (il les déchiffre ; le Nœud ne le peut
+  pas). Au-delà du seuil, il ne l'adopte pas et envoie
+  `FreezeSpace { suspect_root }` avec le nombre d'éléments touchés. Il
+  l'adopte sans contrôle si elle est `RootState.approved_root`, ou si
+  l'espace est bloqué et qu'elle n'est pas la racine suspecte (retour
+  arrière décidé par l'Utilisateur).
+
+### Blocage par le Nœud {: #blocage }
+
+Requêtes Connecteur → son Nœud (`UserCredential`), réponse `RootState` :
+
+| Requête | Règle |
+|---|---|
+| `FreezeSpace { suspect_root, changed }` | sans effet si l'espace est déjà bloqué, si `suspect_root` n'est pas la racine courante, ou si elle est `approved_root` ; sinon bloque. Poste d'origine : celui qui a validé `suspect_root`, ou le demandeur si `suspect_root` est vide |
+| `UnfreezeSpace { approve }` | lève le blocage ; avec `approve`, la racine suspecte devient `approved_root` (racine vide : la prochaine racine validée par le poste d'origine le devient) |
+
+- Le Nœud retient pour chaque racine validée le `PeerId` de l'appareil qui
+  l'a validée (`RootVersion.committed_by`) et le blocage (`MassChangeAlert` :
+  racine suspecte, poste d'origine, demandeur, date, nombre d'éléments),
+  le blocage écrit sur disque avant la réponse (`space_guards.json`),
+  l'appareil de chaque validation dans son journal de validations : un
+  redémarrage ne lève rien.
+- Espace bloqué : `RootState.alert` le décrit à chaque réponse ; tout
+  `CommitRoot` qui changerait la racine est refusé (`Failure`
+  `SpaceFrozen`, avec l'alerte), **sauf un retour arrière** vers une
+  version de l'historique, accepté quelle que soit la base. Le blocage
+  reste en place après un retour arrière, le temps de nettoyer le poste
+  d'origine.
+- Le Nœud envoie aussi un `Info` adressé à l'Utilisateur
+  ([`protocols.canal-noeud`](canal-noeud.md#messages)) avec l'empreinte du
+  poste d'origine ([`deploiement.pseudos`](../07-deploiement/pseudos.md)),
+  que chaque Connecteur remplace par le nom de l'appareil
+  ([`network.DeviceRecord`](../02-schemas/network/DeviceRecord.md)).
+
+### Alerte et décision {: #decision }
+
+Chaque appareil relève la racine toutes les 30 s (appareil au repos) ou à
+chaque synchronisation (refus `SpaceFrozen`) : tous affichent l'alerte —
+bandeau, notification de la barre des tâches — en nommant le poste
+d'origine, en moins de 30 s environ quand ils sont en ligne. Sur
+n'importe quel appareil, **poste d'origine compris** :
+
+- **« C'est normal »** : `UnfreezeSpace { approve: true }` ; les autres
+  appareils adoptent la version sans nouveau contrôle.
+- **« Garder le blocage »**, puis **« Restaurer à la date… »** : retour
+  arrière ci-dessus, aussitôt effectif sur l'appareil qui restaure ; les
+  autres l'adoptent à leur relève suivante (~30 s). **« Lever le blocage »**
+  (`approve: false`) une fois le poste d'origine nettoyé.
+
+Le passage par le Nœud, et non par l'annuaire, assure la convergence : la
+racine et l'historique ne sont gardés que par lui.
+
+### Limites {: #limites-blocage }
+
+- Sans historique (`history_days` = 0, purgé ou expiré), le retour arrière
+  n'est pas possible : seul le blocage protège les autres appareils.
+- Un appareil qui a des modifications en attente ne peut pas restaurer
+  pendant le blocage : la restauration se fait depuis un autre appareil, ou
+  après avoir écarté ces modifications.
+- Un appareil unique n'a que le garde-fou local.
+- Le poste d'origine peut valider : la protection vise les bugs et les
+  erreurs, pas un attaquant qui contrôle ce poste.
+
 ## Références
 
 - `protocols.echange-blocs` — Protocole d'Échange de Blocs
 - `crypto.k-self` — K_self — Récupération depuis la Seed
 - `protocols.write-queue` — Écriture Hors-Ligne — WriteQueue
 - `protocols.acces-applicatif` — Accès Applicatif — Lecteur Monté natif
+- `protocols.canal-noeud` — Canal Nœud ↔ Utilisateurs
+- `network.DeviceRecord` — DeviceRecord
+- `network.UserEntryPlaintext` — UserEntryPlaintext

@@ -90,6 +90,10 @@ distantes »). Exceptions :
   prochaine synchronisation, par la résolution de conflit.
 - **Racine locale changée entre la lecture et l'adoption** : la relève
   suivante recommence.
+- **Modification massive** (ajout du 2026-12-11) : avant d'adopter, l'appareil
+  compte les éléments modifiés ou supprimés ; au-delà du seuil, il n'adopte
+  pas et fait bloquer l'espace
+  ([`protocols.historique-versions#modification-massive`](historique-versions.md#modification-massive)).
 
 ## Taille limite {: #taille-limite }
 

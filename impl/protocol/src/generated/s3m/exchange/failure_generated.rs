@@ -28,6 +28,7 @@ impl<'a> Failure<'a> {
   pub const VT_CODE: flatbuffers::VOffsetT = 4;
   pub const VT_MIGRATION_NOTICE: flatbuffers::VOffsetT = 6;
   pub const VT_NEW_SALT: flatbuffers::VOffsetT = 8;
+  pub const VT_MASS_CHANGE: flatbuffers::VOffsetT = 10;
 
   #[inline]
   pub unsafe fn init_from_table(table: flatbuffers::Table<'a>) -> Self {
@@ -39,6 +40,7 @@ impl<'a> Failure<'a> {
     args: &'args FailureArgs<'args>
   ) -> flatbuffers::WIPOffset<Failure<'bldr>> {
     let mut builder = FailureBuilder::new(_fbb);
+    if let Some(x) = args.mass_change { builder.add_mass_change(x); }
     if let Some(x) = args.new_salt { builder.add_new_salt(x); }
     if let Some(x) = args.migration_notice { builder.add_migration_notice(x); }
     builder.add_code(args.code);
@@ -67,6 +69,13 @@ impl<'a> Failure<'a> {
     // which contains a valid value in this slot
     unsafe { self._tab.get::<flatbuffers::ForwardsUOffset<flatbuffers::Vector<'a, u8>>>(Failure::VT_NEW_SALT, None)}
   }
+  #[inline]
+  pub fn mass_change(&self) -> Option<MassChangeAlert<'a>> {
+    // Safety:
+    // Created from valid Table for this object
+    // which contains a valid value in this slot
+    unsafe { self._tab.get::<flatbuffers::ForwardsUOffset<MassChangeAlert>>(Failure::VT_MASS_CHANGE, None)}
+  }
 }
 
 impl flatbuffers::Verifiable for Failure<'_> {
@@ -79,6 +88,7 @@ impl flatbuffers::Verifiable for Failure<'_> {
      .visit_field::<ErrorCode>("code", Self::VT_CODE, false)?
      .visit_field::<flatbuffers::ForwardsUOffset<flatbuffers::Vector<'_, u8>>>("migration_notice", Self::VT_MIGRATION_NOTICE, false)?
      .visit_field::<flatbuffers::ForwardsUOffset<flatbuffers::Vector<'_, u8>>>("new_salt", Self::VT_NEW_SALT, false)?
+     .visit_field::<flatbuffers::ForwardsUOffset<MassChangeAlert>>("mass_change", Self::VT_MASS_CHANGE, false)?
      .finish();
     Ok(())
   }
@@ -87,6 +97,7 @@ pub struct FailureArgs<'a> {
     pub code: ErrorCode,
     pub migration_notice: Option<flatbuffers::WIPOffset<flatbuffers::Vector<'a, u8>>>,
     pub new_salt: Option<flatbuffers::WIPOffset<flatbuffers::Vector<'a, u8>>>,
+    pub mass_change: Option<flatbuffers::WIPOffset<MassChangeAlert<'a>>>,
 }
 impl<'a> Default for FailureArgs<'a> {
   #[inline]
@@ -95,6 +106,7 @@ impl<'a> Default for FailureArgs<'a> {
       code: ErrorCode::NotFound,
       migration_notice: None,
       new_salt: None,
+      mass_change: None,
     }
   }
 }
@@ -117,6 +129,10 @@ impl<'a: 'b, 'b> FailureBuilder<'a, 'b> {
     self.fbb_.push_slot_always::<flatbuffers::WIPOffset<_>>(Failure::VT_NEW_SALT, new_salt);
   }
   #[inline]
+  pub fn add_mass_change(&mut self, mass_change: flatbuffers::WIPOffset<MassChangeAlert<'b >>) {
+    self.fbb_.push_slot_always::<flatbuffers::WIPOffset<MassChangeAlert>>(Failure::VT_MASS_CHANGE, mass_change);
+  }
+  #[inline]
   pub fn new(_fbb: &'b mut flatbuffers::FlatBufferBuilder<'a>) -> FailureBuilder<'a, 'b> {
     let start = _fbb.start_table();
     FailureBuilder {
@@ -137,6 +153,7 @@ impl core::fmt::Debug for Failure<'_> {
       ds.field("code", &self.code());
       ds.field("migration_notice", &self.migration_notice());
       ds.field("new_salt", &self.new_salt());
+      ds.field("mass_change", &self.mass_change());
       ds.finish()
   }
 }

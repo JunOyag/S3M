@@ -27,6 +27,10 @@ pub struct RootRecord {
     /// Descripteur scellé fourni (hex) ; vide : aucun.
     pub seal: String,
     pub at: u64,
+    /// `PeerId` (hex) de l'appareil qui l'a validée ; vide : inconnu
+    /// (`protocols.historique-versions#blocage`).
+    #[serde(default)]
+    pub by: String,
 }
 
 /// Journal dans le répertoire de données du Nœud.
@@ -38,6 +42,11 @@ pub struct RootLog {
 impl RootLog {
     pub fn new(dir: &Path) -> Self {
         Self { dir: dir.to_path_buf() }
+    }
+
+    /// Répertoire de données du Nœud.
+    pub fn dir(&self) -> &Path {
+        &self.dir
     }
 
     /// Ajoute une validation et attend qu'elle soit sur disque.

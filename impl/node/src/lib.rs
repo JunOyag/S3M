@@ -33,6 +33,7 @@ pub mod quota_sync;
 pub mod recovery;
 pub mod restore;
 pub mod root_log;
+pub mod space_guard;
 pub mod salt_rotation;
 pub mod rir;
 pub mod self_repair;

@@ -138,7 +138,7 @@ fn released_blocks_outlive_the_history_unless_it_is_purged() {
     let h = s3m_core::symmetric_suite::hash_sha256(&b);
     s.store.put(s3m_node::chunk_store::Space::UserBlock, &USER, &h, &b).unwrap();
     s.release_user_blocks(&USER, &[h], 1_000);
-    s.root_history.entry(USER).or_default().push(s3m_protocol::exchange::RootVersion { root: vec![1; 32], root_seal: vec![], valid_from: 800, replaced_at: 900 });
+    s.root_history.entry(USER).or_default().push(s3m_protocol::exchange::RootVersion { root: vec![1; 32], root_seal: vec![], valid_from: 800, replaced_at: 900, committed_by: vec![] });
     let service = s3m_node::service_lock::ServiceLock::new(s);
     let mut state = DispersalState::default();
     state.users.entry(hex::encode(USER)).or_default().pending.push(hex::encode(h));

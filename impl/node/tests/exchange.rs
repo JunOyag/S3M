@@ -102,6 +102,8 @@ fn attached_connector_reads_writes_and_commits_with_conflict_detection() {
         quota_bytes: 100,
         used_bytes: 60,
         current_root_seal: seal,
+        alert: None,
+        approved_root: vec![],
     };
     // Aucune racine connue (Utilisateur repris) : une base ancienne est
     // acceptée telle quelle, une seule fois ; le descripteur est gardé.
@@ -121,6 +123,7 @@ fn attached_connector_reads_writes_and_commits_with_conflict_detection() {
                 root_seal: vec![1; 47],
                 valid_from: NOW,
                 replaced_at: NOW,
+                committed_by: b"c".to_vec(),
             }],
             retention_s: 30 * 86_400,
         }

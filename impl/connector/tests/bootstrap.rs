@@ -83,6 +83,8 @@ fn user_envelope(attachments: &[([u8; 32], u64)], fs_root: &[u8], ts: u64) -> Ve
             contacts: None,
             padding: None,
             devices: None,
+            mass_change_threshold: 0,
+            mass_change_threshold_at: 0,
         },
     );
     fbb.finish_minimal(p);

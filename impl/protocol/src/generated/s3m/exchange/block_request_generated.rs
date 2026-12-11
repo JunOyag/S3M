@@ -790,6 +790,36 @@ impl<'a> BlockRequest<'a> {
     }
   }
 
+  #[inline]
+  #[allow(non_snake_case)]
+  pub fn body_as_freeze_space(&self) -> Option<FreezeSpace<'a>> {
+    if self.body_type() == RequestBody::FreezeSpace {
+      self.body().map(|t| {
+       // Safety:
+       // Created from a valid Table for this object
+       // Which contains a valid union in this slot
+       unsafe { FreezeSpace::init_from_table(t) }
+     })
+    } else {
+      None
+    }
+  }
+
+  #[inline]
+  #[allow(non_snake_case)]
+  pub fn body_as_unfreeze_space(&self) -> Option<UnfreezeSpace<'a>> {
+    if self.body_type() == RequestBody::UnfreezeSpace {
+      self.body().map(|t| {
+       // Safety:
+       // Created from a valid Table for this object
+       // Which contains a valid union in this slot
+       unsafe { UnfreezeSpace::init_from_table(t) }
+     })
+    } else {
+      None
+    }
+  }
+
 }
 
 impl flatbuffers::Verifiable for BlockRequest<'_> {
@@ -854,6 +884,8 @@ impl flatbuffers::Verifiable for BlockRequest<'_> {
           RequestBody::RotateAttachment => v.verify_union_variant::<flatbuffers::ForwardsUOffset<RotateAttachment>>("RequestBody::RotateAttachment", pos),
           RequestBody::FetchRotation => v.verify_union_variant::<flatbuffers::ForwardsUOffset<FetchRotation>>("RequestBody::FetchRotation", pos),
           RequestBody::GetUsage => v.verify_union_variant::<flatbuffers::ForwardsUOffset<GetUsage>>("RequestBody::GetUsage", pos),
+          RequestBody::FreezeSpace => v.verify_union_variant::<flatbuffers::ForwardsUOffset<FreezeSpace>>("RequestBody::FreezeSpace", pos),
+          RequestBody::UnfreezeSpace => v.verify_union_variant::<flatbuffers::ForwardsUOffset<UnfreezeSpace>>("RequestBody::UnfreezeSpace", pos),
           _ => Ok(()),
         }
      })?
@@ -1258,6 +1290,20 @@ impl core::fmt::Debug for BlockRequest<'_> {
         },
         RequestBody::GetUsage => {
           if let Some(x) = self.body_as_get_usage() {
+            ds.field("body", &x)
+          } else {
+            ds.field("body", &"InvalidFlatbuffer: Union discriminant does not match value.")
+          }
+        },
+        RequestBody::FreezeSpace => {
+          if let Some(x) = self.body_as_freeze_space() {
+            ds.field("body", &x)
+          } else {
+            ds.field("body", &"InvalidFlatbuffer: Union discriminant does not match value.")
+          }
+        },
+        RequestBody::UnfreezeSpace => {
+          if let Some(x) = self.body_as_unfreeze_space() {
             ds.field("body", &x)
           } else {
             ds.field("body", &"InvalidFlatbuffer: Union discriminant does not match value.")

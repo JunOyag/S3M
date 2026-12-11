@@ -39,9 +39,11 @@ fn samples() -> (Vec<Vec<u8>>, Vec<Vec<u8>>) {
             quota_bytes: 10,
             used_bytes: 5,
             current_root_seal: vec![2; 47],
+            alert: None,
+            approved_root: vec![],
         }),
         encode_response(&Response::RootList {
-            versions: vec![RootVersion { root: vec![3; 32], root_seal: vec![], valid_from: 1, replaced_at: 2 }],
+            versions: vec![RootVersion { root: vec![3; 32], root_seal: vec![], valid_from: 1, replaced_at: 2, committed_by: vec![] }],
             retention_s: 30,
         }),
         encode_response(&Response::BlockStatusAnswer { present: vec![1], pending: vec![0] }),

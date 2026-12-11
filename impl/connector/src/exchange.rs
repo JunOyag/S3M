@@ -62,6 +62,10 @@ pub enum ExchangeError {
     /// (`securite.rotation-attachement#transition`).
     #[error("clé d'attachement renouvelée")]
     SaltRotated(Vec<u8>),
+    /// Espace bloqué après une modification massive
+    /// (`protocols.historique-versions#blocage`).
+    #[error("espace bloqué après une modification massive")]
+    SpaceFrozen(s3m_protocol::exchange::MassChangeAlert),
 }
 
 // ------------------------------------------------------------------ codec
@@ -351,6 +355,18 @@ pub struct NodeSession {
     down: std::sync::Arc<std::sync::Mutex<Option<std::time::Instant>>>,
     /// Dernier avis de migration reçu de ce Nœud (`Failure` `Migrated`).
     migrated: std::sync::Arc<std::sync::Mutex<Option<Vec<u8>>>>,
+    /// Blocage de l'espace d'après la dernière réponse du Nœud
+    /// (`protocols.historique-versions#blocage`).
+    guard: std::sync::Arc<std::sync::Mutex<SpaceGuard>>,
+}
+
+/// Blocage de l'espace vu par ce Connecteur (`RootState`, `SpaceFrozen`).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SpaceGuard {
+    /// Blocage en cours.
+    pub alert: Option<s3m_protocol::exchange::MassChangeAlert>,
+    /// Dernière racine massive acceptée par l'Utilisateur.
+    pub approved_root: Vec<u8>,
 }
 
 /// Durée pendant laquelle un Nœud injoignable n'est plus appelé.
@@ -384,6 +400,7 @@ impl NodeSession {
             last_seal: Default::default(),
             down: Default::default(),
             migrated: Default::default(),
+            guard: Default::default(),
         })
     }
 
@@ -595,7 +612,40 @@ impl NodeSession {
         if let Ok(Response::SaltRotated { new_salt }) = &r {
             return Err(ExchangeError::SaltRotated(new_salt.clone()));
         }
+        match &r {
+            Ok(Response::SpaceFrozen(a)) => {
+                self.guard.lock().unwrap().alert = Some(a.clone());
+                return Err(ExchangeError::SpaceFrozen(a.clone()));
+            }
+            Ok(Response::RootState { alert, approved_root, .. }) => {
+                *self.guard.lock().unwrap() = SpaceGuard { alert: alert.clone(), approved_root: approved_root.clone() };
+            }
+            _ => {}
+        }
         r
+    }
+
+    /// Blocage de l'espace d'après la dernière réponse du Nœud.
+    pub fn space_guard(&self) -> SpaceGuard {
+        self.guard.lock().unwrap().clone()
+    }
+
+    /// Demande le blocage de l'espace (`protocols.historique-versions#blocage`) :
+    /// `suspect` racine jugée massive, `None` : modification retenue ici.
+    pub async fn freeze_space(&self, suspect: Option<&BlockHash>, changed: u32) -> Result<SpaceGuard, ExchangeError> {
+        let body = Body::FreezeSpace { suspect_root: suspect.map(|h| h.to_vec()).unwrap_or_default(), changed };
+        match self.call(body).await? {
+            Response::RootState { .. } => Ok(self.space_guard()),
+            _ => Err(ExchangeError::Unexpected),
+        }
+    }
+
+    /// Lève le blocage ; `approve` : la modification est acceptée.
+    pub async fn unfreeze_space(&self, approve: bool) -> Result<SpaceGuard, ExchangeError> {
+        match self.call(Body::UnfreezeSpace { approve }).await? {
+            Response::RootState { .. } => Ok(self.space_guard()),
+            _ => Err(ExchangeError::Unexpected),
+        }
     }
 
     /// Avis de migration reçu de ce Nœud, s'il y en a un.
@@ -724,6 +774,7 @@ impl NodeSession {
                 quota_bytes,
                 used_bytes,
                 current_root_seal,
+                ..
             } => {
                 if quota_bytes > 0 {
                     *self.space.lock().unwrap() = Some((quota_bytes, used_bytes));

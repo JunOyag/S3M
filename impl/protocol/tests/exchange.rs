@@ -119,6 +119,8 @@ fn every_request_and_response_roundtrips() {
             quota_bytes: 10 << 30,
             used_bytes: 12_345,
             current_root_seal: vec![8; 47],
+            alert: None,
+            approved_root: vec![],
         },
         Response::FragmentReceipt {
             hash: vec![4; 32],
@@ -151,6 +153,7 @@ fn every_request_and_response_roundtrips() {
                     root_seal: vec![2; 47],
                     valid_from: 10,
                     replaced_at: 20,
+                    committed_by: vec![],
                 },
                 RootVersion {
                     root: vec![3; 32],
