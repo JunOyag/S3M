@@ -889,6 +889,15 @@ entries:
       incident journalisé pour le Nœud ; sinon bloc irrécupérable marqué
       corrompu localement. Accès aux blocs derrière le trait BlockSource
       (transport : protocole d'échange, SPEC_GAPS).
+  protocols.mesures-flux:
+    kind: narrative
+    status: not_started
+    owner: null
+    tests: []
+    notes: >-
+      Ajouté le 2026-12-10 : GetUsage / UsageReport (BlockExchange*.fbs, à
+      régénérer par impl/protocol/gen.sh), mesures et historiques 288 × 5 min
+      côté Nœud et Connecteur ; écrans dans deploiement.packaging#flux.
   protocols.migration-noeud:
     kind: narrative
     status: done

@@ -167,13 +167,74 @@ table MigrationProgress {
   needs_handoff: bool;        // ancien Nœud injoignable : HandoffDispersal attendu
 }
 
+// UsageReport (ajout du 2026-12-10, protocols.mesures-flux) : mesures de
+// l'Utilisateur vues par son Nœud. Capacités en blocs de 65 536 o ; volumes
+// et débits en octets.
+enum HostRunState : ubyte {
+  Online = 0,
+  Maintenance = 1      // securite.integrite-autoreparation#maintenance
+}
+enum UserMigrationRole : ubyte {
+  NoMigration = 0,
+  MovingOut = 1,       // ce Nœud est l'ancien (déménagement)
+  MovingIn = 2         // ce Nœud est le nouveau (emménagement)
+}
+enum RescueFetchState : ubyte {
+  Waiting = 0,         // blocs non repris, récupération pas commencée
+  Fetching = 1         // EmergencyGet en cours depuis ce Nœud de secours
+}
+// 288 tranches de 5 min, la plus ancienne d'abord ; la dernière est la
+// tranche en cours. Capacité : valeur en fin de tranche ; volume : somme.
+table UsageSeries {
+  end_at: uint64;             // fin de la dernière tranche (s Unix, multiple de 300)
+  values: [uint64];
+}
+table PartnerUsage {
+  node_id: [ubyte];           // 32 o
+  name: string;               // nom publié (deploiement.pseudos), sinon vide
+  country: string;            // pays (géolocalisation du Nœud), sinon vide
+  reachable: bool;
+  latency_ms: uint32;         // 0 : inconnue
+  rate_up: uint64;            // o/s vers le partenaire, moyenne sur 10 s
+  rate_down: uint64;          // o/s depuis le partenaire
+  up_24h: uint64;             // o, 24 h glissantes, part de l'Utilisateur
+  down_24h: uint64;
+  fragments: uint64;          // fragments de l'Utilisateur chez ce partenaire
+  fragments_history: UsageSeries;   // avec GetUsage.history = Partner
+  up_history: UsageSeries;
+  down_history: UsageSeries;
+}
+table RescueUsage {
+  node_id: [ubyte];           // 32 o
+  state: RescueFetchState;
+  pending_blocks: uint64;     // blocs listés pas encore repris par le Nœud
+  down_24h: uint64;           // o récupérés depuis ce Nœud de secours
+  pending_history: UsageSeries;     // avec GetUsage.history = Rescue
+  down_history: UsageSeries;
+}
+table UsageReport {
+  state: HostRunState;
+  migration: UserMigrationRole;
+  device_ip: string;          // adresse du demandeur vue par le Nœud, sinon vide
+  device_country: string;
+  used_blocks: uint64;
+  quota_blocks: uint64;
+  dispersed_blocks: uint64;   // fragments de parité dispersés
+  undispersed_blocks: uint64; // blocs de données dont la parité n'est pas dispersée
+  used_history: UsageSeries;        // avec GetUsage.history = Host
+  dispersed_history: UsageSeries;
+  partners: [PartnerUsage];
+  rescue: [RescueUsage];
+}
+
 union ResponseBody {
   Failure, BlockData, Stored, RootState, FragmentReceipt, ChallengeResponse,
   Ack, GrantIssued, ProbeReply, PartnershipAnswer, Attached, OwnershipAnswer,
   Messages, BlockList, RootList, BlockStatusAnswer, Deferred, PendingList,
   DeviceList,
   MigrationProgress,
-  RotationEnvelope
+  RotationEnvelope,
+  UsageReport
 }
 
 table BlockResponse {
