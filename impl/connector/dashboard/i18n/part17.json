@@ -1,0 +1,20 @@
+[
+["label.mass_change_held_text", "Beaucoup de fichiers modifiés ou supprimés d'un coup : synchronisation suspendue et espace bloqué sur tous vos appareils. Si c'est normal, reprenez ; sinon ne reprenez pas et restaurez une version antérieure (Explorateur, Versions).", "Many files modified or deleted at once: sync paused and space locked on all your devices. If this is expected, resume; otherwise do not resume and restore an earlier version (Explorer, Versions).", "한 번에 많은 파일이 수정되거나 삭제되었습니다: 동기화가 일시 중지되고 모든 기기에서 공간이 잠겼습니다. 정상이라면 재개하고, 그렇지 않다면 재개하지 말고 이전 버전을 복원하세요(탐색기, 버전)."],
+["label.console_mass_change_remote", "modification massive d'un autre appareil : version non adoptée, espace bloqué", "mass change from another device: version not adopted, space locked", "다른 기기의 대량 변경: 버전을 적용하지 않고 공간을 잠금"],
+["label.save_threshold", "Enregistrer le seuil", "Save threshold", "임계값 저장"],
+["label.threshold", "seuil", "threshold", "임계값"],
+["label.mass_change_threshold_help", "Fichiers existants modifiés ou supprimés d'un coup à partir desquels l'espace est bloqué sur tous vos appareils (10 au moins ; réglage commun à vos appareils)", "Existing files modified or deleted at once from which the space is locked on all your devices (at least 10; setting shared by your devices)", "한 번에 수정되거나 삭제된 기존 파일 수가 이 값 이상이면 모든 기기에서 공간이 잠깁니다(최소 10, 모든 기기 공통 설정)"],
+["label.space_locked", "Espace bloqué", "Space locked", "공간 잠김"],
+["label.lift_the_lock_device_cleaned", "Lever le blocage (appareil nettoyé)", "Lift the lock (device cleaned)", "잠금 해제(기기 정리 완료)"],
+["label.lift_the_lock_confirm", "Lever le blocage sans valider la modification ? Faites-le une fois l'appareil d'origine vérifié.", "Lift the lock without approving the change? Do it once the originating device has been checked.", "변경을 승인하지 않고 잠금을 해제할까요? 원인 기기를 확인한 후에 하세요."],
+["label.this_is_expected_approve_the_change", "C'est normal : valider la modification", "This is expected: approve the change", "정상입니다: 변경 승인"],
+["label.this_is_expected_resume", "C'est normal : reprendre", "This is expected: resume", "정상입니다: 재개"],
+["label.mass_change_threshold", "seuil de modification massive", "mass change threshold", "대량 변경 임계값"],
+["msg.threshold_integer_expected", "Seuil : nombre entier attendu", "Threshold: whole number expected", "임계값: 정수를 입력하세요"],
+["msg.threshold_at_least_10", "Le seuil doit être d'au moins 10", "The threshold must be at least 10", "임계값은 10 이상이어야 합니다"],
+["msg.threshold_saved", "Seuil enregistré (appliqué à vos autres appareils sous peu)", "Threshold saved (applied to your other devices shortly)", "임계값이 저장되었습니다(곧 다른 기기에도 적용됩니다)"],
+["msg.lock_lifted", "Blocage levé", "Lock lifted", "잠금 해제됨"],
+["msg.change_approved", "Modification validée", "Change approved", "변경 승인됨"],
+["channel.space_unlocked_approved", "Blocage de l'espace levé : la modification massive a été validée.", "Space lock lifted: the mass change was approved.", "공간 잠금 해제: 대량 변경이 승인되었습니다."],
+["channel.space_unlocked", "Blocage de l'espace levé.", "Space lock lifted.", "공간 잠금이 해제되었습니다."]
+]

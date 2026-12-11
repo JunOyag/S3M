@@ -763,6 +763,12 @@ pub struct Shared {
     /// Modification massive suspendue (rançongiciel ?) ; la reprise par
     /// l'Utilisateur vaut accord pour la synchronisation suivante.
     pub mass_change: std::sync::atomic::AtomicBool,
+    /// Modification retenue ici signalée au Nœud : l'espace est bloqué pour
+    /// tous les appareils (`protocols.historique-versions#blocage`).
+    pub held_freeze: std::sync::atomic::AtomicBool,
+    /// Seuil de modification massive `(valeur, date)`, commun aux appareils
+    /// par l'entrée User (`protocols.historique-versions#seuil`).
+    pub mass_threshold: Mutex<(u32, u64)>,
     /// Historique des versions (`protocols.historique-versions`) : dernière
     /// lecture chez le Nœud.
     pub history: Mutex<Option<HistoryView>>,
@@ -2164,6 +2170,7 @@ fn spawn_user_entry(sh: Arc<Shared>, priv_user: [u8; 32], pub_node: [u8; 32], sa
         // Nouvel appareil : racine relue dans l'entrée User publiée.
         if let Some(plain) = read_user_entry(&client, &priv_user, &sh.pub_user).await {
             adopt_devices(&sh, &plain.devices);
+            adopt_mass_threshold(&sh, (plain.mass_change_threshold, plain.mass_change_threshold_at));
             // Nouvel appareil : noms repris de l'entrée User.
             if !sh.names_known.load(std::sync::atomic::Ordering::SeqCst) {
                 let label = plain
@@ -2217,10 +2224,12 @@ fn spawn_user_entry(sh: Arc<Shared>, priv_user: [u8; 32], pub_node: [u8; 32], sa
             if round.is_multiple_of(10) {
                 if let Some(p) = read_user_entry(&client, &priv_user, &sh.pub_user).await {
                     adopt_devices(&sh, &p.devices);
+                    adopt_mass_threshold(&sh, (p.mass_change_threshold, p.mass_change_threshold_at));
                 }
             }
             let names = sh.names.lock().unwrap().clone();
             let devices = sh.devices.lock().unwrap().clone();
+            let threshold = *sh.mass_threshold.lock().unwrap();
             let plain = UserPlain {
                 fs_root_hash,
                 encryption_salt,
@@ -2234,6 +2243,8 @@ fn spawn_user_entry(sh: Arc<Shared>, priv_user: [u8; 32], pub_node: [u8; 32], sa
                 }],
                 pseudo: names.pseudo,
                 devices,
+                mass_change_threshold: threshold.0,
+                mass_change_threshold_at: threshold.1,
             };
             publish_if_changed(
                 &client,
@@ -2662,6 +2673,8 @@ pub fn tray_view(sh: &Shared) -> TrayView {
         (TrayState::Starting, "Démarrage…".to_string())
     } else if h.rollback {
         (TrayState::Error, ROLLBACK_TEXT.into())
+    } else if let Some(a) = sh.session.space_guard().alert {
+        (TrayState::Error, space_frozen_text(sh, &a))
     } else if sh.paused.load(Relaxed) && sh.mass_change.load(Relaxed) {
         (TrayState::Error, MASS_CHANGE_TEXT.into())
     } else if h.files_missing {
@@ -2873,7 +2886,7 @@ fn release_old_versions(sh: &Shared) -> Result<Value, String> {
 /// version des fichiers que le Nœud détient, d'après un ancien espace local
 /// mis de côté, avant que des fichiers locaux ne soient enregistrés. À
 /// défaut, l'entrée User de l'annuaire la donnera.
-async fn adopt_known_root(sh: &Shared) {
+pub async fn adopt_known_root(sh: &Shared) {
     let Some(d) = &sh.drive else { return };
     if with_drive(d, |g| g.root().fs_root_hash != [0u8; 32] || g.pending() > 0).await {
         return;
@@ -2942,7 +2955,30 @@ pub async fn follow_remote_root(sh: &Arc<Shared>) -> bool {
         }
         _ => return false,
     }
+    // Contrôle avant adoption (`protocols.historique-versions#detection`).
+    let guard = sh.session.space_guard();
+    let check = match &guard.alert {
+        // Espace bloqué sur cette version : rien n'est adopté.
+        Some(a) if a.suspect_root == cur => return false,
+        // Retour arrière décidé pendant le blocage : adopté sans contrôle.
+        Some(_) => false,
+        None => guard.approved_root != cur,
+    };
     let Some(root) = root_from_node(sh, cur) else { return false };
+    if check {
+        let r2 = root.clone();
+        let n = with_drive(d, move |g| {
+            let old = g.root();
+            let (_, deleted, modified) = g.diff_at(&old, &r2, "/");
+            deleted + modified
+        })
+        .await;
+        if n >= mass_threshold(sh) as u64 {
+            eprintln!("{}", s3m_protocol::i18n::tr("modification massive d'un autre appareil : version non adoptée, espace bloqué"));
+            let _ = sh.session.freeze_space(Some(&cur), n.min(u32::MAX as u64) as u32).await;
+            return false;
+        }
+    }
     let adopted = with_drive(d, move |g| g.follow_root(ours, root).unwrap_or(false)).await;
     if adopted {
         eprintln!("{}", s3m_protocol::i18n::tr("fichiers modifiés sur un autre appareil : nouvelle version adoptée"));
@@ -2950,12 +2986,128 @@ pub async fn follow_remote_root(sh: &Arc<Shared>) -> bool {
     adopted
 }
 
-/// Modifications de fichiers existants à partir desquelles la
-/// synchronisation est suspendue (rançongiciel ?).
-pub const MASS_CHANGE: usize = 100;
+/// Seuil de modification massive par défaut
+/// (`protocols.historique-versions#seuil`).
+pub const MASS_CHANGE: usize = s3m_protocol::entries::MASS_CHANGE_DEFAULT as usize;
+const MASS_THRESHOLD_FILE: &str = "mass_change.json";
+
+fn load_mass_threshold(dir: &Path) -> (u32, u64) {
+    std::fs::read(dir.join(MASS_THRESHOLD_FILE)).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or((0, 0))
+}
+
+fn save_mass_threshold(sh: &Shared) {
+    let v = *sh.mass_threshold.lock().unwrap();
+    let p = sh.config.data_dir.join(MASS_THRESHOLD_FILE);
+    let tmp = p.with_extension("json.tmp");
+    if std::fs::write(&tmp, serde_json::to_vec(&v).expect("sérialisable")).is_ok() {
+        let _ = std::fs::rename(tmp, p);
+    }
+}
+
+/// Seuil en vigueur sur cet appareil.
+pub fn mass_threshold(sh: &Shared) -> usize {
+    s3m_protocol::entries::mass_change_threshold(sh.mass_threshold.lock().unwrap().0) as usize
+}
+
+/// Seuil publié par un autre appareil : le plus récent l'emporte.
+pub fn adopt_mass_threshold(sh: &Shared, published: (u32, u64)) {
+    let changed = {
+        let mut cur = sh.mass_threshold.lock().unwrap();
+        let m = s3m_protocol::entries::merge_mass_change(*cur, published);
+        let changed = m != *cur;
+        *cur = m;
+        changed
+    };
+    if changed {
+        save_mass_threshold(sh);
+    }
+}
+
+/// Nom de l'appareil `peer_id` avec son empreinte (sinon l'empreinte).
+fn device_label(sh: &Shared, peer_id: &[u8]) -> String {
+    let fp = s3m_protocol::pseudo::fingerprint(peer_id);
+    let name = sh
+        .devices
+        .lock()
+        .unwrap()
+        .iter()
+        .find(|d| !d.deleted && d.peer_id == peer_id)
+        .map(|d| d.name.clone())
+        .filter(|n| !n.is_empty());
+    match name {
+        Some(n) => format!("« {n} » {fp}"),
+        None => fp,
+    }
+}
+
+/// Alerte affichée sur chaque appareil pendant le blocage, avec le poste
+/// d'origine.
+pub fn space_frozen_text(sh: &Shared, a: &s3m_protocol::exchange::MassChangeAlert) -> String {
+    let device = device_label(sh, &a.origin_peer_id);
+    if sh.session.client().peer_id().to_bytes() == a.origin_peer_id {
+        format!(
+            "Espace bloqué : {} fichier(s) modifié(s) ou supprimé(s) d'un coup par cet appareil ({device}). Validez si c'est normal ; sinon gardez le blocage et restaurez une version antérieure (Explorateur, Versions).",
+            a.changed
+        )
+    } else {
+        format!(
+            "Espace bloqué : {} fichier(s) modifié(s) ou supprimé(s) d'un coup par l'appareil {device}. Validez si c'est normal ; sinon gardez le blocage, restaurez une version antérieure (Explorateur, Versions) et vérifiez cet appareil.",
+            a.changed
+        )
+    }
+}
+
+/// Modification retenue ici, espace bloqué : validée ou levée depuis un
+/// autre appareil, la synchronisation reprend (`protocols.historique-versions#decision`).
+async fn watch_held_freeze(sh: &Arc<Shared>) {
+    use std::sync::atomic::Ordering::Relaxed;
+    let read = sh.session.commit_root(&[0u8; 32], &[0u8; 32]);
+    if !matches!(tokio::time::timeout(Duration::from_secs(10), read).await, Ok(Ok(_))) {
+        return;
+    }
+    if sh.session.space_guard().alert.is_none() {
+        sh.held_freeze.store(false, Relaxed);
+        sh.paused.store(false, Relaxed);
+        sync_now(sh);
+    }
+}
+
+/// Décisions de l'Utilisateur et réglage du seuil.
+pub fn mass_change_action(sh: &Arc<Shared>, name: &str, v: &Value) -> Result<Value, String> {
+    use std::sync::atomic::Ordering::Relaxed;
+    let rt = tokio::runtime::Handle::try_current().map_err(|e| e.to_string())?;
+    match name {
+        "set_mass_change_threshold" => {
+            let n: u32 = v["seuil"].as_str().map(str::trim).unwrap_or("").parse().map_err(|_| "Seuil : nombre entier attendu".to_string())?;
+            if n < s3m_protocol::entries::MASS_CHANGE_MIN {
+                return Err("Le seuil doit être d'au moins 10".into());
+            }
+            *sh.mass_threshold.lock().unwrap() = (n, (sh.clock)());
+            save_mass_threshold(sh);
+            Ok(json!({ "ok": true, "message": "Seuil enregistré (appliqué à vos autres appareils sous peu)" }))
+        }
+        "lift_space_freeze" => {
+            rt.block_on(sh.session.unfreeze_space(false)).map_err(|e| e.to_string())?;
+            sh.held_freeze.store(false, Relaxed);
+            Ok(json!({ "ok": true, "message": "Blocage levé" }))
+        }
+        // « C'est normal » : validée pour tous les appareils.
+        _ => {
+            if sh.session.space_guard().alert.is_some() || sh.held_freeze.load(Relaxed) {
+                rt.block_on(sh.session.unfreeze_space(true)).map_err(|e| e.to_string())?;
+            }
+            sh.held_freeze.store(false, Relaxed);
+            if sh.mass_change.load(Relaxed) {
+                sh.paused.store(false, Relaxed);
+            }
+            sync_now(sh);
+            Ok(json!({ "ok": true, "message": "Modification validée" }))
+        }
+    }
+}
 /// Conservation supposée de l'historique avant la réponse du Nœud.
 pub const HISTORY_DEFAULT_S: u64 = 30 * 86_400;
-pub const MASS_CHANGE_TEXT: &str = "Beaucoup de fichiers modifiés d'un coup : synchronisation suspendue. S'il s'agit d'un rançongiciel, ne reprenez pas et restaurez une version antérieure (Explorateur, Versions) ; sinon, reprenez la synchronisation.";
+pub const MASS_CHANGE_TEXT: &str = "Beaucoup de fichiers modifiés ou supprimés d'un coup : synchronisation suspendue et espace bloqué sur tous vos appareils. Si c'est normal, reprenez ; sinon ne reprenez pas et restaurez une version antérieure (Explorateur, Versions).";
 
 /// Copies locales : supprimées une fois le bloc dispersé, renvoyées au
 /// Nœud qui ne le détient plus
@@ -3700,14 +3852,25 @@ fn history_status(sh: &Shared) -> Value {
     for f in purge_pending.into_iter().rev() {
         forms.insert(0, f);
     }
-    if sh.mass_change.load(std::sync::atomic::Ordering::Relaxed) {
+    forms.push(json!({ "nom": "set_mass_change_threshold", "libellé": "Enregistrer le seuil",
+        "champs": ["seuil"], "valeurs": { "seuil": mass_threshold(sh).to_string() }, "types": { "seuil": "number" },
+        "aide": { "seuil": "Fichiers existants modifiés ou supprimés d'un coup à partir desquels l'espace est bloqué sur tous vos appareils (10 au moins ; réglage commun à vos appareils)" } }));
+    if let Some(a) = sh.session.space_guard().alert {
+        let text = space_frozen_text(sh, &a);
+        forms.insert(0, json!({ "nom": "lift_space_freeze", "titre": "Espace bloqué", "texte": text.clone(),
+            "libellé": "Lever le blocage (appareil nettoyé)", "champs": [],
+            "confirmer": "Lever le blocage sans valider la modification ? Faites-le une fois l'appareil d'origine vérifié." }));
+        forms.insert(0, json!({ "nom": "approve_mass_change", "titre": "Espace bloqué", "texte": text,
+            "libellé": "C'est normal : valider la modification", "champs": [] }));
+    } else if sh.mass_change.load(std::sync::atomic::Ordering::Relaxed) {
         forms.insert(0, json!({ "nom": "resume_after_mass_change", "titre": "Synchronisation suspendue",
-            "texte": MASS_CHANGE_TEXT, "libellé": "Ce n'est pas un rançongiciel : reprendre", "champs": [] }));
+            "texte": MASS_CHANGE_TEXT, "libellé": "C'est normal : reprendre", "champs": [] }));
     }
     json!({
         "_contenu": {
             "purge programmée": purge_due.map(|d| format!("le {} (annulable)", local_date(d))),
             "conservation (jours)": h.as_ref().map(|h| h.retention_s / 86_400),
+            "seuil de modification massive": mass_threshold(sh),
             "versions conservées": h.as_ref().map(|h| h.versions.len()),
             "espace occupé par l'historique (octets)": held as u64 * 65_536,
             "_note": "Les versions passées de vos fichiers sont comptées dans votre quota. Parcourez-les et restaurez-les depuis l'Explorateur (bouton « Versions », ou « Versions… » sur un fichier ou un dossier).",
@@ -3748,11 +3911,19 @@ pub fn sync_drive(sh: &Shared) -> Option<Result<usize, DriveError>> {
     use std::sync::atomic::Ordering::Relaxed;
     {
         let mut drive = d.lock().unwrap();
-        // Garde-fou : modification massive de fichiers existants (rançongiciel ?).
-        if !sh.mass_change.load(Relaxed) && drive.modified_existing(MASS_CHANGE) >= MASS_CHANGE {
+        // Garde-fou : modification massive de fichiers existants
+        // (`protocols.historique-versions#detection`) ; l'espace est bloqué
+        // pour tous les appareils, cet appareil désigné comme origine.
+        let min = mass_threshold(sh);
+        let n = if sh.mass_change.load(Relaxed) { 0 } else { drive.modified_existing(min) };
+        if n >= min {
             sh.mass_change.store(true, Relaxed);
             sh.paused.store(true, Relaxed);
             eprintln!("{}", s3m_protocol::i18n::tr("changement massif : synchronisation suspendue"));
+            if let Ok(rt) = tokio::runtime::Handle::try_current() {
+                let held = rt.block_on(sh.session.freeze_space(None, n.min(u32::MAX as usize) as u32));
+                sh.held_freeze.store(held.is_ok_and(|g| g.alert.is_some()), Relaxed);
+            }
             return Some(Ok(0));
         }
     }
@@ -3781,6 +3952,7 @@ pub fn sync_drive(sh: &Shared) -> Option<Result<usize, DriveError>> {
     let mut r = drive.sync();
     if r.is_ok() {
         sh.mass_change.store(false, Relaxed);
+        sh.held_freeze.store(false, Relaxed);
     }
     // Conflit : un autre appareil a écrit. Sa racine (et son sel) est relue
     // dans l'entrée User ; les modifications locales sont rejouées dessus.
@@ -4396,6 +4568,8 @@ pub async fn start(
         drive_status: Mutex::new(DriveStatus::default()),
         paused: Default::default(),
         mass_change: Default::default(),
+        held_freeze: Default::default(),
+        mass_threshold: Mutex::new(load_mass_threshold(&config.data_dir)),
         history: Mutex::new(None),
         unsent: Some(unsent),
         twofa_setup: Mutex::new(None),
@@ -4513,10 +4687,8 @@ pub async fn start(
                     let _ = std::fs::remove_file(sh.config.data_dir.join(NEW_PHRASE_FILE));
                     Ok(json!({ "ok": true, "message": "Merci : la phrase n'est plus affichée" }))
                 }
-                "resume_after_mass_change" => {
-                    sh.paused.store(false, std::sync::atomic::Ordering::Relaxed);
-                    sync_now(&sh);
-                    Ok(json!({ "ok": true, "message": "Synchronisation reprise" }))
+                "resume_after_mass_change" | "approve_mass_change" | "lift_space_freeze" | "set_mass_change_threshold" => {
+                    mass_change_action(&sh, name, &v)
                 }
                 "admin_node" => admin_node(&sh.config.node.addr, &sh.config.data_dir, &v),
                 "configure_node" => configure_node(&sh, &v),
@@ -4641,6 +4813,8 @@ pub async fn start(
                 let reachable = sh.health.lock().unwrap().reachable == Some(true);
                 if reachable && !sh.paused.load(std::sync::atomic::Ordering::Relaxed) {
                     follow_remote_root(&sh).await;
+                } else if reachable && sh.held_freeze.load(std::sync::atomic::Ordering::Relaxed) {
+                    watch_held_freeze(&sh).await;
                 }
             }
         });
