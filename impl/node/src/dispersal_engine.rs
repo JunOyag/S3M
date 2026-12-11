@@ -1129,12 +1129,16 @@ pub async fn run_cycle(
             continue;
         };
         let mut u = state.users.remove(&hx(&user)).unwrap_or_default();
-        let mut result =
-            disperse_pending(service, fabric, cfg, &user, &mut u, now, &mut report).await;
+        let mut result = crate::usage::attribute(
+            user,
+            disperse_pending(service, fabric, cfg, &user, &mut u, now, &mut report),
+        )
+        .await;
         // Publications regroupées (`protocols.dispersion-transactionnelle#orchestration`).
         let due = u.published_at == 0 || now >= u.published_at + cfg.publish_interval_s;
         if result.is_ok() && u.dirty && due && !u.stripes.is_empty() {
-            result = publish_tree(service, fabric, cfg, &user, &k_attach, &mut u, now).await;
+            result = crate::usage::attribute(user, publish_tree(service, fabric, cfg, &user, &k_attach, &mut u, now))
+                .await;
             if result.is_ok() {
                 report.published += 1;
             }
