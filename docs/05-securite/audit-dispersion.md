@@ -97,7 +97,10 @@ est justement celui qu'on contrôle. Aucune migration automatique.
 
 Les périodicités, la taille de l'échantillon et le délai de dispersion
 toléré se règlent dans la même section (bouton « Modifier ») ;
-« Lancer l'audit maintenant » refait les deux contrôles. Le premier audit a
+« Lancer l'audit maintenant » refait aussitôt les deux contrôles ; tant
+qu'un audit est en cours, demandé ou automatique, le bouton est grisé et
+indique la date du lancement et le temps écoulé (ajout du 2026-12-13). Il
+est grisé aussi quand le Nœud est hors ligne. Le premier audit a
 lieu 10 min après le démarrage ; les contrôles n'ont lieu que Nœud
 joignable (ses blocs de données servent au recalcul). Les constats sont
 gardés dans `audit-dispersion.json` du dossier de l'identité.

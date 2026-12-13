@@ -455,8 +455,10 @@ la parité.
 
 ### Renouveler la clé d'attachement {: #renouveler-attachement }
 
-Ajout du 2026-12-09 : bouton « Renouveler la clé d'attachement » de
-l'écran « Mon compte » du Connecteur
+Ajout du 2026-12-09 : bouton « Renouveler la clé d'attachement » de la
+section « Clé d'attachement » (écran « Mon compte » du Connecteur ; les
+actions de cet écran, « Changer d'identité », sont sous le titre « Identité
+compromise »)
 ([`securite.rotation-attachement`](../05-securite/rotation-attachement.md)).
 Sa fenêtre de confirmation explique : rien ne change pour les fichiers, les
 partages, les contacts ni les autres appareils, qui suivent seuls ; une clé
@@ -876,6 +878,10 @@ Ajout du 2026-11-28, même principe que le 2FA des utilisateurs
   2FA » :
   - avec un code valide, elles sont exécutées aussitôt (un code ne sert
     qu'une fois) ;
+  - **5 codes faux** de suite bloquent les codes **15 min** (ajout du
+    2026-12-13) : même un code juste est refusé, le champ laisse place au
+    temps restant, et le compteur est gardé sur le disque. L'action
+    différée reste possible ;
   - sans code, ou si le 2FA n'est pas activé, elles sont différées de
     72 h : notées au journal, signalées par les alertes de l'opérateur et
     annulables depuis « Opérations critiques en attente » ;
@@ -904,7 +910,7 @@ regroupé).
   |---|---|---|
   | Accueil | — | Accueil |
   | Fichiers | Mes fichiers, Synchronisation, Partages, Contacts | Mes fichiers, Synchronisation, Partages |
-  | Mon Nœud | Mon Nœud, Messages, Écriture d'urgence, Flux et espace, Changer de Nœud | Mon Nœud, Messages (s'il y en a), Changer de Nœud |
+  | Mon Nœud | Mon Nœud, Messages, Changer de Nœud, Écriture d'urgence, Flux et espace | Mon Nœud, Messages, Changer de Nœud |
   | Mon compte | Mon compte, Stockage local | les mêmes |
   | Système | État de santé, Journal | — |
 
@@ -921,7 +927,22 @@ regroupé).
   sont jamais touchées, à la différence de « Purger tout l'historique »,
   protégée par le 2FA. Le Nœud garde de toute façon un bloc libéré aussi
   longtemps que l'historique ([`protocols.echange-blocs#liberation`](../04-protocols/echange-blocs.md#liberation)).
-- **Connexion** : « ● En ligne » ou « ● Hors ligne » dans l'en-tête.
+- **Opérations en cours** (ajout du 2026-12-13) : tant qu'une
+  synchronisation (demandée ou automatique) ou un nettoyage dure,
+  « Synchroniser maintenant » et « Nettoyer les blocs inutilisés » sont
+  grisés. Le bouton de l'opération en cours indique la date de son
+  lancement et le temps écoulé ; l'autre, qu'il est indisponible pendant
+  cette opération. Le nettoyage tourne en tâche de fond ; son résultat s'affiche
+  dans « dernier nettoyage » (mode expert). Nœud hors ligne, il est grisé ;
+  « Synchroniser maintenant » reste possible (il sonde aussitôt le Nœud).
+  Pendant ces opérations, la page affiche son dernier état connu.
+- **Connexion** (révisé le 2026-12-13), dans l'en-tête, en vert ou en
+  rouge :
+  - Connecteur : « ● S3m actif » ou « ● S3m arrêté » (le moteur de cet
+    ordinateur, joint par la page), puis « ● Nœud en ligne » ou « ● Nœud
+    hors ligne » (le Nœud hôte, sondé toutes les 15 s). S3m arrêté, l'état
+    du Nœud est inconnu : il n'est pas affiché ;
+  - Nœud : « ● Nœud en ligne » ou « ● Nœud hors ligne ».
 - **Explorateur** : recliquer sur la seule ligne sélectionnée la
   désélectionne. Les icônes d'action n'apparaissent qu'au survol.
 
