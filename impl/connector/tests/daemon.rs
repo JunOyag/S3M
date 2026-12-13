@@ -312,8 +312,75 @@ async fn a_new_identity_explains_its_setup_steps() {
     assert_eq!(names, vec!["accept_announce_replacement", "refuse_announce_replacement"]);
     assert!(panel["texte"].as_array().unwrap().len() >= 3, "explication pour un public non averti");
     shared.channel.lock().unwrap().pending_announce = None;
+    // « Renouveler la clé d'attachement » est dans sa section, pas dans les actions.
+    assert_eq!(st["clé d'attachement"]["_formulaires"][0]["nom"], "renew_attachment_key");
+    assert!(!st["actions"].as_array().unwrap().iter().any(|a| a["nom"] == "renew_attachment_key"));
+    // Audit demandé : bouton grisé avec l'heure du lancement ; pas de second
+    // audit tant qu'il dure. Nœud hors ligne : pas d'audit.
+    let audit = |st: &serde_json::Value| st["audit de la dispersion"]["_formulaires"][0].clone();
+    let ask = || s3m_connector::audit::action(&shared, "audit_now", &serde_json::json!({})).unwrap();
+    shared.health.lock().unwrap().reachable = None;
+    ask().unwrap();
+    let f = audit(&status(&shared));
+    assert!(f["désactivé"].is_string() && f["depuis"].is_u64(), "{f}");
+    assert!(ask().is_err(), "déjà en cours");
+    shared.audit.lock().unwrap().started_at = None;
+    shared.health.lock().unwrap().reachable = Some(false);
+    assert!(ask().is_err(), "Nœud hors ligne");
+    assert!(audit(&status(&shared)).get("depuis").is_none());
+    // Synchronisation et nettoyage en cours : boutons grisés, avec la date du
+    // lancement ; l'état reste servi pendant que l'espace local est gardé.
+    use std::sync::atomic::Ordering::SeqCst;
+    let action = |st: &serde_json::Value, n: &str| st["actions"].as_array().unwrap().iter().find(|a| a["nom"] == n).cloned();
+    shared.health.lock().unwrap().reachable = None;
+    for _ in 0..200 {
+        if sync_since(&shared).is_none() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    assert!(action(&page_status(&shared), "sync_now").unwrap().get("désactivé").is_none());
+    {
+        let guard = shared.drive.as_ref().map(|d| d.lock().unwrap());
+        shared.drive_held.store(true, SeqCst);
+        shared.sync_running.store(true, SeqCst);
+        *shared.sync_started_at.lock().unwrap() = 42;
+        let a = action(&page_status(&shared), "sync_now").unwrap();
+        assert_eq!((&a["désactivé"], &a["depuis"]), (&"Synchronisation en cours".into(), &42.into()), "{a}");
+        assert!(start_cleanup(&shared).is_err(), "pas de nettoyage pendant une synchronisation");
+        shared.sync_running.store(false, SeqCst);
+        shared.cleanup.lock().unwrap().started_at = Some(43);
+        let a = action(&page_status(&shared), "sync_now").unwrap();
+        assert_eq!(a["désactivé"], "Indisponible pendant le nettoyage en cours");
+        assert!(a.get("depuis").is_none(), "durée du nettoyage, pas de la synchronisation : {a}");
+        assert!(start_cleanup(&shared).is_err(), "un seul nettoyage à la fois");
+        shared.cleanup.lock().unwrap().started_at = None;
+        shared.drive_held.store(false, SeqCst);
+        drop(guard);
+    }
+    assert!(action(&page_status(&shared), "sync_now").unwrap().get("depuis").is_none());
+    // 5 preuves fausses de la phrase : « Activer le 2FA » grisé, sans
+    // demande de mots, jusqu'à la fin du blocage.
+    let form = |st: &serde_json::Value| st["sécurité renforcée (2FA)"]["_formulaires"][0].clone();
+    for _ in 0..5 {
+        assert!(form(&status(&shared)).get("preuve_phrase").is_some());
+        assert!(s3m_connector::daemon::security_action(&shared, "prepare_2fa", &serde_json::json!({ "mot 1": "zoo" })).is_err());
+    }
+    let f = form(&status(&shared));
+    assert_eq!(f["nom"], "prepare_2fa");
+    assert!(f.get("désactivé").is_some() && f.get("preuve_phrase").is_none(), "{f}");
+    shared.phrase_proof.lock().unwrap().locked_until = 0;
+    assert!(form(&status(&shared)).get("désactivé").is_none());
     // Ligne d'emplacement : selon le type d'accès et la plateforme.
     assert_settings_in_place(&st, &["dossier", "lettre", "point de montage"]);
+    // Onglets de « Mon Nœud » : les mêmes dans les deux modes, puis ceux du
+    // mode expert.
+    let tabs = |k: &str| -> Vec<String> {
+        let p = st[k].as_array().unwrap().iter().filter(|p| p["groupe"] == "Mon Nœud");
+        p.map(|p| p["id"].as_str().unwrap().to_string()).collect()
+    };
+    assert_eq!(tabs("pages simples"), ["noeud", "messages", "changer-noeud"]);
+    assert_eq!(tabs("pages"), ["noeud", "messages", "changer-noeud", "urgence", "flux"]);
     // Mode simple : quatre écrans au moins, chaque action citée existe.
     let simple = st["pages simples"].as_array().unwrap();
     assert!(simple.len() >= 4);
@@ -324,8 +391,8 @@ async fn a_new_identity_explains_its_setup_steps() {
     for p in simple {
         for a in p["actions"].as_array().unwrap() {
             // Selon le mode d'accès (dossier synchronisé, fichiers configurés).
-            // Et selon l'étape d'une migration (« Changer de Nœud »).
-            let conditional = ["set_auto_free", "release_old_versions", "start_node_move", "cancel_node_move", "dismiss_node_move"];
+            // Et selon l'étape d'une migration, ou la présence de messages.
+            let conditional = ["mark_all_read", "set_auto_free", "release_old_versions", "start_node_move", "cancel_node_move", "dismiss_node_move"];
             let n = a.as_str().unwrap();
             assert!(names.contains(&n) || conditional.contains(&n), "action {a} absente");
         }

@@ -119,6 +119,31 @@ fn pk(s: &[u8; 32]) -> [u8; 32] {
         .to_bytes()
 }
 
+/// `protocols.mesures-flux#joignabilite` : Nœud hôte absent, le Connecteur
+/// interroge les partenaires ; sans adresse connue, l'état du rapport reste.
+#[tokio::test(flavor = "multi_thread")]
+async fn partners_are_probed_while_the_host_is_away() {
+    use s3m_connector::partner_watch::{probe_all, reachable, Seen, Watch};
+    let clock: Arc<dyn Fn() -> u64 + Send + Sync> = Arc::new(|| 1_000_000);
+    let service = Arc::new(s3m_node::service_lock::ServiceLock::new(NodeService::new(PARTNER)));
+    let server = BlockServer::start(PARTNER, "/ip4/127.0.0.1/tcp/0".parse().unwrap(), service, clock).await.unwrap();
+    let up = pk(&PARTNER);
+    let (down, unknown) = (pk(&[41; 32]), pk(&[42; 32]));
+    let dead = format!("/ip4/127.0.0.1/tcp/9/p2p/{}", peer_of_node(&down).unwrap()).parse().unwrap();
+    let watch = Watch::default();
+    let live = server.listen_addr().await.unwrap();
+    watch.lock().unwrap().insert(up, Seen { addrs: vec![live], ok: false });
+    watch.lock().unwrap().insert(down, Seen { addrs: vec![dead], ok: true });
+    let client = BlockClient::start().unwrap();
+    probe_all(&client, None, &[up, down, unknown], &watch).await;
+    assert!(reachable(&watch, &up, false), "répond : joignable");
+    assert!(!reachable(&watch, &down, true), "ne répond pas : injoignable, quoi que dise le rapport");
+    assert!(reachable(&watch, &unknown, true) && !reachable(&watch, &unknown, false), "sans adresse : le rapport");
+    // Partenaire quitté : oublié.
+    probe_all(&client, None, &[up], &watch).await;
+    assert!(!watch.lock().unwrap().contains_key(&down));
+}
+
 /// `protocols.espace-secours` : dépôt authentifié par l'identité VDF,
 /// relecture par la clé de secours (Nœud de retour), libération signée.
 #[tokio::test(flavor = "multi_thread")]

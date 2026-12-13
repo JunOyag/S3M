@@ -11,5 +11,20 @@
 ["label.configuration_dispersal", "Configuration — Dispersion", "Configuration — Dispersal", "설정 — 분산"],
 ["label.automatic_release_after", "libération automatique après", "automatic release after", "자동 공간 확보 기준"],
 ["config.pending_restart", "Réglages enregistrés, actifs au prochain redémarrage : {0}", "Settings saved, active at next restart: {0}", "저장된 설정, 다음 재시작 시 적용: {0}"],
-["label.destination_nodes", "Nœuds de destination", "Destination Nodes", "대상 노드"]
+["label.destination_nodes", "Nœuds de destination", "Destination Nodes", "대상 노드"],
+["label.compromised_identity", "Identité compromise", "Compromised identity", "유출된 신원"],
+["label.twofa_codes_locked", "trop de codes 2FA faux : les codes de l'application sont refusés pendant 15 min ; un code de secours reste accepté", "too many wrong 2FA codes: app codes are refused for 15 min; a recovery code is still accepted", "잘못된 2FA 코드가 너무 많습니다: 앱 코드는 15분 동안 거부되며, 복구 코드는 계속 사용할 수 있습니다"],
+["label.twofa_code_refused", "code 2FA refusé", "2FA code refused", "2FA 코드가 거부되었습니다"],
+["sync.in_progress", "Synchronisation en cours", "Sync in progress", "동기화 진행 중"],
+["cleanup.in_progress", "Nettoyage en cours", "Cleanup in progress", "정리 진행 중"],
+["cleanup.wait_sync", "Indisponible pendant la synchronisation en cours", "Unavailable while the sync is running", "동기화가 진행되는 동안 사용할 수 없습니다"],
+["sync.wait_cleanup", "Indisponible pendant le nettoyage en cours", "Unavailable while the cleanup is running", "정리가 진행되는 동안 사용할 수 없습니다"],
+["cleanup.node_offline", "Votre Nœud est hors ligne : le nettoyage a besoin de lui.", "Your Node is offline: the cleanup needs it.", "노드가 오프라인입니다. 정리에는 노드가 필요합니다."],
+["cleanup.started", "Nettoyage lancé", "Cleanup started", "정리를 시작했습니다"],
+["label.last_cleanup", "dernier nettoyage", "last cleanup", "마지막 정리"],
+["label.finished_at", "terminé", "finished", "완료"],
+["audit.in_progress", "Audit en cours", "Audit in progress", "감사 진행 중"],
+["audit.node_offline", "Votre Nœud est hors ligne : l'audit a besoin de lui.", "Your Node is offline: the audit needs it.", "노드가 오프라인입니다. 감사에는 노드가 필요합니다."],
+["label.twofa_active_enter_code", "le 2FA est actif : saisissez un code de votre application", "2FA is active: enter a code from your app", "2FA가 활성화되어 있습니다: 앱의 코드를 입력하세요"],
+["label.twofa_active_enter_code_or_recovery", "le 2FA est actif : saisissez un code de votre application (ou un code de secours)", "2FA is active: enter a code from your app (or a recovery code)", "2FA가 활성화되어 있습니다: 앱의 코드(또는 복구 코드)를 입력하세요"]
 ]

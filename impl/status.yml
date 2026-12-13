@@ -944,6 +944,7 @@ entries:
       - usage::host_link_partner_latency_and_rescue_deposits
       - usage::prune_drops_idle_rescue_nodes_and_left_hosts
       - usage::last_report_survives_a_restart_without_histories
+      - emergency::partners_are_probed_while_the_host_is_away
       - usage::node_id_is_read_back_from_peer_id
     notes: >-
       Ajouté le 2026-12-10. Protocol (2026-12-11) : GetUsage / UsageReport
