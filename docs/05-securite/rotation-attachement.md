@@ -25,8 +25,8 @@ Deux déclenchements :
 
 - **automatique** à l'annulation d'une migration après `HandoffDispersal`,
   annoncé dans la fenêtre de confirmation de l'annulation ;
-- **manuel** : « Renouveler la clé d'attachement », écran « Identité et
-  sécurité » du Connecteur ([`deploiement.packaging`](../07-deploiement/packaging.md#renouveler-attachement)).
+- **manuel** : « Renouveler la clé d'attachement », écran « Mon
+  compte » du Connecteur ([`deploiement.packaging`](../07-deploiement/packaging.md#renouveler-attachement)).
 
 Aucun code 2FA n'est exigé : l'opération ne coupe aucun appareil et ne
 retire aucune donnée.
