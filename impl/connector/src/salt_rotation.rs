@@ -96,7 +96,7 @@ impl SaltJob {
         let _ = std::fs::remove_file(dir.join(JOB_FILE));
     }
 
-    /// État affiché sur l'écran « Identité et sécurité ».
+    /// État affiché sur l'écran « Mon compte ».
     pub fn summary(&self) -> String {
         match (self.pending(), &self.error) {
             (true, Some(_)) => "Renouvellement de la clé d'attachement en attente : votre Nœud ne l'a pas encore confirmé. Nouvel essai automatique.".into(),

@@ -43,7 +43,7 @@ pub const FRAGMENTS_EVERY_S: u64 = 21_600;
 pub const SAMPLE: usize = 8;
 pub const TOLERANCE_S: u64 = 86_400;
 
-/// Réglages de l'audit (Paramètres, onglet « Audit »).
+/// Réglages de l'audit.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Settings {
     pub catalog_every_s: u64,
@@ -600,8 +600,7 @@ pub fn status(sh: &Shared) -> Value {
         v["partenaires injoignables"] = json!(s.unreachable);
         v["fragments non vérifiables"] = json!(s.unverifiable);
     }
-    v["_actions"] = json!([{ "nom": "audit_now", "libellé": "Lancer l'audit maintenant", "style": "secondary" }]);
-    v
+    json!({ "_contenu": v, "_formulaires": [{ "nom": "audit_now", "libellé": "Lancer l'audit maintenant", "style": "secondary", "champs": [] }] })
 }
 
 /// Alerte de l'audit (bandeau et notification) : `Some` si non fiable.
@@ -614,10 +613,10 @@ pub fn alert(sh: &Shared) -> Option<Vec<String>> {
 /// Texte de la notification d'un audit non fiable.
 pub const ALERT_TEXT: &str = "Votre Nœud ne disperse pas correctement vos fichiers : changez de Nœud (écran « Mon Nœud », audit de la dispersion).";
 
-/// Formulaire des Paramètres (onglet « Audit »).
+/// Réglages de la section « audit de la dispersion ».
 pub fn form(sh: &Shared) -> Value {
     let s = sh.audit.lock().unwrap().settings;
-    json!({ "nom": "set_audit", "titre": "Configuration — Audit", "libellé": "Enregistrer l'audit",
+    json!({ "nom": "set_audit", "section": "audit de la dispersion", "libellé": "Enregistrer l'audit",
         "champs": ["contrôle du catalogue tous les", "contrôle des fragments tous les", "fragments par contrôle", "délai de dispersion toléré"],
         "types": { "fragments par contrôle": "number" },
         "valeurs": {

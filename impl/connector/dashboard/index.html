@@ -161,6 +161,20 @@ td.short{white-space:nowrap}
   .callout-forms form:first-child { flex: 1 1 320px; }
   section.callout button[type=submit]:not(.secondary) { font-size: 15px; padding: 8px 18px; font-weight: 600; }
   .section-body { display: grid; gap: 10px; }
+  /* Réglages modifiés sur place : les champs prennent la place des valeurs. */
+  .section-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 8px; }
+  .section-head h2 { margin: 0; }
+  section[data-editing] { border-color: var(--accent); }
+  tr.edit-row > th { vertical-align: middle; }
+  tr.edit-row > td { padding: 3px 8px; font-family: var(--font); word-break: normal; }
+  tr.edit-row label { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+  tr.edit-row input:not([type=checkbox]):not(.short-input), tr.edit-row select { width: min(100%, 26em); min-width: 0; }
+  tr.edit-row .path-row { width: min(100%, 40em); }
+  tr.edit-row .path-row input { width: auto; }
+  tr.edit-actions > td { border-bottom: 0; padding: 8px; }
+  .edit-bar { display: flex; gap: 8px; }
+  .row-link { margin-left: 10px; }
+  .screen-tabs { margin: 0; }
   tr.unread td { font-weight: 700; }
   tr.unread td:first-child { box-shadow: inset 3px 0 0 var(--accent); }
   .send-delay { display: inline-flex; gap: 10px; align-items: center; }

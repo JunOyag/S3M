@@ -160,7 +160,7 @@ fn row(cat: &str, place: &Path, bytes: u64) -> Value {
     json!({ "catégorie": cat, "emplacement": place.display().to_string(), "taille": human_bytes(bytes) })
 }
 
-/// Section « stockage local » (Paramètres).
+/// Section « stockage local ».
 pub fn status(sh: &Shared) -> Value {
     let mut rows = Vec::new();
     let mut notes = Vec::new();
@@ -210,14 +210,15 @@ pub fn status(sh: &Shared) -> Value {
             rows.push(r);
         }
     }
-    let mut v = json!({ "_contenu": rows });
+    let mut v = json!({ "_contenu": rows, "_formulaires": [{ "nom": "clear_cache", "libellé": "Vider le cache", "style": "secondary",
+        "champs": [], "confirmer": "Vider le cache des blocs ? Les éléments gardés hors connexion et vos modifications pas encore envoyées restent ; le reste sera relu chez votre Nœud." }] });
     if !notes.is_empty() {
         v["_note"] = json!(notes.join(" "));
     }
     v
 }
 
-/// Formulaires des Paramètres (onglet « Stockage local »).
+/// Réglages de la section « stockage local ».
 pub fn forms(sh: &Shared) -> Vec<Value> {
     let c = &sh.config;
     let (dir, max) = match sh.drive.as_ref().map(|d| d.lock().unwrap().block_cache().stats()) {
@@ -226,7 +227,7 @@ pub fn forms(sh: &Shared) -> Vec<Value> {
     };
     let gib = max as f64 / f64::from(1u32 << 30);
     vec![
-        json!({ "nom": "set_cache", "titre": "Configuration — Stockage local", "libellé": "Enregistrer le cache",
+        json!({ "nom": "set_cache", "section": "stockage local", "libellé": "Enregistrer le cache",
             "champs": ["emplacement du cache", "taille maximale du cache (Gio)"],
             "types": { "emplacement du cache": "chemin", "taille maximale du cache (Gio)": "number" },
             "valeurs": { "emplacement du cache": dir.display().to_string(), "taille maximale du cache (Gio)": (gib * 100.0).round() / 100.0 },
@@ -234,8 +235,6 @@ pub fn forms(sh: &Shared) -> Vec<Value> {
                 "emplacement du cache": "Dossier où S3m garde les blocs reçus de votre Nœud, chiffrés (rien de lisible). Vide : emplacement par défaut. Un nouvel emplacement reçoit les éléments gardés hors connexion ; le reste du cache est vidé.",
                 "taille maximale du cache (Gio)": "Au-delà, les blocs les moins récemment lus sont retirés (ils seront relus chez votre Nœud). Les éléments gardés hors connexion ne sont jamais retirés.",
             } }),
-        json!({ "nom": "clear_cache", "titre": "Configuration — Stockage local", "libellé": "Vider le cache", "style": "secondary",
-            "champs": [], "confirmer": "Vider le cache des blocs ? Les éléments gardés hors connexion et vos modifications pas encore envoyées restent ; le reste sera relu chez votre Nœud." }),
     ]
 }
 

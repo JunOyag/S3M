@@ -27,7 +27,6 @@
 ["audit.banner_advice", "Vos fichiers ne sont peut-être pas protégés comme prévu. Changez de Nœud (écran « Mon Nœud », « Changer de Nœud ») ; vos fichiers restent lisibles sur cet appareil et chez votre Nœud actuel.", "Your files may not be protected as intended. Change Node (“My Node” screen, “Change Node”); your files stay readable on this device and at your current Node.", "파일이 의도한 대로 보호되지 않을 수 있습니다. 노드를 바꾸세요(“내 노드” 화면, “노드 변경”). 파일은 이 기기와 현재 노드에서 계속 읽을 수 있습니다."],
 ["audit.see", "Voir l'audit de la dispersion", "See the dispersal audit", "분산 감사 보기"],
 ["audit.alert_tray", "Votre Nœud ne disperse pas correctement vos fichiers : changez de Nœud (écran « Mon Nœud », audit de la dispersion).", "Your Node does not disperse your files correctly: change Node (“My Node” screen, dispersal audit).", "노드가 파일을 제대로 분산하지 않습니다. 노드를 바꾸세요(“내 노드” 화면, 분산 감사)."],
-["audit.config_title", "Configuration — Audit", "Configuration — Audit", "설정 — 감사"],
 ["audit.save", "Enregistrer l'audit", "Save the audit settings", "감사 설정 저장"],
 ["audit.catalog_every", "contrôle du catalogue tous les", "catalog check every", "카탈로그 확인 주기"],
 ["audit.fragments_every", "contrôle des fragments tous les", "fragment check every", "조각 확인 주기"],

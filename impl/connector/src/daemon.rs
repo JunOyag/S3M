@@ -896,17 +896,22 @@ pub fn status(sh: &Shared) -> Value {
     {
         let n = sh.names.lock().unwrap().clone();
         let a = v.get_mut("actions").and_then(|a| a.as_array_mut()).expect("actions");
-        a.push(json!({ "nom": "set_pseudo", "titre": "Configuration — Identité", "libellé": "Enregistrer le pseudo",
+        a.push(json!({ "nom": "set_pseudo", "section": "utilisateur", "remplace": { "pseudo": "nom" }, "libellé": "Enregistrer le pseudo",
               "champs": ["pseudo"], "valeurs": { "pseudo": n.pseudo },
               "aide": { "pseudo": "Visible par vous seul, sur tous vos appareils (64 octets au plus) ; vide pour aucun pseudo" } }));
-        a.push(json!({ "nom": "set_node_label", "titre": "Configuration — Mon Nœud", "libellé": "Enregistrer",
+        a.push(json!({ "nom": "set_node_label", "section": "nœud rattaché", "remplace": { "nom": "nom" }, "libellé": "Enregistrer",
             "champs": ["nom"], "valeurs": { "nom": n.node_label },
             "aide": { "nom": "Remplace pour vous le nom choisi par l'opérateur ; l'empreinte reste toujours affichée" } }));
     }
-    // Accès aux fichiers : réglages dans Paramètres, onglet Fichiers.
+    // Réglages affichés et modifiés dans leur section
+    // (`deploiement.packaging#organisation`).
     {
         let mut access = crate::setup::access_form(&current_access(sh), &identity_dir(sh));
-        access["titre"] = json!("Configuration — Fichiers");
+        if let Some(o) = access.as_object_mut() {
+            o.remove("titre");
+        }
+        access["section"] = json!("accès aux fichiers");
+        access["remplace"] = json!({ "accès": "accès choisi", "dossier": "dossier", "lettre": "lettre", "point de montage": "point de montage" });
         let extra = v.as_object_mut().and_then(|o| o.remove("_réglages de l'accès"));
         let storage = crate::local_storage::forms(sh);
         if let Some(a) = v.get_mut("actions").and_then(|a| a.as_array_mut()) {
@@ -927,7 +932,7 @@ pub fn status(sh: &Shared) -> Value {
         v["bandeau"] = json!({
             "texte": "Votre Nœud ne disperse pas correctement vos fichiers",
             "détail": detail,
-            "page": "noeud", "page simple": "compte",
+            "page": "noeud",
             "bouton": "Voir l'audit de la dispersion",
         });
     }
@@ -935,6 +940,13 @@ pub fn status(sh: &Shared) -> Value {
     contacts_status(sh, &mut v);
     if sh.drive.is_some() {
         v["historique des versions"] = history_status(sh);
+        if let Some(a) = v.get_mut("actions").and_then(|a| a.as_array_mut()) {
+            a.push(json!({ "nom": "set_mass_change_threshold", "section": "historique des versions",
+                "remplace": { "seuil": "seuil de modification massive" }, "libellé": "Enregistrer le seuil",
+                "champs": ["seuil"], "valeurs": { "seuil": mass_threshold(sh).to_string() }, "types": { "seuil": "number" },
+                "libellés": { "seuil": "seuil de modification massive" },
+                "aide": { "seuil": "Fichiers existants modifiés ou supprimés d'un coup à partir desquels l'espace est bloqué sur tous vos appareils (10 au moins ; réglage commun à vos appareils)" } }));
+        }
     }
     if sh.drive.is_some() {
         if let Some(a) = v.get_mut("actions").and_then(|a| a.as_array_mut()) {
@@ -952,8 +964,9 @@ pub fn status(sh: &Shared) -> Value {
         v["toujours sur cet appareil"] = keep_status(sh);
         let days = sh.free_after_s.load(std::sync::atomic::Ordering::Relaxed) / 86_400;
         if let Some(a) = v.get_mut("actions").and_then(|a| a.as_array_mut()) {
-            a.push(json!({ "nom": "set_auto_free", "titre": "Configuration — Fichiers", "libellé": "Enregistrer la libération automatique",
-                "champs": ["après (jours)"], "types": { "après (jours)": "durée" }, "unités": { "après (jours)": "j" }, "libellés": { "après (jours)": "après" },
+            a.push(json!({ "nom": "set_auto_free", "section": "libération d'espace",
+                "remplace": { "après (jours)": "libération automatique" }, "libellé": "Enregistrer la libération automatique",
+                "champs": ["après (jours)"], "types": { "après (jours)": "durée" }, "unités": { "après (jours)": "j" }, "libellés": { "après (jours)": "libération automatique après" },
                 "valeurs": { "après (jours)": days },
                 "aide": { "après (jours)": "Place libérée pour les fichiers ni ouverts ni téléchargés depuis ce nombre de jours (vérifié chaque heure) ; 0 : jamais" } }));
         }
@@ -961,13 +974,12 @@ pub fn status(sh: &Shared) -> Value {
     let days = logs_dir(sh).map_or(LOG_DAYS, |l| log_days(&l));
     v["journal"] = journal_rows(sh);
     if let Some(a) = v.get_mut("actions").and_then(|a| a.as_array_mut()) {
-        a.push(json!({ "nom": "set_log_retention", "titre": "Configuration — Journal", "libellé": "Enregistrer",
+        a.push(json!({ "nom": "set_log_retention", "section": "journal", "libellé": "Enregistrer",
             "champs": ["conservation (jours)"], "types": { "conservation (jours)": "durée" },
             "unités": { "conservation (jours)": "j" }, "libellés": { "conservation (jours)": "conservation" },
             "valeurs": { "conservation (jours)": days },
             "aide": { "conservation (jours)": "Les lignes plus anciennes sont retirées chaque jour (90 jours par défaut)" } }));
     }
-    v["page des réglages"] = json!("parametres");
     home_lists(sh, &mut v);
     security_status(sh, &mut v);
     // Nouvelle phrase après un changement d'identité, jusqu'à confirmation.
@@ -981,7 +993,7 @@ pub fn status(sh: &Shared) -> Value {
             "_formulaires": [{ "nom": "phrase_noted", "libellé": "Je l'ai notée en lieu sûr", "champs": [],
                 "confirmer": "Avez-vous bien noté les 24 mots ? Ils ne seront plus affichés." }],
         });
-        v["à signaler"] = json!("Notez votre nouvelle phrase de récupération : page Vue d'ensemble");
+        v["à signaler"] = json!("Notez votre nouvelle phrase de récupération : page Accueil");
     }
     let setup = onboarding(sh);
     v["résumé"] = connector_summary(&v);
@@ -1012,11 +1024,14 @@ pub fn status(sh: &Shared) -> Value {
     let unread = sh.channel.lock().unwrap().unread();
     if unread > 0 {
         v["à signaler"] = json!(format!(
-            "{unread} message{} de votre Nœud non lu{} : page « Messages du Nœud »",
+            "{unread} message{} de votre Nœud non lu{} : page « Messages »",
             if unread > 1 { "s" } else { "" },
             if unread > 1 { "s" } else { "" }
         ));
     }
+    // `groupe` : entrée du menu ; ses écrans en sont les onglets. Les
+    // réglages s'affichent et se modifient dans leur section (`section` de
+    // chaque action) : aucun écran ne les regroupe.
     v["pages"] = json!([
         { "id": "accueil", "titre": "Accueil", "résumé": true,
           "sections": match (new_phrase.is_some(), setup.is_some()) {
@@ -1025,36 +1040,31 @@ pub fn status(sh: &Shared) -> Value {
               (false, true) => json!(["mise en route", "favoris", "récents"]),
               (false, false) => json!(["favoris", "récents"]),
           }, "actions": ["sync_now"] },
-        { "id": "fichiers", "titre": "Fichiers et synchronisation",
+        { "id": "explorateur", "titre": "Mes fichiers", "groupe": "Fichiers", "cadre": "explorer.html", "sections": [], "actions": [] },
+        { "id": "fichiers", "titre": "Synchronisation", "groupe": "Fichiers",
           "sections": ["accès aux fichiers", "historique des versions", "libération d'espace", "toujours sur cet appareil", "lecteur", "file d'écriture", "blocs pas encore dispersés"],
-          "actions": ["sync_now", "release_old_versions"],
-          "configurer": { "accès aux fichiers": "Fichiers", "libération d'espace": "Fichiers" } },
-        { "id": "noeud", "titre": "Mon Nœud",
-          "sections": ["remplacement de mon nœud annoncé", "nœud rattaché", "audit de la dispersion", "clé d'annonce du nœud", "espace", "rattachement automatique", "nœuds à configurer sur le réseau local", "nœuds proposés"], "actions": ["admin_node", "aller_changer_noeud"],
-          "configurer": { "nœud rattaché": "Mon Nœud" } },
-        { "id": "changer-noeud", "titre": "Changer de Nœud",
-          "sections": ["migration", "nœuds de destination"],
-          "actions": ["start_node_move", "cancel_node_move", "dismiss_node_move", "retour_noeud"] },
-        { "id": "explorateur", "titre": "Mes fichiers", "cadre": "explorer.html", "sections": [], "actions": [] },
-        { "id": "flux", "titre": "Flux et espace", "cadre": "flux.html?source=connector", "sections": [], "actions": [] },
-        { "id": "contacts", "titre": "Contacts", "sections": ["contacts", "mon identifiant"],
-          "actions": [] },
-        { "id": "partages", "titre": "Partages",
+          "actions": ["sync_now", "release_old_versions"] },
+        { "id": "partages", "titre": "Partages", "groupe": "Fichiers",
           "sections": ["partages donnés", "partages reçus"], "actions": [] },
-        { "id": "messages", "titre": "Messages",
+        { "id": "contacts", "titre": "Contacts", "groupe": "Fichiers", "sections": ["contacts", "mon identifiant"],
+          "actions": [] },
+        { "id": "noeud", "titre": "Mon Nœud", "groupe": "Mon Nœud",
+          "sections": ["remplacement de mon nœud annoncé", "nœud rattaché", "audit de la dispersion", "clé d'annonce du nœud", "espace", "rattachement automatique", "nœuds à configurer sur le réseau local", "nœuds proposés"], "actions": ["admin_node"] },
+        { "id": "messages", "titre": "Messages", "groupe": "Mon Nœud",
           "sections": ["remplacement de la clé d'alerte", "alerte du nœud", "messages du nœud", "écrire à mon nœud", "messages envoyés au nœud"],
           "actions": ["mark_all_read"] },
-        { "id": "urgence", "titre": "Écriture d'urgence",
+        { "id": "urgence", "titre": "Écriture d'urgence", "groupe": "Mon Nœud",
           "sections": ["écriture d'urgence"], "actions": [] },
-        { "id": "securite", "titre": "Mon compte",
-          "sections": ["opérations de sécurité en attente", "2FA à réactiver", "utilisateur", "mes appareils", "sécurité renforcée (2FA)", "clé d'attachement"], "actions": ["rotate_identity", "renew_attachment_key"],
-          "configurer": { "utilisateur": "Identité" } },
-        { "id": "diagnostic", "titre": "Diagnostic", "sections": [], "actions": [],
-          "onglets de sections": [{ "titre": "État de santé", "sections": ["santé", "incidents d'intégrité", "autorisation de secours", "annuaire (entrée User)"] },
-                                  { "titre": "Avancé", "sections": ["journal"] }],
-          "configurer": { "journal": "Journal" } },
-        { "id": "parametres", "titre": "Paramètres", "sections": ["configuration", "stockage local"],
-          "actions": ["set_pseudo", "set_node_label", "set_access", "set_always_free", "set_free_dispersed_only", "set_auto_free", "set_log_retention", "set_cache", "clear_cache", "set_audit"], "onglets": true }
+        { "id": "flux", "titre": "Flux et espace", "groupe": "Mon Nœud", "cadre": "flux.html?source=connector", "sections": [], "actions": [] },
+        { "id": "changer-noeud", "titre": "Changer de Nœud", "groupe": "Mon Nœud",
+          "sections": ["migration", "nœuds de destination"],
+          "actions": ["start_node_move", "cancel_node_move", "dismiss_node_move"] },
+        { "id": "securite", "titre": "Mon compte", "groupe": "Mon compte",
+          "sections": ["opérations de sécurité en attente", "2FA à réactiver", "utilisateur", "mes appareils", "sécurité renforcée (2FA)", "clé d'attachement"], "actions": ["rotate_identity", "renew_attachment_key"] },
+        { "id": "stockage-local", "titre": "Stockage local", "groupe": "Mon compte", "sections": ["stockage local"], "actions": [] },
+        { "id": "diagnostic", "titre": "État de santé", "groupe": "Système", "autres": true,
+          "sections": ["santé", "incidents d'intégrité", "autorisation de secours", "annuaire (entrée User)", "configuration"], "actions": [] },
+        { "id": "journal", "titre": "Journal", "groupe": "Système", "sections": ["journal"], "actions": [] }
     ]);
     simple_pages(sh, &mut v, new_phrase.is_some(), setup.is_some());
     v
@@ -1083,7 +1093,7 @@ fn home_lists(sh: &Shared, v: &mut Value) {
     }
 }
 
-/// Mode simple (`deploiement.packaging#modes`) : quatre écrans (et
+/// Mode simple (`deploiement.packaging#modes`) : écrans essentiels (et
 /// Messages s'il y en a), état en une phrase avec la conduite à tenir. Le
 /// mode expert garde tous les écrans.
 fn simple_pages(sh: &Shared, v: &mut Value, new_phrase: bool, setup: bool) {
@@ -1146,24 +1156,28 @@ fn simple_pages(sh: &Shared, v: &mut Value, new_phrase: bool, setup: bool) {
     accueil.push("récents");
     let mut pages = vec![
         json!({ "id": "accueil", "titre": "Accueil", "sections": accueil, "actions": ["sync_now"] }),
-        json!({ "id": "explorateur", "titre": "Mes fichiers", "cadre": "explorer.html", "sections": [], "actions": [] }),
-        json!({ "id": "partages", "titre": "Partages",
+        json!({ "id": "explorateur", "titre": "Mes fichiers", "groupe": "Fichiers", "cadre": "explorer.html", "sections": [], "actions": [] }),
+        json!({ "id": "fichiers", "titre": "Synchronisation", "groupe": "Fichiers",
+                "sections": ["accès aux fichiers", "libération d'espace", "historique des versions"], "actions": ["sync_now"] }),
+        json!({ "id": "partages", "titre": "Partages", "groupe": "Fichiers",
                 "sections": ["partages donnés", "partages reçus", "contacts", "mon identifiant"],
                 "actions": [] }),
-        json!({ "id": "compte", "titre": "Mon compte",
-                "sections": ["opérations de sécurité en attente", "2FA à réactiver", "utilisateur", "mes appareils", "sécurité renforcée (2FA)", "clé d'attachement", "espace", "audit de la dispersion", "accès aux fichiers", "historique des versions"],
-                "actions": ["aller_changer_noeud", "rotate_identity", "renew_attachment_key"],
-                "configurer": { "utilisateur": "Identité", "accès aux fichiers": "Fichiers" } }),
-        json!({ "id": "changer-noeud", "titre": "Changer de Nœud", "sections": ["migration", "nœuds de destination"],
-                "actions": ["start_node_move", "cancel_node_move", "dismiss_node_move", "retour_compte"] }),
+        json!({ "id": "noeud", "titre": "Mon Nœud", "groupe": "Mon Nœud",
+                "sections": ["nœud rattaché", "espace", "audit de la dispersion"], "actions": [] }),
     ];
     if t.messages_received > 0 || v.pointer("/alerte du nœud/message").is_some_and(|m| !m.is_null()) {
-        pages.push(json!({ "id": "messages", "titre": "Messages",
+        pages.push(json!({ "id": "messages", "titre": "Messages", "groupe": "Mon Nœud",
             "sections": ["alerte du nœud", "messages du nœud", "écrire à mon nœud"],
             "actions": ["mark_all_read"] }));
     }
-    pages.push(json!({ "id": "parametres", "titre": "Paramètres", "sections": ["configuration", "stockage local"],
-          "actions": ["set_pseudo", "set_node_label", "set_access", "set_always_free", "set_free_dispersed_only", "set_auto_free", "set_log_retention", "set_cache", "clear_cache", "set_audit"], "onglets": true }));
+    pages.extend([
+        json!({ "id": "changer-noeud", "titre": "Changer de Nœud", "groupe": "Mon Nœud", "sections": ["migration", "nœuds de destination"],
+                "actions": ["start_node_move", "cancel_node_move", "dismiss_node_move"] }),
+        json!({ "id": "compte", "titre": "Mon compte", "groupe": "Mon compte",
+                "sections": ["opérations de sécurité en attente", "2FA à réactiver", "utilisateur", "mes appareils", "sécurité renforcée (2FA)", "clé d'attachement"],
+                "actions": ["rotate_identity", "renew_attachment_key"] }),
+        json!({ "id": "stockage-local", "titre": "Stockage local", "groupe": "Mon compte", "sections": ["stockage local"], "actions": [] }),
+    ]);
     v["pages simples"] = json!(pages);
 }
 
@@ -1218,7 +1232,7 @@ fn onboarding(sh: &Shared) -> Option<Value> {
         ("à faire", "Après la preuve d'identité.".to_string())
     };
     let (files, files_detail) = if !access {
-        ("à faire", "Aucun accès choisi : page « Fichiers et synchronisation ».".to_string())
+        ("à faire", "Aucun accès choisi : écran « Synchronisation ».".to_string())
     } else if ds.mounted {
         ("fait", match &ds.folder {
             Some(f) => format!("Dossier synchronisé {f}"),
@@ -1953,13 +1967,13 @@ fn status_base(sh: &Shared) -> Value {
         },
         "accès aux fichiers": crate::setup::access_summary(&current_access(sh), &identity_dir(sh)),
         "_réglages de l'accès": [
-                { "nom": "set_always_free", "titre": "Configuration — Fichiers", "libellé": "Enregistrer la protection contre le vol", "expert": true,
+                { "nom": "set_always_free", "section": "accès aux fichiers", "libellé": "Enregistrer la protection contre le vol", "expert": true,
                   "champs": ["toujours libérer l'espace"], "types": { "toujours libérer l'espace": "bool" },
                   // Périphérique ou Web : cochée, grisée et désactivée.
                   "valeurs": { "toujours libérer l'espace": access_mode(&sh.config) != "dossier" || sh.always_free.load(std::sync::atomic::Ordering::Relaxed) },
                   "inactifs": if access_mode(&sh.config) == "dossier" { json!({}) } else { json!({ "toujours libérer l'espace": ALWAYS_FREE_FOLDER_ONLY }) },
                   "aide": { "toujours libérer l'espace": "Ne garde aucun contenu de fichier sur cet appareil une fois reçu par votre Nœud et dispersé chez ses partenaires : un voleur de l'ordinateur ne trouve rien quand S3m n'est pas lancé. Chaque ouverture retélécharge le fichier ; hors connexion, seuls les éléments « gardés sur cet appareil » restent lisibles." } },
-                { "nom": "set_free_dispersed_only", "titre": "Configuration — Fichiers", "libellé": "Enregistrer la règle de libération", "expert": true,
+                { "nom": "set_free_dispersed_only", "section": "accès aux fichiers", "libellé": "Enregistrer la règle de libération", "expert": true,
                   "champs": [FREE_DISPERSED_ONLY], "types": { FREE_DISPERSED_ONLY: "bool" },
                   "valeurs": { FREE_DISPERSED_ONLY: sh.free_dispersed_only.load(std::sync::atomic::Ordering::Relaxed) },
                   "aide": { FREE_DISPERSED_ONLY: FREE_DISPERSED_ONLY_HELP } }],
@@ -1978,8 +1992,7 @@ fn status_base(sh: &Shared) -> Value {
               "libellé": "Changer d'identité", "style": "danger", "champs": ["je confirme", "code 2FA"], "types": { "je confirme": "bool" },
               "aide": { "code 2FA": "Si le 2FA est activé : code de votre application (ou de secours). Sans 2FA : le changement prend effet dans 72 h, annulable." },
               "texte": "Une nouvelle phrase de récupération est créée et votre Nœud transfère votre compte (fichiers, quota, historique) à la nouvelle identité ; l'ancienne phrase ne donne plus accès à votre Nœud. Vos fichiers restent lisibles ; rechiffrez-les ensuite avec la nouvelle clé depuis l'Explorateur. Agissez vite : la personne qui détient l'ancienne phrase pourrait le faire avant vous.",
-              "confirmer": "Changer d'identité maintenant ? Vous devrez noter la nouvelle phrase de 24 mots qui va s'afficher : l'ancienne ne servira plus." },
-            { "nom": "_aller", "id": "aller_changer_noeud", "libellé": "Changer de Nœud", "page": "changer-noeud" }
+              "confirmer": "Changer d'identité maintenant ? Vous devrez noter la nouvelle phrase de 24 mots qui va s'afficher : l'ancienne ne servira plus." }
         ]
     })
 }
@@ -2412,7 +2425,7 @@ fn contacts_status(sh: &Shared, v: &mut Value) {
             "texte": "Le pseudo remplace l'identifiant dans S3m (partages) ; il n'est visible que par vous.",
             "champs": ["pseudo", "identifiant"], "scanner": "identifiant",
             "aide": { "pseudo": "Nom de votre choix, unique dans vos contacts ; facultatif",
-                      "identifiant": "Identifiant S3m de la personne (64 caractères, page « Identité et sécurité » de son S3m) ; vérifiez ensemble l'empreinte" } }] } },
+                      "identifiant": "Identifiant S3m de la personne (64 caractères, page « Contacts » de son S3m) ; vérifiez ensemble l'empreinte" } }] } },
         // Export : fichier JSON téléchargé ; import : fichier choisi sur l'appareil.
         { "nom": "export_contacts", "libellé": "Exporter", "style": "secondary", "champs": [] },
         { "nom": "import_contacts", "libellé": "Importer", "style": "secondary", "champs": [],
@@ -3871,9 +3884,6 @@ fn history_status(sh: &Shared) -> Value {
     for f in purge_pending.into_iter().rev() {
         forms.insert(0, f);
     }
-    forms.push(json!({ "nom": "set_mass_change_threshold", "libellé": "Enregistrer le seuil",
-        "champs": ["seuil"], "valeurs": { "seuil": mass_threshold(sh).to_string() }, "types": { "seuil": "number" },
-        "aide": { "seuil": "Fichiers existants modifiés ou supprimés d'un coup à partir desquels l'espace est bloqué sur tous vos appareils (10 au moins ; réglage commun à vos appareils)" } }));
     if let Some(a) = sh.session.space_guard().alert {
         let text = space_frozen_text(sh, &a);
         forms.insert(0, json!({ "nom": "lift_space_freeze", "titre": "Espace bloqué", "texte": text.clone(),
@@ -6375,9 +6385,6 @@ fn node_move_page(sh: &Shared, v: &mut Value) {
         .collect();
     v["nœuds de destination"] = if rows.is_empty() { json!("aucun Nœud proposé pour l'instant : saisissez l'identifiant du Nœud choisi") } else { Value::Array(rows) };
     let a = v.get_mut("actions").and_then(|a| a.as_array_mut()).expect("actions");
-    let back = if busy { "Retour" } else { "Annuler" };
-    a.push(json!({ "nom": "_aller", "id": "retour_noeud", "libellé": back, "page": "noeud" }));
-    a.push(json!({ "nom": "_aller", "id": "retour_compte", "libellé": back, "page": "compte" }));
     match &job {
         Some(j) if j.active() => a.push(json!({ "nom": "cancel_node_move", "libellé": "Annuler la migration", "style": "danger", "champs": [],
             "confirmer": format!("Annuler la migration ? {}", j.cancel_explanation()) })),
@@ -6768,7 +6775,7 @@ fn renew_attachment_key(sh: &Shared) -> Result<Value, String> {
     Ok(json!({ "ok": true, "message": "Renouvellement de la clé d'attachement lancé : vos autres appareils suivront seuls." }))
 }
 
-/// Section « clé d'attachement » et bouton de l'écran « Identité et sécurité ».
+/// Section « clé d'attachement » et bouton de l'écran « Mon compte ».
 fn attachment_key_page(sh: &Shared, v: &mut Value) {
     use crate::salt_rotation::{SaltJob, CONFIRM, DEPOSIT_REFUSAL};
     let job = SaltJob::load(&sh.config.data_dir);
