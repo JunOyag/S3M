@@ -388,6 +388,21 @@ async fn critical_actions_need_the_node_2fa_or_wait_72_hours() {
     act(&sh, "enable_node_2fa", serde_json::json!({ "code": code(now - 30) })).unwrap();
     assert!(status(&sh, now).get("bandeau").is_none(), "bandeau retiré");
     assert!(act(&sh, "regenerate_totp", with_proof(&sh, now, serde_json::json!({ "code 2FA": "000000" }))).is_err());
+    // 5 codes faux de suite : codes refusés 15 min, même justes ; le champ
+    // laisse place à une explication, l'action différée reste possible.
+    for left in (1..4).rev() {
+        let e = act(&sh, "disable_node_2fa", serde_json::json!({ "code 2FA": "000000" })).unwrap_err();
+        assert!(e.contains(&format!("{left} essai")), "{e}");
+    }
+    assert!(act(&sh, "disable_node_2fa", serde_json::json!({ "code 2FA": "000000" })).unwrap_err().contains("15 min"));
+    assert!(act(&sh, "disable_node_2fa", serde_json::json!({ "code 2FA": code(now) })).unwrap_err().contains("min"));
+    assert!(s3m_node::node2fa::load(&dir.join("data")).code_locked_until > now, "gardé sur le disque");
+    let st = status(&sh, now);
+    s3m_protocol::i18n::assert_no_french(&st);
+    let f = &st["2FA du nœud"]["_formulaires"][1];
+    assert!(!f.to_string().contains("code 2FA") && f["texte"][0].as_str().unwrap().contains("bloqué"), "{f}");
+    sh.node2fa.lock().unwrap().code_locked_until = now - 1;
+    assert!(status(&sh, now)["2FA du nœud"]["_formulaires"][1].to_string().contains("code 2FA"));
     // Différée puis exécutée à échéance : nouvelle série, 2FA à réactiver.
     act(&sh, "regenerate_totp", with_proof(&sh, now, serde_json::json!({}))).unwrap();
     run_due_node_ops(&sh, now + 71 * 3600);
@@ -435,6 +450,16 @@ async fn the_2fa_qr_code_needs_four_words_of_the_node_phrase() {
     let locked = s3m_node::node2fa::load_proof(&dir.join("data"));
     assert!(locked.locked_until > now, "blocage gardé sur le disque");
     assert!(act(&sh, "show_totp", with_proof(&sh, now, serde_json::json!({}))).is_err(), "bloqué même avec les bons mots");
+    // Le bouton est grisé, sans demande de mots, jusqu'à la fin du blocage.
+    let form = |st: &serde_json::Value| st["2FA du nœud"]["_formulaires"][0].clone();
+    let st = status(&sh, now);
+    s3m_protocol::i18n::assert_no_french(&st);
+    let f = form(&st);
+    assert_eq!(f["nom"], "show_totp");
+    assert!(f.get("désactivé").is_some() && f.get("preuve_phrase").is_none(), "{f}");
+    sh.phrase_proof.lock().unwrap().locked_until = now - 1;
+    let f = form(&status(&sh, now));
+    assert!(f.get("désactivé").is_none() && f.get("preuve_phrase").is_some(), "{f}");
 }
 
 /// Équilibre du stockage (`node.PartnerAccount#dimensionnement`) :

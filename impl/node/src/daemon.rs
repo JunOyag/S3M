@@ -1073,6 +1073,8 @@ pub fn status(sh: &Shared, now: u64) -> Value {
           "sections": ["configuration", "migration"], "actions": [] }
     ]);
     node2fa_status(sh, &mut v);
+    // En-tête : la page est celle du Nœud lui-même.
+    v["moteur"] = json!("noeud");
     balance_status(sh, &mut v);
     store_status(sh, &mut v);
     simple_pages(&mut v);
@@ -2575,6 +2577,17 @@ fn twofa_save(sh: &Shared) {
     crate::node2fa::save(&sh.config.data_dir, &st);
 }
 
+/// Essai d'un code 2FA, compté et enregistré (5 échecs : 15 min).
+fn try_2fa_code(sh: &Shared, code: &str, now: u64) -> Result<(), String> {
+    let secret = admin_secret(sh).ok_or("2FA indisponible")?;
+    let r = sh.node2fa.lock().unwrap().try_code(&secret, code, now);
+    twofa_save(sh);
+    r.map_err(|e| {
+        note(sh, "2FA code refused (node 2FA)");
+        e.to_string()
+    })
+}
+
 /// Action critique : exécutée avec un code 2FA valide, sinon différée de
 /// 72 h (annulable), notée au journal et signalée par les alertes.
 fn twofa_gate(sh: &Shared, name: &str, v: &Value) -> Option<Result<Value, String>> {
@@ -2589,12 +2602,10 @@ fn twofa_gate(sh: &Shared, name: &str, v: &Value) -> Option<Result<Value, String
         if !enabled {
             return Some(Err("2FA du Nœud non activé : laissez le code vide (exécution dans 72 h, annulable) ou activez d'abord le 2FA".into()));
         }
-        let ok = admin_secret(sh).is_some_and(|s| sh.node2fa.lock().unwrap().check(&s, &code, now));
-        if ok {
-            twofa_save(sh);
-            return None;
-        }
-        return Some(Err("code 2FA invalide ou déjà utilisé".into()));
+        return match try_2fa_code(sh, &code, now) {
+            Ok(()) => None,
+            Err(e) => Some(Err(e)),
+        };
     }
     let mut values = v.clone();
     if let Some(o) = values.as_object_mut() {
@@ -2661,7 +2672,8 @@ fn node2fa_status(sh: &Shared, v: &mut Value) {
         content["QR code 2FA"] = json!(crate::admin::qr_svg(&crate::admin::otpauth_uri(&secret, &node_id)));
         content["clé 2FA"] = json!(s3m_core::identity_derivation::base32_encode(&secret));
     }
-    let forms = if enabled {
+    let code_locked = st.code_locked(unix_now());
+    let mut forms = if enabled {
         json!([
             { "nom": "regenerate_totp", "libellé": "Régénérer le 2FA (téléphone perdu)", "style": "secondary", "champs": [] },
             { "nom": "disable_node_2fa", "titre": "Désactiver le 2FA", "libellé": "Désactiver", "style": "danger", "champs": [] }
@@ -2674,6 +2686,9 @@ fn node2fa_status(sh: &Shared, v: &mut Value) {
               "aide": { "code": "Code à 6 chiffres affiché par l'application (Aegis, 2FAS, Google Authenticator…) après avoir scanné le QR code" } }
         ])
     };
+    if let (false, Some(min)) = (enabled, code_locked) {
+        forms[1]["désactivé"] = json!(crate::node2fa::CodeError::Locked(min).to_string());
+    }
     v["2FA du nœud"] = json!({ "_contenu": content, "_formulaires": forms,
         "_note": "Le même 2FA sert à l'administration à distance. Sans code, les actions critiques (clé d'annonce, alerte de compromission, modifications de volumes, phrase secrète en clair, 2FA) attendent 72 h." });
     let rows: Vec<Value> = st.pending.iter().map(|o| json!({
@@ -2694,8 +2709,8 @@ fn node2fa_status(sh: &Shared, v: &mut Value) {
         });
     }
     let critical = |n: &str| is_critical(sh, n);
-    crate::node2fa::add_code_fields(v, &critical, enabled);
-    let positions = {
+    crate::node2fa::add_code_fields(v, &critical, enabled, code_locked.filter(|_| enabled));
+    let (positions, locked) = {
         let mut r = [0u8; 8];
         let _ = getrandom::getrandom(&mut r);
         let mut st = sh.phrase_proof.lock().unwrap();
@@ -2704,9 +2719,9 @@ fn node2fa_status(sh: &Shared, v: &mut Value) {
         if !had {
             crate::node2fa::save_proof(&sh.config.data_dir, &st);
         }
-        p
+        (p, st.locked_minutes(unix_now()))
     };
-    crate::node2fa::add_proof_fields(v, &positions, s3m_protocol::phrase_proof::word_count(&sh.phrase));
+    crate::node2fa::add_proof_fields(v, &positions, s3m_protocol::phrase_proof::word_count(&sh.phrase), locked);
 }
 
 /// Preuve de la phrase avant d'afficher ou de régénérer le 2FA ; les
@@ -2731,11 +2746,7 @@ pub fn act(sh: &Shared, name: &str, v: Value) -> Result<Value, String> {
     if name == "enable_node_2fa" {
         let code = v.get("code").and_then(Value::as_str).unwrap_or("").to_string();
         let serial = sh.admin_serial.load(std::sync::atomic::Ordering::SeqCst);
-        let secret = admin_secret(sh).ok_or("2FA indisponible")?;
-        let ok = sh.node2fa.lock().unwrap().check(&secret, &code, unix_now());
-        if !ok {
-            return Err("code invalide : vérifiez l'heure du téléphone et réessayez avec le code suivant".into());
-        }
+        try_2fa_code(sh, &code, unix_now())?;
         sh.node2fa.lock().unwrap().enabled_serial = Some(serial);
         twofa_save(sh);
         *sh.admin_reveal_until.lock().unwrap() = None;
