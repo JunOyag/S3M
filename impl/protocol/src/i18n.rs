@@ -18,6 +18,8 @@ const SKIP: &[&str] = &[
     "onglet", "chemin", "id", "_id", "version", "sections", "actions", "explorateurs", "libellés_champs",
     "visible_si", "scanner", "fichier", "accepte", "style", "clé", "ouverture", "_explorer", "à copier",
     "24 mots", "QR code", "QR code 2FA", "pages", "pages simples", "configurer", "onglets de sections",
+    // Réglages d'une section : noms de sections, de lignes et de champs.
+    "section", "remplace", "en_attente", "_liens",
     // Carte : catégorie d'un point, comparée par map.js.
     "kind",
     // Journal : toujours en anglais.

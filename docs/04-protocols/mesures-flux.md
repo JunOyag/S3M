@@ -230,8 +230,16 @@ Réponse : `UsageReport`, la part de l'Utilisateur seulement.
     Connecteur ([mesures](#connecteur)) ;
   - les Nœuds de secours prévus ou servis sont affichés, avec le lien des
     dépôts depuis le Connecteur.
-- **Partenaire injoignable** (`reachable = false`, d'après les derniers
-  échanges du Nœud) : aucun lien n'est tracé vers lui.
+- **Partenaire injoignable** (révisé le 2026-12-13) : sa carte porte la
+  mention « hors ligne » et ses liens sont tracés **en pointillés**, sans
+  débit actuel. Son état vient :
+  - du Nœud hôte (`reachable`, d'après son dernier échange avec lui ; il
+    sonde chaque partenaire toutes les minutes) ;
+  - du Connecteur lui-même quand le Nœud hôte principal est injoignable :
+    toutes les 30 s, il envoie un `Probe`, sans identité, à chaque
+    partenaire du dernier rapport, aux adresses de l'annuaire. Un
+    partenaire dont l'adresse est introuvable garde l'état du dernier
+    rapport. Au retour du Nœud, son rapport fait foi.
 
 <!-- GENERATED:BACKLINKS:START (ne pas éditer, voir gen_docs.py) -->
 

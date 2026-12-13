@@ -303,6 +303,7 @@ pub async fn restore_snapshot(
                         secret: hex::encode(&u.twofa_secret),
                         recovery: u.twofa_recovery.chunks(32).map(hex::encode).collect(),
                         last_step: u.twofa_last_step,
+                        ..Default::default()
                     },
                 );
             }

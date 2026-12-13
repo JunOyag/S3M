@@ -120,6 +120,11 @@ async fn probe(client: &BlockClient, node_id: [u8; 32], addrs: Vec<Multiaddr>, o
     None
 }
 
+/// Une de ces adresses répond-elle au `Probe` ?
+pub(crate) async fn answers(client: &BlockClient, addrs: &[Multiaddr]) -> bool {
+    probe(client, [0; 32], addrs.to_vec(), Origin::Lan).await.is_some()
+}
+
 /// Adresses d'essai d'un Nœud : adresse locale annoncée par mDNS d'abord
 /// (Nœud derrière la même box), puis adresses publiées (directe, relais).
 fn addresses(node_id: &[u8; 32], envelope: &[u8], lan: &[FoundNode]) -> Vec<Multiaddr> {

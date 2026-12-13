@@ -77,7 +77,7 @@ n'est pas vérifiable : il ne compte ni pour ni contre.
 
 ## Verdict et alertes {: #verdict }
 
-L'écran « Mon Nœud » (« Mon compte » en mode simple) présente l'audit (dernier contrôle du catalogue,
+L'écran « Mon Nœud » présente l'audit (dernier contrôle du catalogue,
 dernier échantillon, issues), en trois états :
 
 - **fiable** : aucun constat ;
@@ -96,8 +96,11 @@ L'audit **n'informe que l'Utilisateur** : rien n'est envoyé au Nœud, qui
 est justement celui qu'on contrôle. Aucune migration automatique.
 
 Les périodicités, la taille de l'échantillon et le délai de dispersion
-toléré se règlent dans les Paramètres du Connecteur (onglet « Audit ») ;
-« Lancer l'audit maintenant » refait les deux contrôles. Le premier audit a
+toléré se règlent dans la même section (bouton « Modifier ») ;
+« Lancer l'audit maintenant » refait aussitôt les deux contrôles ; tant
+qu'un audit est en cours, demandé ou automatique, le bouton est grisé et
+indique la date du lancement et le temps écoulé (ajout du 2026-12-13). Il
+est grisé aussi quand le Nœud est hors ligne. Le premier audit a
 lieu 10 min après le démarrage ; les contrôles n'ont lieu que Nœud
 joignable (ses blocs de données servent au recalcul). Les constats sont
 gardés dans `audit-dispersion.json` du dossier de l'identité.

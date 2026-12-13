@@ -693,10 +693,20 @@ fn twofa_guards_identity_rotation_and_deferred_operations_can_be_cancelled() {
     let rot = |c: &str| Body::RotateUser { new_user_id: vec![0x62; 32], new_salt: vec![2; 16], code: c.into() };
     assert_eq!(call(&mut s, rot("")), Response::Failure(Refusal::Unauthorized));
     assert_eq!(call(&mut s, Body::PurgeRoots { before: 0, code: String::new() }), Response::Failure(Refusal::Unauthorized));
-    // Code de secours : accepté une seule fois.
+    // 5 codes faux (les demandes sans code ne comptent pas) : codes bloqués
+    // 15 min, même justes, pour toutes les opérations.
+    for _ in 0..4 {
+        assert_eq!(call(&mut s, Body::PurgeRoots { before: 0, code: "zzz".into() }), Response::Failure(Refusal::Unauthorized));
+    }
+    assert_eq!(call(&mut s, rot("zzz")), Response::Failure(Refusal::RateLimited));
+    assert_eq!(call(&mut s, Body::Remove2fa { code: code(NOW + 30) }), Response::Failure(Refusal::RateLimited));
+    let mut later = s.twofa[&pk(&USER)].clone();
+    assert!(later.verify(&code(NOW + 900), NOW + 900).is_ok(), "blocage fini");
+    // Code de secours : accepté malgré le blocage, une seule fois.
     assert_eq!(call(&mut s, rot("abcd efgh")), Response::Ack { freed: 0 });
     assert!(s.users.contains_key(&[0x62; 32]) && s.twofa.contains_key(&[0x62; 32]), "le 2FA suit le compte");
     assert!(s.twofa[&[0x62; 32]].recovery.is_empty());
+    assert_eq!(s.twofa[&[0x62; 32]].locked_until, 0, "blocage levé");
 }
 
 /// Nouvel appareil (U4) : le premier est enregistré sans bruit, un second

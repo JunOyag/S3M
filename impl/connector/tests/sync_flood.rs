@@ -117,5 +117,26 @@ async fn importing_many_files_never_deadlocks_the_connector() {
     let sent: u64 = sh.session.client().meter().lock().unwrap().links.values().map(|l| l.flow.up.total(now)).sum();
     assert!(sent > 0, "envois mesurés");
     assert!(sent < 2 * 40 * 200_000, "{sent} octets envoyés pour 8 Mo de fichiers");
+    // « Nettoyer les blocs inutilisés » : en tâche de fond, résultat affiché.
+    for _ in 0..600 {
+        if sync_since(&sh).is_none() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    start_cleanup(&sh).unwrap();
+    assert!(start_cleanup(&sh).is_err(), "un seul nettoyage à la fois");
+    for _ in 0..600 {
+        if sh.cleanup.lock().unwrap().started_at.is_none() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let s2 = sh.clone();
+    let st = tokio::task::spawn_blocking(move || page_status(&s2)).await.unwrap();
+    let text = st["dernier nettoyage"]["résultat"].as_str().unwrap_or_default().to_string();
+    assert!(text.contains("libéré(s)"), "{text}");
+    let a = st["actions"].as_array().unwrap().iter().find(|a| a["nom"] == "release_old_versions").unwrap();
+    assert!(a.get("désactivé").is_none(), "{a}");
     let _ = std::fs::remove_dir_all(&dir);
 }

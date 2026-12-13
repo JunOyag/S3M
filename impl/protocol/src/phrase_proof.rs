@@ -51,6 +51,11 @@ impl State {
         (self.locked_until > now).then_some(self.locked_until)
     }
 
+    /// Minutes restantes du blocage en cours (arrondies au-dessus).
+    pub fn locked_minutes(&self, now: u64) -> Option<u64> {
+        self.locked(now).map(|t| (t - now).div_ceil(60))
+    }
+
     /// Positions à demander parmi les `words` mots de la phrase : celles en
     /// cours, sinon 4 positions distinctes tirées de `random` (8 octets).
     pub fn challenge(&mut self, random: &[u8], words: u8) -> Vec<u8> {
@@ -64,8 +69,8 @@ impl State {
     /// tentative consomme la question (de nouvelles positions seront
     /// tirées) ; un échec ne dit pas quel mot est faux.
     pub fn verify(&mut self, phrase: &str, answer: &dyn Fn(u8) -> String, now: u64) -> Result<(), ProofError> {
-        if let Some(t) = self.locked(now) {
-            return Err(ProofError::Locked(t.saturating_sub(now).div_ceil(60)));
+        if let Some(min) = self.locked_minutes(now) {
+            return Err(ProofError::Locked(min));
         }
         if self.positions.len() != ASKED {
             return Err(ProofError::NoChallenge);
@@ -142,8 +147,10 @@ pub fn add_to_form(form: &mut Value, positions: &[u8], words: u8) {
 }
 
 /// [`add_to_form`] sur chaque formulaire nommé dans `names`, partout dans
-/// l'état présenté (sections, panneaux, actions).
-pub fn add_to_forms(v: &mut Value, names: &[&str], positions: &[u8], words: u8) {
+/// l'état présenté (sections, panneaux, actions). Pendant un blocage
+/// (`locked` : minutes restantes), leur bouton est grisé avec l'explication
+/// et les mots ne sont pas demandés.
+pub fn add_to_forms(v: &mut Value, names: &[&str], positions: &[u8], words: u8, locked: Option<u64>) {
     match v {
         Value::Object(m) => {
             let is_form = m.get("nom").and_then(Value::as_str).is_some_and(|n| names.contains(&n))
@@ -151,16 +158,21 @@ pub fn add_to_forms(v: &mut Value, names: &[&str], positions: &[u8], words: u8) 
                 && !m.contains_key("panneau")
                 && !m.contains_key("preuve_phrase");
             if is_form {
-                add_to_form(v, positions, words);
+                match locked {
+                    Some(min) => {
+                        m.insert("désactivé".into(), json!(ProofError::Locked(min).to_string()));
+                    }
+                    None => add_to_form(v, positions, words),
+                }
                 return;
             }
             for x in m.values_mut() {
-                add_to_forms(x, names, positions, words);
+                add_to_forms(x, names, positions, words, locked);
             }
         }
         Value::Array(a) => {
             for x in a {
-                add_to_forms(x, names, positions, words);
+                add_to_forms(x, names, positions, words, locked);
             }
         }
         _ => {}

@@ -43,7 +43,7 @@ pub const FRAGMENTS_EVERY_S: u64 = 21_600;
 pub const SAMPLE: usize = 8;
 pub const TOLERANCE_S: u64 = 86_400;
 
-/// Réglages de l'audit (Paramètres, onglet « Audit »).
+/// Réglages de l'audit.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Settings {
     pub catalog_every_s: u64,
@@ -157,9 +157,12 @@ pub struct State {
     pub settings: Settings,
     pub catalog: Option<CatalogReport>,
     pub sample: Option<SampleReport>,
-    /// Contrôles demandés depuis le tableau de bord.
+    /// Contrôles demandés depuis le tableau de bord, pas encore commencés.
     #[serde(skip)]
     pub forced: bool,
+    /// Audit en cours (ou demandé) : instant du lancement.
+    #[serde(skip)]
+    pub started_at: Option<u64>,
     #[serde(skip)]
     pub running: bool,
 }
@@ -398,7 +401,14 @@ fn save(sh: &Shared) {
 /// Un tour de l'audit : contrôles arrivés à échéance (Nœud joignable).
 pub async fn tick(sh: &Arc<Shared>, started: u64) {
     let now = (sh.clock)();
-    if sh.health.lock().unwrap().reachable != Some(true) {
+    let reachable = sh.health.lock().unwrap().reachable;
+    if reachable != Some(true) {
+        let mut st = sh.audit.lock().unwrap();
+        if reachable == Some(false) && !st.running {
+            // Demande restée sans suite : le Nœud ne répond plus.
+            st.forced = false;
+            st.started_at = None;
+        }
         return;
     }
     let (catalog_due, sample_due) = {
@@ -415,6 +425,9 @@ pub async fn tick(sh: &Arc<Shared>, started: u64) {
         let c = forced || due(st.catalog.as_ref().map(|c| c.at), st.settings.catalog_every_s);
         let s = forced || due(st.sample.as_ref().map(|s| s.at), st.settings.fragments_every_s);
         st.running = c || s;
+        if st.running && !forced {
+            st.started_at = Some(now);
+        }
         (c, s)
     };
     if !catalog_due && !sample_due {
@@ -434,7 +447,11 @@ pub async fn tick(sh: &Arc<Shared>, started: u64) {
             sh.audit.lock().unwrap().sample = Some(r);
         }
     }
-    sh.audit.lock().unwrap().running = false;
+    {
+        let mut st = sh.audit.lock().unwrap();
+        st.running = false;
+        st.started_at = None;
+    }
     save(sh);
 }
 
@@ -571,6 +588,9 @@ async fn check_sample(sh: &Arc<Shared>, c: &Catalog, now: u64) -> Option<SampleR
 
 // ------------------------------------------------------------- écran
 
+const RUNNING: &str = "Audit en cours";
+const NODE_DOWN: &str = "Votre Nœud est hors ligne : l'audit a besoin de lui.";
+
 /// Section « audit de la dispersion » (écran Mon Nœud).
 pub fn status(sh: &Shared) -> Value {
     let st = sh.audit.lock().unwrap().clone();
@@ -600,8 +620,15 @@ pub fn status(sh: &Shared) -> Value {
         v["partenaires injoignables"] = json!(s.unreachable);
         v["fragments non vérifiables"] = json!(s.unverifiable);
     }
-    v["_actions"] = json!([{ "nom": "audit_now", "libellé": "Lancer l'audit maintenant", "style": "secondary" }]);
-    v
+    let mut f = json!({ "nom": "audit_now", "libellé": "Lancer l'audit maintenant", "style": "secondary", "champs": [] });
+    if let Some(at) = st.started_at {
+        // `depuis` : date du lancement et temps écoulé, tenus à jour par la page.
+        f["désactivé"] = json!(RUNNING);
+        f["depuis"] = json!(at);
+    } else if sh.health.lock().unwrap().reachable == Some(false) {
+        f["désactivé"] = json!(NODE_DOWN);
+    }
+    json!({ "_contenu": v, "_formulaires": [f] })
 }
 
 /// Alerte de l'audit (bandeau et notification) : `Some` si non fiable.
@@ -614,10 +641,10 @@ pub fn alert(sh: &Shared) -> Option<Vec<String>> {
 /// Texte de la notification d'un audit non fiable.
 pub const ALERT_TEXT: &str = "Votre Nœud ne disperse pas correctement vos fichiers : changez de Nœud (écran « Mon Nœud », audit de la dispersion).";
 
-/// Formulaire des Paramètres (onglet « Audit »).
+/// Réglages de la section « audit de la dispersion ».
 pub fn form(sh: &Shared) -> Value {
     let s = sh.audit.lock().unwrap().settings;
-    json!({ "nom": "set_audit", "titre": "Configuration — Audit", "libellé": "Enregistrer l'audit",
+    json!({ "nom": "set_audit", "section": "audit de la dispersion", "libellé": "Enregistrer l'audit",
         "champs": ["contrôle du catalogue tous les", "contrôle des fragments tous les", "fragments par contrôle", "délai de dispersion toléré"],
         "types": { "fragments par contrôle": "number" },
         "valeurs": {
@@ -638,7 +665,18 @@ pub fn form(sh: &Shared) -> Value {
 pub fn action(sh: &Shared, name: &str, v: &Value) -> Option<Result<Value, String>> {
     Some(match name {
         "audit_now" => {
-            sh.audit.lock().unwrap().forced = true;
+            if sh.health.lock().unwrap().reachable == Some(false) {
+                return Some(Err(NODE_DOWN.into()));
+            }
+            {
+                let mut st = sh.audit.lock().unwrap();
+                if st.started_at.is_some() {
+                    return Some(Err(RUNNING.into()));
+                }
+                st.forced = true;
+                st.started_at = Some((sh.clock)());
+            }
+            sh.audit_wake.notify_one();
             Ok(json!({ "ok": true, "message": "Audit lancé : résultat dans quelques minutes" }))
         }
         "set_audit" => set_audit(sh, v),

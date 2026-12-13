@@ -81,13 +81,16 @@ le cycle.
 
 ### Configuration depuis le dashboard {: #configuration }
 
-Ajout du 2026-11-20 : les réglages de `node.json` sont modifiables par
-formulaires groupés (réseau, relais, partenaires, contrôles, vie privée),
-pré-remplis avec les valeurs effectives. Seuls les champs modifiés sont
+Ajout du 2026-11-20, révisé le 2026-12-13 : les réglages de `node.json`
+s'affichent et se modifient dans la section qu'ils concernent
+([réglages sur place](#reglages-sur-place)), avec leurs valeurs
+effectives. Seuls les champs modifiés sont
 réécrits ; la configuration complète est validée avant une écriture
 atomique. La politique d'acceptation des partenaires et l'enregistrement
 des adresses des Utilisateurs s'appliquent immédiatement ; les autres
-réglages au prochain redémarrage, que le dashboard signale. Identité,
+réglages au prochain redémarrage : la ligne concernée porte la mention
+« au prochain redémarrage », et l'Accueil en donne la liste à côté de
+« Redémarrer le Nœud ». Identité,
 répertoires, volumes et paramètres d'effacement (k, coef) ne sont pas
 modifiables ainsi (risque de perte de données).
 
@@ -115,7 +118,7 @@ impossible et base du stockage corrompue
 ([`protocols.stockage-physique`](../04-protocols/stockage-physique.md#surveillance-base),
 ajout du 2026-12-05) — sont envoyées à leur
 apparition, et de nouveau si elles disparaissent puis reviennent, sur les
-canaux de l'onglet « Alertes » de la configuration : fenêtre sur le bureau
+canaux de l'écran « Alertes » (Système) : fenêtre sur le bureau
 de la machine du Nœud (Windows, activée par défaut), appel HTTP POST
 `{"node", "alert", "detail"}` (webhook), courriel (serveur SMTP, STARTTLS
 ou TLS, destinataires séparés par des virgules). Un envoi en échec est
@@ -132,11 +135,11 @@ libellé du champ rappelle les formats. Les durées affichées dans les
 tableaux sont écrites en clair. L'espace offert aux partenaires se règle en
 Mio. Les cases à cocher sont des interrupteurs ; le logo a un fond blanc
 (thème foncé). Une saisie en cours garde le focus malgré le rafraîchissement
-périodique ; les formulaires de même nom sont réunis dans un seul onglet.
+périodique.
 Le rafraîchissement est chirurgical (ajout du 2026-12-04) : seuls les blocs
 (bandeau, cartes, section, formulaires) dont les données changent sont
 reconstruits, sur place. Les autres ne sont pas touchés : la position de
-défilement, les sections repliées et l'onglet ouvert restent tels quels. Un
+défilement et les sections repliées restent telles quelles. Un
 bloc en cours d'utilisation (champ en saisie, liste déroulante ouverte) est
 mis à jour quand on en sort. Un panneau ouvert reste ouvert : son contenu
 n'est pas redessiné pendant une saisie, et s'il disparaît un instant (cycle du
@@ -147,16 +150,16 @@ messages de retour restent 15 s à l'écran et se ferment d'un clic.
 
 ### Journal {: #journal }
 
-Ajout du 2026-11-26. L'onglet Journal (Diagnostic) filtre les événements
+Ajout du 2026-11-26. L'écran Journal (Système) filtre les événements
 par période (« Du … au … », date et heure) en plus du filtre texte. Le
 journal est gardé sur disque — `journal.log` du Nœud, `logs/s3m.log` de
 S3m — et purgé chaque jour au-delà de sa conservation (90 jours par
-défaut) : réglage « conservation du journal » de la configuration du Nœud,
-formulaire de l'onglet Journal du Connecteur (`logs/conservation-jours`,
-commun à toutes les identités du poste).
+défaut) : la conservation se règle dans la section Journal de cet écran,
+sur le Nœud comme sur le Connecteur (`logs/conservation-jours`, commun à
+toutes les identités du poste).
 
 **Toujours en anglais** (ajout du 2026-12-04) : les lignes du journal —
-fichiers sur disque, onglet Journal, « Événements récents » des contrôles,
+fichiers sur disque, écran Journal, « Événements récents » des contrôles,
 journal des volumes — sont écrites en anglais, quelle que soit la langue
 du tableau de bord ou de S3m (seule la sortie console des exécutables
 suit `--lang`, [langues](#langue-console)) (fichiers sans caractères accentués, lisibles par tout
@@ -210,42 +213,32 @@ dans le navigateur. En mode simple, seules les sections citées par chaque
 écran s'affichent ; les sections propres au mode simple ne s'affichent
 jamais en mode expert.
 
-- **Connecteur** : Accueil (« En un coup d'œil » : état en une phrase avec
-  voyant, que faire, espace, envois en attente ; nouvelle phrase et mise en
-  route s'il y a lieu), Mes fichiers (Explorateur, versions et retour
-  arrière), Partager (partages et contacts), Mon compte (identité, espace,
-  accès aux fichiers, historique, changement de Nœud ou d'identité),
-  Messages (seulement s'il y en a).
-- **Nœud** : Accueil (alertes, maintenance, horloge, quatre voyants
-  « Santé du Nœud » — disques, réseau, partenaires, utilisateurs — avec la
-  conduite à tenir), Utilisateurs (tableau réduit), Disques (volumes,
-  alertes, marche à suivre « Remplacer un disque »), Messages, Réglages
-  essentiels (nom, accueil automatique, alerte d'essai).
+Les écrans de chaque mode sont listés dans [Organisation des
+écrans](#organisation). Propres au mode simple : « En un coup d'œil »
+(Connecteur : état en une phrase avec voyant, que faire, espace, envois en
+attente), le tableau réduit des utilisateurs et la marche à suivre
+« Remplacer un disque » (Nœud).
 
 
 Ajout du 2026-11-20. Chaque dashboard est découpé en écrans reliés par un
 menu (latéral, en haut sur petit écran). Le moteur décrit les écrans
 (`pages` : sections et actions de chacun) et les indicateurs de la vue
 d'ensemble (`résumé` : libellé, valeur, état ok / attention / problème,
-écran de détail au clic) ; ce qu'aucun écran ne cite tombe dans le dernier
-(« Diagnostic » ou « Paramètres »).
+écran de détail au clic) ; ce qu'aucun écran ne cite tombe dans le
+dernier. La liste des écrans est dans [Organisation des
+écrans](#organisation).
 
-- **Nœud** : vue d'ensemble, utilisateurs, partenaires, carte du monde,
-  volumes ([`protocols.gestion-volumes`](../04-protocols/gestion-volumes.md) :
-  liste des actions appliquée d'un coup après confirmation), stockage et protection,
-  réseau, administration à distance, configuration, diagnostic.
-- **Connecteur** : vue d'ensemble, fichiers et synchronisation, mon Nœud,
-  identité et sécurité, paramètres.
-  Tant qu'une identité nouvelle n'est pas rattachée (autorisation de secours
-  encore jamais reçue) ou que l'accès à ses fichiers n'est pas ouvert, sa vue
-  d'ensemble affiche la **mise en route** : identité créée, preuve d'identité
-  (VDF, 1 à 2 min une seule fois), rattachement au Nœud, accès aux fichiers,
-  protection continue — chaque étape avec son état et son explication.
+Tant qu'une identité nouvelle n'est pas rattachée (autorisation de secours
+encore jamais reçue) ou que l'accès à ses fichiers n'est pas ouvert,
+l'Accueil du Connecteur affiche la **mise en route** : identité créée,
+preuve d'identité (VDF, 1 à 2 min une seule fois), rattachement au Nœud,
+accès aux fichiers, protection continue — chaque étape avec son état et son
+explication.
 
 Les tailles s'affichent en unités lisibles, les instants en date locale ;
 chaque tableau se trie par colonne, se pagine au-delà de 25 lignes et
 s'exporte en CSV ; une action peut exiger une fenêtre de confirmation
-(`confirmer`). L'écran Réseau du Nœud affiche le **taux de
+(`confirmer`). L'écran Connexion du Nœud affiche le **taux de
 republication DHT** : part des entrées qu'il gère (entrée Node,
 DispersalManifest de chaque Utilisateur) republiées dans la période de
 [`network.dht-directory`](../01-network-dht/dht-directory.md#expiration-et-republication)
@@ -279,8 +272,7 @@ suppression), et porte aussi ses boutons (Répondre, Supprimer, Écrire,
 explorateur (disques sous Windows, `/`, dossier personnel et points de
 montage `/media`, `/run/media`, `/mnt` ou `/Volumes` ailleurs ; création
 d'un dossier) qui affiche l'espace total, disponible et le pourcentage
-restant du disque. Les sous-sections de la Configuration du Nœud sont des
-onglets. L'assistant du Connecteur propose l'accès « Dossier » (chemin),
+restant du disque. L'assistant du Connecteur propose l'accès « Dossier » (chemin),
 « Périphérique » (lettre libre sous Windows, point de montage ailleurs) ou
 « Web » (tableau de bord seul, [accès web](#acces-web)).
 
@@ -463,8 +455,10 @@ la parité.
 
 ### Renouveler la clé d'attachement {: #renouveler-attachement }
 
-Ajout du 2026-12-09 : bouton « Renouveler la clé d'attachement » de
-l'écran « Identité et sécurité » du Connecteur
+Ajout du 2026-12-09 : bouton « Renouveler la clé d'attachement » de la
+section « Clé d'attachement » (écran « Mon compte » du Connecteur ; les
+actions de cet écran, « Changer d'identité », sont sous le titre « Identité
+compromise »)
 ([`securite.rotation-attachement`](../05-securite/rotation-attachement.md)).
 Sa fenêtre de confirmation explique : rien ne change pour les fichiers, les
 partages, les contacts ni les autres appareils, qui suivent seuls ; une clé
@@ -661,7 +655,7 @@ sont repris dans le cache. Le cache ne touche jamais qu'à ses propres
 fichiers (nommés par un hash) : le dossier choisi peut contenir autre
 chose.
 
-- **Réglages** (Paramètres, par identité) : chemin du cache (défaut
+- **Réglages** (section « Stockage local », par identité) : chemin du cache (défaut
   `data\workspace\cache` de l'identité) et taille maximale (défaut
   2 Gio). Un nouveau chemin reçoit les blocs gardés ; le reste du cache
   est vidé. Une taille réduite s'applique aussitôt.
@@ -677,7 +671,7 @@ chose.
 
 ### Stockage local {: #stockage-local }
 
-Ajout du 2026-12-02. Section « Stockage local » des Paramètres du
+Ajout du 2026-12-02. Écran « Stockage local » (Mon compte) du
 Connecteur : place occupée sur l'appareil par identité et par catégorie
 (cache, modifications pas encore envoyées, écriture d'urgence, anciennes
 configurations, identités archivées), avec « Vider le cache » (blocs
@@ -726,7 +720,7 @@ malveillant qui s'exécute sous le compte de l'utilisateur.
 Ajout du 2026-12-10. Accès aux fichiers « Web » : ni lecteur ni dossier
 synchronisé, seulement l'[Explorateur](#explorateur) du tableau de bord
 ([mode web](../04-protocols/acces-applicatif.md#mode-web)). Il se choisit
-dans l'assistant et dans les Paramètres (Accès aux fichiers), comme les
+dans l'assistant et dans la section « Accès aux fichiers », comme les
 deux autres accès ; il ne demande pas WinFsp.
 
 - **Suffixe** : le nom de l'identité est suivi de « (accès web
@@ -884,6 +878,10 @@ Ajout du 2026-11-28, même principe que le 2FA des utilisateurs
   2FA » :
   - avec un code valide, elles sont exécutées aussitôt (un code ne sert
     qu'une fois) ;
+  - **5 codes faux** de suite bloquent les codes **15 min** (ajout du
+    2026-12-13) : même un code juste est refusé, le champ laisse place au
+    temps restant, et le compteur est gardé sur le disque. L'action
+    différée reste possible ;
   - sans code, ou si le 2FA n'est pas activé, elles sont différées de
     72 h : notées au journal, signalées par les alertes de l'opérateur et
     annulables depuis « Opérations critiques en attente » ;
@@ -892,28 +890,36 @@ Ajout du 2026-11-28, même principe que le 2FA des utilisateurs
 
 ### Organisation des écrans {: #organisation }
 
-Ajout du 2026-11-28.
+Ajout du 2026-11-28, révisé le 2026-12-13 (réglages sur place, menu
+regroupé).
+
+- **Menu** : cinq entrées au plus. Les écrans d'une même entrée sont ses
+  onglets (`groupe` dans la description de l'écran) ; l'entrée rouvre le
+  dernier onglet consulté. Un écran garde son identifiant (`#page=<id>`)
+  quelle que soit l'entrée où il est rangé.
+
+  | Nœud | Onglets (mode expert) | Mode simple |
+  |---|---|---|
+  | Accueil | — | Accueil |
+  | Utilisateurs | Utilisateurs, Messages | les mêmes |
+  | Stockage | Disques, Protection, Espace de secours, Flux et espace | Disques, Espace de secours |
+  | Réseau | Partenaires, Carte du monde, Connexion | Partenaires |
+  | Système | Administration à distance, Alertes, Journal, Diagnostic | Alertes |
+
+  | Connecteur | Onglets (mode expert) | Mode simple |
+  |---|---|---|
+  | Accueil | — | Accueil |
+  | Fichiers | Mes fichiers, Synchronisation, Partages, Contacts | Mes fichiers, Synchronisation, Partages |
+  | Mon Nœud | Mon Nœud, Messages, Changer de Nœud, Écriture d'urgence, Flux et espace | Mon Nœud, Messages, Changer de Nœud |
+  | Mon compte | Mon compte, Stockage local | les mêmes |
+  | Système | État de santé, Journal | — |
 
 - **Noms** : chaque écran porte le même nom en mode simple et en mode
   expert (Accueil, Disques, Mes fichiers, Partages, Messages, Mon
   compte…).
-- **Réglages** : tous les réglages sont rassemblés dans un écran, avec un
-  onglet par thème. Cet écran est Configuration côté Nœud et Paramètres
-  côté Connecteur, présent dans les deux modes. Les autres écrans ne gardent
-  que des actions. Sous une section qui a des réglages, un bouton
-  « Configurer » ouvre cet écran sur le bon onglet (`configurer` :
-  section → onglet dans la description de l'écran).
-- **Onglets du Nœud** : Réseau, Relais, Partenaires, Contrôles,
-  Administration à distance, Utilisateurs (rattachement automatique,
-  nombre maxi d'utilisateurs, délai d'inactivité avant suppression en jours
-  entiers), Alertes, Journal, Géolocalisation (mise à jour de la base,
-  enregistrement de l'adresse des utilisateurs), Identité, Espace de
-  secours.
-- **Onglets du Connecteur** : Identité (pseudo), Mon Nœud, Fichiers (accès,
-  libération automatique, protection contre le vol), Journal.
 - **Utilisateurs du Nœud** : « Ajouter un utilisateur » (rattachement
-  manuel, en fenêtre) et « Configuration » sous la liste.
-- **Fichiers et synchronisation** (Connecteur) : « Libérer de l'espace »
+  manuel, en fenêtre) sous la liste.
+- **Synchronisation** (Connecteur) : « Libérer de l'espace »
   et « Toujours garder sur cet appareil » ne s'y trouvent plus
   (l'Explorateur le fait). « Nettoyer les blocs inutilisés » (ancien
   « Libérer les anciennes versions ») libère chez le Nœud les blocs que ni
@@ -921,9 +927,49 @@ Ajout du 2026-11-28.
   sont jamais touchées, à la différence de « Purger tout l'historique »,
   protégée par le 2FA. Le Nœud garde de toute façon un bloc libéré aussi
   longtemps que l'historique ([`protocols.echange-blocs#liberation`](../04-protocols/echange-blocs.md#liberation)).
-- **Connexion** : « ● En ligne » ou « ● Hors ligne » dans l'en-tête.
+- **Opérations en cours** (ajout du 2026-12-13) : tant qu'une
+  synchronisation (demandée ou automatique) ou un nettoyage dure,
+  « Synchroniser maintenant » et « Nettoyer les blocs inutilisés » sont
+  grisés. Le bouton de l'opération en cours indique la date de son
+  lancement et le temps écoulé ; l'autre, qu'il est indisponible pendant
+  cette opération. Le nettoyage tourne en tâche de fond ; son résultat s'affiche
+  dans « dernier nettoyage » (mode expert). Nœud hors ligne, il est grisé ;
+  « Synchroniser maintenant » reste possible (il sonde aussitôt le Nœud).
+  Pendant ces opérations, la page affiche son dernier état connu.
+- **Connexion** (révisé le 2026-12-13), dans l'en-tête, en vert ou en
+  rouge :
+  - Connecteur : « ● S3m actif » ou « ● S3m arrêté » (le moteur de cet
+    ordinateur, joint par la page), puis « ● Nœud en ligne » ou « ● Nœud
+    hors ligne » (le Nœud hôte, sondé toutes les 15 s). S3m arrêté, l'état
+    du Nœud est inconnu : il n'est pas affiché ;
+  - Nœud : « ● Nœud en ligne » ou « ● Nœud hors ligne ».
 - **Explorateur** : recliquer sur la seule ligne sélectionnée la
   désélectionne. Les icônes d'action n'apparaissent qu'au survol.
+
+### Réglages sur place {: #reglages-sur-place }
+
+Ajout du 2026-12-13. Une information modifiable se modifie là où elle
+s'affiche : il n'y a plus d'écran de réglages (Configuration, Paramètres),
+et chaque réglage n'a qu'une place.
+
+- **Lecture** : la section affiche ses valeurs, réglages compris, avec un
+  bouton « Modifier » dans son en-tête si elle en a.
+- **Modification** : « Modifier » change les valeurs réglables en champs,
+  sur leurs lignes ; les autres lignes restent affichées. « Enregistrer »
+  (ou Entrée) n'envoie que ce qui a changé, « Annuler » (ou Échap) rend
+  l'affichage. Si l'enregistrement est refusé, la saisie reste et l'erreur
+  s'affiche. Le rafraîchissement périodique ne touche pas une section en
+  cours de modification.
+- **Renvois** : une valeur calculée à partir de réglages d'une autre
+  section (« Équilibre du stockage » du Nœud) porte sur sa ligne un bouton
+  « Modifier » qui ouvre cette section.
+- **Mot de passe SMTP** : masqué en lecture.
+- **Description par le moteur** : une action de réglage cite sa section
+  (`section`), les lignes que ses champs remplacent (`remplace`) et ceux
+  qui attendent un redémarrage (`en_attente`) ; une section cite ses
+  renvois (`_liens`). Le moteur d'affichage comprend toujours l'ancienne
+  description (`configurer`, `onglets`), pour administrer à distance un
+  Nœud plus ancien.
 
 ### Langues {: #langues }
 
@@ -1126,7 +1172,7 @@ Ajout du 2026-11-27, Nœud et Connecteur :
   ([copie locale](../04-protocols/dispersion-transactionnelle.md#copie-locale)).
   Tant que le Nœud détient la seule autre copie, celle de l'appareil
   reste. La règle vaut pour toute libération : « Libérer l'espace »
-  (Paramètres, Explorateur), libération automatique, « Toujours libérer
+  (Synchronisation, Explorateur), libération automatique, « Toujours libérer
   l'espace » et fermeture de S3m. Nœud injoignable : rien n'est libéré.
   - Le bilan d'une libération ajoute « N fichier(s) gardé(s) en attente
     de dispersion ».
