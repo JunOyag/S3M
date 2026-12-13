@@ -45,7 +45,7 @@ L'historique est gardé dans l'état du Nœud, pas dans son snapshot.
 - **Restauration** : un fichier ou un dossier d'une version passée est
   recopié dans l'espace courant comme une nouvelle modification ; la
   version remplacée entre à son tour dans l'historique.
-- **Purge** : page Fichiers et synchronisation, « Purger celle-ci et les
+- **Purge** : écran Synchronisation, « Purger celle-ci et les
   plus anciennes » ou « Purger tout l'historique » (confirmation) :
   `PurgeRoots`, puis libération des blocs gardés qui ne sont plus atteints.
   « Libérer les anciennes versions » ne touche jamais l'historique.

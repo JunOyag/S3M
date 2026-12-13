@@ -145,8 +145,8 @@ volumes à ses utilisateurs (25 %) et coef / (1 + coef) à ses partenaires
   - « espace offert automatique » désactivé : l'espace des partenaires est
     l'espace offert saisi. S'il dépasse l'espace restant, un bandeau rouge
     avertit l'opérateur. S'il est inférieur, la ligne « espace vide
-    inexploité » donne l'écart, et « Configurer » mène à l'onglet
-    Partenaires.
+    inexploité » donne l'écart, et le bouton « Modifier » de la ligne
+    « espace restant pour les partenaires » mène au réglage.
 
 ### Réconciliation {: #reconciliation }
 

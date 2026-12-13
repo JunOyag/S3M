@@ -22,7 +22,7 @@ verified_by: []
 ## Rotation d'identité Utilisateur {: #rotation-user }
 
 Ajout du 2026-11-25, mise en œuvre du point ci-dessus pour une phrase de
-récupération compromise (page « Identité et sécurité » du Connecteur,
+récupération compromise (écran « Mon compte » du Connecteur,
 confirmation) :
 
 1. Nouvelle phrase de 24 mots, nouvelle identité (index 0), nouveau sel
