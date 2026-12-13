@@ -64,7 +64,7 @@ eq(fr.s3mT("100.0 Gio"), "100.0 Gio", "taille en français inchangée");
 eq(en.s3mT("Inconnu (aucun catalogue de dispersion publié par le Nœud)"), "Unknown (no dispersal catalogue published by the Node)", "paramètre traduit");
 eq(ko.s3mT("Contient les partages reçus (lecture seule)"), "받은 공유가 들어 있습니다(읽기 전용)", "infobulle de .shared");
 eq(ko.s3mT(".shared"), ".shared", "dossier des partages reçus : jamais traduit");
-eq(en.s3mT("Configuration — Stockage local"), "Configuration — Local storage", "onglet Stockage local");
+eq(en.s3mT("Stockage local"), "Local storage", "onglet Stockage local");
 eq(en.T("label.date_placeholder"), "dd/mm/yyyy hh:mm", "format de date hors français");
 eq(fr.T("label.date_placeholder"), "jj/mm/aaaa hh:mm", "format de date en français");
 // Catalogue : chaque modèle a les mêmes paramètres dans toutes les langues.

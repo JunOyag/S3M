@@ -32,6 +32,23 @@ pub struct State {
     pub last_step: u64,
     pub next_id: u64,
     pub pending: Vec<Op>,
+    /// Codes faux consécutifs, et fin du blocage qu'ils ont causé.
+    #[serde(default)]
+    pub code_failures: u32,
+    #[serde(default)]
+    pub code_locked_until: u64,
+}
+
+/// Refus d'un code 2FA : 5 échecs bloquent 15 min, comme la preuve de la
+/// phrase (`s3m_protocol::phrase_proof`).
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum CodeError {
+    /// Minutes restantes.
+    #[error("trop d'essais : nouvel essai possible dans {0} min")]
+    Locked(u64),
+    /// Essais restants avant blocage.
+    #[error("code 2FA invalide ou déjà utilisé (vérifiez l'heure du téléphone) : {0} essai(s) restant(s)")]
+    Wrong(u32),
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -69,6 +86,32 @@ impl State {
             }
             None => false,
         }
+    }
+
+    /// Minutes restantes du blocage des codes (arrondies au-dessus).
+    pub fn code_locked(&self, now: u64) -> Option<u64> {
+        (self.code_locked_until > now).then(|| (self.code_locked_until - now).div_ceil(60))
+    }
+
+    /// [`Self::check`] avec essais comptés : pendant un blocage, même un
+    /// code juste est refusé. L'appelant enregistre l'état.
+    pub fn try_code(&mut self, secret: &[u8; 20], code: &str, now: u64) -> Result<(), CodeError> {
+        use s3m_protocol::phrase_proof::{LOCK_S, MAX_FAILURES};
+        if let Some(min) = self.code_locked(now) {
+            return Err(CodeError::Locked(min));
+        }
+        if self.check(secret, code, now) {
+            self.code_failures = 0;
+            self.code_locked_until = 0;
+            return Ok(());
+        }
+        self.code_failures += 1;
+        if self.code_failures >= MAX_FAILURES {
+            self.code_failures = 0;
+            self.code_locked_until = now + LOCK_S;
+            return Err(CodeError::Locked(LOCK_S / 60));
+        }
+        Err(CodeError::Wrong(MAX_FAILURES - self.code_failures))
     }
 
     /// Met une action en attente ; rend l'opération créée.
@@ -124,14 +167,24 @@ pub fn label(name: &str) -> &'static str {
 }
 
 /// Champ « code 2FA » ajouté aux formulaires des actions critiques, partout
-/// dans l'état présenté (panneaux compris).
-pub fn add_code_fields(v: &mut Value, critical: &dyn Fn(&str) -> bool, enabled: bool) {
+/// dans l'état présenté (panneaux compris). Pendant un blocage (`locked` :
+/// minutes restantes), le champ est remplacé par une explication : l'action
+/// reste possible, différée de 72 h.
+pub fn add_code_fields(v: &mut Value, critical: &dyn Fn(&str) -> bool, enabled: bool, locked: Option<u64>) {
     match v {
         Value::Object(m) => {
             let is_form = m.get("nom").and_then(Value::as_str).is_some_and(critical)
                 && (m.contains_key("libellé") || m.contains_key("champs"))
                 && !m.contains_key("panneau");
-            if is_form {
+            if let (true, Some(min)) = (is_form, locked) {
+                let mut texte = match m.remove("texte") {
+                    Some(Value::Array(a)) => a,
+                    Some(t) => vec![t],
+                    None => vec![],
+                };
+                texte.push(json!(format!("Code 2FA bloqué après 5 essais faux : nouvel essai possible dans {min} min. D'ici là, cette action ne sera exécutée que dans 72 h, annulable.")));
+                m.insert("texte".into(), Value::Array(texte));
+            } else if is_form {
                 let champs = m.entry("champs").or_insert_with(|| json!([]));
                 if let Some(a) = champs.as_array_mut() {
                     if !a.iter().any(|x| x == "code 2FA") {
@@ -148,12 +201,12 @@ pub fn add_code_fields(v: &mut Value, critical: &dyn Fn(&str) -> bool, enabled: 
                 });
             }
             for x in m.values_mut() {
-                add_code_fields(x, critical, enabled);
+                add_code_fields(x, critical, enabled, locked);
             }
         }
         Value::Array(a) => {
             for x in a {
-                add_code_fields(x, critical, enabled);
+                add_code_fields(x, critical, enabled, locked);
             }
         }
         _ => {}
@@ -180,7 +233,8 @@ pub fn save_proof(dir: &Path, st: &s3m_protocol::phrase_proof::State) {
 }
 
 /// Champs des 4 mots ajoutés aux formulaires de [`PROOF_ACTIONS`], partout
-/// dans l'état présenté.
-pub fn add_proof_fields(v: &mut Value, positions: &[u8], words: u8) {
-    s3m_protocol::phrase_proof::add_to_forms(v, PROOF_ACTIONS, positions, words);
+/// dans l'état présenté ; boutons grisés pendant un blocage (`locked` :
+/// minutes restantes).
+pub fn add_proof_fields(v: &mut Value, positions: &[u8], words: u8, locked: Option<u64>) {
+    s3m_protocol::phrase_proof::add_to_forms(v, PROOF_ACTIONS, positions, words, locked);
 }

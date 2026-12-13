@@ -456,7 +456,7 @@ impl Drive {
     }
 
     /// Comme [`Drive::open`], avec un cache de blocs choisi (chemin et
-    /// taille réglés dans les Paramètres).
+    /// taille réglés dans « Stockage local »).
     pub fn open_with_cache(
         io: Arc<dyn BlockIo>,
         master_key: [u8; 32],

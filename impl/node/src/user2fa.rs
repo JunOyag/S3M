@@ -6,6 +6,7 @@
 //! prévenu.
 
 use s3m_core::symmetric_suite::hash_sha256;
+use s3m_protocol::exchange::Refusal;
 use serde::{Deserialize, Serialize};
 
 use crate::admin::{hotp, TOTP_STEP};
@@ -18,13 +19,18 @@ pub const REMOVE_DEFER_S: u64 = 7 * 86_400;
 pub const MAX_RECOVERY: usize = 16;
 
 /// 2FA d'un Utilisateur : secret TOTP, empreintes des codes de secours
-/// restants, dernier pas TOTP accepté (anti-rejeu).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+/// restants, dernier pas TOTP accepté (anti-rejeu), essais faux.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TwoFa {
     pub secret: String,
     pub recovery: Vec<String>,
     #[serde(default)]
     pub last_step: u64,
+    /// Codes faux consécutifs, et fin du blocage qu'ils ont causé.
+    #[serde(default)]
+    pub failures: u32,
+    #[serde(default)]
+    pub locked_until: u64,
 }
 
 /// Opération différée.
@@ -112,20 +118,35 @@ pub fn from_snap(s: &s3m_protocol::snapshot::SnapPending) -> Option<Pending> {
 }
 
 impl TwoFa {
-    /// Vérifie un code TOTP ou de secours (consommé).
-    pub fn verify(&mut self, code: &str, now: u64) -> bool {
-        let Ok(secret) = hex::decode(&self.secret) else {
-            return false;
-        };
-        if let Some(s) = totp_step(&secret, code, self.last_step, now) {
-            self.last_step = s;
-            return true;
+    /// Vérifie un code TOTP ou de secours (consommé). 5 codes faux de suite
+    /// bloquent les codes TOTP 15 min (`RateLimited`) ; un code de secours,
+    /// trop long pour être deviné, reste accepté : un voleur de la phrase ne
+    /// peut pas bloquer la victime. Un code vide (demande sans code) ne
+    /// compte pas comme un essai.
+    pub fn verify(&mut self, code: &str, now: u64) -> Result<(), Refusal> {
+        use s3m_protocol::phrase_proof::{LOCK_S, MAX_FAILURES};
+        if code.trim().is_empty() {
+            return Err(Refusal::Unauthorized);
         }
         let h = hex::encode(recovery_hash(code));
+        let locked = self.locked_until > now;
         if let Some(i) = self.recovery.iter().position(|r| *r == h) {
             self.recovery.remove(i);
-            return true;
+        } else if locked {
+            return Err(Refusal::RateLimited);
+        } else if let Some(s) = hex::decode(&self.secret).ok().and_then(|k| totp_step(&k, code, self.last_step, now)) {
+            self.last_step = s;
+        } else {
+            self.failures += 1;
+            if self.failures < MAX_FAILURES {
+                return Err(Refusal::Unauthorized);
+            }
+            self.failures = 0;
+            self.locked_until = now + LOCK_S;
+            return Err(Refusal::RateLimited);
         }
-        false
+        self.failures = 0;
+        self.locked_until = 0;
+        Ok(())
     }
 }

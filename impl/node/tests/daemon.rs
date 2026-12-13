@@ -75,6 +75,42 @@ fn get(port: u16, path: &str, extra: &str) -> String {
     format!("GET {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n{extra}Connection: close\r\n\r\n")
 }
 
+/// Réglages sur place (`deploiement.packaging#organisation`) : chaque
+/// réglage appartient à une section citée par un écran, la ligne qu'il
+/// remplace existe, et aucun écran ne rassemble les réglages.
+fn assert_settings_in_place(st: &serde_json::Value, optional: &[&str]) {
+    let pages = st["pages"].as_array().unwrap();
+    let cited: Vec<&str> = pages.iter().flat_map(|p| p["sections"].as_array().unwrap()).filter_map(|s| s.as_str()).collect();
+    for p in pages.iter().chain(st["pages simples"].as_array().unwrap()) {
+        assert!(p["id"] != "configuration" && p["id"] != "parametres", "écran de réglages : {p}");
+        assert!(p["id"] == "accueil" || p["groupe"].is_string(), "écran hors du menu : {p}");
+    }
+    let mut groups: Vec<&str> = pages.iter().filter_map(|p| p["groupe"].as_str()).collect();
+    groups.dedup();
+    let mut unique = groups.clone();
+    unique.sort();
+    unique.dedup();
+    assert_eq!(groups.len(), unique.len(), "écrans d'un groupe à la suite : {groups:?}");
+    assert!(groups.len() <= 5, "menu court : {groups:?}");
+    let mut n = 0;
+    for a in st["actions"].as_array().unwrap() {
+        let name = a["nom"].as_str().unwrap();
+        let Some(section) = a["section"].as_str() else {
+            assert!(!name.starts_with("set_"), "réglage sans section : {a}");
+            continue;
+        };
+        n += 1;
+        assert!(cited.contains(&section), "{name} : section « {section} » citée par aucun écran");
+        let v = st.get(section).unwrap_or_else(|| panic!("{name} : section « {section} » absente"));
+        let rows = v.get("_contenu").unwrap_or(v);
+        for (field, row) in a["remplace"].as_object().into_iter().flatten() {
+            let row = row.as_str().unwrap();
+            assert!(rows.get(row).is_some() || optional.contains(&row), "{name} : « {field} » remplace « {row} », absente");
+        }
+    }
+    assert!(n >= 5, "{n} réglage(s) seulement");
+}
+
 #[test]
 fn mnemonic_is_validated_and_generated_phrases_are_usable() {
     assert!(node_seed_from_mnemonic(MNEMONIC, 0).is_ok());
@@ -162,10 +198,17 @@ async fn node_starts_serves_a_guarded_dashboard_and_persists_its_state() {
         !st.contains("Changer le quota d'un utilisateur"),
         "formulaire en doublon retiré"
     );
-    // Mode simple : cinq écrans, voyants, chaque action citée existe.
+    // Mode simple : écrans essentiels, voyants, chaque action citée existe.
     let body: serde_json::Value = serde_json::from_str(st.split("\r\n\r\n").nth(1).unwrap()).unwrap();
     let simple = body["pages simples"].as_array().unwrap();
-    assert_eq!(simple.len(), 5);
+    assert!(simple.iter().all(|p| p["id"] == "accueil" || p["groupe"].is_string()));
+    // Réglages de `node.json` compris (ce test n'a pas de fichier source).
+    {
+        let cfg = serde_json::to_value(&shared.config).unwrap();
+        let mut all = body.clone();
+        all["actions"].as_array_mut().unwrap().extend(s3m_node::settings::forms(&cfg, &cfg).0);
+        assert_settings_in_place(&all, &[]);
+    }
     assert_eq!(body["santé du nœud"].as_array().unwrap().len(), 5);
     // Aucun texte français en transit (`s3m_protocol::i18n`).
     {
@@ -345,6 +388,21 @@ async fn critical_actions_need_the_node_2fa_or_wait_72_hours() {
     act(&sh, "enable_node_2fa", serde_json::json!({ "code": code(now - 30) })).unwrap();
     assert!(status(&sh, now).get("bandeau").is_none(), "bandeau retiré");
     assert!(act(&sh, "regenerate_totp", with_proof(&sh, now, serde_json::json!({ "code 2FA": "000000" }))).is_err());
+    // 5 codes faux de suite : codes refusés 15 min, même justes ; le champ
+    // laisse place à une explication, l'action différée reste possible.
+    for left in (1..4).rev() {
+        let e = act(&sh, "disable_node_2fa", serde_json::json!({ "code 2FA": "000000" })).unwrap_err();
+        assert!(e.contains(&format!("{left} essai")), "{e}");
+    }
+    assert!(act(&sh, "disable_node_2fa", serde_json::json!({ "code 2FA": "000000" })).unwrap_err().contains("15 min"));
+    assert!(act(&sh, "disable_node_2fa", serde_json::json!({ "code 2FA": code(now) })).unwrap_err().contains("min"));
+    assert!(s3m_node::node2fa::load(&dir.join("data")).code_locked_until > now, "gardé sur le disque");
+    let st = status(&sh, now);
+    s3m_protocol::i18n::assert_no_french(&st);
+    let f = &st["2FA du nœud"]["_formulaires"][1];
+    assert!(!f.to_string().contains("code 2FA") && f["texte"][0].as_str().unwrap().contains("bloqué"), "{f}");
+    sh.node2fa.lock().unwrap().code_locked_until = now - 1;
+    assert!(status(&sh, now)["2FA du nœud"]["_formulaires"][1].to_string().contains("code 2FA"));
     // Différée puis exécutée à échéance : nouvelle série, 2FA à réactiver.
     act(&sh, "regenerate_totp", with_proof(&sh, now, serde_json::json!({}))).unwrap();
     run_due_node_ops(&sh, now + 71 * 3600);
@@ -392,6 +450,16 @@ async fn the_2fa_qr_code_needs_four_words_of_the_node_phrase() {
     let locked = s3m_node::node2fa::load_proof(&dir.join("data"));
     assert!(locked.locked_until > now, "blocage gardé sur le disque");
     assert!(act(&sh, "show_totp", with_proof(&sh, now, serde_json::json!({}))).is_err(), "bloqué même avec les bons mots");
+    // Le bouton est grisé, sans demande de mots, jusqu'à la fin du blocage.
+    let form = |st: &serde_json::Value| st["2FA du nœud"]["_formulaires"][0].clone();
+    let st = status(&sh, now);
+    s3m_protocol::i18n::assert_no_french(&st);
+    let f = form(&st);
+    assert_eq!(f["nom"], "show_totp");
+    assert!(f.get("désactivé").is_some() && f.get("preuve_phrase").is_none(), "{f}");
+    sh.phrase_proof.lock().unwrap().locked_until = now - 1;
+    let f = form(&status(&sh, now));
+    assert!(f.get("désactivé").is_none() && f.get("preuve_phrase").is_some(), "{f}");
 }
 
 /// Équilibre du stockage (`node.PartnerAccount#dimensionnement`) :

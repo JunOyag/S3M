@@ -22,7 +22,7 @@ verified_by: []
 ## Rotation d'identité Utilisateur {: #rotation-user }
 
 Ajout du 2026-11-25, mise en œuvre du point ci-dessus pour une phrase de
-récupération compromise (page « Identité et sécurité » du Connecteur,
+récupération compromise (écran « Mon compte » du Connecteur,
 confirmation) :
 
 1. Nouvelle phrase de 24 mots, nouvelle identité (index 0), nouveau sel
@@ -116,7 +116,12 @@ Opérations protégées : `RotateUser`, `PurgeRoots` et le retrait du 2FA
 (`Remove2fa`).
 
 - **2FA actif** : un code valide (TOTP ou de secours, consommé) est exigé ;
-  sinon refus.
+  sinon refus (`Unauthorized`).
+- **Essais limités** (ajout du 2026-12-13) : 5 codes faux de suite bloquent
+  les codes TOTP de l'Utilisateur **15 min** (`RateLimited`), même justes.
+  Une demande sans code ne compte pas. Un **code de secours** reste accepté
+  pendant le blocage et y met fin : trop long pour être deviné, il évite
+  qu'un voleur de la phrase empêche la victime d'agir.
 - **Sans 2FA** : l'opération est **différée de 72 h** (`Deferred`), un
   message adressé prévient tous les appareils de l'identité, et toute
   connexion de l'identité peut l'annuler (`ListPending`,
@@ -158,7 +163,9 @@ le tableau de bord demande donc **4 mots de la phrase** de 24 mots :
   Connecteur, ou le Nœud qui la garde en mémoire pendant qu'il tourne) ;
   un échec ne dit pas quel mot est faux ;
 - **5 échecs** bloquent l'activation **15 min** ; le compteur est gardé sur
-  le disque (un redémarrage ne le remet pas à zéro) ;
+  le disque (un redémarrage ne le remet pas à zéro). Pendant le blocage,
+  le bouton est grisé et indique le temps restant ; aucun essai n'est
+  accepté, même avec les bons mots ;
 - la saisie est complétée d'après la liste BIP-39 anglaise : à partir de
   la 2ᵉ lettre, une liste propose les mots possibles ; 4 lettres
   désignent un seul mot, complété aussitôt (le moteur accepte aussi ces
