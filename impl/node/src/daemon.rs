@@ -959,23 +959,23 @@ pub fn status(sh: &Shared, now: u64) -> Value {
     let mut v = status_base(sh, now);
     let (forms, pending) = config_forms(sh);
     if let Some(a) = v.get_mut("actions").and_then(|a| a.as_array_mut()) {
+        // Réglages en attente d'un redémarrage : en bandeau sur l'accueil.
         a.push(json!({ "nom": "restart_node", "titre": "Redémarrage",
+            "mise_en_avant": !pending.is_empty(),
+            "texte": (!pending.is_empty()).then(|| format!("Réglages enregistrés, actifs au prochain redémarrage : {}", pending.join(", "))),
             "libellé": "Redémarrer le Nœud", "champs": [],
             "confirmer": "Redémarrer le Nœud ? Il est indisponible quelques secondes ; l'état est enregistré avant l'arrêt. Le tableau de bord se recharge ensuite." }));
-        a.push(json!({ "nom": "test_alerts", "titre": "Configuration — Alertes", "style": "secondary",
-            "libellé": "Envoyer une alerte d'essai", "champs": [],
-            "texte": "Envoie une alerte d'essai sur les canaux configurés (onglet Alertes de la configuration) : fenêtre, webhook, courriel." }));
-        let g = geoip_status(sh);
-        let texte: Vec<String> = g.as_object().map(|o| o.iter().filter(|(k, _)| !k.starts_with('_'))
-            .map(|(k, x)| format!("{k} : {}", x.as_str().map(str::to_string).unwrap_or_else(|| x.to_string()))).collect()).unwrap_or_default();
-        a.push(json!({ "nom": "geoip_update", "titre": "Configuration — Géolocalisation", "texte": texte,
-            "libellé": "Mettre à jour la base de géolocalisation", "champs": [] }));
         a.extend(forms);
     }
-    v["journal"] = json!({
-        "_contenu": journal_rows(sh),
-        "_note": format!("Journal conservé {} jours (Configuration › Journal).", sh.config.journal_days),
-    });
+    v["journal"] = journal_rows(sh);
+    // Sections faites de leurs seuls réglages (`settings::section`).
+    v["adresses et ports"] = json!({});
+    v["accueil des partenaires"] = json!({});
+    v["historique des versions"] = json!({});
+    v["alertes"] = json!({ "_contenu": {}, "_formulaires": [{ "nom": "test_alerts", "style": "secondary",
+        "libellé": "Envoyer une alerte d'essai", "champs": [] }] });
+    v["géolocalisation"] = json!({ "_contenu": geoip_status(sh), "_formulaires": [{ "nom": "geoip_update", "style": "secondary",
+        "libellé": "Mettre à jour la base de géolocalisation", "champs": [] }] });
     v["republication DHT"] = republication_status(sh);
     volumes_status(sh, &mut v);
     v["administration à distance"] = admin_status(sh);
@@ -1041,41 +1041,36 @@ pub fn status(sh: &Shared, now: u64) -> Value {
             "Alerte disque : {n_faults} défaillance(s) de volume — voir la vue d'ensemble, section « Alertes matérielles »"
         ));
     }
+    // `groupe` : entrée du menu ; ses écrans en sont les onglets. Les
+    // réglages s'affichent et se modifient dans leur section (`section` de
+    // chaque action) : aucun écran ne les regroupe.
     v["pages"] = json!([
         { "id": "accueil", "titre": "Accueil", "résumé": true, "carte": true,
-          "sections": ["opérations critiques en attente", "horloge", "alertes matérielles", "maintenance", "restauration", "alertes d'intégrité signalées", "santé du nœud", "équilibre du stockage", "identité"], "actions": ["restart_node"],
-          "configurer": { "identité": "Identité", "équilibre du stockage": "Partenaires" } },
-        { "id": "utilisateurs", "titre": "Utilisateurs",
-          "sections": ["utilisateurs rattachés", "rattachement automatique"],
-          "actions": [], "configurer": { "rattachement automatique": "Utilisateurs" } },
-        { "id": "partenaires", "titre": "Partenaires", "carte": true,
-          "sections": ["partenaires", "recherche de partenaires"], "actions": ["add_partner", "rehabilitate_partners"],
-          "configurer": { "partenaires": "Partenaires", "recherche de partenaires": "Partenaires" } },
-        { "id": "carte", "titre": "Carte du monde", "cadre": "map.html", "sections": [], "actions": [] },
-        { "id": "flux", "titre": "Flux et espace", "cadre": "flux.html", "sections": [], "actions": [] },
-        { "id": "volumes", "titre": "Disques",
-          "sections": ["volumes", "liste des actions", "imports de volumes", "journal des volumes"],
-          "actions": ["volume_apply", "volume_draft_clear"] },
-        { "id": "stockage", "titre": "Stockage et protection",
-          "sections": ["dispersion", "contrôles et réparation", "snapshot du nœud"], "actions": [],
-          "configurer": { "dispersion": "Contrôles", "contrôles et réparation": "Contrôles" } },
-        { "id": "messages", "titre": "Messages",
+          "sections": ["opérations critiques en attente", "horloge", "alertes matérielles", "maintenance", "restauration", "alertes d'intégrité signalées", "santé du nœud", "équilibre du stockage", "identité"], "actions": ["restart_node"] },
+        { "id": "utilisateurs", "titre": "Utilisateurs", "groupe": "Utilisateurs",
+          "sections": ["utilisateurs rattachés", "rattachement automatique", "historique des versions"], "actions": [] },
+        { "id": "messages", "titre": "Messages", "groupe": "Utilisateurs",
           "sections": ["messages des utilisateurs", "messages envoyés", "clé d'annonce"],
           "actions": ["mark_all_user_messages_read", "send_message", "create_announce_key", "replace_announce_key", "send_alert"] },
-        { "id": "secours", "titre": "Espace de secours",
-          "sections": ["espace de secours"], "actions": [], "configurer": { "espace de secours": "Espace de secours" } },
-        { "id": "reseau", "titre": "Réseau",
-          "sections": ["traversée de NAT", "annuaire (entrée Node)", "republication DHT"], "actions": [],
-          "configurer": { "traversée de NAT": "Relais", "annuaire (entrée Node)": "Réseau" } },
-        { "id": "distance", "titre": "Administration à distance",
-          "sections": ["2FA du nœud", "opérations critiques en attente", "administration à distance", "phrase secrète du Nœud"], "actions": [],
-          "configurer": { "administration à distance": "Administration à distance" } },
-        { "id": "configuration", "titre": "Configuration", "sections": [],
-          "actions": ["set_config", "set_node_name", "set_attach_policy", "set_emergency_policy", "geoip_update", "test_alerts"], "onglets": true },
-        { "id": "diagnostic", "titre": "Diagnostic", "autres": true, "sections": [], "actions": [],
-          "onglets de sections": [{ "titre": "Général", "sections": ["migration"] },
-                                  { "titre": "Avancé", "sections": ["journal"] }],
-          "configurer": { "journal": "Journal" } }
+        { "id": "volumes", "titre": "Disques", "groupe": "Stockage",
+          "sections": ["volumes", "liste des actions", "imports de volumes", "journal des volumes"],
+          "actions": ["volume_apply", "volume_draft_clear"] },
+        { "id": "stockage", "titre": "Protection", "groupe": "Stockage",
+          "sections": ["dispersion", "contrôles et réparation", "snapshot du nœud"], "actions": [] },
+        { "id": "secours", "titre": "Espace de secours", "groupe": "Stockage",
+          "sections": ["espace de secours"], "actions": [] },
+        { "id": "flux", "titre": "Flux et espace", "groupe": "Stockage", "cadre": "flux.html", "sections": [], "actions": [] },
+        { "id": "partenaires", "titre": "Partenaires", "groupe": "Réseau", "carte": true,
+          "sections": ["partenaires", "accueil des partenaires", "recherche de partenaires"], "actions": ["add_partner", "rehabilitate_partners"] },
+        { "id": "carte", "titre": "Carte du monde", "groupe": "Réseau", "cadre": "map.html", "sections": [], "actions": [] },
+        { "id": "reseau", "titre": "Connexion", "groupe": "Réseau",
+          "sections": ["adresses et ports", "traversée de NAT", "annuaire (entrée Node)", "republication DHT", "géolocalisation"], "actions": [] },
+        { "id": "distance", "titre": "Administration à distance", "groupe": "Système",
+          "sections": ["2FA du nœud", "opérations critiques en attente", "administration à distance", "phrase secrète du Nœud"], "actions": [] },
+        { "id": "alertes", "titre": "Alertes", "groupe": "Système", "sections": ["alertes"], "actions": [] },
+        { "id": "journal", "titre": "Journal", "groupe": "Système", "sections": ["journal"], "actions": [] },
+        { "id": "diagnostic", "titre": "Diagnostic", "groupe": "Système", "autres": true,
+          "sections": ["configuration", "migration"], "actions": [] }
     ]);
     node2fa_status(sh, &mut v);
     balance_status(sh, &mut v);
@@ -1085,7 +1080,7 @@ pub fn status(sh: &Shared, now: u64) -> Value {
     v
 }
 
-/// Mode simple (`deploiement.packaging#modes`) : cinq écrans, voyants de
+/// Mode simple (`deploiement.packaging#modes`) : écrans essentiels, voyants de
 /// santé, tableau des utilisateurs réduit, guide de remplacement d'un
 /// disque, réglages essentiels. Le mode expert garde tous les écrans.
 fn simple_pages(v: &mut Value) {
@@ -1154,15 +1149,17 @@ fn simple_pages(v: &mut Value) {
     });
     v["pages simples"] = json!([
         { "id": "accueil", "titre": "Accueil",
-          "sections": ["opérations critiques en attente", "2FA du nœud", "horloge", "alertes matérielles", "maintenance", "restauration", "santé du nœud", "équilibre du stockage", "identité"], "actions": ["restart_node"],
-          "configurer": { "identité": "Identité", "équilibre du stockage": "Partenaires" } },
-        { "id": "utilisateurs", "titre": "Utilisateurs", "sections": ["mes utilisateurs"], "actions": [] },
-        { "id": "volumes", "titre": "Disques", "sections": ["alertes matérielles", "volumes", "liste des actions", "remplacer un disque"],
-          "actions": ["volume_apply", "volume_draft_clear"] },
-        { "id": "messages", "titre": "Messages", "sections": ["messages des utilisateurs", "messages envoyés"],
+          "sections": ["opérations critiques en attente", "2FA du nœud", "horloge", "alertes matérielles", "maintenance", "restauration", "santé du nœud", "équilibre du stockage", "identité"], "actions": ["restart_node"] },
+        { "id": "utilisateurs", "titre": "Utilisateurs", "groupe": "Utilisateurs",
+          "sections": ["mes utilisateurs", "rattachement automatique"], "actions": [] },
+        { "id": "messages", "titre": "Messages", "groupe": "Utilisateurs", "sections": ["messages des utilisateurs", "messages envoyés"],
           "actions": ["mark_all_user_messages_read", "send_message"] },
-        { "id": "configuration", "titre": "Configuration", "sections": [],
-          "actions": ["set_config", "set_node_name", "set_attach_policy", "set_emergency_policy", "geoip_update", "test_alerts"], "onglets": true }
+        { "id": "volumes", "titre": "Disques", "groupe": "Stockage",
+          "sections": ["alertes matérielles", "volumes", "liste des actions", "remplacer un disque"],
+          "actions": ["volume_apply", "volume_draft_clear"] },
+        { "id": "secours", "titre": "Espace de secours", "groupe": "Stockage", "sections": ["espace de secours"], "actions": [] },
+        { "id": "partenaires", "titre": "Partenaires", "groupe": "Réseau", "sections": ["accueil des partenaires"], "actions": [] },
+        { "id": "alertes", "titre": "Alertes", "groupe": "Système", "sections": ["alertes"], "actions": [] }
     ]);
 }
 
@@ -1489,7 +1486,7 @@ fn set_config(sh: &Shared, v: &Value) -> Result<Value, String> {
         "Configuration enregistrée et appliquée".to_string()
     } else {
         format!(
-            "Configuration enregistrée ; redémarrez le Nœud pour appliquer (bouton « Redémarrer le Nœud », Vue d'ensemble) : {}",
+            "Configuration enregistrée ; redémarrez le Nœud pour appliquer (bouton « Redémarrer le Nœud », Accueil) : {}",
             a.restart.join(", ")
         )
     };
@@ -1731,7 +1728,6 @@ fn status_base(sh: &Shared, now: u64) -> Value {
         },
         "partenaires": partners,
         "recherche de partenaires": {
-            "activée": sh.config.partnering.enabled,
             "candidats connus": candidates,
             "partenaires visés": if sh.config.partnering.target_partners == 0 {
                 sh.config.dispersal.k * sh.config.dispersal.coef + 4 } else { sh.config.partnering.target_partners }
@@ -1770,7 +1766,8 @@ fn status_base(sh: &Shared, now: u64) -> Value {
             },
         },
         "actions": [
-            { "nom": "set_node_name", "titre": "Configuration — Identité", "libellé": "Enregistrer le nom du Nœud",
+            { "nom": "set_node_name", "section": "identité", "remplace": { "nom": "nom" },
+              "titre": "Configuration — Identité", "libellé": "Enregistrer le nom du Nœud",
               "champs": ["nom"], "valeurs": { "nom": s.name.clone().unwrap_or_default() },
               "aide": { "nom": "Publié dans l'annuaire et affiché par les connecteurs avec l'empreinte du Nœud (64 octets au plus) ; vide pour aucun nom" } },
             { "nom": "send_message", "titre": "Écrire à tous les utilisateurs", "libellé": "Envoyer à tous",
@@ -1796,7 +1793,11 @@ fn status_base(sh: &Shared, now: u64) -> Value {
               "champs": ["node_id", "addr"],
               "libellés": { "node_id": "identifiant du Nœud", "addr": "adresse" },
               "aide": { "addr": "/ip4/…/tcp/…/p2p/…" } },
-            { "nom": "set_attach_policy", "titre": "Configuration — Utilisateurs",
+            { "nom": "set_attach_policy", "section": "rattachement automatique",
+              "remplace": { "enabled": "activé", "quota par utilisateur (Gio)": "quota par utilisateur (octets)",
+                            "max_users": "nombre maxi d'utilisateurs",
+                            "délai d'inactivité avant suppression (j)": "délai d'inactivité avant suppression (j)" },
+              "titre": "Configuration — Utilisateurs",
               "libellé": "Enregistrer",
               "champs": ["enabled", "quota par utilisateur (Gio)", "max_users", "délai d'inactivité avant suppression (j)"],
               "libellés": { "enabled": "rattachement automatique des nouveaux utilisateurs", "max_users": "nombre maxi d'utilisateurs" },
@@ -1807,7 +1808,9 @@ fn status_base(sh: &Shared, now: u64) -> Value {
               "types": { "enabled": "bool", "quota par utilisateur (Gio)": "number", "max_users": "number", "délai d'inactivité avant suppression (j)": "number" },
               "aide": { "max_users": "Nombre maximal d'utilisateurs rattachés automatiquement (budget total = quota par utilisateur × ce nombre)",
                         "délai d'inactivité avant suppression (j)": format!("Nombre entier de jours (ex. 180) sans connexion après lequel un utilisateur rattaché automatiquement est supprimé définitivement, données comprises ; 0 : jamais ; sinon au moins {} jours", crate::inactivity::MIN_DAYS) } },
-            { "nom": "set_emergency_policy", "titre": "Configuration — Espace de secours",
+            { "nom": "set_emergency_policy", "section": "espace de secours",
+              "remplace": { "taux de réserve (%)": "taux de réserve (%)", "espace par utilisateur (Gio)": "plafond par utilisateur (octets)" },
+              "titre": "Configuration — Espace de secours",
               "libellé": "Enregistrer",
               "champs": ["taux de réserve (%)", "espace par utilisateur (Gio)"],
               "valeurs": { "taux de réserve (%)": s.emergency.rate_bp as f64 / 100.0,
@@ -2429,8 +2432,8 @@ pub fn refresh_capacity(sh: &Shared) {
     s.refresh_offer();
 }
 
-/// « Ajouter un utilisateur » (rattachement manuel, en fenêtre) et
-/// « Configuration » (onglet Utilisateurs) sous les tableaux d'utilisateurs.
+/// « Ajouter un utilisateur » (rattachement manuel, en fenêtre),
+/// sous les tableaux d'utilisateurs.
 fn users_buttons(v: &mut Value) {
     let forms = json!([
         { "nom": "attach_user", "libellé": "Ajouter un utilisateur", "panneau": { "titre": "Ajouter un utilisateur",
@@ -2439,8 +2442,7 @@ fn users_buttons(v: &mut Value) {
                 "champs": ["user_id", "salt", "quota (Gio)"],
                 "libellés": { "user_id": "identifiant de l'utilisateur", "salt": "sel d'attachement" },
                 "types": { "quota (Gio)": "number" },
-                "aide": { "user_id": "Affiché par l'assistant de S3m de l'utilisateur", "salt": "Affiché à côté de l'identifiant (32 caractères)" } }] } },
-        { "nom": "_aller", "libellé": "Configuration", "page": "configuration", "onglet": "Utilisateurs" }
+                "aide": { "user_id": "Affiché par l'assistant de S3m de l'utilisateur", "salt": "Affiché à côté de l'identifiant (32 caractères)" } }] } }
     ]);
     for k in ["utilisateurs rattachés", "mes utilisateurs"] {
         let rows = v[k].take();
@@ -2485,6 +2487,13 @@ fn balance_status(sh: &Shared, v: &mut Value) {
         "espace système": g(system),
         "espace restant pour les partenaires": g(remaining),
         "équilibre du stockage": format!("{:.2} (objectif : {} au moins)", ratio, coef as u64),
+        // Valeurs réglées dans une autre section : ouverte en modification.
+        "_liens": {
+            "capacité totale": { "page": "volumes" },
+            "espace des utilisateurs": { "page": "utilisateurs", "section": "rattachement automatique" },
+            "espace de secours": { "page": "secours", "section": "espace de secours" },
+            "espace restant pour les partenaires": { "page": "partenaires", "section": "accueil des partenaires" },
+        },
         "quota total autorisé": if auto_attach { "rattachement automatique : nombre maxi d'utilisateurs × quota par utilisateur" } else { "rattachement automatique désactivé : quotas des utilisateurs rattachés" },
         "_note": format!("Espace des utilisateurs : quotas accordés / quota total autorisé (nombre maxi d'utilisateurs × quota par utilisateur). Équilibre = espace des partenaires / (utilisateurs + secours + système) : chaque donnée gardée ici demande {} fois sa taille chez les partenaires, qui en gardent autant ici.", coef as u64),
     });
@@ -2497,15 +2506,15 @@ fn balance_status(sh: &Shared, v: &mut Value) {
                 format!("Mauvaise configuration : l'espace des partenaires ne protège que {:.2} fois les données promises (il en faut {}).", ratio, coef as u64)
             },
             format!("Solution 1 : ajouter des disques (environ {} de plus) — écran Disques.", g(need.max(0))),
-            "Solution 2 : réduire le quota par utilisateur — Configuration, onglet Utilisateurs.".to_string(),
-            "Solution 3 : réduire le nombre maxi d'utilisateurs — Configuration, onglet Utilisateurs.".to_string(),
-            "Solution 4 : réduire l'espace de secours — Configuration, onglet Espace de secours.".to_string(),
+            "Solution 2 : réduire le quota par utilisateur — écran Utilisateurs, « Rattachement automatique ».".to_string(),
+            "Solution 3 : réduire le nombre maxi d'utilisateurs — écran Utilisateurs, « Rattachement automatique ».".to_string(),
+            "Solution 4 : réduire l'espace de secours — écran Espace de secours.".to_string(),
         ]);
     }
     if manual {
         b["espace offert aux partenaires (réglé à la main)"] = json!(g(offer));
         if remaining >= 0 && offer < remaining {
-            b["espace vide inexploité"] = json!(format!("{} : l'espace offert aux partenaires est inférieur à l'espace restant (bouton « Configurer » : onglet Partenaires).", g(remaining - offer)));
+            b["espace vide inexploité"] = json!(format!("{} : l'espace offert aux partenaires est inférieur à l'espace restant (écran Partenaires, « Accueil des partenaires »).", g(remaining - offer)));
         }
     }
     b["_tenable"] = json!(ok);
@@ -2518,7 +2527,7 @@ fn balance_status(sh: &Shared, v: &mut Value) {
                 format!("Vous offrez {} à vos partenaires, mais il ne reste que {} une fois réservés les utilisateurs, l'espace de secours et le système. Si les partenaires remplissent ce qui leur est promis, les disques seront pleins et vos utilisateurs ne pourront plus écrire.", g(offer), g(remaining)),
                 "Réduisez l'espace offert aux partenaires, réactivez « espace offert automatique », ajoutez des disques, ou réduisez les quotas des utilisateurs.".to_string(),
             ],
-            "page": "configuration", "page simple": "configuration", "onglet": "Partenaires", "bouton": "Configurer l'espace offert",
+            "page": "partenaires", "section": "accueil des partenaires", "bouton": "Configurer l'espace offert",
         }));
     }
 }

@@ -155,7 +155,7 @@ function renderToggles() {
   const un = Object.entries(data.non_localises || {}).filter(([, n]) => n > 0);
   const u = document.getElementById("unlocated");
   u.replaceChildren();
-  if (!data.geoip) u.append(el("div", tr("Base de géolocalisation absente : écran Réseau, « Mettre à jour la base de géolocalisation »")));
+  if (!data.geoip) u.append(el("div", tr("Base de géolocalisation absente : écran Connexion, « Mettre à jour la base de géolocalisation »")));
   const kindLabel = (k) => tr((KINDS.find((x) => x.key === k) || { label: k }).label);
   if (un.length) u.append(el("div", tr("Non localisés :") + " " + un.map(([k, n]) => `${kindLabel(k)} ${n}`).join(", ")));
   document.getElementById("foot").textContent = [data.attribution, world.length ? tr("Fond : Natural Earth") : ""].filter(Boolean).join(" · ");

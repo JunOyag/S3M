@@ -18,6 +18,8 @@ use crate::daemon::Config;
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
     Text,
+    /// Texte masqué à l'écran (mot de passe).
+    Secret,
     Number,
     Decimal,
     Bool,
@@ -240,7 +242,7 @@ pub const FIELDS: &[Field] = &[
         "Au plus ce nombre de partenaires par sous-réseau /24 (IPv4) ou /48 (IPv6) : un tricheur seul ne peut pas occuper toutes les places. 0 pour des essais sur une seule machine.",
     ),
     f(
-        "Partenaires",
+        "Recherche de partenaires",
         "recherche automatique",
         "partnering.enabled",
         Kind::Bool,
@@ -248,7 +250,7 @@ pub const FIELDS: &[Field] = &[
         "",
     ),
     f(
-        "Partenaires",
+        "Recherche de partenaires",
         "partenaires visés (0 : auto)",
         "partnering.target_partners",
         Kind::Number,
@@ -256,7 +258,7 @@ pub const FIELDS: &[Field] = &[
         "",
     ),
     f(
-        "Partenaires",
+        "Recherche de partenaires",
         "seuil de placement",
         "partnering.placement_threshold",
         Kind::Decimal,
@@ -264,7 +266,7 @@ pub const FIELDS: &[Field] = &[
         "Score minimal (0 à 1) pour recevoir de nouveaux fragments.",
     ),
     f(
-        "Partenaires",
+        "Recherche de partenaires",
         "seuil de retrait",
         "partnering.exit_threshold",
         Kind::Decimal,
@@ -272,7 +274,7 @@ pub const FIELDS: &[Field] = &[
         "Sous ce score pendant la durée ci-dessous : retrait.",
     ),
     f(
-        "Partenaires",
+        "Recherche de partenaires",
         "durée avant retrait",
         "partnering.retire_after_s",
         Kind::Seconds,
@@ -312,7 +314,7 @@ pub const FIELDS: &[Field] = &[
         "",
     ),
     f(
-        "Contrôles",
+        "Dispersion",
         "délai de padding",
         "dispersal.idle_timeout_s",
         Kind::Seconds,
@@ -320,7 +322,7 @@ pub const FIELDS: &[Field] = &[
         "Attente avant de compléter un groupe incomplet.",
     ),
     f(
-        "Contrôles",
+        "Dispersion",
         "partenaires minimum par stripe (essais)",
         "dispersal.min_confirmations",
         Kind::Number,
@@ -328,7 +330,7 @@ pub const FIELDS: &[Field] = &[
         "0 = 6 (k + 2, valeur normale). Abaisser jusqu'à 1 seulement pour des essais sur un réseau local de quelques Nœuds : vos fichiers ne supportent alors plus la perte de partenaires.",
     ),
     f(
-        "Contrôles",
+        "Dispersion",
         "délai de grâce avant purge",
         "dispersal.grace_s",
         Kind::Seconds,
@@ -403,7 +405,7 @@ pub const FIELDS: &[Field] = &[
         "Alertes",
         "mot de passe SMTP",
         "alerts.smtp_password",
-        Kind::Text,
+        Kind::Secret,
         true,
         "Gardé en clair dans node.json : préférez un mot de passe d'application dédié.",
     ),
@@ -494,8 +496,8 @@ fn parse(field: &Field, raw: &Value) -> Result<Value, String> {
             s.to_lowercase().as_str(),
             "true" | "oui" | "1" | "on"
         )),
-        Kind::Text if s.is_empty() => Value::Null,
-        Kind::Text => json!(s),
+        Kind::Text | Kind::Secret if s.is_empty() => Value::Null,
+        Kind::Text | Kind::Secret => json!(s),
         Kind::Number if s.is_empty() => Value::Null,
         Kind::Number => json!(s.parse::<u64>().map_err(|_| bad())?),
         Kind::Seconds if s.is_empty() => Value::Null,
@@ -519,11 +521,35 @@ fn parse(field: &Field, raw: &Value) -> Result<Value, String> {
     })
 }
 
+/// Section du tableau de bord où un groupe de réglages s'affiche et se
+/// modifie (`deploiement.packaging#organisation`).
+pub fn section(group: &str) -> &'static str {
+    match group {
+        "Réseau" => "adresses et ports",
+        "Relais" => "traversée de NAT",
+        "Partenaires" => "accueil des partenaires",
+        "Recherche de partenaires" => "recherche de partenaires",
+        "Dispersion" => "dispersion",
+        "Contrôles" => "contrôles et réparation",
+        "Administration à distance" => "administration à distance",
+        "Utilisateurs" => "historique des versions",
+        "Alertes" => "alertes",
+        "Journal" => "journal",
+        "Géolocalisation" => "géolocalisation",
+        _ => "configuration",
+    }
+}
+
 /// Formulaires du dashboard (un par groupe), pré-remplis depuis le fichier,
 /// et liste des réglages enregistrés mais pas encore actifs.
 pub fn forms(file: &Value, running: &Value) -> (Vec<Value>, Vec<String>) {
-    let mut groups: Vec<&str> = FIELDS.iter().map(|f| f.group).collect();
-    groups.dedup();
+    let mut groups: Vec<&str> = Vec::new();
+    for f in FIELDS {
+        if !groups.contains(&f.group) {
+            groups.push(f.group);
+        }
+    }
+    let waiting = |f: &Field| !f.live && display(get(file, f.path), f.kind) != display(get(running, f.path), f.kind);
     let forms = groups
         .iter()
         .map(|g| {
@@ -540,6 +566,9 @@ pub fn forms(file: &Value, running: &Value) -> (Vec<Value>, Vec<String>) {
                     }
                     Kind::Number | Kind::Mebibytes => {
                         types.insert(f.label.into(), json!("number"));
+                    }
+                    Kind::Secret => {
+                        types.insert(f.label.into(), json!("secret"));
                     }
                     Kind::Seconds => {
                         types.insert(f.label.into(), json!("durée"));
@@ -559,7 +588,10 @@ pub fn forms(file: &Value, running: &Value) -> (Vec<Value>, Vec<String>) {
                 aide.insert(f.label.into(), json!(h.trim()));
             }
             json!({
-                "nom": "set_config", "titre": format!("Configuration — {g}"), "libellé": "Enregistrer",
+                // `titre` : affiché par un Connecteur d'une version antérieure
+                // (administration à distance), qui ignore `section`.
+                "nom": "set_config", "section": section(g), "titre": format!("Configuration — {g}"), "libellé": "Enregistrer",
+                "en_attente": fields.iter().filter(|f| waiting(f)).map(|f| f.label).collect::<Vec<_>>(),
                 "champs": fields.iter().map(|f| f.label).collect::<Vec<_>>(),
                 "valeurs": valeurs, "types": types, "aide": aide, "unités": unites,
             })
@@ -567,8 +599,7 @@ pub fn forms(file: &Value, running: &Value) -> (Vec<Value>, Vec<String>) {
         .collect();
     let pending = FIELDS
         .iter()
-        .filter(|f| !f.live)
-        .filter(|f| display(get(file, f.path), f.kind) != display(get(running, f.path), f.kind))
+        .filter(|f| waiting(f))
         .map(|f| f.label.to_string())
         .collect();
     (forms, pending)

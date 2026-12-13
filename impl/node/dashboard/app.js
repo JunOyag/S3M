@@ -1437,9 +1437,15 @@ function render(value, key) {
       .filter(([k]) => !k.startsWith("_"))
       .forEach(([k, v]) => {
         const r = t.insertRow();
+        r.dataset.k = k;
+        if (v !== null && typeof v === "object") r.dataset.complex = "1";
         r.appendChild(labelEl("th", k));
         const td = el("td");
         td.appendChild(valueNode(v, k));
+        // `_liens` : { ligne: { page, section } } — valeur réglée dans une
+        // autre section, ouverte directement en modification.
+        const link = (value["_liens"] || {})[k];
+        if (link) td.appendChild(goButton("Modifier", link["page"], null, "secondary small row-link", link["section"]));
         r.appendChild(td);
       });
     if (!value["_note"] && !value["_détails"]) return t;
@@ -1619,7 +1625,10 @@ function actionForm(a, done) {
       l.append(i, el("span", text));
       if (tip) l.lastChild.appendChild(el("span", " ⓘ", "tip"));
     } else {
-      if (types[name] === "number") i.type = "number";
+      if (types[name] === "number") {
+        i.type = "number";
+        i.step = "any"; // valeurs à virgule acceptées ; le moteur vérifie
+      }
       if (types[name] === "secret") { i.type = "password"; i.autocomplete = "off"; }
       if (values[name] !== undefined && values[name] !== null) i.value = String(values[name]);
       // `options` d'un champ texte : suggestions (ex. pseudos des contacts).
@@ -1656,7 +1665,11 @@ function actionForm(a, done) {
   const sync = () => {
     Object.entries(visibleIf).forEach(([name, [other, want]]) => {
       const o = inputs.find((x) => x.name === other);
-      if (labelsOf[name] && o) labelsOf[name].hidden = o.value !== want;
+      if (!labelsOf[name] || !o) return;
+      labelsOf[name].hidden = o.value !== want;
+      // Champ placé sur une ligne de section : la ligne suit.
+      const row = labelsOf[name].closest("tr");
+      if (row) row.hidden = labelsOf[name].hidden;
     });
   };
   inputs.forEach((x) => x.addEventListener("change", sync));
@@ -1669,8 +1682,7 @@ function actionForm(a, done) {
   // Tous les champs inactifs : rien à envoyer.
   if (inputs.length && inputs.every((x) => x.disabled)) b.disabled = true;
   f.appendChild(b);
-  f.addEventListener("submit", async (ev) => {
-    ev.preventDefault();
+  const submit = async () => {
     const body = Object.assign({}, a["fixes"] || {}, a["valeurs"] && !plainFields.length ? a["valeurs"] : {});
     inputs
       .filter((i) => !(labelsOf[i.name] && labelsOf[i.name].hidden))
@@ -1687,7 +1699,7 @@ function actionForm(a, done) {
     if (bad) {
       toast("Durée non reconnue : " + bad.value + ". " + DUR_HELP, "error");
       bad.focus();
-      return;
+      return false;
     }
     // Durée qui n'est pas un nombre entier de l'unité du champ (« 2s » pour
     // des jours) : refusée plutôt qu'arrondie (0 aurait un autre sens).
@@ -1700,22 +1712,30 @@ function actionForm(a, done) {
       const u = Number(inexact.dataset.unit);
       toast("Durée refusée : " + inexact.value + " — ce champ se compte en " + (u === 86400 ? "jours entiers (ex. 180d)" : u === 3600 ? "heures entières" : u === 60 ? "minutes entières" : "secondes") + ".", "error");
       inexact.focus();
-      return;
+      return false;
+    }
+    // Nombre illisible (le navigateur rend un champ vide).
+    const nan = inputs.find((i) => i.type === "number" && i.validity.badInput);
+    if (nan) {
+      toast("Nombre attendu", "error");
+      nan.focus();
+      return false;
     }
     // `confirmer` : fenêtre de confirmation avant l'envoi.
-    if (a["confirmer"] && !(await askConfirm(a["confirmer"]))) return;
+    if (a["confirmer"] && !(await askConfirm(a["confirmer"]))) return false;
     // `preuve_phrase` : mots demandés dans la grille, dans une fenêtre.
     if (proofNames.length) {
       const words = await askProof(a);
-      if (!words) return;
+      if (!words) return false;
       Object.assign(body, words);
     }
     const send = () =>
       runAction(a["nom"], body, b, a["libellé"]).then((ok) => {
-        if (!ok) return;
+        if (!ok) return false;
         // Zone de texte vidée : le même message ne part pas deux fois.
         f.querySelectorAll("textarea").forEach((t) => (t.value = ""));
         if (done) done();
+        return true;
       });
     // `différer` : envoi après n secondes, annulable.
     const delay = Number(a["différer"] || 0);
@@ -1748,8 +1768,184 @@ function actionForm(a, done) {
       fields.forEach((x) => (x.disabled = false));
       toast("Envoi annulé", "ok");
     });
+    return false;
+  };
+  f.addEventListener("submit", (ev) => {
+    ev.preventDefault();
+    submit();
   });
+  // Édition sur place (`editSection`) : champs, envoi, changement depuis
+  // l'ouverture.
+  const snapshot = () => JSON.stringify(inputs.map((i) => (i.type === "checkbox" ? i.checked : i.value)));
+  let before = snapshot();
+  f.edit = {
+    fields: inputs.map((i) => ({ name: i.name, label: labelsOf[i.name], input: i })),
+    submit,
+    sync,
+    dirty: () => snapshot() !== before || inputs.some((i) => i.type === "number" && i.validity.badInput),
+    saved: () => (before = snapshot()),
+  };
   return f;
+}
+
+// -------------------------------------------------- réglages d'une section
+
+// Réglages affichés et modifiés dans la section `k`
+// (`deploiement.packaging#organisation`) : actions dont `section` vaut `k`.
+// `remplace` : { champ: ligne de la section qui affiche déjà sa valeur } ;
+// les autres champs ont leur propre ligne.
+function settingsOf(status, k) {
+  return (status["actions"] || []).filter((a) => a["section"] === k && (!a["expert"] || expert));
+}
+
+// Valeur d'un réglage en lecture.
+function settingText(a, name) {
+  const v = (a["valeurs"] || {})[name];
+  const type = (a["types"] || {})[name];
+  if (type === "bool") return cell(v === true);
+  if (v === undefined || v === null || v === "") return "—";
+  if (type === "secret") return "••••••••";
+  if (type === "choix") {
+    const o = ((a["options"] || {})[name] || []).find((x) => x[0] === v);
+    return o ? o[1] : String(v);
+  }
+  if (type === "durée" && !isNaN(Number(v))) {
+    return humanDuration(Number(v) * (((a["unités"] || {})[name] || "s") === "j" ? 86400 : 1));
+  }
+  if (type === "number" && !isNaN(Number(v))) return /\(octets\)$/.test(name) ? bytes(Number(v))
+    : Number(v).toLocaleString(window.s3mLang || "fr", { maximumFractionDigits: 2, useGrouping: false }); // port : sans séparateur
+  return String(v);
+}
+
+function settingLabel(a, name) {
+  const l = (a["libellés"] || {})[name];
+  const { text, tip } = lab(name);
+  const th = el("th", l ? cap(l) : text);
+  const t = (a["aide"] || {})[name] || tip;
+  if (t) {
+    th.title = t;
+    th.appendChild(el("span", " ⓘ", "tip"));
+  }
+  return th;
+}
+
+// Corps d'une section avec ses réglages, en lecture (`forms` nul) ou en
+// modification : les champs prennent la place des valeurs.
+function settingsBody(v, k, list, forms) {
+  let body = render(v === null || v === undefined ? {} : v, k);
+  const at = [":scope > table.kv", ":scope > .kv-box > table.kv"];
+  let table = body.matches("table.kv") ? body : at.map((q) => body.querySelector(q)).find((x) => x);
+  if (!table) {
+    // Section en tableau (journal, stockage local…) : réglages au-dessus.
+    table = el("table", undefined, "kv");
+    const box = el("div", undefined, "section-body");
+    box.append(table, body);
+    body = box;
+  }
+  const tb = table.tBodies[0] || table.createTBody();
+  // Lignes ajoutées avant le premier sous-tableau : près des valeurs simples.
+  const anchor = [...tb.rows].find((r) => r.dataset.complex) || null;
+  const used = new Set();
+  list.forEach((a, n) => {
+    const visible = a["visible_si"] || {};
+    (a["champs"] || []).forEach((name) => {
+      const shown = (a["remplace"] || {})[name];
+      const row = shown !== undefined ? [...tb.rows].find((r) => r.dataset.k === shown) : null;
+      const cond = visible[name];
+      if (!forms) {
+        if (shown !== undefined) return; // déjà affiché par la section
+        if (cond && String((a["valeurs"] || {})[cond[0]]) !== cond[1]) return;
+        const r = el("tr");
+        const td = el("td", settingText(a, name));
+        // `en_attente` : enregistré, actif au prochain redémarrage.
+        if ((a["en_attente"] || []).includes(name)) td.appendChild(el("span", "au prochain redémarrage", "badge"));
+        r.append(settingLabel(a, name), td);
+        tb.insertBefore(r, anchor);
+        return;
+      }
+      const field = forms[n].edit.fields.find((x) => x.name === name);
+      const r = el("tr", undefined, "edit-row");
+      const th = el("th");
+      const text = field.label.querySelector(":scope > span");
+      field.input.setAttribute("aria-label", text.textContent.replace(" ⓘ", ""));
+      th.append(...text.childNodes);
+      th.title = field.label.title;
+      text.remove();
+      const td = el("td");
+      td.appendChild(field.label);
+      r.append(th, td);
+      if (row && !used.has(row)) {
+        used.add(row);
+        row.replaceWith(r);
+      } else {
+        tb.insertBefore(r, anchor);
+      }
+    });
+  });
+  if (forms) forms.forEach((f) => f.edit.sync());
+  return body;
+}
+
+// Passe la section `s` en modification : un seul « Enregistrer », qui
+// n'envoie que les formulaires modifiés, et « Annuler ».
+function editSection(s, v, k, list) {
+  const forms = list.map((a) => actionForm(a));
+  const body = settingsBody(v, k, list, forms);
+  body.classList.add("section-content");
+  const save = el("button", "Enregistrer");
+  const cancel = el("button", "Annuler", "secondary");
+  save.type = cancel.type = "button";
+  const bar = el("div", undefined, "edit-bar");
+  bar.append(save, cancel);
+  // Boutons juste sous les champs, avant les sous-tableaux éventuels.
+  const rows = [...body.querySelectorAll("tr.edit-row")];
+  const r = el("tr", undefined, "edit-actions");
+  const td = el("td");
+  td.colSpan = 2;
+  td.appendChild(bar);
+  r.appendChild(td);
+  rows[rows.length - 1].after(r);
+  const close = () => {
+    if (s.contains(document.activeElement)) document.activeElement.blur();
+    delete s.dataset.editing;
+    s.dataset.sig = ""; // reconstruite au prochain affichage
+  };
+  cancel.addEventListener("click", () => {
+    close();
+    show(lastStatus);
+  });
+  const submit = async () => {
+    if (save.disabled) return;
+    const changed = forms.filter((f) => f.edit.dirty());
+    save.disabled = cancel.disabled = true;
+    let ok = true;
+    for (const f of changed) {
+      ok = (await f.edit.submit()) === true;
+      if (!ok) break; // refus : la saisie reste ouverte
+      f.edit.saved();
+    }
+    save.disabled = cancel.disabled = false;
+    if (!ok) return;
+    if (!changed.length) toast("Aucun changement", "ok");
+    close();
+    await refresh();
+  };
+  save.addEventListener("click", submit);
+  body.addEventListener("keydown", (e) => {
+    if (!e.target.closest(".edit-row") || e.target.tagName !== "INPUT") return;
+    if (e.key === "Enter") {
+      e.preventDefault();
+      submit();
+    } else if (e.key === "Escape") {
+      cancel.click();
+    }
+  });
+  s.dataset.editing = "1";
+  s.querySelector(":scope > .section-content").replaceWith(body);
+  const b = s.querySelector(":scope > .section-head button");
+  if (b) b.hidden = true;
+  const first = body.querySelector(".edit-row:not([hidden]) :is(input, select, textarea):not(:disabled)");
+  if (first) first.focus();
 }
 
 // Formulaire d'une section : le même élément est réutilisé tant que sa
@@ -1927,7 +2123,7 @@ function bannerNode(b) {
   (Array.isArray(b["détail"]) ? b["détail"] : b["détail"] ? [b["détail"]] : []).forEach((t) => s.appendChild(el("p", t)));
   const target = (!expert && b["page simple"]) || b["page"];
   // `onglet` : onglet des réglages à ouvrir.
-  if (target) s.appendChild(goButton(b["bouton"] || "Régler maintenant", target, b["onglet"], ""));
+  if (target) s.appendChild(goButton(b["bouton"] || "Régler maintenant", target, b["onglet"], "", b["section"]));
   return s;
 }
 // Mode simple (par défaut) ou expert : `pages simples` / `pages` du moteur
@@ -2004,18 +2200,21 @@ function pagesOf(status) {
   const other = out.find((p) => p["autres"]) || out[out.length - 1];
   all.filter((k) => !used.has(k)).forEach((k) => other.sections.push(k));
   const named = new Set(out.flatMap((p) => p.actions || []));
-  other.extra = (status["actions"] || []).filter((a) => !named.has(a["nom"]) && !(a["id"] && named.has(a["id"]))).map((a) => a["id"] || a["nom"]);
+  other.extra = (status["actions"] || []).filter((a) => !(a["section"] in status) && !named.has(a["nom"]) && !(a["id"] && named.has(a["id"]))).map((a) => a["id"] || a["nom"]);
   return out;
 }
 
 // Onglet à ouvrir à la prochaine page (bouton « Configurer »).
 let pendingTab = null;
-function goButton(label, target, tab, cls) {
+// Section à ouvrir en modification sur la prochaine page (`_liens`, bandeau).
+let pendingSection = null;
+function goButton(label, target, tab, cls, section) {
   const b = el("button", label, cls || "secondary");
   b.type = "button";
   b.title = tab ? "Ouvrir les réglages : onglet « " + tab + " »" : "";
   b.addEventListener("click", () => {
     pendingTab = tab || null;
+    pendingSection = section || null;
     actionsKey = "";
     go(target);
   });
@@ -2047,17 +2246,45 @@ function menu(pages) {
     nav.setAttribute("aria-label", "Écrans");
     document.body.insertBefore(nav, main);
   }
-  const key = pages.map((p) => p.id + ":" + p.titre).join("|") + "#" + page;
+  // Une entrée par groupe d'écrans (`groupe`) ; un écran sans groupe a la
+  // sienne. Les écrans d'un groupe sont ses onglets (`screenTabs`).
+  const groups = [];
+  pages.forEach((p) => {
+    const name = p["groupe"] || p.titre;
+    const g = p["groupe"] && groups.find((x) => x.name === name && x.grouped);
+    if (g) g.pages.push(p.id);
+    else groups.push({ name, grouped: !!p["groupe"], pages: [p.id] });
+  });
+  groups.forEach((g) => g.pages.includes(page) && (lastScreen[g.name] = page));
+  const key = JSON.stringify(groups) + "#" + page;
   if (nav.dataset.key === key) return;
   nav.dataset.key = key;
   nav.replaceChildren();
-  pages.forEach((p) => {
-    const b = el("button", p.titre, p.id === page ? "active" : undefined);
+  groups.forEach((g) => {
+    const on = g.pages.includes(page);
+    const b = el("button", g.name, on ? "active" : undefined);
     b.type = "button";
-    if (p.id === page) b.setAttribute("aria-current", "page");
-    b.addEventListener("click", () => go(p.id));
+    if (on) b.setAttribute("aria-current", "page");
+    // Retour sur le dernier écran vu du groupe.
+    b.addEventListener("click", () => go(g.pages.includes(lastScreen[g.name]) ? lastScreen[g.name] : g.pages[0]));
     nav.appendChild(b);
   });
+}
+const lastScreen = {};
+
+// Onglets des écrans du groupe courant.
+function screenTabs(list) {
+  const tabs = el("nav", undefined, "tabs screen-tabs");
+  tabs.setAttribute("aria-label", "Écrans");
+  list.forEach((x) => {
+    const b = el("button", x.titre, "tab");
+    b.type = "button";
+    b.setAttribute("aria-selected", String(x.id === page));
+    if (x.id === page) b.setAttribute("aria-current", "page");
+    b.addEventListener("click", () => x.id !== page && go(x.id));
+    tabs.appendChild(b);
+  });
+  return tabs;
 }
 
 function cards(list) {
@@ -2104,7 +2331,11 @@ function reconcile(parent, blocks) {
     let n = old.get(b.key);
     old.delete(b.key);
     if (n && n.dataset.sig !== b.sig) {
-      if (busy(n)) {
+      // Section en cours de modification : gardée jusqu'à « Enregistrer »
+      // ou « Annuler ».
+      if (n.dataset.editing) {
+        /* reconstruite à la fermeture */
+      } else if (busy(n)) {
         deferred = true;
       } else {
         const fresh = b.build();
@@ -2186,7 +2417,7 @@ function show(status) {
   const p = pages.find((x) => x.id === page);
   const wanted = p.actions === null ? null : [...(p.actions || []), ...(p.extra || [])];
   // Une action se désigne par son `nom`, ou par son `id` (plusieurs `_aller`).
-  const pageActions = (status["actions"] || []).filter((a) => wanted === null || wanted.includes(a["nom"]) || (a["id"] && wanted.includes(a["id"])));
+  const pageActions = (status["actions"] || []).filter((a) => !(a["section"] in status)).filter((a) => wanted === null || wanted.includes(a["nom"]) || (a["id"] && wanted.includes(a["id"])));
   // `mise_en_avant` : en bandeau en haut de l'écran (ex. modifications en
   // attente à appliquer), pas avec les autres actions.
   const highlighted = pageActions.filter((a) => a["mise_en_avant"]);
@@ -2258,7 +2489,11 @@ function show(status) {
       return b;
     });
   }
-  if (pages.length > 1) add("titre", p.titre, () => el("h2", p.titre, "page-title"));
+  // Titre du groupe et onglets de ses écrans ; un écran seul : son titre.
+  const siblings = p["groupe"] ? pages.filter((x) => x["groupe"] === p["groupe"]) : [p];
+  const tabbed = siblings.length > 1 || (p["groupe"] && p["groupe"] !== p.titre);
+  if (pages.length > 1) add("titre", tabbed ? p["groupe"] : p.titre, () => el("h2", tabbed ? p["groupe"] : p.titre, "page-title"));
+  if (tabbed) add("écrans", siblings.map((x) => [x.id, x.titre]), () => screenTabs(siblings));
   if (highlighted.length) {
     add("mise en avant", highlighted, () => {
       const b = el("section", undefined, "callout");
@@ -2270,7 +2505,8 @@ function show(status) {
   }
   if (p["résumé"] && Array.isArray(status["résumé"])) add("résumé", status["résumé"], () => cards(status["résumé"]));
   const mapPage = pages.find((x) => x["cadre"] === "map.html");
-  if (status["carte"] && p.carte) {
+  // Inutile si la carte est un onglet voisin.
+  if (status["carte"] && p.carte && !(mapPage && p.groupe && mapPage.groupe === p.groupe)) {
     add("carte", mapPage ? mapPage.id : null, () => {
       const s = el("section");
       const b = el("button", "Ouvrir la carte du monde");
@@ -2301,11 +2537,25 @@ function show(status) {
   formCacheNext = new Map();
   const section = (k) => ({
     key: page + "\u0000s:" + k,
-    sig: salt + JSON.stringify([status[k], (p["configurer"] || {})[k] || null, status["page des réglages"] || null]),
+    sig: salt + JSON.stringify([status[k], settingsOf(status, k), (p["configurer"] || {})[k] || null, status["page des réglages"] || null]),
     build: () => {
       const s = el("section");
       s.dataset.scrollKey = page + "/" + k;
+      s.dataset.section = k;
       const v = status[k];
+      const list = settingsOf(status, k);
+      if (list.length) {
+        // Réglages affichés et modifiés au même endroit.
+        const head = el("div", undefined, "section-head");
+        const b = el("button", "Modifier", "secondary small");
+        b.type = "button";
+        b.addEventListener("click", () => editSection(s, v, k, list));
+        head.append(labelEl("h2", k), b);
+        const body = settingsBody(v, k, list, null);
+        body.classList.add("section-content");
+        s.append(head, body);
+        return s;
+      }
       if (v && typeof v === "object" && v["_repliable"]) {
         // Section repliable ; l'état est retenu dans ce navigateur.
         const d = el("details", undefined, "foldable");
@@ -2332,7 +2582,8 @@ function show(status) {
         s.appendChild(labelEl("h2", k));
         s.appendChild(render(v, k));
       }
-      // `configurer` : { section: onglet } — bouton vers la page des réglages.
+      // `configurer` : { section: onglet } — bouton vers la page des réglages
+      // (Nœud d'une version antérieure, administré à distance).
       const tab = (p["configurer"] || {})[k];
       if (tab) s.appendChild(goButton("Configurer", status["page des réglages"] || "configuration", tab, "secondary small configure"));
       return s;
@@ -2368,6 +2619,16 @@ function show(status) {
     const pane = [...main.children].find((c) => c.dataset.block === page + "\u0000volet:" + n);
     if (pane) reconcile(pane, (g.sections || []).filter((k) => k in status).map(section));
   });
+  if (pendingSection) {
+    const s = [...main.querySelectorAll("section")].find((x) => x.dataset.section === pendingSection);
+    const b = s && s.querySelector(":scope > .section-head button");
+    pendingSection = null;
+    if (s)
+      setTimeout(() => {
+        if (b && !b.hidden) b.click();
+        s.scrollIntoView({ block: "start" });
+      }, 0);
+  }
   if (groups.length) pickSectionTab(Math.min(tabState[page + "#sections"] || 0, groups.length - 1));
   // Formulaires des sections gardées telles quelles : toujours en cache.
   formCache.forEach((f, k) => {

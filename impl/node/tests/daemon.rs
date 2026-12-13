@@ -75,6 +75,42 @@ fn get(port: u16, path: &str, extra: &str) -> String {
     format!("GET {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n{extra}Connection: close\r\n\r\n")
 }
 
+/// Réglages sur place (`deploiement.packaging#organisation`) : chaque
+/// réglage appartient à une section citée par un écran, la ligne qu'il
+/// remplace existe, et aucun écran ne rassemble les réglages.
+fn assert_settings_in_place(st: &serde_json::Value, optional: &[&str]) {
+    let pages = st["pages"].as_array().unwrap();
+    let cited: Vec<&str> = pages.iter().flat_map(|p| p["sections"].as_array().unwrap()).filter_map(|s| s.as_str()).collect();
+    for p in pages.iter().chain(st["pages simples"].as_array().unwrap()) {
+        assert!(p["id"] != "configuration" && p["id"] != "parametres", "écran de réglages : {p}");
+        assert!(p["id"] == "accueil" || p["groupe"].is_string(), "écran hors du menu : {p}");
+    }
+    let mut groups: Vec<&str> = pages.iter().filter_map(|p| p["groupe"].as_str()).collect();
+    groups.dedup();
+    let mut unique = groups.clone();
+    unique.sort();
+    unique.dedup();
+    assert_eq!(groups.len(), unique.len(), "écrans d'un groupe à la suite : {groups:?}");
+    assert!(groups.len() <= 5, "menu court : {groups:?}");
+    let mut n = 0;
+    for a in st["actions"].as_array().unwrap() {
+        let name = a["nom"].as_str().unwrap();
+        let Some(section) = a["section"].as_str() else {
+            assert!(!name.starts_with("set_"), "réglage sans section : {a}");
+            continue;
+        };
+        n += 1;
+        assert!(cited.contains(&section), "{name} : section « {section} » citée par aucun écran");
+        let v = st.get(section).unwrap_or_else(|| panic!("{name} : section « {section} » absente"));
+        let rows = v.get("_contenu").unwrap_or(v);
+        for (field, row) in a["remplace"].as_object().into_iter().flatten() {
+            let row = row.as_str().unwrap();
+            assert!(rows.get(row).is_some() || optional.contains(&row), "{name} : « {field} » remplace « {row} », absente");
+        }
+    }
+    assert!(n >= 5, "{n} réglage(s) seulement");
+}
+
 #[test]
 fn mnemonic_is_validated_and_generated_phrases_are_usable() {
     assert!(node_seed_from_mnemonic(MNEMONIC, 0).is_ok());
@@ -162,10 +198,17 @@ async fn node_starts_serves_a_guarded_dashboard_and_persists_its_state() {
         !st.contains("Changer le quota d'un utilisateur"),
         "formulaire en doublon retiré"
     );
-    // Mode simple : cinq écrans, voyants, chaque action citée existe.
+    // Mode simple : écrans essentiels, voyants, chaque action citée existe.
     let body: serde_json::Value = serde_json::from_str(st.split("\r\n\r\n").nth(1).unwrap()).unwrap();
     let simple = body["pages simples"].as_array().unwrap();
-    assert_eq!(simple.len(), 5);
+    assert!(simple.iter().all(|p| p["id"] == "accueil" || p["groupe"].is_string()));
+    // Réglages de `node.json` compris (ce test n'a pas de fichier source).
+    {
+        let cfg = serde_json::to_value(&shared.config).unwrap();
+        let mut all = body.clone();
+        all["actions"].as_array_mut().unwrap().extend(s3m_node::settings::forms(&cfg, &cfg).0);
+        assert_settings_in_place(&all, &[]);
+    }
     assert_eq!(body["santé du nœud"].as_array().unwrap().len(), 5);
     // Aucun texte français en transit (`s3m_protocol::i18n`).
     {
