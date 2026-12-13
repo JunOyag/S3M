@@ -613,6 +613,8 @@ async function runAction(nom, body, button, label) {
       refresh();
     } else {
       toast(await r.text(), "error");
+      // Un refus peut changer l'écran (bouton grisé après 5 preuves fausses).
+      refresh();
     }
   } catch (e) {
     toast("Connexion au moteur impossible", "error");
@@ -1467,6 +1469,20 @@ function render(value, key) {
 // Formulaire : champs texte, nombre ou case à cocher, valeurs pré-remplies.
 // `fixes` : valeurs envoyées sans champ visible (ligne éditée) ; `done` :
 // appelé après succès (fermeture du panneau).
+// Date d'un lancement et temps écoulé, tenu à jour chaque seconde tant que
+// l'élément est affiché.
+function sinceNode(at) {
+  const n = el("span");
+  const draw = () => {
+    const s = Math.max(0, Math.floor(Date.now() / 1000) - at);
+    const t = s < 60 ? `${s} s` : s < 3600 ? `${Math.floor(s / 60)} min ${s % 60} s` : `${Math.floor(s / 3600)} h ${Math.floor((s % 3600) / 60)} min`;
+    n.textContent = " — " + T("msg.started_since", { 0: new Date(at * 1000).toLocaleString(window.s3mLang || "fr"), 1: t });
+  };
+  draw();
+  const timer = setInterval(() => (n.isConnected ? draw() : clearInterval(timer)), 1000);
+  return n;
+}
+
 function actionForm(a, done) {
   // `_aller` : bouton vers une page, et un onglet de réglages.
   if (a["nom"] === "_aller") {
@@ -1482,7 +1498,9 @@ function actionForm(a, done) {
     b.type = "button";
     b.disabled = true;
     b.title = a["désactivé"];
-    box.append(b, el("p", a["désactivé"], "muted"));
+    const why = el("p", a["désactivé"], "muted");
+    box.append(b, why);
+    if (a["depuis"]) why.append(sinceNode(Number(a["depuis"])));
     return box;
   }
   // `fichier` : bouton qui fait choisir un fichier sur l'appareil ; son
@@ -2061,7 +2079,7 @@ function openBrowser(start, pick, explorer = "fs_browse") {
 
 // Écrans : le moteur décrit `pages` (sections et actions de chacune) et
 // `résumé` (indicateurs de la vue d'ensemble). Sans `pages`, un seul écran.
-const RESERVED = new Set(["titre", "actions", "carte", "pages", "pages simples", "résumé", "à signaler", "bandeau", "page des réglages"]);
+const RESERVED = new Set(["titre", "actions", "carte", "pages", "pages simples", "résumé", "à signaler", "bandeau", "page des réglages", "moteur", "nœud en ligne"]);
 
 // Thème clair / foncé / système, mémorisé dans ce navigateur (aussi lu par
 // l'Explorateur et la carte).
@@ -2371,6 +2389,7 @@ document.addEventListener("focusout", () =>
 
 function show(status) {
   lastStatus = status;
+  if (engineUp !== null) showLive(engineUp);
   modeSwitch(status);
   refreshPanel(status);
   if (!signaled) {
@@ -2645,7 +2664,8 @@ function show(status) {
     const s = el("section");
     s.id = "actions";
     s.dataset.page = page;
-    s.appendChild(el("h2", "Actions"));
+    // `titre des actions` : nom propre à l'écran.
+    s.appendChild(el("h2", p["titre des actions"] || "Actions"));
     if (p["onglets"] && actions.length > 1) {
       // Une sous-section par onglet ; l'onglet ouvert est retenu.
       const tabs = el("div", undefined, "tabs");
@@ -2704,17 +2724,38 @@ async function refresh() {
   show(await r.json());
 }
 
+// En-tête : moteur joint par cette page et, sur le Connecteur, état du Nœud
+// (`deploiement.packaging#organisation`). Moteur arrêté : celui du Nœud est
+// inconnu, il n'est pas affiché. `moteur` = "noeud" : la page est celle du
+// Nœud, un seul état.
+let engineUp = null;
+function showLive(up) {
+  engineUp = up;
+  const st = lastStatus || {};
+  const part = (text, cls) => el("span", text, cls);
+  const parts = [];
+  if (st["moteur"] === "noeud") {
+    parts.push(up ? part("● Nœud en ligne", "online") : part("● Nœud hors ligne — nouvelle tentative…", "offline"));
+  } else {
+    parts.push(up ? part("● S3m actif", "online") : part("● S3m arrêté — nouvelle tentative…", "offline"));
+    if (up && "nœud en ligne" in st) {
+      const n = st["nœud en ligne"];
+      parts.push(n === true ? part("● Nœud en ligne", "online") : n === false ? part("● Nœud hors ligne", "offline") : part("● Nœud : vérification…"));
+    }
+  }
+  live.className = "";
+  live.replaceChildren(...parts);
+}
+
 function connect() {
   const ws = new WebSocket("ws://" + location.host + "/api/ws");
   ws.onopen = () => {
     ws.send(token);
-    live.textContent = "● En ligne";
-    live.className = "online";
+    showLive(true);
   };
   ws.onmessage = (m) => show(JSON.parse(m.data));
   ws.onclose = () => {
-    live.textContent = "● Hors ligne — nouvelle tentative…";
-    live.className = "offline";
+    showLive(false);
     setTimeout(connect, 3000);
   };
 }

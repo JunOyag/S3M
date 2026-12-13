@@ -782,6 +782,8 @@ pub struct Shared {
     pub local_storage: Mutex<crate::local_storage::State>,
     /// Audit de la dispersion (`securite.audit-dispersion`).
     pub audit: Mutex<crate::audit::State>,
+    /// Audit demandé depuis le tableau de bord : commencé aussitôt.
+    pub audit_wake: tokio::sync::Notify,
     /// Preuve de la phrase avant l'activation du 2FA
     /// (`securite.incidents-compromissions#preuve-phrase`).
     pub phrase_proof: Mutex<s3m_protocol::phrase_proof::State>,
@@ -804,9 +806,21 @@ pub struct Shared {
     /// surveillance) : deux envois d'avance simultanés enverraient chacun
     /// les mêmes fichiers.
     pub sync_gate: Mutex<()>,
+    /// Début de la synchronisation en cours (voir [`sync_since`]).
+    pub sync_started_at: Mutex<u64>,
+    /// Nettoyage chez le Nœud : en cours depuis, résultat du dernier.
+    pub cleanup: Mutex<Cleanup>,
+    /// Une opération garde l'espace local en attendant le réseau : le tableau
+    /// de bord affiche son dernier état connu ([`page_status`]).
+    pub drive_held: std::sync::atomic::AtomicBool,
+    /// Dernier état calculé pour le tableau de bord.
+    pub last_status: Mutex<Option<Value>>,
     /// Nœuds de secours prévus, cherchés pendant l'absence du Nœud hôte
     /// (`protocols.mesures-flux#connecteur`) : `(instant, node_id)`.
     pub rescue_planned: Mutex<(u64, Vec<[u8; 32]>)>,
+    /// Partenaires interrogés pendant l'absence du Nœud hôte
+    /// (`protocols.mesures-flux#joignabilite`).
+    pub partner_watch: crate::partner_watch::Watch,
     pub user_entry: Mutex<UserEntryState>,
     pub attach: Mutex<AttachState>,
     /// Client DHT (si `dht_bootstrap`), pour relire l'entrée du Nœud.
@@ -888,6 +902,100 @@ fn queue_status(sh: &Shared) -> Value {
 
 /// État présenté par le dashboard Connecteur.
 pub fn status(sh: &Shared) -> Value {
+    let mut v = full_status(sh);
+    mark_running(sh, &mut v);
+    v
+}
+
+/// État pour le tableau de bord : jamais bloqué par une opération qui garde
+/// l'espace local en attendant le réseau. Pendant celle-ci, dernier état
+/// connu, avec les opérations en cours à jour.
+pub fn page_status(sh: &Arc<Shared>) -> Value {
+    use std::sync::atomic::Ordering::SeqCst;
+    let known = || {
+        let mut v = sh.last_status.lock().unwrap().clone()?;
+        mark_running(sh, &mut v);
+        Some(v)
+    };
+    if sh.drive_held.load(SeqCst) {
+        if let Some(v) = known() {
+            return v;
+        }
+    }
+    let (tx, rx) = std::sync::mpsc::channel();
+    let s2 = sh.clone();
+    let rt = tokio::runtime::Handle::try_current().ok();
+    std::thread::spawn(move || {
+        let _rt = rt.as_ref().map(|h| h.enter());
+        let v = status(&s2);
+        *s2.last_status.lock().unwrap() = Some(v.clone());
+        let _ = tx.send(v);
+    });
+    // L'espace peut être pris pendant le calcul.
+    loop {
+        match rx.recv_timeout(Duration::from_millis(500)) {
+            Ok(v) => return v,
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                if sh.drive_held.load(SeqCst) {
+                    if let Some(v) = known() {
+                        return v;
+                    }
+                }
+            }
+            Err(_) => return known().unwrap_or_else(|| json!({})),
+        }
+    }
+}
+
+/// Nettoyage chez le Nœud (« Nettoyer les blocs inutilisés »).
+#[derive(Default, Clone)]
+pub struct Cleanup {
+    pub started_at: Option<u64>,
+    /// `(fin, résultat ou erreur)`.
+    pub last: Option<(u64, String)>,
+}
+
+const SYNCING: &str = "Synchronisation en cours";
+const CLEANING: &str = "Nettoyage en cours";
+const WAIT_SYNC: &str = "Indisponible pendant la synchronisation en cours";
+const WAIT_CLEANUP: &str = "Indisponible pendant le nettoyage en cours";
+const CLEANUP_NODE_DOWN: &str = "Votre Nœud est hors ligne : le nettoyage a besoin de lui.";
+
+/// Début de la synchronisation en cours, demandée ou automatique.
+pub fn sync_since(sh: &Shared) -> Option<u64> {
+    use std::sync::atomic::Ordering::SeqCst;
+    (sh.sync_running.load(SeqCst) || sh.syncing.load(SeqCst))
+        .then(|| *sh.sync_started_at.lock().unwrap())
+}
+
+/// Boutons « Synchroniser maintenant » et « Nettoyer les blocs inutilisés »
+/// grisés tant que l'une des deux opérations dure. Sous le bouton de celle
+/// qui tourne : date du lancement et temps écoulé (`depuis`, tenus à jour par
+/// la page) ; sous l'autre : ce qu'il faut attendre.
+fn mark_running(sh: &Shared, v: &mut Value) {
+    let sync = sync_since(sh).map(|at| (SYNCING, Some(at)));
+    let cleanup = sh.cleanup.lock().unwrap().started_at.map(|at| (CLEANING, Some(at)));
+    let down = (sh.health.lock().unwrap().reachable == Some(false)).then_some((CLEANUP_NODE_DOWN, None));
+    let Some(list) = v.get_mut("actions").and_then(|a| a.as_array_mut()) else { return };
+    for a in list {
+        let why = match a["nom"].as_str() {
+            Some("sync_now") => sync.or(cleanup.map(|_| (WAIT_CLEANUP, None))),
+            Some("release_old_versions") => cleanup.or(sync.map(|_| (WAIT_SYNC, None))).or(down),
+            _ => continue,
+        };
+        let Some(o) = a.as_object_mut() else { continue };
+        o.remove("désactivé");
+        o.remove("depuis");
+        if let Some((text, at)) = why {
+            o.insert("désactivé".into(), json!(text));
+            if let Some(at) = at {
+                o.insert("depuis".into(), json!(at));
+            }
+        }
+    }
+}
+
+fn full_status(sh: &Shared) -> Value {
     let mut v = status_base(sh);
     channel_status(sh, &mut v);
     node_move_page(sh, &mut v);
@@ -922,6 +1030,9 @@ pub fn status(sh: &Shared) -> Value {
             a.extend(storage);
             a.push(crate::audit::form(sh));
         }
+    }
+    if let Some((at, text)) = &sh.cleanup.lock().unwrap().last {
+        v["dernier nettoyage"] = json!({ "terminé": format!("le {at}"), "résultat": text });
     }
     v["stockage local"] = crate::local_storage::status(sh);
     v["audit de la dispersion"] = crate::audit::status(sh);
@@ -1042,7 +1153,7 @@ pub fn status(sh: &Shared) -> Value {
           }, "actions": ["sync_now"] },
         { "id": "explorateur", "titre": "Mes fichiers", "groupe": "Fichiers", "cadre": "explorer.html", "sections": [], "actions": [] },
         { "id": "fichiers", "titre": "Synchronisation", "groupe": "Fichiers",
-          "sections": ["accès aux fichiers", "historique des versions", "libération d'espace", "toujours sur cet appareil", "lecteur", "file d'écriture", "blocs pas encore dispersés"],
+          "sections": ["accès aux fichiers", "historique des versions", "libération d'espace", "toujours sur cet appareil", "lecteur", "file d'écriture", "blocs pas encore dispersés", "dernier nettoyage"],
           "actions": ["sync_now", "release_old_versions"] },
         { "id": "partages", "titre": "Partages", "groupe": "Fichiers",
           "sections": ["partages donnés", "partages reçus"], "actions": [] },
@@ -1053,14 +1164,14 @@ pub fn status(sh: &Shared) -> Value {
         { "id": "messages", "titre": "Messages", "groupe": "Mon Nœud",
           "sections": ["remplacement de la clé d'alerte", "alerte du nœud", "messages du nœud", "écrire à mon nœud", "messages envoyés au nœud"],
           "actions": ["mark_all_read"] },
-        { "id": "urgence", "titre": "Écriture d'urgence", "groupe": "Mon Nœud",
-          "sections": ["écriture d'urgence"], "actions": [] },
-        { "id": "flux", "titre": "Flux et espace", "groupe": "Mon Nœud", "cadre": "flux.html?source=connector", "sections": [], "actions": [] },
         { "id": "changer-noeud", "titre": "Changer de Nœud", "groupe": "Mon Nœud",
           "sections": ["migration", "nœuds de destination"],
           "actions": ["start_node_move", "cancel_node_move", "dismiss_node_move"] },
+        { "id": "urgence", "titre": "Écriture d'urgence", "groupe": "Mon Nœud",
+          "sections": ["écriture d'urgence"], "actions": [] },
+        { "id": "flux", "titre": "Flux et espace", "groupe": "Mon Nœud", "cadre": "flux.html?source=connector", "sections": [], "actions": [] },
         { "id": "securite", "titre": "Mon compte", "groupe": "Mon compte",
-          "sections": ["opérations de sécurité en attente", "2FA à réactiver", "utilisateur", "mes appareils", "sécurité renforcée (2FA)", "clé d'attachement"], "actions": ["rotate_identity", "renew_attachment_key"] },
+          "sections": ["opérations de sécurité en attente", "2FA à réactiver", "utilisateur", "mes appareils", "sécurité renforcée (2FA)", "clé d'attachement"], "actions": ["rotate_identity"], "titre des actions": "Identité compromise" },
         { "id": "stockage-local", "titre": "Stockage local", "groupe": "Mon compte", "sections": ["stockage local"], "actions": [] },
         { "id": "diagnostic", "titre": "État de santé", "groupe": "Système", "autres": true,
           "sections": ["santé", "incidents d'intégrité", "autorisation de secours", "annuaire (entrée User)", "configuration"], "actions": [] },
@@ -1165,17 +1276,18 @@ fn simple_pages(sh: &Shared, v: &mut Value, new_phrase: bool, setup: bool) {
         json!({ "id": "noeud", "titre": "Mon Nœud", "groupe": "Mon Nœud",
                 "sections": ["nœud rattaché", "espace", "audit de la dispersion"], "actions": [] }),
     ];
-    if t.messages_received > 0 || v.pointer("/alerte du nœud/message").is_some_and(|m| !m.is_null()) {
-        pages.push(json!({ "id": "messages", "titre": "Messages", "groupe": "Mon Nœud",
-            "sections": ["alerte du nœud", "messages du nœud", "écrire à mon nœud"],
-            "actions": ["mark_all_read"] }));
+    let mut messages = vec!["messages du nœud", "écrire à mon nœud"];
+    if v.pointer("/alerte du nœud/message").is_some_and(|m| !m.is_null()) {
+        messages.insert(0, "alerte du nœud");
     }
+    pages.push(json!({ "id": "messages", "titre": "Messages", "groupe": "Mon Nœud",
+        "sections": messages, "actions": ["mark_all_read"] }));
     pages.extend([
         json!({ "id": "changer-noeud", "titre": "Changer de Nœud", "groupe": "Mon Nœud", "sections": ["migration", "nœuds de destination"],
                 "actions": ["start_node_move", "cancel_node_move", "dismiss_node_move"] }),
         json!({ "id": "compte", "titre": "Mon compte", "groupe": "Mon compte",
                 "sections": ["opérations de sécurité en attente", "2FA à réactiver", "utilisateur", "mes appareils", "sécurité renforcée (2FA)", "clé d'attachement"],
-                "actions": ["rotate_identity", "renew_attachment_key"] }),
+                "actions": ["rotate_identity"], "titre des actions": "Identité compromise" }),
         json!({ "id": "stockage-local", "titre": "Stockage local", "groupe": "Mon compte", "sections": ["stockage local"], "actions": [] }),
     ]);
     v["pages simples"] = json!(pages);
@@ -1581,6 +1693,18 @@ async fn poll_usage(sh: &Shared, main_reachable: bool) {
     }
 }
 
+/// Nœud hôte injoignable : ses partenaires sont interrogés par cet appareil ;
+/// à son retour, son rapport fait foi (`protocols.mesures-flux#joignabilite`).
+async fn watch_partners(sh: &Shared, main_reachable: bool) {
+    if main_reachable {
+        sh.partner_watch.lock().unwrap().clear();
+        return;
+    }
+    let known = sh.session.client().meter().lock().unwrap().last_report(&hex::encode(sh.pub_node));
+    let ids: Vec<[u8; 32]> = known.map(|(_, r)| r.partners.iter().map(|p| p.node_id).collect()).unwrap_or_default();
+    crate::partner_watch::probe_all(sh.session.client(), sh.dht.get(), &ids, &sh.partner_watch).await;
+}
+
 /// Enregistre les mesures de l'appareil (toutes les 5 minutes) après
 /// effacement de ce qui ne sert plus.
 fn save_usage(sh: &Shared) {
@@ -1679,7 +1803,8 @@ fn usage_view(sh: &Shared, v: &Value) -> Result<Value, String> {
                 json!({
                     "node_id": hex::encode(p.node_id), "name": p.name, "country": p.country,
                     "fingerprint": s3m_protocol::pseudo::fingerprint(&p.node_id),
-                    "reachable": p.reachable, "latency_ms": p.latency_ms,
+                    "reachable": if *main && !main_up { crate::partner_watch::reachable(&sh.partner_watch, &p.node_id, p.reachable) } else { p.reachable },
+                    "latency_ms": p.latency_ms,
                     "connector_latency_ms": lat.ms, "connector_latency_at": lat.at,
                     "fragments": p.fragments, "fragments_history": opt_series(&p.fragments_history),
                     "rate_up": p.rate_up, "rate_down": p.rate_down, "up_24h": p.up_24h, "down_24h": p.down_24h,
@@ -1923,6 +2048,8 @@ fn status_base(sh: &Shared) -> Value {
     let names = sh.names.lock().unwrap().clone();
     json!({
         "titre": "Connecteur S3m",
+        // En-tête : `null` tant que le Nœud n'a pas été sondé.
+        "nœud en ligne": h.reachable,
         // Réseau du Connecteur (`network.reseaux#executables`).
         "Réseau": s3m_protocol::network::current().name(),
         "nœud rattaché": {
@@ -2304,6 +2431,9 @@ pub fn sync_now(sh: &Arc<Shared>) {
     // « Demandée » et « en cours » sont deux états distincts : la tâche
     // efface la demande au début de chaque tour, tout en restant en cours.
     sh.sync_requested.store(true, SeqCst);
+    if !sh.syncing.load(SeqCst) && !sh.sync_running.load(SeqCst) {
+        *sh.sync_started_at.lock().unwrap() = (sh.clock)();
+    }
     if sh.sync_running.swap(true, SeqCst) {
         return;
     }
@@ -2865,18 +2995,68 @@ fn root_from_set_aside(sh: &Shared, current: BlockHash) -> Option<Root> {
     None
 }
 
-/// Envoie au Nœud les blocs à libérer (`protocols.echange-blocs`
-/// § Libération), par lots ; arrêt au premier échec, reprise à la
-/// synchronisation suivante.
+/// Espace local gardé pendant des échanges réseau ([`Shared::drive_held`]) ;
+/// rendu même en cas d'erreur.
+struct Held<'a>(&'a std::sync::atomic::AtomicBool);
+
+impl<'a> Held<'a> {
+    fn new(b: &'a std::sync::atomic::AtomicBool) -> Self {
+        b.store(true, std::sync::atomic::Ordering::SeqCst);
+        Held(b)
+    }
+}
+
+impl Drop for Held<'_> {
+    fn drop(&mut self) {
+        self.0.store(false, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
+/// Lance le nettoyage chez le Nœud en tâche de fond, un seul à la fois ; le
+/// résultat s'affiche dans la section « dernier nettoyage ».
+pub fn start_cleanup(sh: &Arc<Shared>) -> Result<Value, String> {
+    if sh.drive.is_none() {
+        return Err("accès aux fichiers non configuré".into());
+    }
+    if sync_since(sh).is_some() {
+        return Err(WAIT_SYNC.into());
+    }
+    if sh.health.lock().unwrap().reachable == Some(false) {
+        return Err(CLEANUP_NODE_DOWN.into());
+    }
+    {
+        let mut c = sh.cleanup.lock().unwrap();
+        if c.started_at.is_some() {
+            return Err(CLEANING.into());
+        }
+        c.started_at = Some((sh.clock)());
+    }
+    let s2 = sh.clone();
+    spawn_tracked(sh, async move {
+        let s3 = s2.clone();
+        let r = tokio::task::spawn_blocking(move || release_old_versions(&s3)).await;
+        let text = match r {
+            Ok(Ok(t)) => t,
+            Ok(Err(e)) => format!("échec : {e}"),
+            Err(e) => format!("échec : {e}"),
+        };
+        let mut c = s2.cleanup.lock().unwrap();
+        c.started_at = None;
+        c.last = Some(((s2.clock)(), text));
+    });
+    Ok(json!({ "ok": true, "message": "Nettoyage lancé" }))
+}
+
 /// Rattrapage manuel (`protocols.echange-blocs` § Libération) : blocs
 /// encore comptés chez le Nœud que la version courante n'atteint pas.
-fn release_old_versions(sh: &Shared) -> Result<Value, String> {
+fn release_old_versions(sh: &Shared) -> Result<String, String> {
     let d = sh
         .drive
         .as_ref()
         .ok_or("accès aux fichiers non configuré")?;
     let rt = tokio::runtime::Handle::try_current().map_err(|e| e.to_string())?;
     let mut drive = d.lock().unwrap();
+    let _held = Held::new(&sh.drive_held);
     if drive.pending() > 0 || drive.conflict.is_some() {
         return Err("synchronisez d'abord (modifications en attente ou conflit)".into());
     }
@@ -2907,11 +3087,11 @@ fn release_old_versions(sh: &Shared) -> Result<Value, String> {
     drive.queue_release(&old).map_err(|e| e.to_string())?;
     send_releases(sh, &mut drive);
     let left = drive.pending_release(usize::MAX).len();
-    Ok(json!({ "ok": true, "message": format!(
+    Ok(format!(
         "{} bloc(s) d'anciennes versions libéré(s) (environ {} Mo){}",
         old.len() - left.min(old.len()),
         (old.len() - left.min(old.len())) as u64 * 64 / 1024,
-        if left > 0 { format!(" ; {left} en attente, renvoyés à la prochaine synchronisation") } else { String::new() }) }))
+        if left > 0 { format!(" ; {left} en attente, renvoyés à la prochaine synchronisation") } else { String::new() }))
 }
 
 /// Espace local neuf (changement de Nœud, nouvel appareil) : reprend la
@@ -3260,6 +3440,7 @@ pub fn rotate_identity(sh: &Arc<Shared>, v: &Value) -> Result<Value, String> {
         Err(e) => {
             restore_keys(sh);
             return Err(match e {
+                crate::exchange::ExchangeError::Refused(s3m_protocol::exchange::Refusal::RateLimited) => TWOFA_LOCKED.into(),
                 crate::exchange::ExchangeError::Refused(s3m_protocol::exchange::Refusal::Unauthorized) if !code.is_empty() => "code 2FA refusé".into(),
                 crate::exchange::ExchangeError::Refused(s3m_protocol::exchange::Refusal::Unauthorized) => "le 2FA est actif : saisissez un code de votre application (ou un code de secours)".into(),
                 e => format!("Nœud : {e}"),
@@ -3455,7 +3636,7 @@ fn security_status(sh: &Shared, v: &mut Value) {
         });
     }
     let words = s3m_protocol::phrase_proof::word_count(&sh.mnemonic);
-    let positions = {
+    let (positions, locked) = {
         let mut r = [0u8; 8];
         let _ = getrandom::getrandom(&mut r);
         let mut st = sh.phrase_proof.lock().unwrap();
@@ -3464,9 +3645,9 @@ fn security_status(sh: &Shared, v: &mut Value) {
         if !had {
             save_proof(&sh.config.data_dir, &st);
         }
-        p
+        (p, st.locked_minutes((sh.clock)()))
     };
-    s3m_protocol::phrase_proof::add_to_forms(v, &["prepare_2fa"], &positions, words);
+    s3m_protocol::phrase_proof::add_to_forms(v, &["prepare_2fa"], &positions, words, locked);
 }
 
 const PROOF_FILE: &str = "preuve-phrase.json";
@@ -3484,6 +3665,9 @@ fn save_proof(dir: &std::path::Path, st: &s3m_protocol::phrase_proof::State) {
         let _ = std::fs::rename(tmp, dir.join(PROOF_FILE));
     }
 }
+
+/// Codes 2FA bloqués par le Nœud (`securite.incidents-compromissions#2fa`).
+const TWOFA_LOCKED: &str = "trop de codes 2FA faux : les codes de l'application sont refusés pendant 15 min ; un code de secours reste accepté";
 
 /// Actions du 2FA.
 pub fn security_action(sh: &Shared, name: &str, v: &Value) -> Result<Value, String> {
@@ -3545,7 +3729,10 @@ pub fn security_action(sh: &Shared, name: &str, v: &Value) -> Result<Value, Stri
             Ok(json!({ "ok": true, "message": "2FA activé : les opérations sensibles demanderont désormais un code" }))
         }
         "remove_2fa" => {
-            let r = rt.block_on(sh.session.remove_2fa(&text("code 2FA"))).map_err(|_| "code 2FA refusé")?;
+            let r = rt.block_on(sh.session.remove_2fa(&text("code 2FA"))).map_err(|e| match e {
+                crate::exchange::ExchangeError::Refused(s3m_protocol::exchange::Refusal::RateLimited) => TWOFA_LOCKED,
+                _ => "code 2FA refusé",
+            })?;
             let _ = std::fs::remove_file(sh.config.data_dir.join(TWOFA_FLAG_FILE));
             refresh(sh);
             Ok(json!({ "ok": true, "message": match r {
@@ -3802,6 +3989,7 @@ pub fn purge_versions(sh: &Shared, v: &Value) -> Result<Value, String> {
         Err(crate::exchange::ExchangeError::Refused(s3m_protocol::exchange::Refusal::Unauthorized)) => {
             return Err(if code.is_empty() { "le 2FA est actif : saisissez un code de votre application".into() } else { "code 2FA refusé".into() })
         }
+        Err(crate::exchange::ExchangeError::Refused(s3m_protocol::exchange::Refusal::RateLimited)) => return Err(TWOFA_LOCKED.into()),
         Err(e) => return Err(format!("Nœud : {e}")),
         Ok(Some((id, due))) => {
             let _ = std::fs::write(sh.config.data_dir.join(PENDING_PURGE_FILE), json!({ "id": id, "avant": before }).to_string());
@@ -3956,6 +4144,9 @@ pub fn sync_drive(sh: &Shared) -> Option<Result<usize, DriveError>> {
             return Some(Ok(0));
         }
     }
+    if !sh.sync_running.load(Relaxed) {
+        *sh.sync_started_at.lock().unwrap() = (sh.clock)();
+    }
     sh.syncing.store(true, Relaxed);
     // Contenu des fichiers envoyé d'avance, un fichier à la fois, l'espace
     // libre pendant chaque envoi : l'Explorateur et le lecteur restent
@@ -3975,6 +4166,7 @@ pub fn sync_drive(sh: &Shared) -> Option<Result<usize, DriveError>> {
         d.lock().unwrap().preseal_done(job);
     }
     let mut drive = d.lock().unwrap();
+    let _held = Held::new(&sh.drive_held);
     history_tick(sh, &mut drive, false);
     // Libérations en attente d'abord : elles rendent du quota.
     send_releases(sh, &mut drive);
@@ -4605,6 +4797,7 @@ pub async fn start(
         twofa_setup: Mutex::new(None),
         local_storage: Mutex::new(Default::default()),
         audit: Mutex::new(crate::audit::load(&config.data_dir, config.audit)),
+        audit_wake: Default::default(),
         phrase_proof: Mutex::new(load_proof(&config.data_dir)),
         security: Mutex::new(None),
         device_seen: Mutex::new(std::collections::HashMap::new()),
@@ -4616,7 +4809,12 @@ pub async fn start(
         sync_requested: Default::default(),
         sync_running: Default::default(),
         sync_gate: Mutex::new(()),
+        sync_started_at: Default::default(),
+        cleanup: Default::default(),
+        drive_held: Default::default(),
+        last_status: Default::default(),
         rescue_planned: Default::default(),
+        partner_watch: Default::default(),
         user_entry: Mutex::new(UserEntryState::default()),
         attach: Mutex::new(AttachState::default()),
         dht: std::sync::OnceLock::new(),
@@ -4666,7 +4864,7 @@ pub async fn start(
         let weak = Arc::downgrade(&shared);
         let idir = identity_dir(&shared);
         Arc::new(move || match weak.upgrade() {
-            Some(sh) => status(&sh),
+            Some(sh) => page_status(&sh),
             // Démontée depuis S3m : explication et marche à suivre.
             None if !crate::identities::is_mounted(&idir) => json!({ "titre": "Identité démontée",
                 "identité démontée": "Cette identité est démontée : ses fichiers ne sont pas accessibles sur cet ordinateur et elle n'est pas lancée au démarrage de S3m. Pour y accéder de nouveau, ouvrez le menu de l'icône S3m (barre des tâches), choisissez cette identité puis « Monter cette identité »." }),
@@ -4699,7 +4897,7 @@ pub async fn start(
                 "free_space" => free_space_action(&sh, &v),
                 "set_always_free" => set_always_free(&sh, &v),
                 "set_free_dispersed_only" => set_free_dispersed_only(&sh, &v),
-                "release_old_versions" => release_old_versions(&sh),
+                "release_old_versions" => start_cleanup(&sh),
                 "set_auto_free" => set_auto_free(&sh, &v),
                 "keep_offline" => keep_action(&sh, &v, true),
                 "unkeep_offline" => keep_action(&sh, &v, false),
@@ -4812,12 +5010,16 @@ pub async fn start(
             }
         }
     });
-    // Audit de la dispersion : contrôles arrivés à échéance, vus chaque minute.
+    // Audit de la dispersion : contrôles arrivés à échéance, vus chaque
+    // minute ; un audit demandé commence aussitôt.
     let sh = shared.clone();
     spawn_tracked(&shared, async move {
         let started = (sh.clock)();
         loop {
-            tokio::time::sleep(Duration::from_secs(60)).await;
+            tokio::select! {
+                _ = tokio::time::sleep(Duration::from_secs(60)) => {}
+                _ = sh.audit_wake.notified() => {}
+            }
             crate::audit::tick(&sh, started).await;
         }
     });
@@ -4860,6 +5062,15 @@ pub async fn start(
             }
         });
     }
+    // Partenaires du Nœud hôte absent : interrogés toutes les 30 s.
+    let sh = shared.clone();
+    spawn_tracked(&shared, async move {
+        loop {
+            tokio::time::sleep(Duration::from_secs(MESSAGES_POLL_S)).await;
+            let reachable = sh.health.lock().unwrap().reachable != Some(false);
+            watch_partners(&sh, reachable).await;
+        }
+    });
     // Messages du Nœud : relevés toutes les 30 s quand il est joignable.
     let sh = shared.clone();
     spawn_tracked(&shared, async move {
@@ -4917,7 +5128,7 @@ pub async fn stop(sh: Arc<Shared>) {
         t.abort();
     }
     for _ in 0..600 {
-        if !sh.syncing.load(SeqCst) {
+        if !sh.syncing.load(SeqCst) && !sh.drive_held.load(SeqCst) {
             break;
         }
         tokio::time::sleep(Duration::from_millis(100)).await;
@@ -6775,11 +6986,11 @@ fn renew_attachment_key(sh: &Shared) -> Result<Value, String> {
     Ok(json!({ "ok": true, "message": "Renouvellement de la clé d'attachement lancé : vos autres appareils suivront seuls." }))
 }
 
-/// Section « clé d'attachement » et bouton de l'écran « Mon compte ».
+/// Section « clé d'attachement » de l'écran « Mon compte », avec son bouton.
 fn attachment_key_page(sh: &Shared, v: &mut Value) {
     use crate::salt_rotation::{SaltJob, CONFIRM, DEPOSIT_REFUSAL};
     let job = SaltJob::load(&sh.config.data_dir);
-    v["clé d'attachement"] = match &job {
+    let content = match &job {
         Some(j) => {
             let mut s = json!({ "message": j.summary() });
             if let Some(e) = j.error.as_ref().filter(|_| j.pending()) {
@@ -6789,14 +7000,14 @@ fn attachment_key_page(sh: &Shared, v: &mut Value) {
         }
         None => json!({ "message": "Clé propre à votre rattachement à ce Nœud. Renouvelez-la si vous l'avez confiée à un autre Nœud (migration annulée) ; vos fichiers et vos autres appareils ne sont pas touchés." }),
     };
-    let mut a = json!({ "nom": "renew_attachment_key", "titre": "Clé d'attachement", "libellé": "Renouveler la clé d'attachement",
+    let mut a = json!({ "nom": "renew_attachment_key", "libellé": "Renouveler la clé d'attachement",
         "style": "secondary", "champs": [], "confirmer": CONFIRM });
     if emergency_deposit(sh) {
         a["désactivé"] = json!(DEPOSIT_REFUSAL);
     } else if job.as_ref().is_some_and(|j| j.pending()) {
         a["désactivé"] = json!("Renouvellement déjà en cours.");
     }
-    v.get_mut("actions").and_then(|x| x.as_array_mut()).expect("actions").push(a);
+    v["clé d'attachement"] = json!({ "_contenu": content, "_formulaires": [a] });
 }
 
 /// Sel courant adopté (`SaltRotated`, entrée User, ou rotation confirmée) :
