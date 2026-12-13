@@ -149,7 +149,11 @@ async fn a_mass_change_is_held_by_the_other_devices_restored_then_approved() {
     let forms = st["historique des versions"]["_formulaires"].as_array().unwrap().clone();
     let names: Vec<&str> = forms.iter().filter_map(|f| f["nom"].as_str()).collect();
     assert_eq!(&names[..2], &["approve_mass_change", "lift_space_freeze"], "{names:?}");
-    assert!(names.contains(&"set_mass_change_threshold"));
+    // Le seuil se règle sur la ligne qui l'affiche, pas dans un formulaire à part.
+    assert!(!names.contains(&"set_mass_change_threshold"));
+    let seuil = st["actions"].as_array().unwrap().iter().find(|f| f["nom"] == "set_mass_change_threshold").unwrap();
+    assert_eq!(seuil["section"], "historique des versions");
+    assert_eq!(seuil["remplace"]["seuil"], "seuil de modification massive");
     // L'Utilisateur garde le blocage : A ne peut plus rien écrire.
     let a2 = a.clone();
     let refused = tokio::task::spawn_blocking(move || {

@@ -31,6 +31,42 @@ async fn http_get(port: u16, path: &str, token: &str) -> String {
     out
 }
 
+/// Réglages sur place (`deploiement.packaging#organisation`) : chaque
+/// réglage appartient à une section citée par un écran, la ligne qu'il
+/// remplace existe, et aucun écran ne rassemble les réglages.
+fn assert_settings_in_place(st: &serde_json::Value, optional: &[&str]) {
+    let pages = st["pages"].as_array().unwrap();
+    let cited: Vec<&str> = pages.iter().flat_map(|p| p["sections"].as_array().unwrap()).filter_map(|s| s.as_str()).collect();
+    for p in pages.iter().chain(st["pages simples"].as_array().unwrap()) {
+        assert!(p["id"] != "configuration" && p["id"] != "parametres", "écran de réglages : {p}");
+        assert!(p["id"] == "accueil" || p["groupe"].is_string(), "écran hors du menu : {p}");
+    }
+    let mut groups: Vec<&str> = pages.iter().filter_map(|p| p["groupe"].as_str()).collect();
+    groups.dedup();
+    let mut unique = groups.clone();
+    unique.sort();
+    unique.dedup();
+    assert_eq!(groups.len(), unique.len(), "écrans d'un groupe à la suite : {groups:?}");
+    assert!(groups.len() <= 5, "menu court : {groups:?}");
+    let mut n = 0;
+    for a in st["actions"].as_array().unwrap() {
+        let name = a["nom"].as_str().unwrap();
+        let Some(section) = a["section"].as_str() else {
+            assert!(!name.starts_with("set_"), "réglage sans section : {a}");
+            continue;
+        };
+        n += 1;
+        assert!(cited.contains(&section), "{name} : section « {section} » citée par aucun écran");
+        let v = st.get(section).unwrap_or_else(|| panic!("{name} : section « {section} » absente"));
+        let rows = v.get("_contenu").unwrap_or(v);
+        for (field, row) in a["remplace"].as_object().into_iter().flatten() {
+            let row = row.as_str().unwrap();
+            assert!(rows.get(row).is_some() || optional.contains(&row), "{name} : « {field} » remplace « {row} », absente");
+        }
+    }
+    assert!(n >= 5, "{n} réglage(s) seulement");
+}
+
 #[test]
 fn user_identity_comes_from_the_recovery_phrase() {
     let (a, pa) = user_keys(MNEMONIC, 0).unwrap();
@@ -276,6 +312,8 @@ async fn a_new_identity_explains_its_setup_steps() {
     assert_eq!(names, vec!["accept_announce_replacement", "refuse_announce_replacement"]);
     assert!(panel["texte"].as_array().unwrap().len() >= 3, "explication pour un public non averti");
     shared.channel.lock().unwrap().pending_announce = None;
+    // Ligne d'emplacement : selon le type d'accès et la plateforme.
+    assert_settings_in_place(&st, &["dossier", "lettre", "point de montage"]);
     // Mode simple : quatre écrans au moins, chaque action citée existe.
     let simple = st["pages simples"].as_array().unwrap();
     assert!(simple.len() >= 4);

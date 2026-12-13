@@ -1,0 +1,15 @@
+[
+["label.at_next_restart", "au prochain redémarrage", "at next restart", "다음 재시작 시"],
+["label.number_expected", "Nombre attendu", "Number expected", "숫자를 입력하세요"],
+["label.group_storage", "Stockage", "Storage", "저장소"],
+["label.group_system", "Système", "System", "시스템"],
+["label.group_protection", "Protection", "Protection", "보호"],
+["label.group_connection", "Connexion", "Connection", "연결"],
+["label.addresses_and_ports", "Adresses et ports", "Addresses and ports", "주소 및 포트"],
+["label.hosting_partners", "Accueil des partenaires", "Hosting partners", "파트너 수용"],
+["label.configuration_partner_search", "Configuration — Recherche de partenaires", "Configuration — Partner search", "설정 — 파트너 검색"],
+["label.configuration_dispersal", "Configuration — Dispersion", "Configuration — Dispersal", "설정 — 분산"],
+["label.automatic_release_after", "libération automatique après", "automatic release after", "자동 공간 확보 기준"],
+["config.pending_restart", "Réglages enregistrés, actifs au prochain redémarrage : {0}", "Settings saved, active at next restart: {0}", "저장된 설정, 다음 재시작 시 적용: {0}"],
+["label.destination_nodes", "Nœuds de destination", "Destination Nodes", "대상 노드"]
+]
