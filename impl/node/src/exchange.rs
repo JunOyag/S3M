@@ -1031,11 +1031,11 @@ impl NodeService {
                 }
                 // 2FA : code exigé ; sans 2FA : différé et annulable.
                 match self.twofa.get_mut(&old).map(|t| t.verify(&code, now)) {
-                    Some(true) => {
+                    Some(Ok(())) => {
                         self.rotate_user(old, new, new_salt, now);
                         Ok(Response::Ack { freed: 0 })
                     }
-                    Some(false) => Err(Refusal::Unauthorized),
+                    Some(Err(e)) => Err(e),
                     None => Ok(self.defer(
                         old,
                         crate::user2fa::PendingKind::Rotate { new_user: hex::encode(new), salt: hex::encode(&new_salt) },
@@ -1050,9 +1050,7 @@ impl NodeService {
                     return Err(Refusal::Malformed);
                 }
                 if let Some(t) = self.twofa.get_mut(&u) {
-                    if !t.verify(&current, now) {
-                        return Err(Refusal::Unauthorized);
-                    }
+                    t.verify(&current, now)?;
                 }
                 // Le premier code prouve que l'application est configurée.
                 let step = crate::user2fa::totp_step(&secret, &code, 0, now).ok_or(Refusal::Unauthorized)?;
@@ -1060,6 +1058,7 @@ impl NodeService {
                     secret: hex::encode(&secret),
                     recovery: recovery.chunks(32).map(hex::encode).collect(),
                     last_step: step,
+                    ..Default::default()
                 });
                 Ok(Response::Ack { freed: 0 })
             }
@@ -1071,9 +1070,7 @@ impl NodeService {
                 if code.is_empty() {
                     return Ok(self.defer(u, crate::user2fa::PendingKind::Remove2fa, crate::user2fa::REMOVE_DEFER_S, now));
                 }
-                if !t.verify(&code, now) {
-                    return Err(Refusal::Unauthorized);
-                }
+                t.verify(&code, now)?;
                 self.twofa.remove(&u);
                 Ok(Response::Ack { freed: 0 })
             }
@@ -1167,8 +1164,8 @@ impl NodeService {
             Body::PurgeRoots { before, code } => {
                 let u = self.user(cred, from, local)?;
                 match self.twofa.get_mut(&u).map(|t| t.verify(&code, now)) {
-                    Some(true) => {}
-                    Some(false) => return Err(Refusal::Unauthorized),
+                    Some(Ok(())) => {}
+                    Some(Err(e)) => return Err(e),
                     None => {
                         // Une purge déjà programmée : pas de seconde.
                         let queued = self.pending_ops.get(&u).and_then(|v| {

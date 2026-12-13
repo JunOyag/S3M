@@ -232,15 +232,22 @@ function topPartners(m, parts, host, stale) {
   parts.sort((a, b) => b.volume - a.volume);
   const shown = expanded ? parts : parts.slice(0, TOP_PARTNERS);
   for (const p of shown) {
+    // Partenaire injoignable : liens en pointillés, sans débit actuel
+    // (`protocols.mesures-flux#joignabilite`).
+    const idle = (x) => ({ ...x, rate_up: 0, rate_down: 0 });
+    if (p.off) {
+      p.badge = [p.badge, T("flux.offline")].filter(Boolean).join(" · ");
+      p.flow = idle(p.flow);
+    }
     const f = p.flow || {};
     p.lines = [...p.lines, "↑ " + bytes(f.up_24h) + "  ↓ " + bytes(f.down_24h) + " " + tr("sur 24 h") + (f.rate_up || f.rate_down ? " · " + rate((f.rate_up || 0) + (f.rate_down || 0)) : "")];
     m.partners.push(p);
-    m.links.push({ from: host, to: p.key, flow: p.flow, latency_ms: p.latency_ms, key: "link:" + p.key, stale });
+    m.links.push({ from: host, to: p.key, flow: p.flow, latency_ms: p.latency_ms, key: "link:" + p.key, stale: stale || p.off });
     if (stale && p.direct) {
-      const d = p.direct;
+      const d = p.off ? idle(p.direct) : p.direct;
       p.lines.push(T("flux.direct") + " ↑ " + bytes(d.up_24h) + "  ↓ " + bytes(d.down_24h));
       p.details.push([T("flux.direct_title"), "↑ " + bytes(d.up_24h) + "  ↓ " + bytes(d.down_24h) + " " + tr("sur 24 h")]);
-      m.links.push({ from: "device:self", to: p.key, flow: d, key: "link:direct:" + p.key, charts: flowCharts(d), label: T("flux.direct") });
+      m.links.push({ from: "device:self", to: p.key, flow: d, key: "link:direct:" + p.key, charts: flowCharts(d), label: T("flux.direct"), stale: p.off });
     }
   }
   const rest = parts.length - shown.length;
@@ -385,7 +392,7 @@ function drawLinks() {
   const live = model.links.filter((l) => {
     const a = cardByKey(l.from);
     const b = cardByKey(l.to);
-    return a && b && (l.stale || !a.classList.contains("off")) && !b.classList.contains("off");
+    return a && b && (l.stale || (!a.classList.contains("off") && !b.classList.contains("off")));
   });
   const max = Math.max(1, ...live.map((l) => (l.flow ? Math.max(l.flow.rate_up || 0, l.flow.rate_down || 0) : 0)));
   const width = (r) => 1.5 + (6 * Math.log10(1 + (r || 0))) / Math.log10(1 + max);
