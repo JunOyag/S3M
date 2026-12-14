@@ -115,6 +115,11 @@ La fenêtre est propre à chaque appareil et perdue à son redémarrage.
 
 - **Sur le poste qui écrit** : le garde-fou ci-dessus suspend l'envoi et
   envoie `FreezeSpace` sans racine : le poste d'origine est le demandeur.
+  Le seuil est contrôlé deux fois : dès 3 secondes sans nouvelle
+  modification, pour que l'alerte suive de près une suppression, puis au
+  moment de l'envoi. Le premier contrôle n'envoie aucun fichier et ne change
+  pas l'[échéance de l'envoi](ecriture-differee.md). Il n'a pas lieu quand la
+  synchronisation est suspendue.
   Nœud injoignable : l'alerte s'affiche quand même aussitôt, rien n'est déposé
   chez les [Nœuds de secours](espace-secours.md#declenchement), et la demande
   de blocage est répétée jusqu'à ce qu'elle passe ou que l'Utilisateur décide.
