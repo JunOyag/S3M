@@ -1272,7 +1272,7 @@ impl NodeService {
                         self.migrations.incoming.remove(&hex::encode(u));
                     }
                 }
-                Ok(self.root_state(&u, committed))
+                Ok(self.root_state(&u, from, committed))
             }
             Body::FreezeSpace { suspect_root, changed } => {
                 let u = self.user(cred, from, local)?;
@@ -1300,7 +1300,7 @@ impl NodeService {
                     let priv_node = self.priv_node();
                     let _ = self.channel.post_info_to(&priv_node, &u, &text, now);
                 }
-                Ok(self.root_state(&u, false))
+                Ok(self.root_state(&u, from, false))
             }
             Body::UnfreezeSpace { approve } => {
                 let u = self.user(cred, from, local)?;
@@ -1317,7 +1317,7 @@ impl NodeService {
                     let priv_node = self.priv_node();
                     let _ = self.channel.post_info_to(&priv_node, &u, &crate::space_guard::unfreeze_notice(approve), now);
                 }
-                Ok(self.root_state(&u, false))
+                Ok(self.root_state(&u, from, false))
             }
             Body::ReportIncident { hash } => {
                 self.user(cred, from, local)?;
@@ -2002,7 +2002,7 @@ impl NodeService {
     }
 
     /// État de la racine renvoyé au Connecteur, avec le blocage en cours.
-    fn root_state(&self, u: &Id, committed: bool) -> Response {
+    fn root_state(&self, u: &Id, from: &[u8], committed: bool) -> Response {
         let acc = &self.users[u];
         let g = self.space_guards.get(u);
         Response::RootState {
@@ -2013,6 +2013,7 @@ impl NodeService {
             current_root_seal: self.root_seals.get(u).cloned().unwrap_or_default(),
             alert: g.and_then(|g| g.alert.clone()),
             approved_root: g.map(|g| g.approved_root.clone()).unwrap_or_default(),
+            held_approved: !from.is_empty() && g.is_some_and(|g| g.approve_next == from),
         }
     }
 
