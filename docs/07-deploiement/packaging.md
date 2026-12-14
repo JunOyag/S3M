@@ -1161,10 +1161,11 @@ Ajout du 2026-11-27, Nœud et Connecteur :
   géolocalisation du Nœud) et date et heure
   ([dernière connexion](../05-securite/incidents-compromissions.md#nouvel-appareil)).
 - **« Toujours libérer l'espace »** (Connecteur, mode expert, Accès aux
-  fichiers) : quand plus rien n'attend d'être reçu par le Nœud ni dispersé
-  chez ses partenaires, le contenu local est libéré, sauf les éléments
-  gardés hors connexion. Rien n'est lisible sur l'appareil quand S3m ne
-  tourne pas. Révision du 2026-12-10 : l'option n'a d'effet qu'en accès
+  fichiers) : chaque fichier est libéré dès qu'il existe en
+  [deux copies](#deux-copies), que l'option correspondante soit cochée ou
+  non, sauf les éléments gardés hors connexion (révision du 2026-12-14 :
+  auparavant, seulement quand plus rien n'attendait d'être dispersé). Seuls
+  des blocs chiffrés restent sur l'appareil quand S3m ne tourne pas. Révision du 2026-12-10 : l'option n'a d'effet qu'en accès
   « Dossier synchronisé », décochée par défaut quand cet accès est choisi.
   En accès « Périphérique » ou « Web », elle est cochée, grisée et
   désactivée, avec une infobulle : seul un dossier synchronisé garde des
@@ -1179,29 +1180,39 @@ Ajout du 2026-11-27, Nœud et Connecteur :
     menu affiche « Libération de l'espace… » ; au-delà de 30 s, S3m
     quitte quand même et le signale.
   - Les fichiers dont les modifications ne sont pas encore envoyées au
-    Nœud ne peuvent pas être libérés sans perte : ils restent, et une
+    Nœud, ni [déposées chez les Nœuds de secours](../04-protocols/espace-secours.md#liberation),
+    ne peuvent pas être libérés sans perte : ils restent, et une
     notification dit combien restent lisibles jusqu'à leur envoi.
   - **Fin de session ou arrêt de Windows** : même libération, limitée
     à 4 s (Windows ne laisse que quelques secondes).
   - **Fermeture brutale** (plantage, coupure de courant) : la libération
     est faite dès le démarrage suivant de l'identité.
-- **« Libérer l'espace uniquement après dispersion totale »** (ajout du
-  2026-12-11 ; Connecteur, mode expert, Accès aux fichiers, tout accès ;
-  décochée par défaut) : un fichier ne quitte l'appareil qu'une fois tous
-  ses blocs reçus par le Nœud et dispersés chez ses partenaires, d'après
-  l'état des blocs que le Nœud rend
-  ([copie locale](../04-protocols/dispersion-transactionnelle.md#copie-locale)).
-  Tant que le Nœud détient la seule autre copie, celle de l'appareil
-  reste. La règle vaut pour toute libération : « Libérer l'espace »
-  (Synchronisation, Explorateur), libération automatique, « Toujours libérer
-  l'espace » et fermeture de S3m. Nœud injoignable : rien n'est libéré.
+- <a id="deux-copies"></a>**« Libérer l'espace seulement si le fichier
+  existe en deux copies »** (ajout du 2026-12-11 sous le nom « uniquement
+  après dispersion totale », révisé le 2026-12-14 ; Connecteur, mode expert,
+  Accès aux fichiers, tout accès ; décochée par défaut) : un fichier ne
+  quitte l'appareil que si chacun de ses blocs est dans l'un de ces cas :
+  - dispersé chez les partenaires du Nœud, d'après l'état des blocs que le
+    Nœud rend ;
+  - reçu par le Nœud, pas encore dispersé, et gardé chiffré sur l'appareil
+    ([copie locale](../04-protocols/dispersion-transactionnelle.md#copie-locale)).
+    Nœud injoignable : seuls ces blocs-là comptent ;
+  - déposé chez un Nœud de secours et gardé chiffré dans la zone d'urgence
+    ([libération d'un fichier déposé](../04-protocols/espace-secours.md#liberation)).
+
+  Ce qui quitte l'appareil est la copie lisible ; la copie chiffrée reste
+  jusqu'à la dispersion, la place n'est donc entièrement rendue qu'alors. Au-delà de
+  `Q_max`, les plus anciennes copies chiffrées sont abandonnées : un fichier
+  libéré avant n'existe alors que chez le Nœud jusqu'à sa dispersion. La
+  règle vaut pour toute libération : « Libérer l'espace » (Synchronisation,
+  Explorateur), libération automatique et fermeture de S3m.
   - Le bilan d'une libération ajoute « N fichier(s) gardé(s) en attente
-    de dispersion ».
-  - À la fermeture de S3m, une notification dit combien de fichiers pas
-    encore dispersés restent lisibles ; ils sont libérés au lancement
+    d'une deuxième copie ».
+  - À la fermeture de S3m, une notification dit combien de fichiers sans
+    deuxième copie restent lisibles ; ils sont libérés au lancement
     suivant (même règle).
-  - Une infobulle explique l'option : plus sûr, mais un fichier récent
-    reste lisible sur l'appareil quelques minutes de plus.
+  - Une infobulle explique l'option : plus sûr, mais un fichier qui vient
+    d'être modifié reste lisible jusqu'à son envoi ou son dépôt.
 - **Barre des tâches** : quand l'icône est dans la moitié droite de
   l'écran, le menu s'ouvre à gauche du curseur.
 
