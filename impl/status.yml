@@ -1723,6 +1723,9 @@ entries:
       - mass_change::the_freeze_and_the_committing_device_survive_a_restart
       - mass_change::freeze_messages_roundtrip
       - mass_change::threshold_defaults_floors_and_merges_by_date
+      - mass_change::a_deleted_folder_counts_with_its_content_and_a_moved_one_does_not
+      - mass_change::small_batches_add_up_to_a_mass_change
+      - mass_change::batches_add_up_within_the_window
     notes: >-
       node : historique des racines (exchange.rs, ListRoots / PurgeRoots,
       conservation history_days). connector : blocs remplacés gardés
