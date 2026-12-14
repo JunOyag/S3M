@@ -29,7 +29,6 @@
 ["label.country", "Pays", "Country", "국가"],
 ["label.lets_connectors_on_the_local_network_find", "Permet aux Connecteurs du réseau local de trouver ce Nœud.", "Lets Connectors on the local network find this Node.", "로컬 네트워크의 커넥터가 이 노드를 찾을 수 있게 합니다."],
 ["label.lets_you_read_your_files_from_the", "Permet de lire vos fichiers chez les partenaires si votre Nœud est hors service.", "Lets you read your files from the partners if your Node is down.", "노드가 작동하지 않을 때 파트너에서 파일을 읽을 수 있게 합니다."],
-["label.people_who_keep_their_files_on_this", "Personnes qui gardent leurs fichiers sur ce Nœud. « Éditer » : quota, message, durée d'inactivité.", "People who keep their files on this Node. “Edit”: quota, message, inactivity period.", "이 노드에 파일을 보관하는 사람들. “편집”: 할당량, 메시지, 비활성 기간."],
 ["label.announcement_phrase", "Phrase d'annonce", "Announcement phrase", "공지 문구"],
 ["label.announcement_phrase_write_it_down_now", "Phrase d'annonce : à noter maintenant", "Announcement phrase: write it down now", "공지 문구: 지금 적어 두세요"],
 ["label.announcement_phrase_lost_replace_the_key", "Phrase d'annonce perdue : remplacer la clé", "Announcement phrase lost: replace the key", "공지 문구 분실: 키 교체"],

@@ -9,9 +9,9 @@
 <style>
   :root { --bg: #f7f7f5; --fg: #1d1d1b; --muted: #6b6b66; --line: #dcdcd6; --card: #ffffff; --accent: #2f5d8a; --bad: #a4302a; --drop: #e6eef6; --sel: #d7e5f4; --folder: #8a9bb0; }
   @media (prefers-color-scheme: dark) {
-    :root:not([data-theme="light"]) { --bg: #161615; --fg: #ecece8; --muted: #9a9a94; --line: #34342f; --card: #1f1f1d; --accent: #7fb0e0; --bad: #e07a72; --drop: #23303b; --sel: #2a3d52; --folder: #8394a8; }
+    :root:not([data-theme="light"]) { --bg: #161615; --fg: #ecece8; --muted: #9a9a94; --line: #34342f; --card: #1f1f1d; --accent: #7fb0e0; --bad: #e07a72; --drop: #23303b; --sel: #2a3d52; --folder: #8394a8; color-scheme: dark; }
   }
-  :root[data-theme="dark"] { --bg: #161615; --fg: #ecece8; --muted: #9a9a94; --line: #34342f; --card: #1f1f1d; --accent: #7fb0e0; --bad: #e07a72; --drop: #23303b; --sel: #2a3d52; --folder: #8394a8; }
+  :root[data-theme="dark"] { --bg: #161615; --fg: #ecece8; --muted: #9a9a94; --line: #34342f; --card: #1f1f1d; --accent: #7fb0e0; --bad: #e07a72; --drop: #23303b; --sel: #2a3d52; --folder: #8394a8; color-scheme: dark; }
   [hidden] { display: none !important; }
   * { box-sizing: border-box; }
   body { margin: 0; background: var(--bg); color: var(--fg); font: 14px/1.5 system-ui, sans-serif; }
@@ -103,7 +103,10 @@
   dialog::backdrop { background: #0006; }
   dialog label { display: block; margin: 8px 0; }
   dialog input, dialog textarea { width: 100%; font: inherit; padding: 6px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--fg); }
-  dialog .row-btns { display: flex; gap: 8px; justify-content: flex-end; margin-top: 12px; }
+  /* Boutons et croix : barre fixe en bas, le contenu défile au-dessus. */
+  #dlg { padding: 0; }
+  #dlgform { padding: 14px 16px 0; }
+  dialog .row-btns { position: sticky; bottom: 0; z-index: 1; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: flex-end; margin: 12px -16px 0; padding: 10px 16px; background: var(--card); border-top: 1px solid var(--line); }
   #banner { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 8px 16px; background: var(--drop); border-bottom: 1px solid var(--line); }
   #banner strong { flex: 1 1 240px; }
   dialog table { margin-top: 8px; }
