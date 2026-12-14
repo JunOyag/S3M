@@ -881,7 +881,9 @@ Ajout du 2026-11-28, même principe que le 2FA des utilisateurs
   - **5 codes faux** de suite bloquent les codes **15 min** (ajout du
     2026-12-13) : même un code juste est refusé, le champ laisse place au
     temps restant, et le compteur est gardé sur le disque. L'action
-    différée reste possible ;
+    différée reste possible. Une saisie qui ne peut pas être un code (champ
+    vide, autre chose que 6 chiffres) est refusée par la page avant l'envoi,
+    et par le Nœud, **sans compter** comme un essai (ajout du 2026-12-14) ;
   - sans code, ou si le 2FA n'est pas activé, elles sont différées de
     72 h : notées au journal, signalées par les alertes de l'opérateur et
     annulables depuis « Opérations critiques en attente » ;
@@ -961,8 +963,10 @@ et chaque réglage n'a qu'une place.
   s'affiche. Le rafraîchissement périodique ne touche pas une section en
   cours de modification.
 - **Renvois** : une valeur calculée à partir de réglages d'une autre
-  section (« Équilibre du stockage » du Nœud) porte sur sa ligne un bouton
-  « Modifier » qui ouvre cette section.
+  section (« Équilibre du stockage » du Nœud) porte sur sa ligne un lien au
+  nom de l'écran à ouvrir, suivi d'une flèche (« Utilisateurs ↗ »), et non
+  un bouton « Modifier », réservé à la modification sur place (révisé le
+  2026-12-14). L'écran s'ouvre sur cette section, en modification.
 - **Mot de passe SMTP** : masqué en lecture.
 - **Description par le moteur** : une action de réglage cite sa section
   (`section`), les lignes que ses champs remplacent (`remplace`) et ceux
