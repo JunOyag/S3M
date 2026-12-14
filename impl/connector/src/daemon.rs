@@ -993,11 +993,12 @@ const MASS_BANNER: &str = "Beaucoup de fichiers modifiés ou supprimés : synchr
 /// bloqué. Remis à jour même sur un état gardé ([`page_status`]) : la décision
 /// de l'Utilisateur se voit aussitôt, sans attendre la synchronisation.
 fn mark_mass_change(sh: &Shared, v: &mut Value) {
-    let alert = sh.session.space_guard().alert.map(|a| space_frozen_text(sh, &a));
+    // Texte, et modification retenue ici (pas une version déjà chez le Nœud).
+    let alert = sh.session.space_guard().alert.map(|a| (space_frozen_text(sh, &a), a.suspect_root.is_empty()));
     let held = sh.mass_change.load(std::sync::atomic::Ordering::Relaxed);
     let mut all = banners(v);
     all.retain(|b| b["texte"] != MASS_BANNER);
-    if let Some(text) = alert.clone().or_else(|| held.then(|| MASS_CHANGE_TEXT.to_string())) {
+    if let Some(text) = alert.as_ref().map(|a| a.0.clone()).or_else(|| held.then(|| MASS_CHANGE_TEXT.to_string())) {
         // Le plus urgent : en premier.
         all.insert(0, json!({
             "texte": MASS_BANNER,
@@ -1005,7 +1006,7 @@ fn mark_mass_change(sh: &Shared, v: &mut Value) {
             "page": "fichiers",
             "bouton": "Valider ou restaurer",
             "montrer": "historique des versions",
-            "action": if alert.is_some() { "approve_mass_change" } else { "resume_after_mass_change" },
+            "action": "mass_change",
         }));
     }
     if let Some(o) = v.as_object_mut() {
@@ -1015,17 +1016,36 @@ fn mark_mass_change(sh: &Shared, v: &mut Value) {
         }
     }
     let Some(forms) = v.pointer_mut("/historique des versions/_formulaires").and_then(Value::as_array_mut) else { return };
-    forms.retain(|f| !matches!(f["nom"].as_str(), Some("approve_mass_change" | "lift_space_freeze" | "resume_after_mass_change")));
-    if let Some(text) = alert {
-        forms.insert(0, json!({ "nom": "lift_space_freeze", "titre": "Espace bloqué", "texte": text.clone(),
-            "libellé": "Lever le blocage (appareil nettoyé)", "champs": [],
-            "confirmer": "Lever le blocage sans valider la modification ? Faites-le une fois l'appareil d'origine vérifié." }));
-        forms.insert(0, json!({ "nom": "approve_mass_change", "titre": "Espace bloqué", "texte": text,
-            "libellé": "C'est normal : valider la modification", "champs": [] }));
-    } else if held {
-        forms.insert(0, json!({ "nom": "resume_after_mass_change", "titre": "Synchronisation suspendue",
-            "texte": MASS_CHANGE_TEXT, "libellé": "C'est normal : reprendre", "champs": [] }));
-    }
+    forms.retain(|f| f["nom"] != "mass_change");
+    // Un seul bloc : le message une fois, puis chaque choix et son effet.
+    let discard = json!({ "nom": "discard_mass_change", "libellé": "Annuler ces changements", "style": "danger",
+        "texte": "Les fichiers modifiés, supprimés ou déplacés sur cet appareil et pas encore envoyés reviennent à leur état d'avant. Les nouveaux fichiers restent.",
+        "confirmer": "Annuler toutes les modifications, suppressions et déplacements pas encore envoyés de cet appareil ? Ces changements seront perdus." });
+    let (title, text, choices) = match alert {
+        Some((text, in_hold)) => {
+            let mut c = vec![json!({ "nom": "approve_mass_change", "libellé": "C'est normal : valider",
+                "texte": "Ces changements seront appliqués sur tous vos appareils." })];
+            if held && in_hold {
+                c.push(discard);
+            }
+            c.push(json!({ "nom": "lift_space_freeze", "libellé": "Ce n'était pas voulu : lever le blocage", "style": "secondary",
+                "texte": if in_hold {
+                    "Vos autres appareils reprennent leur synchronisation ; ces changements restent retenus sur l'appareil d'origine."
+                } else {
+                    "À faire après avoir restauré vos fichiers (Explorateur, Versions) et vérifié l'appareil d'origine. Ces changements ne sont pas validés."
+                },
+                "confirmer": "Lever le blocage sans valider la modification ?" }));
+            ("Espace bloqué", text, c)
+        }
+        None if held => (
+            "Synchronisation suspendue",
+            MASS_CHANGE_TEXT.to_string(),
+            vec![json!({ "nom": "resume_after_mass_change", "libellé": "C'est normal : reprendre",
+                "texte": "Ces changements seront appliqués sur tous vos appareils." }), discard],
+        ),
+        None => return,
+    };
+    forms.insert(0, json!({ "nom": "mass_change", "titre": title, "texte": text, "décisions": choices }));
 }
 
 /// Début de la synchronisation en cours, demandée ou automatique.
@@ -3358,8 +3378,13 @@ pub fn space_frozen_text(sh: &Shared, a: &s3m_protocol::exchange::MassChangeAler
     let device = device_label(sh, &a.origin_peer_id);
     if sh.session.client().peer_id().to_bytes() == a.origin_peer_id {
         format!(
-            "Espace bloqué : {} fichier(s) modifié(s) ou supprimé(s) d'un coup par cet appareil ({device}). Validez si c'est normal ; sinon gardez le blocage et restaurez une version antérieure (Explorateur, Versions).",
-            a.changed
+            "Espace bloqué : {} fichier(s) modifié(s) ou supprimé(s) d'un coup par cet appareil ({device}). {}",
+            a.changed,
+            if a.suspect_root.is_empty() {
+                "Validez si c'est normal ; sinon annulez ces changements (tableau de bord, Fichiers, Synchronisation)."
+            } else {
+                "Validez si c'est normal ; sinon gardez le blocage et restaurez une version antérieure (Explorateur, Versions)."
+            }
         )
     } else {
         format!(
@@ -3369,16 +3394,22 @@ pub fn space_frozen_text(sh: &Shared, a: &s3m_protocol::exchange::MassChangeAler
     }
 }
 
-/// Modification retenue ici, espace bloqué : validée ou levée depuis un
-/// autre appareil, la synchronisation reprend (`protocols.historique-versions#decision`).
-async fn watch_held_freeze(sh: &Arc<Shared>) {
+/// Modification retenue ici, espace bloqué : validée depuis un autre
+/// appareil, la synchronisation reprend (`protocols.historique-versions#decision`).
+pub async fn watch_held_freeze(sh: &Arc<Shared>) {
     use std::sync::atomic::Ordering::Relaxed;
     let read = sh.session.commit_root(&[0u8; 32], &[0u8; 32]);
     if !matches!(tokio::time::timeout(Duration::from_secs(10), read).await, Ok(Ok(_))) {
         return;
     }
-    if sh.session.space_guard().alert.is_none() {
+    let guard = sh.session.space_guard();
+    if guard.alert.is_none() {
         sh.held_freeze.store(false, Relaxed);
+        // Levé sans valider : rien ne part, la modification reste retenue
+        // ici jusqu'à la décision de l'Utilisateur sur cet appareil.
+        if !guard.held_approved {
+            return;
+        }
         sh.mass_approved.store(true, Relaxed);
         sh.mass_change.store(false, Relaxed);
         sh.paused.store(false, Relaxed);
@@ -3408,6 +3439,31 @@ pub fn mass_change_action(sh: &Arc<Shared>, name: &str, v: &Value) -> Result<Val
             sh.mass_recent_remote.lock().unwrap().clear();
             Ok(json!({ "ok": true, "message": "Blocage levé" }))
         }
+        // « Annuler ces changements » : blocage levé d'abord, pour ne rien
+        // perdre ici si le Nœud ne répond pas.
+        "discard_mass_change" => {
+            if !sh.mass_change.load(Relaxed) {
+                return Err("aucune modification retenue sur cet appareil".into());
+            }
+            let d = sh.drive.clone().ok_or("accès aux fichiers non configuré")?;
+            if sh.session.space_guard().alert.is_some() || sh.held_freeze.load(Relaxed) {
+                rt.block_on(sh.session.unfreeze_space(false)).map_err(|_| "Votre Nœud est hors ligne : l'annulation a besoin de lui pour débloquer vos autres appareils".to_string())?;
+            }
+            let n = {
+                // Aucune synchronisation en cours pendant l'annulation.
+                let _gate = sh.sync_gate.lock().unwrap_or_else(|e| e.into_inner());
+                let n = d.lock().unwrap().revert_existing().map_err(|e| e.to_string())?;
+                sh.held_freeze.store(false, Relaxed);
+                sh.mass_unreported.store(0, Relaxed);
+                sh.mass_ok.lock().unwrap().clear();
+                sh.mass_recent.lock().unwrap().clear();
+                sh.mass_change.store(false, Relaxed);
+                sh.paused.store(false, Relaxed);
+                n
+            };
+            sync_now(sh);
+            Ok(json!({ "ok": true, "message": format!("{n} changement(s) annulé(s) : vos fichiers sont revenus à leur état d'avant") }))
+        }
         // « C'est normal » : validée pour tous les appareils.
         _ => {
             if sh.session.space_guard().alert.is_some() || sh.held_freeze.load(Relaxed) {
@@ -3436,7 +3492,7 @@ pub fn mass_change_action(sh: &Arc<Shared>, name: &str, v: &Value) -> Result<Val
 }
 /// Conservation supposée de l'historique avant la réponse du Nœud.
 pub const HISTORY_DEFAULT_S: u64 = 30 * 86_400;
-pub const MASS_CHANGE_TEXT: &str = "Beaucoup de fichiers modifiés ou supprimés d'un coup : synchronisation suspendue et espace bloqué sur tous vos appareils. Rien n'est envoyé tant que vous n'avez pas décidé, dans le tableau de bord : si c'est normal, validez (Fichiers, historique des versions) ; sinon, restaurez une version antérieure (Explorateur, Versions).";
+pub const MASS_CHANGE_TEXT: &str = "Beaucoup de fichiers modifiés ou supprimés d'un coup : synchronisation suspendue et espace bloqué sur tous vos appareils. Rien n'est envoyé tant que vous n'avez pas décidé, dans le tableau de bord : si c'est normal, validez ; sinon, annulez ces changements (Fichiers, Synchronisation, historique des versions).";
 
 /// Copies locales : supprimées une fois le bloc dispersé, renvoyées au
 /// Nœud qui ne le détient plus
@@ -5176,7 +5232,7 @@ pub async fn start(
                     let _ = std::fs::remove_file(sh.config.data_dir.join(NEW_PHRASE_FILE));
                     Ok(json!({ "ok": true, "message": "Merci : la phrase n'est plus affichée" }))
                 }
-                "resume_after_mass_change" | "approve_mass_change" | "lift_space_freeze" | "set_mass_change_threshold" => {
+                "resume_after_mass_change" | "approve_mass_change" | "lift_space_freeze" | "discard_mass_change" | "set_mass_change_threshold" => {
                     mass_change_action(&sh, name, &v)
                 }
                 "admin_node" => admin_node(&sh.config.node.addr, &sh.config.data_dir, &v),

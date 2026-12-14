@@ -148,7 +148,9 @@ async fn a_mass_change_is_held_by_the_other_devices_restored_then_approved() {
     s3m_protocol::i18n::assert_no_french(&st);
     let forms = st["historique des versions"]["_formulaires"].as_array().unwrap().clone();
     let names: Vec<&str> = forms.iter().filter_map(|f| f["nom"].as_str()).collect();
-    assert_eq!(&names[..2], &["approve_mass_change", "lift_space_freeze"], "{names:?}");
+    // Un seul bloc ; version déjà chez le Nœud : rien à annuler ici.
+    assert_eq!(names[0], "mass_change");
+    assert_eq!(choices(&st), ["approve_mass_change", "lift_space_freeze"]);
     // Le seuil se règle sur la ligne qui l'affiche, pas dans un formulaire à part.
     assert!(!names.contains(&"set_mass_change_threshold"));
     let seuil = st["actions"].as_array().unwrap().iter().find(|f| f["nom"] == "set_mass_change_threshold").unwrap();
@@ -228,6 +230,18 @@ async fn a_mass_change_is_held_by_the_other_devices_restored_then_approved() {
     stop(a).await;
     stop(b).await;
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Choix proposés dans le bloc de décision.
+fn choices(st: &Value) -> Vec<String> {
+    let forms = st["historique des versions"]["_formulaires"].as_array().unwrap();
+    let blocks: Vec<&Value> = forms.iter().filter(|f| f["nom"] == "mass_change").collect();
+    assert!(blocks.len() <= 1, "un seul bloc");
+    blocks
+        .iter()
+        .flat_map(|f| f["décisions"].as_array().unwrap())
+        .map(|d| d["nom"].as_str().unwrap().to_string())
+        .collect()
 }
 
 /// Nœud d'essai et deux appareils de la même identité, seuil de 10.
@@ -316,6 +330,92 @@ async fn a_deleted_folder_counts_with_its_content_and_a_moved_one_does_not() {
     .await;
     assert_ne!(root(&a), moved);
     assert_eq!(left(&a, "/rangé"), 0);
+    stop(a).await;
+    stop(b).await;
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// `protocols.historique-versions#decision` : blocage levé depuis un autre
+/// appareil sans valider, la modification retenue ne part pas ; annulée sur
+/// son appareil, les fichiers reviennent et les nouveaux restent. Validée
+/// depuis un autre appareil, elle part.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_held_change_is_not_sent_when_the_lock_is_only_lifted_and_can_be_undone() {
+    let dir = std::env::temp_dir().join(format!("p2p-mass-lift-{}", std::process::id()));
+    let (a, b, _node) = two_devices(&dir).await;
+    let a2 = a.clone();
+    off(move || {
+        write_all(&a2, "original");
+        sync_drive(&a2).unwrap().unwrap();
+    })
+    .await;
+    adopt_known_root(&b).await;
+    let sane = root(&a);
+    let hold = |tag: &'static str| {
+        let a = a.clone();
+        off(move || {
+            write_all(&a, tag);
+            assert_eq!(sync_drive(&a).unwrap().unwrap(), 0);
+            assert!(a.mass_change.load(Relaxed) && a.held_freeze.load(Relaxed));
+        })
+    };
+    hold("abîmé").await;
+    let st = status(&a);
+    s3m_protocol::i18n::assert_no_french(&st);
+    assert_eq!(choices(&st), ["approve_mass_change", "discard_mass_change", "lift_space_freeze"]);
+    // B l'apprend et lève le blocage sans valider.
+    follow_remote_root(&b).await;
+    assert!(b.session.space_guard().alert.is_some());
+    assert_eq!(choices(&status(&b)), ["approve_mass_change", "lift_space_freeze"], "rien à annuler sur B");
+    let b2 = b.clone();
+    off(move || mass_change_action(&b2, "lift_space_freeze", &json!({})).unwrap()).await;
+    watch_held_freeze(&a).await;
+    let a2 = a.clone();
+    off(move || {
+        for _ in 0..3 {
+            assert_eq!(sync_drive(&a2).unwrap().unwrap(), 0, "toujours retenue");
+        }
+    })
+    .await;
+    assert!(a.mass_change.load(Relaxed));
+    assert!(a.session.space_guard().alert.is_none(), "pas de nouveau blocage");
+    assert_eq!(root(&a), sane);
+    assert_eq!(choices(&status(&a)), ["resume_after_mass_change", "discard_mass_change"]);
+    // Annulée sur A : fichiers d'avant, nouveau fichier gardé.
+    let a2 = a.clone();
+    off(move || {
+        let mut d = a2.drive.as_ref().unwrap().lock().unwrap();
+        d.create("/nouveau.txt", false).unwrap();
+        d.write("/nouveau.txt", 0, b"neuf").unwrap();
+        drop(d);
+        let r = mass_change_action(&a2, "discard_mass_change", &json!({})).unwrap();
+        assert!(r["message"].as_str().unwrap().starts_with("12 changement"), "{r}");
+        assert!(mass_change_action(&a2, "discard_mass_change", &json!({})).is_err(), "plus rien à annuler");
+        sync_drive(&a2).unwrap().unwrap();
+        assert_eq!(a2.drive.as_ref().unwrap().lock().unwrap().read("/nouveau.txt", 0, 10).unwrap(), b"neuf");
+    })
+    .await;
+    assert!(!a.mass_change.load(Relaxed) && !a.paused.load(Relaxed));
+    let a2 = a.clone();
+    assert_eq!(off(move || read(&a2, 3)).await, "original 3");
+    assert!(follow_remote_root(&b).await, "B suit, sans alerte");
+    assert!(choices(&status(&a)).is_empty());
+    // Nouvelle modification retenue, validée depuis B : elle part.
+    hold("voulu").await;
+    follow_remote_root(&b).await;
+    let b2 = b.clone();
+    off(move || mass_change_action(&b2, "approve_mass_change", &json!({})).unwrap()).await;
+    watch_held_freeze(&a).await;
+    assert!(!a.mass_change.load(Relaxed));
+    let a2 = a.clone();
+    off(move || {
+        let _ = sync_drive(&a2);
+        assert_eq!(a2.drive.as_ref().unwrap().lock().unwrap().pending(), 0, "envoyée");
+    })
+    .await;
+    assert!(follow_remote_root(&b).await);
+    let b2 = b.clone();
+    assert_eq!(off(move || read(&b2, 3)).await, "voulu 3");
     stop(a).await;
     stop(b).await;
     let _ = std::fs::remove_dir_all(&dir);

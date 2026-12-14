@@ -1570,6 +1570,24 @@ function actionForm(a, done) {
   // `texte` : explication (une ligne ou une liste) sous le titre.
   (Array.isArray(a["texte"]) ? a["texte"] : a["texte"] ? [a["texte"]] : []).forEach((t) =>
     f.appendChild(el("p", t, "form-text")));
+  // `décisions` : un message, puis plusieurs choix, chacun avec son effet
+  // ([{ nom, libellé, texte, style, confirmer }]).
+  if (a["décisions"]) {
+    const box = el("div", undefined, "decisions");
+    box.append(...f.childNodes);
+    a["décisions"].forEach((d) => {
+      const row = el("div", undefined, "decision");
+      const b = el("button", d["libellé"], d["style"]);
+      b.type = "button";
+      b.addEventListener("click", async () => {
+        if (d["confirmer"] && !(await askConfirm(d["confirmer"]))) return;
+        if ((await runAction(d["nom"], {}, b, d["libellé"])) && done) done();
+      });
+      row.append(b, el("p", d["texte"], "muted"));
+      box.appendChild(row);
+    });
+    return box;
+  }
   // `preuve_phrase` : mots de la phrase demandés dans une fenêtre, à l'envoi.
   const inputs = plainFields.map((name) => {
     const l = el("label");
