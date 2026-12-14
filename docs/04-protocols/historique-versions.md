@@ -39,6 +39,13 @@ L'historique est gardé dans l'état du Nœud, pas dans son snapshot.
   (`ReleaseBlocks`) après la conservation annoncée par le Nœud — sauf ceux
   encore atteints par la racine courante ou une version gardée (un même
   bloc peut revenir). La vérification a lieu au plus une fois par heure.
+- **Nœud hors ligne** : la dernière liste relevée (après chaque
+  synchronisation qui change la racine, et à chaque consultation) est gardée
+  sur l'appareil, descripteurs scellés compris tels que le Nœud les rend :
+  aucune clé en clair. Elle reste affichée avec sa date, versions expirées
+  retirées ; parcours, téléchargement et restauration marchent pour les
+  blocs présents sur l'appareil ou reconstruits chez les partenaires. Purge
+  et libération de blocs attendent une réponse du Nœud (2026-12-14).
 - **Parcours** : l'Explorateur liste les versions (bouton « Versions »,
   « Versions… » sur un fichier ou un dossier) ; une version passée se
   parcourt en lecture seule, signalée par un bandeau, et se télécharge.
@@ -113,6 +120,7 @@ La fenêtre est propre à chaque appareil et perdue à son redémarrage.
   de blocage est répétée jusqu'à ce qu'elle passe ou que l'Utilisateur décide.
   L'accord vaut pour les éléments alors en attente, jusqu'à leur envoi ; les
   suivants sont de nouveau comptés.
+  Bandeau et bouton disparaissent dès l'accord, sans attendre l'envoi.
 - **Dépôt de secours d'un autre appareil** : contrôlé de la même façon avant
   d'être adopté. Au-delà du seuil, la version est validée chez le Nœud (donc
   restaurable) puis bloquée ; l'alerte nomme alors l'appareil qui a réconcilié
@@ -158,7 +166,8 @@ Requêtes Connecteur → son Nœud (`UserCredential`), réponse `RootState` :
 
 Chaque appareil relève la racine toutes les 30 s (appareil au repos) ou à
 chaque synchronisation (refus `SpaceFrozen`) : tous affichent l'alerte —
-bandeau en tête de toutes les pages du tableau de bord, notification de la
+bandeau en tête de toutes les pages du tableau de bord, dont le lien amène
+au bouton de décision et le surligne, notification de la
 barre des tâches — en nommant le poste
 d'origine, en moins de 30 s environ quand ils sont en ligne. Sur
 n'importe quel appareil, **poste d'origine compris** :
