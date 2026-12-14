@@ -1,7 +1,8 @@
 // Écran « Flux et espace » (deploiement.packaging#flux,
 // protocols.mesures-flux), commun aux tableaux de bord du Nœud et du
-// Connecteur : schéma Connecteur → Nœud hôte → partenaires, Nœuds de
-// secours, panneau de détail avec 288 barres de 5 min. Les données viennent
+// Connecteur : partenaires et Nœuds de secours entre le Connecteur et son
+// Nœud hôte (aucun flux ne passe sous une carte), panneau de détail toujours
+// visible avec 288 barres de 5 min. Les données viennent
 // de l'adaptateur de chaque tableau de bord (`?source=node` ou `connector`).
 "use strict";
 
@@ -112,7 +113,7 @@ function flowCharts(f) {
 
 // Vue du Nœud : total ou part d'un Utilisateur (`usage`).
 function nodeModel(d) {
-  const m = { selector: { users: d.users || [], current: d.user }, devices: [], hosts: [], partners: [], rescue: null, links: [], table: d.devices || [] };
+  const m = { selector: { users: d.users || [], current: d.user }, middle: !!d.user, devices: [], hosts: [], partners: [], rescue: null, links: [], table: d.devices || [] };
   const total = !d.user;
   // Appareils : un par appareil pour un Utilisateur, une carte en total.
   if (total) {
@@ -157,7 +158,7 @@ function nodeModel(d) {
     }
     return { key, title: p.name || tr("Nœud"), fp: p.fingerprint || short(p.node_id), badge: p.country || "", lines, off: p.reachable === false, details, charts, volume: (p.flow.up_24h || 0) + (p.flow.down_24h || 0), flow: p.flow, latency_ms: p.latency_ms };
   });
-  topPartners(m, parts, "host:self");
+  topPartners(m, parts, m.hosts[0]);
   m.rescue = rescueCard(d.rescue || [], total);
   if (m.rescue) m.links.push({ from: "rescue", to: "host:self", flow: { rate_up: 0, rate_down: 0, up_24h: 0, down_24h: (d.rescue || []).reduce((a, r) => a + (r.down_24h || 0), 0) }, key: "link:rescue:host", label: tr("récupération") });
   return m;
@@ -230,6 +231,7 @@ function rescueCard(list, total) {
 
 function topPartners(m, parts, host, stale) {
   parts.sort((a, b) => b.volume - a.volume);
+  host.group = [];
   const shown = expanded ? parts : parts.slice(0, TOP_PARTNERS);
   for (const p of shown) {
     // Partenaire injoignable : liens en pointillés, sans débit actuel
@@ -240,20 +242,34 @@ function topPartners(m, parts, host, stale) {
       p.flow = idle(p.flow);
     }
     const f = p.flow || {};
-    p.lines = [...p.lines, "↑ " + bytes(f.up_24h) + "  ↓ " + bytes(f.down_24h) + " " + tr("sur 24 h") + (f.rate_up || f.rate_down ? " · " + rate((f.rate_up || 0) + (f.rate_down || 0)) : "")];
+    const volumes = "↑ " + bytes(f.up_24h) + "  ↓ " + bytes(f.down_24h);
+    p.lines = [...p.lines, volumes + " " + tr("sur 24 h") + (f.rate_up || f.rate_down ? " · " + rate((f.rate_up || 0) + (f.rate_down || 0)) : "")];
+    p.details.push(...flowDetails(f));
+    // Ligne du schéma : latence et volumes du chemin utilisé.
+    p.row = { latency: p.latency_ms, volumes };
     m.partners.push(p);
-    m.links.push({ from: host, to: p.key, flow: p.flow, latency_ms: p.latency_ms, key: "link:" + p.key, stale: stale || p.off });
+    host.group.push(p);
+    m.links.push({ from: host.key, to: p.key, flow: p.flow, latency_ms: p.latency_ms, key: "link:" + p.key, stale: stale || p.off });
     if (stale && p.direct) {
       const d = p.off ? idle(p.direct) : p.direct;
-      p.lines.push(T("flux.direct") + " ↑ " + bytes(d.up_24h) + "  ↓ " + bytes(d.down_24h));
-      p.details.push([T("flux.direct_title"), "↑ " + bytes(d.up_24h) + "  ↓ " + bytes(d.down_24h) + " " + tr("sur 24 h")]);
-      m.links.push({ from: "device:self", to: p.key, flow: d, key: "link:direct:" + p.key, charts: flowCharts(d), label: T("flux.direct"), stale: p.off });
+      const direct = "↑ " + bytes(d.up_24h) + "  ↓ " + bytes(d.down_24h);
+      p.lines.push(T("flux.direct") + " " + direct);
+      p.details.push([T("flux.direct_title"), direct + " " + tr("sur 24 h")]);
+      p.row = { latency: p.direct_latency_ms, volumes: direct };
+      m.links.push({ from: "device:self", to: p.key, flow: d, latency_ms: p.direct_latency_ms, key: "link:direct:" + p.key, charts: flowCharts(d), label: T("flux.direct"), stale: p.off });
     }
   }
   const rest = parts.length - shown.length;
-  if (rest > 0) {
-    m.partners.push({ key: "others", title: T("flux.n_others", { n: rest }), lines: [tr("cliquer pour déplier")], details: [], charts: [], others: true });
-  }
+  if (rest > 0) host.group.push({ key: "others:" + host.key, title: T("flux.n_others", { n: rest }), row: { volumes: tr("cliquer pour déplier") }, others: true });
+}
+
+function flowDetails(f) {
+  return [
+    [tr("Débit montant"), rate(f.rate_up)],
+    [tr("Débit descendant"), rate(f.rate_down)],
+    [tr("Montant sur 24 h"), bytes(f.up_24h)],
+    [tr("Descendant sur 24 h"), bytes(f.down_24h)],
+  ];
 }
 
 function sumFlows(list) {
@@ -264,7 +280,7 @@ function sumFlows(list) {
 
 // Vue du Connecteur (`usage` du Connecteur, `protocols.mesures-flux#connecteur`).
 function connectorModel(d) {
-  const m = { selector: null, devices: [], hosts: [], partners: [], rescue: null, links: [], table: null };
+  const m = { selector: null, middle: true, devices: [], hosts: [], partners: [], rescue: null, links: [], table: null };
   const c = d.connector || {};
   const z = c.emergency || {};
   m.devices.push({
@@ -291,7 +307,9 @@ function connectorModel(d) {
     // (`protocols.mesures-flux#joignabilite`).
     const stale = !h.reachable;
     const parts = (h.partners || []).map((p) => ({
-      key: "partner:" + p.node_id,
+      // Partenaire commun à deux Nœuds hôtes (déménagement) : une ligne pour
+      // chacun.
+      key: "partner:" + p.node_id + (d.hosts.length > 1 ? ":" + h.node_id.slice(0, 12) : ""),
       title: p.name || tr("Nœud"),
       fp: p.fingerprint || short(p.node_id),
       badge: p.country || "",
@@ -308,14 +326,15 @@ function connectorModel(d) {
       flow: stale ? { rate_up: 0, rate_down: 0, up_24h: p.up_24h, down_24h: p.down_24h } : { rate_up: p.rate_up, rate_down: p.rate_down, up_24h: p.up_24h, down_24h: p.down_24h, up: p.up_history, down: p.down_history },
       direct: p.direct,
       latency_ms: p.latency_ms,
+      direct_latency_ms: p.connector_latency_ms,
     }));
-    topPartners(m, parts, key, stale);
+    topPartners(m, parts, card, stale);
   }
   m.rescue = rescueCard(d.rescue || [], false);
   if (m.rescue) {
     const up = (d.rescue || []).reduce((a, r) => a + (r.up_24h || 0), 0);
     const down = (d.rescue || []).reduce((a, r) => a + (r.down_24h || 0), 0);
-    m.links.push({ from: "device:self", to: "rescue", flow: { rate_up: 0, rate_down: 0, up_24h: up, down_24h: 0 }, key: "link:rescue:deposit", label: tr("dépôts"), vertical: true });
+    m.links.push({ from: "device:self", to: "rescue", flow: { rate_up: 0, rate_down: 0, up_24h: up, down_24h: 0 }, key: "link:rescue:deposit", label: tr("dépôts") });
     const host = (d.hosts || []).find((h) => h.reachable);
     if (host) m.links.push({ from: "rescue", to: "host:" + host.node_id, flow: { rate_up: 0, rate_down: 0, up_24h: 0, down_24h: down }, key: "link:rescue:host", label: tr("récupération") });
   }
@@ -324,21 +343,38 @@ function connectorModel(d) {
 
 // ------------------------------------------------------------ rendu
 
+// Partenaire : une ligne (nom, empreinte, pays, état, latence, volumes) ; le
+// reste est dans l'infobulle et dans le détail.
+function rowNode(c, n) {
+  n.append(el("h3", null, c.title));
+  if (c.fp) n.append(el("span", "badge fp", c.fp));
+  if (c.badge) n.append(el("span", "badge", c.badge));
+  n.append(el("span", "space"));
+  if (c.row.latency) n.append(el("span", "l lat", ms(c.row.latency)));
+  n.append(el("span", "l", c.row.volumes));
+  if (c.lines) n.title = c.lines.join("\n");
+}
+
 function cardNode(c) {
-  const n = el("div", "card" + (c.off ? " off" : "") + (c.extraClass ? " " + c.extraClass : "") + (selected === c.key ? " selected" : ""));
+  const n = el("div", "card" + (c.row ? " line" : "") + (c.off ? " off" : "") + (c.extraClass ? " " + c.extraClass : "") + (selected === c.key ? " selected" : ""));
   n.dataset.key = c.key;
-  const h = el("h3", null, c.title);
-  if (c.fp) h.append(el("span", "badge fp", c.fp));
-  if (c.badge) h.append(el("span", "badge", c.badge));
-  n.append(h);
-  if (c.meter && c.meter.max > 0) {
-    const m = el("div", "meter");
-    const s = el("span");
-    s.style.width = Math.min(100, (100 * c.meter.value) / c.meter.max) + "%";
-    m.append(s);
-    n.append(m);
+  n.tabIndex = 0;
+  c.node = n;
+  if (c.row) rowNode(c, n);
+  else {
+    const h = el("h3", null, c.title);
+    if (c.fp) h.append(el("span", "badge fp", c.fp));
+    if (c.badge) h.append(el("span", "badge", c.badge));
+    n.append(h);
+    if (c.meter && c.meter.max > 0) {
+      const m = el("div", "meter");
+      const s = el("span");
+      s.style.width = Math.min(100, (100 * c.meter.value) / c.meter.max) + "%";
+      m.append(s);
+      n.append(m);
+    }
+    for (const l of c.lines || []) n.append(el("div", "l", l));
   }
-  for (const l of c.lines || []) n.append(el("div", "l", l));
   n.addEventListener("mouseenter", () => {
     hovered = c.key;
     drawLinks();
@@ -347,24 +383,73 @@ function cardNode(c) {
     hovered = null;
     drawLinks();
   });
-  n.addEventListener("click", () => {
+  const act = () => {
     if (c.others) {
       expanded = true;
       refresh();
-      return;
-    }
-    open(c.key);
+    } else open(c.key);
+  };
+  n.addEventListener("click", act);
+  n.addEventListener("keydown", (e) => {
+    if (e.key !== "Enter" && e.key !== " ") return;
+    e.preventDefault();
+    act();
   });
   return n;
 }
 
+// Place d'une colonne ; `stick` : contenu centré, gardé visible au défilement.
+function cell(column, row, cards, stick) {
+  const c = el("div", "cell" + (stick ? " pole" : ""));
+  c.style.gridColumn = column;
+  c.style.gridRow = row;
+  const box = el("div", "stack");
+  cards.forEach((x) => box.append(cardNode(x)));
+  c.append(box);
+  return c;
+}
+
+// Écart entre deux liaisons qui contournent les partenaires.
+const LANE_CHIP = 30;
+const LANE = 11;
+let lanes = { top: [], bottom: [], gap: LANE };
+
+// Vue d'un Utilisateur (`model.middle`) : appareils à gauche, partenaires et
+// Nœuds de secours au milieu, Nœud hôte à droite ; les liaisons appareil ↔
+// Nœud hôte contournent le milieu, par-dessus (premier Nœud hôte) ou
+// par-dessous (second, pendant un déménagement). Vue en total : appareils,
+// Nœud, partenaires, de gauche à droite. Dans les deux cas, aucun flux n'en
+// croise un autre ni ne passe sous une carte.
 function render() {
-  const cols = [document.getElementById("c0"), document.getElementById("c1"), document.getElementById("c2")];
-  cols.forEach((c) => c.replaceChildren());
-  model.devices.forEach((c) => cols[0].append(cardNode(c)));
-  if (model.rescue) cols[0].append(cardNode(model.rescue));
-  model.hosts.forEach((c) => cols[1].append(cardNode(c)));
-  model.partners.forEach((c) => cols[2].append(cardNode(c)));
+  const cols = document.getElementById("cols");
+  const focus = document.activeElement && document.activeElement.dataset ? document.activeElement.dataset.key : null;
+  const n = Math.max(1, model.hosts.length);
+  const groups = model.hosts.map((h) => [...(h.group || [])]);
+  if (model.rescue && groups.length) {
+    const i = model.hosts.findIndex((h) => !h.off);
+    groups[i < 0 ? n - 1 : i].push(model.rescue);
+  }
+  cols.className = model.middle ? "middle" : "total";
+  cols.replaceChildren(cell(1, "1 / span " + n, model.devices, true));
+  model.hosts.forEach((h, i) => {
+    cols.append(cell(model.middle ? 2 : 3, i + 1, groups[i]), cell(model.middle ? 3 : 2, i + 1, [h], true));
+  });
+  lanes = { top: [], bottom: [], gap: LANE };
+  if (model.middle) {
+    const order = (l) => model.devices.findIndex((c) => c.key === l.from);
+    for (const l of shownLinks().filter((x) => isLane(x))) (l.to === model.hosts[0].key ? lanes.top : lanes.bottom).push(l);
+    lanes.top.sort((a, b) => order(a) - order(b));
+    if ([...lanes.top, ...lanes.bottom].some((l) => l.chip)) lanes.gap = LANE_CHIP;
+  }
+  const room = (list) => (list.length ? list.length * lanes.gap + 14 : 0) + "px";
+  cols.style.paddingTop = room(lanes.top);
+  cols.style.paddingBottom = room(lanes.bottom);
+  // Cartes de bout : assez hautes pour écarter leurs départs.
+  for (const c of [...model.devices, ...model.hosts]) {
+    const ends = model.links.filter((l) => !isLane(l) && (l.from === c.key || l.to === c.key)).length;
+    if (ends > 4) c.node.style.minHeight = Math.min(240, ends * 13) + "px";
+  }
+  if (focus && cardByKey(focus)) cardByKey(focus).focus({ preventScroll: true });
   selector();
   table();
   requestAnimationFrame(drawLinks);
@@ -375,61 +460,113 @@ function cardByKey(key) {
   return document.querySelector('.card[data-key="' + CSS.escape(key) + '"]');
 }
 
-// Liens : départs répartis sur la hauteur de la carte source (dans l'ordre
-// des cibles), deux traits côte à côte (montant, descendant) d'épaisseur
-// liée au débit. Seuls les liens `chip` portent une étiquette, encadrée au
-// milieu de l'espace entre colonnes ; les autres donnent leurs chiffres dans
-// la carte de destination.
+// Liaison entre un appareil et un Nœud hôte, partenaires entre les deux.
+function isLane(l) {
+  return model.middle && l.from.startsWith("device:") && l.to.startsWith("host:");
+}
+
+// Un lien n'est tracé que si ses deux bouts répondent, sauf en pointillés.
+function shownLinks() {
+  return model.links.filter((l) => {
+    const a = cardByKey(l.from);
+    const b = cardByKey(l.to);
+    return a && b && (l.stale || (!a.classList.contains("off") && !b.classList.contains("off")));
+  });
+}
+
+// Ligne brisée à angles droits, coins arrondis, décalée de `o` vers sa
+// droite (dans le sens du tracé) : deux traits côte à côte restent parallèles.
+function ortho(pts, o) {
+  const dir = pts.slice(1).map((p, i) => [Math.sign(p[0] - pts[i][0]), Math.sign(p[1] - pts[i][1])]);
+  const at = pts.map(([x, y], i) => {
+    for (const [dx, dy] of new Set([dir[Math.max(0, i - 1)], dir[Math.min(dir.length - 1, i)]])) {
+      x -= dy * o;
+      y += dx * o;
+    }
+    return [x, y];
+  });
+  let d = `M${at[0]}`;
+  for (let i = 1; i < at.length - 1; i++) {
+    const r = 10;
+    const [x, y] = at[i];
+    const [a, b] = [dir[i - 1], dir[i]];
+    d += ` L${x - a[0] * r},${y - a[1] * r} Q${x},${y} ${x + b[0] * r},${y + b[1] * r}`;
+  }
+  return d + ` L${at[at.length - 1]}`;
+}
+
+// Liens : deux traits côte à côte (montant, descendant) d'épaisseur liée au
+// débit. Les départs sont répartis sur le côté de chaque carte, dans l'ordre
+// des cartes d'en face. Seuls les liens `chip` portent une étiquette ; les
+// autres donnent leurs chiffres sur la ligne du partenaire.
 let hovered = null;
 function drawLinks() {
   const svg = document.getElementById("links");
   const stageEl = document.getElementById("stage");
   const stage = stageEl.getBoundingClientRect();
-  svg.setAttribute("width", stage.width);
-  svg.setAttribute("height", stage.height);
+  svg.setAttribute("width", stageEl.offsetWidth);
+  svg.setAttribute("height", stageEl.offsetHeight);
   svg.replaceChildren();
   stageEl.querySelectorAll(".chip").forEach((c) => c.remove());
   const ns = "http://www.w3.org/2000/svg";
-  const live = model.links.filter((l) => {
-    const a = cardByKey(l.from);
-    const b = cardByKey(l.to);
-    return a && b && (l.stale || (!a.classList.contains("off") && !b.classList.contains("off")));
-  });
+  const rects = new Map();
+  const rect = (key) => {
+    if (!rects.has(key)) {
+      const r = cardByKey(key).getBoundingClientRect();
+      rects.set(key, { left: r.left - stage.left, right: r.right - stage.left, top: r.top - stage.top, bottom: r.bottom - stage.top, cx: r.left + r.width / 2 - stage.left, cy: r.top + r.height / 2 - stage.top, h: r.height });
+    }
+    return rects.get(key);
+  };
+  const live = shownLinks();
   const max = Math.max(1, ...live.map((l) => (l.flow ? Math.max(l.flow.rate_up || 0, l.flow.rate_down || 0) : 0)));
-  const width = (r) => 1.5 + (6 * Math.log10(1 + (r || 0))) / Math.log10(1 + max);
-  // Ordre des cibles de chaque source, pour répartir les départs.
-  const bySource = new Map();
-  for (const l of live.filter((x) => !x.vertical)) {
-    if (!bySource.has(l.from)) bySource.set(l.from, []);
-    bySource.get(l.from).push(l);
+  const width = (r) => 1.5 + (4.5 * Math.log10(1 + (r || 0))) / Math.log10(1 + max);
+  // Côtés : liens de chaque côté de chaque carte, dans l'ordre des cartes
+  // d'en face.
+  const sides = new Map();
+  for (const l of live.filter((x) => !isLane(x))) {
+    l.ltr = rect(l.from).cx < rect(l.to).cx;
+    for (const [key, side, other] of [[l.from, l.ltr ? "right" : "left", l.to], [l.to, l.ltr ? "left" : "right", l.from]]) {
+      const k = key + " " + side;
+      if (!sides.has(k)) sides.set(k, []);
+      sides.get(k).push({ l, key, other });
+    }
   }
-  const startY = new Map();
-  for (const [from, list] of bySource) {
-    const ra = cardByKey(from).getBoundingClientRect();
-    list.sort((x, y) => cardByKey(x.to).getBoundingClientRect().top - cardByKey(y.to).getBoundingClientRect().top);
-    const pad = Math.min(18, ra.height / 4);
-    list.forEach((l, i) => {
-      const y = list.length === 1 ? ra.top + ra.height / 2 : ra.top + pad + ((ra.height - 2 * pad) * i) / (list.length - 1);
-      startY.set(l.key, y - stage.top);
-    });
+  const port = new Map();
+  for (const list of sides.values()) {
+    list.sort((x, y) => rect(x.other).cy - rect(y.other).cy);
+    const r = rect(list[0].key);
+    const pad = Math.min(14, r.h / 4);
+    list.forEach((x, i) => port.set(x.l.key + " " + x.key, list.length === 1 ? r.cy : r.top + pad + ((r.h - 2 * pad) * i) / (list.length - 1)));
   }
   for (const l of live) {
-    const ra = cardByKey(l.from).getBoundingClientRect();
-    const rb = cardByKey(l.to).getBoundingClientRect();
-    let x1, y1, x2, y2, d;
-    if (l.vertical) {
-      x1 = ra.left + ra.width / 2 - stage.left;
-      y1 = ra.bottom - stage.top;
-      x2 = rb.left + rb.width / 2 - stage.left;
-      y2 = rb.top - stage.top;
-      d = (o) => `M${x1 + o},${y1} L${x2 + o},${y2}`;
+    const ra = rect(l.from);
+    const rb = rect(l.to);
+    let d;
+    let cx;
+    let cy;
+    if (isLane(l)) {
+      const top = lanes.top.includes(l);
+      const list = top ? lanes.top : lanes.bottom;
+      const i = list.indexOf(l);
+      const H = stageEl.offsetHeight;
+      // Le premier appareil passe le plus à l'extérieur : pas de croisement.
+      const y = top ? 8 + lanes.gap * (i + 0.5) : H - 8 - lanes.gap * (i + 0.5);
+      const end = rb.cx + (list.length - 1 - 2 * i) * 8;
+      const arrive = [[end, y], [end, top ? rb.top : rb.bottom]];
+      const x = ra.right + 12 + 11 * i;
+      const pts = list.length === 1 ? [[ra.cx, top ? ra.top : ra.bottom], [ra.cx, y], ...arrive] : [[ra.right, ra.cy], [x, ra.cy], [x, y], ...arrive];
+      d = (o) => ortho(pts, o);
+      cx = stageEl.offsetWidth / 2;
+      cy = y;
     } else {
-      x1 = ra.right - stage.left;
-      y1 = startY.get(l.key);
-      x2 = rb.left - stage.left;
-      y2 = rb.top + rb.height / 2 - stage.top;
+      const x1 = l.ltr ? ra.right : ra.left;
+      const x2 = l.ltr ? rb.left : rb.right;
+      const y1 = port.get(l.key + " " + l.from);
+      const y2 = port.get(l.key + " " + l.to);
       const mx = (x1 + x2) / 2;
       d = (o) => `M${x1},${y1 + o} C${mx},${y1 + o} ${mx},${y2 + o} ${x2},${y2 + o}`;
+      cx = mx;
+      cy = (y1 + y2) / 2;
     }
     const f = l.flow || {};
     const wu = width(f.rate_up);
@@ -442,9 +579,8 @@ function drawLinks() {
       p.setAttribute("fill", "none");
       p.setAttribute("stroke", color);
       p.setAttribute("stroke-width", w);
-      p.setAttribute("stroke-linecap", "round");
       if (l.stale) p.setAttribute("stroke-dasharray", "4 5");
-      p.setAttribute("opacity", focus ? "1" : dim ? ".15" : ".6");
+      p.setAttribute("opacity", focus ? "1" : dim ? ".15" : l.stale ? ".5" : ".75");
       svg.append(p);
     }
     const hit = document.createElementNS(ns, "path");
@@ -459,13 +595,12 @@ function drawLinks() {
     svg.append(hit);
     if (l.chip) {
       const c = el("div", "chip" + (dim ? " dim" : ""));
-      for (const line of linkText(l)) c.append(el("div", null, line));
+      if (isLane(l)) c.textContent = linkText(l).join(" · ");
+      else for (const line of linkText(l)) c.append(el("div", null, line));
       c.addEventListener("click", () => open(l.key));
       stageEl.append(c);
-      const cx = (x1 + x2) / 2;
-      const cy = (y1 + y2) / 2;
       c.style.left = cx - c.offsetWidth / 2 + "px";
-      c.style.top = cy - c.offsetHeight - 6 + "px";
+      c.style.top = cy - c.offsetHeight / 2 + "px";
     }
   }
 }
@@ -481,45 +616,119 @@ function linkText(l) {
   return out;
 }
 
-function open(key) {
+let later = null;
+function open(key, wait) {
   selected = key;
   document.querySelectorAll(".card.selected").forEach((c) => c.classList.remove("selected"));
   const c = cardByKey(key);
   if (c) c.classList.add("selected");
-  detail(key);
+  if (detail(key)) document.getElementById("detail").scrollTop = 0;
+  // Le détail vient de prendre de la place : l'élément choisi reste visible.
+  if (c) c.scrollIntoView({ block: "nearest" });
   drawLinks();
   // Côté Connecteur : l'historique d'un acteur se demande à son ouverture.
-  if (SOURCE === "connector" && selectedSubject()) refresh();
+  clearTimeout(later);
+  if (SOURCE === "connector" && selectedSubject()) later = setTimeout(refresh, wait || 0);
+}
+
+function close() {
+  selected = null;
+  document.getElementById("work").classList.remove("split");
+  document.querySelectorAll(".card.selected").forEach((c) => c.classList.remove("selected"));
+}
+
+function actors() {
+  return [...model.devices, ...model.hosts, ...model.partners, ...(model.rescue ? [model.rescue] : [])];
 }
 
 function detail(key) {
-  const box = document.getElementById("detail");
   const body = document.getElementById("detail-body");
-  const all = [...model.devices, ...model.hosts, ...model.partners, ...(model.rescue ? [model.rescue] : [])];
+  const all = actors();
   let item = all.find((c) => c.key === key);
   if (!item) {
     const l = model.links.find((x) => x.key === key);
     if (!l) {
-      box.style.display = "none";
-      return;
+      document.getElementById("work").classList.remove("split");
+      return false;
     }
     const f = l.flow || {};
     const from = all.find((c) => c.key === l.from);
     const to = all.find((c) => c.key === l.to);
     item = {
       title: (from ? from.title : "") + " ↔ " + (to ? to.title : ""),
-      details: [[tr("Latence"), ms(l.latency_ms)], [tr("Débit montant"), rate(f.rate_up)], [tr("Débit descendant"), rate(f.rate_down)], [tr("Montant sur 24 h"), bytes(f.up_24h)], [tr("Descendant sur 24 h"), bytes(f.down_24h)]],
+      details: [[tr("Latence"), ms(l.latency_ms)], ...flowDetails(f)],
       charts: l.charts || flowCharts(f),
     };
   }
-  body.replaceChildren();
-  body.append(el("h2", null, item.title));
+  const values = el("div");
+  values.append(el("h2", null, item.title));
   const dl = el("dl");
   for (const [k, v] of item.details || []) dl.append(el("dt", null, k), el("dd", null, v));
-  body.append(dl);
-  for (const c of item.charts || []) body.append(chart(c));
-  box.style.display = "block";
+  values.append(dl);
+  const charts = el("div");
+  for (const c of item.charts || []) charts.append(chart(c));
+  body.replaceChildren(values, charts);
+  document.getElementById("work").classList.add("split");
+  return true;
 }
+
+// Taille du détail : réglée par la poignée (souris ou flèches), retenue pour
+// chaque disposition (à droite sur un écran large, sinon en bas).
+const wide = matchMedia("(min-width: 1400px)");
+const sizeKey = () => (wide.matches ? "s3m-flux-right" : "s3m-flux-bottom");
+function setSize(percent, save) {
+  const v = Math.min(75, Math.max(20, percent));
+  document.getElementById("work").style.setProperty("--detail", v + "%");
+  if (!save) return;
+  try {
+    localStorage.setItem(sizeKey(), String(v));
+  } catch (_) {}
+}
+function loadSize() {
+  let v = 0;
+  try {
+    v = Number(localStorage.getItem(sizeKey()));
+  } catch (_) {}
+  setSize(v > 0 ? v : wide.matches ? 33 : 45);
+}
+function splitter() {
+  const bar = document.getElementById("split");
+  const work = document.getElementById("work");
+  bar.title = tr("Glisser pour régler la taille du détail");
+  bar.setAttribute("aria-label", bar.title);
+  const from = (e) => {
+    const r = work.getBoundingClientRect();
+    return wide.matches ? (100 * (r.right - e.clientX)) / r.width : (100 * (r.bottom - e.clientY)) / r.height;
+  };
+  bar.addEventListener("pointerdown", (e) => {
+    e.preventDefault();
+    bar.setPointerCapture(e.pointerId);
+  });
+  bar.addEventListener("pointermove", (e) => bar.hasPointerCapture(e.pointerId) && setSize(from(e)));
+  bar.addEventListener("pointerup", (e) => setSize(from(e), true));
+  bar.addEventListener("keydown", (e) => {
+    const step = { ArrowUp: 3, ArrowLeft: 3, ArrowDown: -3, ArrowRight: -3 }[e.key];
+    if (!step) return;
+    e.preventDefault();
+    e.stopPropagation();
+    setSize(parseFloat(work.style.getPropertyValue("--detail")) + step, true);
+  });
+  wide.addEventListener("change", loadSize);
+  loadSize();
+}
+
+// Flèches haut et bas : partenaire précédent ou suivant, détail ouvert.
+addEventListener("keydown", (e) => {
+  if (!model || !selected || (e.key !== "ArrowUp" && e.key !== "ArrowDown") || /^(SELECT|INPUT)$/.test(e.target.tagName)) return;
+  const list = model.partners;
+  const i = list.findIndex((c) => c.key === selected);
+  if (i < 0) return;
+  e.preventDefault();
+  const next = list[i + (e.key === "ArrowDown" ? 1 : -1)];
+  if (!next) return;
+  open(next.key, 250);
+  cardByKey(next.key).focus({ preventScroll: true });
+});
 
 // 288 barres : capacité (fin de tranche) ou volumes (montant au-dessus de
 // l'axe, descendant en dessous). Échelle graduée à droite ; le survol
@@ -634,9 +843,8 @@ function selector() {
 
 function choose(u) {
   current = u;
-  selected = null;
   expanded = false;
-  document.getElementById("detail").style.display = "none";
+  close();
   refresh();
 }
 
@@ -686,25 +894,32 @@ function table() {
   box.append(t);
 }
 
+let asked = 0;
 async function refresh() {
   const err = document.getElementById("err");
+  const n = ++asked;
   try {
-    model = await ADAPTERS[SOURCE]();
+    const m = await ADAPTERS[SOURCE]();
+    // Réponse dépassée par une demande plus récente.
+    if (n !== asked) return;
+    model = m;
     err.hidden = true;
     document.getElementById("stamp").textContent = tr("mis à jour") + " " + new Date().toLocaleTimeString(LOCALE);
     render();
   } catch (e) {
+    if (n !== asked) return;
     err.textContent = String(e.message || e);
     err.hidden = false;
   }
 }
 
 document.getElementById("close").addEventListener("click", () => {
-  selected = null;
-  document.getElementById("detail").style.display = "none";
-  document.querySelectorAll(".card.selected").forEach((c) => c.classList.remove("selected"));
+  close();
   drawLinks();
 });
-addEventListener("resize", () => model && drawLinks());
+splitter();
+// Cartes de bout gardées visibles au défilement : les liens les suivent.
+document.getElementById("scroll").addEventListener("scroll", () => model && drawLinks(), { passive: true });
+new ResizeObserver(() => model && drawLinks()).observe(document.getElementById("stage"));
 refresh();
 setInterval(refresh, POLL_MS);

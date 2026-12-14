@@ -7,7 +7,7 @@
 <title>Flux et espace</title>
 <link rel="icon" href="logo.png">
 <style>
-  :root { --bg: #f7f6f2; --card: #ffffff; --border: #cfcec6; --fg: #1d1d1b; --muted: #6b6b66;
+  :root { color-scheme: light dark; --bg: #f7f6f2; --card: #ffffff; --border: #cfcec6; --fg: #1d1d1b; --muted: #6b6b66;
           --up: #2f6fb3; --down: #d9822b; --cap: #5b8c5a; --off: #9a9a94; --accent: #2e7d4f; }
   @media (prefers-color-scheme: dark) {
     :root { --bg: #161615; --card: #22221f; --border: #46463f; --fg: #ecece8; --muted: #9a9a94;
@@ -17,16 +17,39 @@
   #bar { display: flex; gap: 12px; align-items: center; padding: 10px 14px; flex-wrap: wrap; }
   #bar h1 { font-size: 16px; margin: 0 12px 0 0; }
   #bar .muted { color: var(--muted); font-size: 12px; }
-  #stage { position: relative; padding: 8px 14px 18px; }
-  #links { position: absolute; inset: 0; pointer-events: none; overflow: visible; }
-  #links { z-index: 0; }
+  html, body { height: 100%; }
+  body { display: flex; flex-direction: column; }
+  /* Schéma et détail : deux zones qui défilent séparément. */
+  #work { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+  #scroll { flex: 1; min-width: 0; min-height: 0; overflow: auto; }
+  #split, #detail { display: none; }
+  .split #split { display: block; flex: none; height: 7px; cursor: row-resize; touch-action: none; background: var(--border); background-clip: content-box; padding: 3px 0; }
+  #split:hover, #split:focus-visible { background-color: var(--accent); outline: none; }
+  .split #detail { display: block; flex: none; height: var(--detail); overflow: auto; box-sizing: border-box; background: var(--card); padding: 8px 14px; }
+  #detail-body { display: grid; grid-template-columns: minmax(260px, 2fr) minmax(0, 3fr); column-gap: 24px; }
+  #detail-body > div:last-child:empty { display: none; }
+  @media (min-width: 1400px) {
+    #work { flex-direction: row; }
+    .split #split { width: 7px; height: auto; cursor: col-resize; padding: 0 3px; }
+    .split #detail { width: var(--detail); height: auto; }
+    #detail-body { display: block; }
+  }
+  @media (max-width: 700px) { #detail-body { display: block; } }
+  #stage { position: relative; padding: 8px 14px 18px; min-width: 820px; }
+  #links { position: absolute; left: 0; top: 0; pointer-events: none; z-index: 0; }
   #links .hit { pointer-events: stroke; cursor: pointer; stroke: transparent; }
-  #cols { display: grid; grid-template-columns: minmax(200px, 1fr) minmax(220px, 1fr) minmax(220px, 1.1fr); column-gap: 180px; position: relative; }
+  #cols { display: grid; column-gap: 100px; row-gap: 22px; }
+  #cols.middle { grid-template-columns: minmax(160px, .75fr) minmax(290px, 1.5fr) minmax(190px, .9fr); }
+  #cols.total { grid-template-columns: minmax(160px, .7fr) minmax(190px, .8fr) minmax(290px, 1.2fr); }
+  #cols.total .cell:first-child { margin-right: 60px; }
+  .cell { display: flex; flex-direction: column; justify-content: center; min-width: 0; }
+  .stack { display: flex; flex-direction: column; gap: 7px; }
+  .pole .stack { position: sticky; top: 8px; bottom: 8px; gap: 12px; }
   .chip { position: absolute; z-index: 2; background: var(--card); border: 1px solid var(--border); border-radius: 6px; padding: 3px 7px; font-size: 11px; line-height: 1.35; color: var(--muted); white-space: nowrap; cursor: pointer; font-variant-numeric: tabular-nums; }
   .chip:hover { border-color: var(--accent); color: var(--fg); }
   .chip.dim { opacity: .3; }
-  .col { display: flex; flex-direction: column; gap: 12px; }
   .card { background: var(--card); border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; cursor: pointer; position: relative; z-index: 1; }
+  .card:focus-visible { outline: 2px solid var(--accent); }
   .card:hover { border-color: var(--accent); }
   .card.selected { outline: 2px solid var(--accent); }
   .card.off { border-style: dashed; }
@@ -36,15 +59,25 @@
   .card h3 .badge { font-size: 11px; font-weight: normal; color: var(--muted); border: 1px solid var(--border); border-radius: 4px; padding: 0 4px; }
   .card .l { font-size: 12px; color: var(--muted); }
   .card .l b { color: var(--fg); font-weight: 600; }
-  .card.rescue { margin-top: 18px; border-style: dotted; }
+  .card.rescue { margin-top: 8px; border-style: dotted; }
+  .badge { font-size: 11px; color: var(--muted); border: 1px solid var(--border); border-radius: 4px; padding: 0 4px; white-space: nowrap; }
+  .card h3 { flex-wrap: wrap; }
+  /* Partenaire : une ligne ; l'empreinte puis la latence cèdent la place. */
+  .card.line { display: flex; gap: 8px; align-items: center; padding: 5px 10px; white-space: nowrap; overflow: hidden; container-type: inline-size; min-height: 20px; }
+  .card.line h3 { margin: 0; font-size: 13px; display: block; overflow: hidden; text-overflow: ellipsis; min-width: 40px; }
+  .card.line .space { flex: 1; }
+  .card.line .l { font-variant-numeric: tabular-nums; }
+  @container (max-width: 400px) { .card.line .fp { display: none; } }
+  @container (max-width: 250px) { .card.line .lat { display: none; } }
   .meter { height: 6px; background: var(--border); border-radius: 3px; overflow: hidden; margin: 3px 0; }
   .meter > span { display: block; height: 100%; background: var(--cap); }
   .label { font-size: 11px; fill: var(--muted); }
-  #detail { margin: 0 14px 14px; background: var(--card); border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; display: none; }
   #detail h2 { font-size: 15px; margin: 0 0 6px; }
   #detail .close { float: right; cursor: pointer; border: 0; background: none; color: var(--muted); font-size: 18px; }
-  #detail dl { display: grid; grid-template-columns: max-content 1fr; gap: 2px 12px; margin: 0 0 8px; font-size: 13px; }
+  #detail dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 2px 12px; margin: 0 0 8px; font-size: 13px; }
   #detail dt { color: var(--muted); }
+  #detail dd { margin: 0; overflow-wrap: anywhere; }
+  #table h3 { margin: 0 14px 6px; font-size: 14px; }
   .chart { margin: 8px 0; }
   .chart h4 { margin: 0 0 2px; font-size: 13px; }
   .chart .row { display: grid; grid-template-columns: 1fr 76px; max-width: 976px; }
@@ -78,9 +111,14 @@
   <span class="muted" id="stamp"></span>
 </div>
 <div id="err" class="error" hidden></div>
-<div id="stage"><svg id="links"></svg><div id="cols"><div class="col" id="c0"></div><div class="col" id="c1"></div><div class="col" id="c2"></div></div></div>
-<div id="detail"><button class="close" id="close" title="Fermer">×</button><div id="detail-body"></div></div>
-<div id="table"></div>
+<div id="work">
+  <div id="scroll">
+    <div id="stage"><svg id="links"></svg><div id="cols"></div></div>
+    <div id="table"></div>
+  </div>
+  <div id="split" role="separator" tabindex="0"></div>
+  <div id="detail"><button class="close" id="close" title="Fermer">×</button><div id="detail-body"></div></div>
+</div>
 <script src="lang.js"></script>
 <script src="i18n.js"></script>
 <script src="flux.js"></script>
