@@ -309,6 +309,27 @@ fn conflict_name(path: &str, now: u64, taken: &[String]) -> String {
     name
 }
 
+/// Contenus encore présents ailleurs dans l'espace (éléments déplacés) ;
+/// chacun n'excuse qu'une disparition.
+#[derive(Default)]
+struct Kept(HashMap<BlockHash, usize>);
+
+impl Kept {
+    fn add(&mut self, h: BlockHash) {
+        *self.0.entry(h).or_default() += 1;
+    }
+
+    fn take(&mut self, h: &BlockHash) -> bool {
+        match self.0.get_mut(h) {
+            Some(n) if *n > 0 => {
+                *n -= 1;
+                true
+            }
+            _ => false,
+        }
+    }
+}
+
 fn is_under(path: &str, ancestor: &str) -> bool {
     ancestor == "/" && path != "/"
         || path.len() > ancestor.len()
@@ -572,25 +593,121 @@ impl Drive {
         self.retention_s = s;
     }
 
-    /// Éléments existants modifiés ou supprimés parmi les modifications en
-    /// attente (`protocols.historique-versions#seuil`) ; compté seulement
-    /// au-delà de `min` modifications.
-    pub fn modified_existing(&mut self, min: usize) -> usize {
-        if self.journal.changes.len() < min {
-            return 0;
+    /// Éléments existants modifiés ou supprimés par les modifications en
+    /// attente (`protocols.historique-versions#seuil`) : le contenu d'un
+    /// dossier supprimé compte, un élément déplacé ou renommé ne compte pas.
+    pub fn touched_existing(&mut self) -> Vec<String> {
+        let changes: Vec<(String, Change)> = self.journal.changes.iter().map(|(k, c)| (k.clone(), c.clone())).collect();
+        let mut kept = Kept::default();
+        for (_, c) in &changes {
+            if let Change::Moved(e) = c {
+                kept.add(arr(&e.first_block_hash));
+            }
         }
-        let files: Vec<String> = self
-            .journal
-            .changes
-            .iter()
-            .filter(|(_, c)| matches!(c, Change::File { .. } | Change::Deleted))
-            .map(|(k, _)| k.clone())
-            .collect();
-        let root = self.root.clone();
-        files
-            .iter()
-            .filter(|p| self.lookup_in(&root, p).ok().flatten().is_some())
-            .count()
+        let mut budget = 20_000usize;
+        let mut out = Vec::new();
+        for (p, c) in changes {
+            let Ok(Some(old)) = self.remote_entry(&p) else { continue };
+            match c {
+                Change::Moved(e) if arr(&e.first_block_hash) == old.first_block_hash => {}
+                Change::Moved(_) | Change::Deleted => self.gone(&p, &old, &mut kept, &mut out, &mut budget),
+                // Dossier recréé à la place de l'ancien : son contenu a disparu.
+                Change::Dir { .. } if old.mime_type == DIRECTORY_MIME => {
+                    self.gone_children(&p, &old, &mut kept, &mut out, &mut budget)
+                }
+                Change::Dir { .. } => self.gone(&p, &old, &mut kept, &mut out, &mut budget),
+                Change::File { .. } if old.mime_type == DIRECTORY_MIME => {
+                    self.gone(&p, &old, &mut kept, &mut out, &mut budget)
+                }
+                Change::File { .. } => out.push(p),
+            }
+        }
+        out
+    }
+
+    /// Éléments de la version `old` modifiés ou supprimés dans `new`, comptés
+    /// comme [`Drive::touched_existing`].
+    pub fn touched_between(&mut self, old: &Root, new: &Root) -> Vec<String> {
+        let mut budget = 20_000usize;
+        let (mut gone, mut kept, mut out) = (Vec::new(), Kept::default(), Vec::new());
+        self.split_diff(old, new, "/", &mut gone, &mut kept, &mut out, &mut budget);
+        for (p, e) in gone {
+            self.gone(&p, &e, &mut kept, &mut out, &mut budget);
+        }
+        out
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn split_diff(
+        &mut self,
+        old: &Root,
+        new: &Root,
+        p: &str,
+        gone: &mut Vec<(String, Entry)>,
+        kept: &mut Kept,
+        out: &mut Vec<String>,
+        budget: &mut usize,
+    ) {
+        if *budget == 0 {
+            return;
+        }
+        *budget -= 1;
+        let a: BTreeMap<String, Entry> = self.entries_at(old, p).into_iter().map(|e| (e.name.clone(), e)).collect();
+        let b: BTreeMap<String, Entry> = self.entries_at(new, p).into_iter().map(|e| (e.name.clone(), e)).collect();
+        for n in a.keys().chain(b.keys().filter(|n| !a.contains_key(*n))) {
+            let child = format!("{}/{n}", p.trim_end_matches('/'));
+            let dir = |e: &Entry| e.mime_type == DIRECTORY_MIME;
+            match (a.get(n), b.get(n)) {
+                (Some(x), Some(y)) if x.first_block_hash == y.first_block_hash => {}
+                (Some(x), Some(y)) if dir(x) && dir(y) => self.split_diff(old, new, &child, gone, kept, out, budget),
+                (Some(x), Some(y)) if !dir(x) && !dir(y) => out.push(child),
+                (x, y) => {
+                    if let Some(x) = x {
+                        gone.push((child.clone(), x.clone()));
+                    }
+                    if let Some(y) = y {
+                        self.keep_all(y, kept, budget);
+                    }
+                }
+            }
+        }
+    }
+
+    /// Éléments ajoutés dans la nouvelle version : peut-être déplacés.
+    fn keep_all(&mut self, e: &Entry, kept: &mut Kept, budget: &mut usize) {
+        kept.add(e.first_block_hash);
+        for c in self.children_of(e, budget) {
+            self.keep_all(&c, kept, budget);
+        }
+    }
+
+    /// Compte `p` (et son contenu) comme supprimé, sauf s'il a été déplacé.
+    fn gone(&mut self, p: &str, e: &Entry, kept: &mut Kept, out: &mut Vec<String>, budget: &mut usize) {
+        if kept.take(&e.first_block_hash) {
+            return;
+        }
+        out.push(p.to_string());
+        self.gone_children(p, e, kept, out, budget);
+    }
+
+    fn gone_children(&mut self, p: &str, e: &Entry, kept: &mut Kept, out: &mut Vec<String>, budget: &mut usize) {
+        for c in self.children_of(e, budget) {
+            self.gone(&format!("{}/{}", p.trim_end_matches('/'), c.name), &c, kept, out, budget);
+        }
+    }
+
+    /// Contenu d'un dossier synchronisé (vide pour un fichier).
+    fn children_of(&mut self, e: &Entry, budget: &mut usize) -> Vec<Entry> {
+        if e.mime_type != DIRECTORY_MIME || *budget == 0 {
+            return Vec::new();
+        }
+        *budget -= 1;
+        let root = Root {
+            fs_root_hash: e.first_block_hash,
+            encryption_salt: e.encryption_salt,
+            key_version: e.key_version,
+        };
+        self.entries_at(&root, "/")
     }
 
     /// Blocs gardés pour l'historique.

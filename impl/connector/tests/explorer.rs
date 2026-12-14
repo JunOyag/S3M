@@ -176,6 +176,11 @@ async fn explorer_creates_uploads_reads_moves_and_deletes() {
     // son téléchargement refusé aussitôt.
     act("explorer_write", json!({ "chemin": "/loin.txt", "offset": 0, "données": "0909", "fin": true })).unwrap();
     sync(&sh).await;
+    // L'écriture a aussi demandé une synchronisation de fond, qui sonde le
+    // Nœud (joignable ici) : terminée avant de simuler la panne.
+    while sh.sync_running.load(std::sync::atomic::Ordering::SeqCst) {
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
     sh.health.lock().unwrap().reachable = Some(false);
     let l = act("explorer_list", json!({ "chemin": "/" })).unwrap();
     let e = l["entrées"].as_array().unwrap().iter().find(|e| e["nom"] == "loin.txt").unwrap().clone();
