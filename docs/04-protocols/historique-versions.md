@@ -108,8 +108,15 @@ La fenêtre est propre à chaque appareil et perdue à son redémarrage.
 
 - **Sur le poste qui écrit** : le garde-fou ci-dessus suspend l'envoi et
   envoie `FreezeSpace` sans racine : le poste d'origine est le demandeur.
-  Nœud injoignable : la demande est répétée jusqu'à ce qu'elle passe ou que
-  l'Utilisateur décide.
+  Nœud injoignable : l'alerte s'affiche quand même aussitôt, rien n'est déposé
+  chez les [Nœuds de secours](espace-secours.md#declenchement), et la demande
+  de blocage est répétée jusqu'à ce qu'elle passe ou que l'Utilisateur décide.
+  L'accord vaut pour les éléments alors en attente, jusqu'à leur envoi ; les
+  suivants sont de nouveau comptés.
+- **Dépôt de secours d'un autre appareil** : contrôlé de la même façon avant
+  d'être adopté. Au-delà du seuil, la version est validée chez le Nœud (donc
+  restaurable) puis bloquée ; l'alerte nomme alors l'appareil qui a réconcilié
+  le dépôt, pas celui qui l'a fait.
 - **Sur les autres appareils** : un appareil au repos qui va adopter une
   racine écrite ailleurs ([`protocols.write-queue#appareil-au-repos`](write-queue.md#appareil-au-repos))
   compare d'abord les deux versions (il les déchiffre ; le Nœud ne le peut

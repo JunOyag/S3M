@@ -41,6 +41,15 @@ jusqu'à la réconciliation : le dépôt rend les écritures visibles du Nœud
 l'appareil. Une nouvelle modification après un dépôt donne lieu à un
 nouveau dépôt à la période suivante.
 
+Précisions du 2026-12-14 :
+
+- l'échéance est contrôlée à chaque sonde du Nœud (15 s) : le dépôt part dès
+  les 5 minutes passées, sans attendre le tour de surveillance suivant ;
+- une [modification massive](historique-versions.md#detection) retenue n'est
+  pas déposée avant la décision de l'Utilisateur ;
+- un dépôt ne vide pas la zone d'urgence de l'appareil : les copies locales
+  y restent jusqu'à la réconciliation.
+
 Le changement de racine se note comme une mutation `update_entry` sur le
 chemin `/`, dont l'`entry` porte la nouvelle racine (`first_block_hash`,
 `encryption_salt`, `key_version`) ; `base_fs_root_hash` est la racine sur
