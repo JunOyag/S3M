@@ -1041,6 +1041,45 @@ impl Drive {
         Ok(copies)
     }
 
+    /// Annule les modifications en attente des éléments déjà envoyés
+    /// (`protocols.historique-versions#decision`) : modifiés, supprimés,
+    /// renommés ou déplacés, ils reviennent à leur dernière version chez le
+    /// Nœud. Les éléments nouveaux restent, à envoyer : rien d'autre ne les
+    /// garde. Rend le nombre d'éléments rétablis.
+    pub fn revert_existing(&mut self) -> Result<usize, DriveError> {
+        let root = self.root.clone();
+        let mut back = Vec::new();
+        let mut restored = HashSet::new();
+        for p in self.journal.changes.keys().cloned().collect::<Vec<_>>() {
+            if let Some(e) = self.lookup_in(&root, &p)? {
+                restored.insert(hex::encode(e.first_block_hash));
+                back.push(p);
+            }
+        }
+        let n = back.len();
+        // Nouvel emplacement d'un élément qui revient à l'ancien.
+        back.extend(self.journal.changes.iter().filter_map(|(p, c)| match c {
+            Change::Moved(e) if restored.contains(&e.first_block_hash) => Some(p.clone()),
+            _ => None,
+        }));
+        for p in &back {
+            self.drop_change(p);
+        }
+        // Nouveaux fichiers rangés dans un dossier qui n'existe plus.
+        let now = (self.clock)();
+        for p in self.journal.changes.keys().cloned().collect::<Vec<_>>() {
+            let mut up = parent(&p).to_string();
+            while up != "/" && !self.journal.changes.contains_key(&up) && self.lookup_in(&root, &up)?.is_none() {
+                self.journal.changes.insert(up.clone(), Change::Dir { created_at: now });
+                up = parent(&up).to_string();
+            }
+        }
+        self.conflict = None;
+        self.journal.revision += 1;
+        self.persist()?;
+        Ok(n)
+    }
+
     /// Nombre de modifications en attente.
     pub fn pending(&self) -> usize {
         self.journal.changes.len()

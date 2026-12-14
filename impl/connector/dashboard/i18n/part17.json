@@ -1,13 +1,13 @@
 [
-["label.mass_change_held_text", "Beaucoup de fichiers modifiés ou supprimés d'un coup : synchronisation suspendue et espace bloqué sur tous vos appareils. Rien n'est envoyé tant que vous n'avez pas décidé, dans le tableau de bord : si c'est normal, validez (Fichiers, historique des versions) ; sinon, restaurez une version antérieure (Explorateur, Versions).", "Many files modified or deleted at once: sync paused and space locked on all your devices. Nothing is sent until you decide, in the dashboard: if this is expected, approve it (Files, version history); otherwise restore an earlier version (Explorer, Versions).", "한 번에 많은 파일이 수정되거나 삭제되었습니다: 동기화가 일시 중지되고 모든 기기에서 공간이 잠겼습니다. 대시보드에서 결정할 때까지 아무것도 전송되지 않습니다. 정상이라면 승인하고(파일, 버전 기록), 그렇지 않다면 이전 버전을 복원하세요(탐색기, 버전)."],
+["label.mass_change_held_text", "Beaucoup de fichiers modifiés ou supprimés d'un coup : synchronisation suspendue et espace bloqué sur tous vos appareils. Rien n'est envoyé tant que vous n'avez pas décidé, dans le tableau de bord : si c'est normal, validez ; sinon, annulez ces changements (Fichiers, Synchronisation, historique des versions).", "Many files modified or deleted at once: sync suspended and space locked on all your devices. Nothing is sent until you decide, in the dashboard: if this is expected, approve; otherwise, undo these changes (Files, Sync, version history).", "한 번에 많은 파일이 수정되거나 삭제되었습니다: 동기화가 중단되고 모든 기기에서 공간이 잠겼습니다. 대시보드에서 결정할 때까지 아무것도 전송되지 않습니다: 정상이라면 승인하고, 그렇지 않다면 변경을 취소하세요(파일, 동기화, 버전 기록)."],
 ["label.console_mass_change_remote", "modification massive d'un autre appareil : version non adoptée, espace bloqué", "mass change from another device: version not adopted, space locked", "다른 기기의 대량 변경: 버전을 적용하지 않고 공간을 잠금"],
 ["label.save_threshold", "Enregistrer le seuil", "Save threshold", "임계값 저장"],
 ["label.threshold", "seuil", "threshold", "임계값"],
 ["label.mass_change_threshold_help", "Fichiers existants modifiés ou supprimés d'un coup à partir desquels l'espace est bloqué sur tous vos appareils (10 au moins ; réglage commun à vos appareils)", "Existing files modified or deleted at once from which the space is locked on all your devices (at least 10; setting shared by your devices)", "한 번에 수정되거나 삭제된 기존 파일 수가 이 값 이상이면 모든 기기에서 공간이 잠깁니다(최소 10, 모든 기기 공통 설정)"],
 ["label.space_locked", "Espace bloqué", "Space locked", "공간 잠김"],
-["label.lift_the_lock_device_cleaned", "Lever le blocage (appareil nettoyé)", "Lift the lock (device cleaned)", "잠금 해제(기기 정리 완료)"],
-["label.lift_the_lock_confirm", "Lever le blocage sans valider la modification ? Faites-le une fois l'appareil d'origine vérifié.", "Lift the lock without approving the change? Do it once the originating device has been checked.", "변경을 승인하지 않고 잠금을 해제할까요? 원인 기기를 확인한 후에 하세요."],
-["label.this_is_expected_approve_the_change", "C'est normal : valider la modification", "This is expected: approve the change", "정상입니다: 변경 승인"],
+["decision.lift", "Ce n'était pas voulu : lever le blocage", "This was not intended: lift the lock", "의도하지 않음: 잠금 해제"],
+["decision.lift_confirm", "Lever le blocage sans valider la modification ?", "Lift the lock without approving the change?", "변경을 승인하지 않고 잠금을 해제할까요?"],
+["decision.approve", "C'est normal : valider", "This is expected: approve", "정상입니다: 승인"],
 ["label.this_is_expected_resume", "C'est normal : reprendre", "This is expected: resume", "정상입니다: 재개"],
 ["label.mass_change_threshold", "seuil de modification massive", "mass change threshold", "대량 변경 임계값"],
 ["msg.threshold_integer_expected", "Seuil : nombre entier attendu", "Threshold: whole number expected", "임계값: 정수를 입력하세요"],
@@ -16,5 +16,13 @@
 ["msg.lock_lifted", "Blocage levé", "Lock lifted", "잠금 해제됨"],
 ["msg.change_approved", "Modification validée", "Change approved", "변경 승인됨"],
 ["channel.space_unlocked_approved", "Blocage de l'espace levé : la modification massive a été validée.", "Space lock lifted: the mass change was approved.", "공간 잠금 해제: 대량 변경이 승인되었습니다."],
-["channel.space_unlocked", "Blocage de l'espace levé.", "Space lock lifted.", "공간 잠금이 해제되었습니다."]
+["channel.space_unlocked", "Blocage de l'espace levé.", "Space lock lifted.", "공간 잠금이 해제되었습니다."],
+["decision.approve_effect", "Ces changements seront appliqués sur tous vos appareils.", "These changes will be applied on all your devices.", "이 변경 사항이 모든 기기에 적용됩니다."],
+["decision.lift_effect_held", "Vos autres appareils reprennent leur synchronisation ; ces changements restent retenus sur l'appareil d'origine.", "Your other devices resume syncing; these changes stay on hold on the originating device.", "다른 기기는 동기화를 재개하며, 이 변경 사항은 원래 기기에 보류됩니다."],
+["decision.lift_effect", "À faire après avoir restauré vos fichiers (Explorateur, Versions) et vérifié l'appareil d'origine. Ces changements ne sont pas validés.", "Do this once you have restored your files (Explorer, Versions) and checked the originating device. These changes are not approved.", "파일을 복원하고(탐색기, 버전) 원래 기기를 점검한 뒤에 하세요. 이 변경 사항은 승인되지 않습니다."],
+["decision.discard", "Annuler ces changements", "Undo these changes", "이 변경 취소"],
+["decision.discard_effect", "Les fichiers modifiés, supprimés ou déplacés sur cet appareil et pas encore envoyés reviennent à leur état d'avant. Les nouveaux fichiers restent.", "Files modified, deleted or moved on this device and not yet sent return to their previous state. New files stay.", "이 기기에서 수정, 삭제 또는 이동되었지만 아직 전송되지 않은 파일이 이전 상태로 돌아갑니다. 새 파일은 유지됩니다."],
+["decision.discard_confirm", "Annuler toutes les modifications, suppressions et déplacements pas encore envoyés de cet appareil ? Ces changements seront perdus.", "Undo all modifications, deletions and moves not yet sent from this device? These changes will be lost.", "이 기기에서 아직 전송되지 않은 모든 수정, 삭제, 이동을 취소할까요? 이 변경 사항은 사라집니다."],
+["decision.discard_none", "aucune modification retenue sur cet appareil", "no change on hold on this device", "이 기기에 보류 중인 변경이 없습니다"],
+["decision.discard_offline", "Votre Nœud est hors ligne : l'annulation a besoin de lui pour débloquer vos autres appareils", "Your Node is offline: undoing needs it to unlock your other devices", "노드가 오프라인입니다. 다른 기기의 잠금을 해제하려면 노드가 필요합니다"]
 ]

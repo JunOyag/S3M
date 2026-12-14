@@ -365,6 +365,43 @@ fn a_freed_file_can_be_edited_and_a_damaged_deposit_frees_nothing() {
     assert_eq!(d.read("/a.txt", 0, 100).unwrap(), b"bonSOIR");
 }
 
+/// `protocols.historique-versions#decision` : modifications, suppressions
+/// et déplacements annulés ; ce qui est nouveau reste, même rangé dans un
+/// dossier renommé entre-temps.
+#[test]
+fn pending_changes_are_reverted_and_new_files_are_kept() {
+    let node = Arc::new(MemNode::default());
+    let ws = workspace("revert");
+    let mut d = drive(&node, &ws);
+    for p in ["/f", "/g"] {
+        d.create(p, true).unwrap();
+    }
+    for p in ["/f/a", "/f/b", "/g/c"] {
+        d.create(p, false).unwrap();
+        d.write(p, 0, p.as_bytes()).unwrap();
+    }
+    d.sync().unwrap();
+    let root = d.root_hash();
+    d.write("/f/a", 0, b"XX").unwrap();
+    d.remove("/f/b").unwrap();
+    d.rename("/g", "/h", false).unwrap();
+    d.create("/h/neuf", false).unwrap();
+    d.write("/h/neuf", 0, b"neuf").unwrap();
+    d.create("/seul", false).unwrap();
+    assert_eq!(d.revert_existing().unwrap(), 3);
+    assert_eq!(names(&mut d, "/"), vec!["f", "g", "h", "seul"]);
+    assert_eq!(names(&mut d, "/f"), vec!["a", "b"]);
+    assert_eq!(names(&mut d, "/g"), vec!["c"]);
+    assert_eq!(names(&mut d, "/h"), vec!["neuf"]);
+    assert_eq!(d.read("/f/a", 0, 10).unwrap(), b"/f/a");
+    assert_eq!(d.read("/h/neuf", 0, 10).unwrap(), b"neuf");
+    d.sync().unwrap();
+    assert_ne!(d.root_hash(), root);
+    let mut d = drive(&node, &ws);
+    assert_eq!(names(&mut d, "/h"), vec!["neuf"]);
+    assert_eq!(d.read("/f/b", 0, 10).unwrap(), b"/f/b");
+}
+
 /// Appareil au repos (`protocols.write-queue#appareil-au-repos`) : adopte
 /// la racine écrite par un autre appareil, jamais par-dessus des
 /// modifications en attente ni si sa racine a changé entre-temps.
