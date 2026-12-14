@@ -471,8 +471,9 @@ d'attachement renouvelée ».
 
 Ergonomie (ajout du 2026-11-27) :
 
-- **Ouvrir** : double-clic (ou Entrée) ouvre un dossier ou télécharge un
-  fichier ; une ligne fixe « Dossier parent » est en tête, sauf à la racine.
+- **Ouvrir** : double-clic (ou Entrée) ouvre un dossier ou affiche un
+  fichier ([ci-dessous](#affichage-fichier)), sinon le télécharge ; une ligne
+  fixe « Dossier parent » est en tête, sauf à la racine.
 - **Pagination** : 10, 50 ou 100 lignes par page, ou un autre nombre
   (mémorisé), avec numéro de page.
 - **Sélection** : clic (un élément), Ctrl+clic (ajout unitaire), Maj+clic
@@ -495,6 +496,29 @@ Ergonomie (ajout du 2026-11-27) :
   plus celles du navigateur. Entrée valide (Échap annule) ; une erreur
   s'affiche dans la fenêtre.
 - **Page** : son titre porte le pseudo de l'identité.
+
+#### Affichage d'un fichier {: #affichage-fichier }
+
+Ajout du 2026-12-14. Le fichier s'affiche dans l'Explorateur sans être
+enregistré sur le disque : lu par morceaux comme un téléchargement, gardé en
+mémoire, oublié à la fermeture. Valable aussi pour une version passée
+(« Afficher » dans son historique) et pour un partage reçu.
+
+| Type | Affichage |
+|---|---|
+| images (JPEG, PNG, GIF, WebP, AVIF, BMP, ICO) | zoom, image précédente et suivante du dossier (flèches) |
+| PDF | lecteur du navigateur |
+| texte, code, CSV, JSON, journaux, fichiers sans extension | texte brut en lecture seule, 2 Mio au plus (début du fichier) ; UTF-8, UTF-16, sinon Windows-1252 |
+| son et vidéo | lecteur du navigateur, une fois le fichier entier lu |
+| autres, ou format refusé par le navigateur | téléchargement |
+
+- **Plus de 100 Mio** (hors texte) : confirmation, le fichier entier passant
+  par la mémoire du navigateur.
+- **Contenu jamais exécuté** : le type vient de l'extension, jamais du
+  fichier ; HTML et SVG sont montrés en texte. Un fichier reçu par un partage
+  ne peut donc pas agir sur le tableau de bord. La politique de contenu
+  (CSP) de l'Explorateur n'admet les données en mémoire (`blob:`) que comme
+  image, son, vidéo ou cadre PDF, jamais comme script.
 
 Nœud injoignable (ajout du 2026-11-26) : avec des partenaires en ligne, les
 fichiers absents de l'appareil sont reconstruits depuis la parité
