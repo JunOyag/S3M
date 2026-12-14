@@ -229,3 +229,145 @@ async fn a_mass_change_is_held_by_the_other_devices_restored_then_approved() {
     stop(b).await;
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// Nœud d'essai et deux appareils de la même identité, seuil de 10.
+async fn two_devices(dir: &std::path::Path) -> (Arc<Shared>, Arc<Shared>, BlockServer) {
+    let _ = std::fs::remove_dir_all(dir);
+    std::fs::create_dir_all(dir).unwrap();
+    std::fs::write(dir.join("user.seed"), MNEMONIC).unwrap();
+    let (_, pub_user) = user_keys(MNEMONIC, 0).unwrap();
+    let salt = [7u8; 16];
+    let mut ns = NodeService::new(NODE);
+    ns.users.insert(pub_user, UserAccount { salt: salt.to_vec(), quota_bytes: 1 << 30, used_bytes: 0, root: [0; 32] });
+    let service = Arc::new(s3m_node::service_lock::ServiceLock::new(ns));
+    let clock: Arc<dyn Fn() -> u64 + Send + Sync> = Arc::new(|| 1_000_000);
+    let node = BlockServer::start(NODE, "/ip4/127.0.0.1/tcp/0".parse().unwrap(), service, clock.clone()).await.unwrap();
+    let addr = node.listen_addr().await.unwrap().to_string();
+    let (a, _) = start(config(dir, "a", &addr, &salt), clock.clone()).await.unwrap();
+    let (b, _) = start(config(dir, "b", &addr, &salt), clock).await.unwrap();
+    for sh in [&a, &b] {
+        *sh.mass_threshold.lock().unwrap() = (10, 1);
+    }
+    (a, b, node)
+}
+
+/// Exécute `f` hors des fils du runtime.
+async fn off<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> T {
+    tokio::task::spawn_blocking(f).await.unwrap()
+}
+
+fn left(sh: &Shared, dir: &str) -> usize {
+    sh.drive.as_ref().unwrap().lock().unwrap().list(dir).map(|l| l.len()).unwrap_or(0)
+}
+
+/// `protocols.historique-versions#seuil` : un dossier supprimé compte avec
+/// son contenu ; un dossier renommé ou déplacé ne compte pas, ni sur le poste
+/// qui écrit ni sur les autres ; la retenue tient jusqu'à la décision.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_deleted_folder_counts_with_its_content_and_a_moved_one_does_not() {
+    let dir = std::env::temp_dir().join(format!("p2p-mass-dir-{}", std::process::id()));
+    let (a, b, _node) = two_devices(&dir).await;
+    let a2 = a.clone();
+    off(move || {
+        write_all(&a2, "original");
+        sync_drive(&a2).unwrap().unwrap();
+        a2.drive.as_ref().unwrap().lock().unwrap().create("/rangé", true).unwrap();
+        sync_drive(&a2).unwrap().unwrap();
+    })
+    .await;
+    adopt_known_root(&b).await;
+    let a2 = a.clone();
+    off(move || {
+        a2.drive.as_ref().unwrap().lock().unwrap().rename("/f", "/rangé/g", false).unwrap();
+        assert!(sync_drive(&a2).unwrap().unwrap() > 0);
+        assert!(!a2.mass_change.load(Relaxed), "déplacement : rien n'est perdu");
+    })
+    .await;
+    assert!(follow_remote_root(&b).await, "déplacement adopté par l'autre appareil");
+    let moved = root(&a);
+    let a2 = a.clone();
+    off(move || {
+        s3m_connector::explorer::action(&a2, "explorer_delete", &json!({ "chemin": "/rangé/g" })).unwrap().unwrap();
+        // Retenue : aucune synchronisation suivante ne passe sans accord.
+        for _ in 0..3 {
+            assert_eq!(sync_drive(&a2).unwrap().unwrap(), 0);
+        }
+        assert!(a2.mass_change.load(Relaxed) && a2.paused.load(Relaxed));
+    })
+    .await;
+    assert_eq!(root(&a), moved, "rien n'est parti");
+    let alert = a.session.space_guard().alert.expect("espace bloqué");
+    assert_eq!(alert.changed as usize, FILES + 1, "le dossier et ses fichiers");
+    let st: Value = status(&a);
+    assert!(st["bandeau"][0]["texte"].as_str().unwrap().contains("synchronisation bloquée"), "{}", st["bandeau"]);
+    s3m_protocol::i18n::assert_no_french(&st);
+    let a2 = a.clone();
+    off(move || {
+        mass_change_action(&a2, "approve_mass_change", &json!({})).unwrap();
+        for _ in 0..200 {
+            let _ = sync_drive(&a2);
+            if !a2.mass_change.load(Relaxed) {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        assert!(!a2.mass_change.load(Relaxed), "validée");
+    })
+    .await;
+    assert_ne!(root(&a), moved);
+    assert_eq!(left(&a, "/rangé"), 0);
+    stop(a).await;
+    stop(b).await;
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Suppressions une par une, chacune synchronisée (Explorateur) : elles
+/// s'additionnent, sur le poste qui écrit comme sur les autres.
+#[tokio::test(flavor = "multi_thread")]
+async fn small_batches_add_up_to_a_mass_change() {
+    let dir = std::env::temp_dir().join(format!("p2p-mass-batch-{}", std::process::id()));
+    let (a, b, _node) = two_devices(&dir).await;
+    let a2 = a.clone();
+    off(move || {
+        write_all(&a2, "original");
+        sync_drive(&a2).unwrap().unwrap();
+    })
+    .await;
+    adopt_known_root(&b).await;
+    // A n'a pas encore reçu le seuil de B : son garde-fou laisse passer.
+    *a.mass_threshold.lock().unwrap() = (100, 1);
+    let delete = |sh: &Arc<Shared>, from: usize, to: usize| {
+        let sh = sh.clone();
+        off(move || {
+            for i in from..to {
+                sh.drive.as_ref().unwrap().lock().unwrap().remove(&format!("/f/{i}.txt")).unwrap();
+                sync_drive(&sh).unwrap().unwrap();
+            }
+        })
+    };
+    delete(&a, 0, 6).await;
+    assert!(follow_remote_root(&b).await, "6 éléments : sous le seuil");
+    delete(&a, 6, 9).await;
+    assert!(follow_remote_root(&b).await, "9 éléments : sous le seuil");
+    *a.mass_threshold.lock().unwrap() = (10, 1);
+    // Dixième suppression : A la retient.
+    delete(&a, 9, 12).await;
+    assert!(a.mass_change.load(Relaxed));
+    assert_eq!(a.session.space_guard().alert.expect("espace bloqué").changed, 10);
+    assert_eq!(left(&b, "/f"), 3);
+    // Même suite de paquets, garde-fou de A muet : B la retient.
+    let a2 = a.clone();
+    off(move || mass_change_action(&a2, "lift_space_freeze", &json!({})).unwrap()).await;
+    *a.mass_threshold.lock().unwrap() = (100, 1);
+    a.mass_change.store(false, Relaxed);
+    let recent: Vec<String> = (0..9).map(|i| format!("/f/{i}.txt")).collect();
+    b.mass_recent_remote.lock().unwrap().add(recent, 1_000_000);
+    let a2 = a.clone();
+    off(move || sync_drive(&a2).unwrap().unwrap()).await;
+    assert!(!follow_remote_root(&b).await, "12 éléments en plusieurs versions");
+    assert_eq!(b.session.space_guard().alert.expect("espace bloqué").changed, 12);
+    assert_eq!(left(&b, "/f"), 3, "B garde ses fichiers");
+    stop(a).await;
+    stop(b).await;
+    let _ = std::fs::remove_dir_all(&dir);
+}
