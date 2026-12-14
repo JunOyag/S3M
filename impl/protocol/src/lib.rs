@@ -28,6 +28,7 @@ pub use generated::s3m as fb;
 pub mod admin;
 pub mod boot_mainnet;
 pub mod boot_testnet;
+pub mod code_2fa;
 pub mod dht;
 pub mod dispersal;
 pub mod emergency;

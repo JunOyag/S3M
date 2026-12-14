@@ -42,6 +42,8 @@ function el(tag, text, cls) {
 // Sans entrée : première lettre en majuscule, unité « (octets) » retirée
 // (les tailles sont affichées en Ko, Mo, Go…).
 const LABELS = {
+  // Historique des versions (Connecteur) ; le journal a sa propre aide.
+  "conservation (jours)": ["Conservation (jours)", "Durée pendant laquelle les versions passées de vos fichiers restent récupérables. Elle est fixée par l'opérateur de votre Nœud, pour tous ses utilisateurs : vous ne pouvez pas la modifier ici."],
   // ---- Généralités
   "node_id": ["Identifiant du Nœud", "Clé publique du Nœud : elle l'identifie sur le réseau S3m."],
   "peer_id": ["Identifiant réseau", "Identité libp2p du Nœud, dérivée de son identifiant."],
@@ -1102,6 +1104,21 @@ function askProof(a) {
   });
 }
 
+// `formats` : { champ: { regexp, erreur, vide } } — saisie contrôlée avant
+// l'envoi (ex. code 2FA : une saisie qui n'en est pas un ne doit pas coûter
+// un essai). Signale le premier champ refusé ; vrai si tout convient.
+function checkFormats(formats, inputs) {
+  const bad = inputs.find((i) => {
+    const f = (formats || {})[i.name];
+    const t = i.value.trim();
+    return f && !i.disabled && !(t === "" && f["vide"]) && !new RegExp(f["regexp"]).test(t);
+  });
+  if (!bad) return true;
+  toast(formats[bad.name]["erreur"], "error");
+  bad.focus();
+  return false;
+}
+
 function rowActions(list) {
   const td = el("td", undefined, "row-actions");
   for (const a of list || []) {
@@ -1123,6 +1140,7 @@ function rowActions(list) {
     b.addEventListener("click", async (ev) => {
       ev.stopPropagation();
       if (a["panneau"]) return openPanel(a["panneau"]);
+      if (!checkFormats(a["formats"], inputs)) return;
       if (a["confirmer"] && !(await askConfirm(a["confirmer"]))) return;
       const v = Object.assign({}, a["valeurs"] || {});
       inputs.forEach((i) => (v[i.name] = i.value));
@@ -1444,10 +1462,10 @@ function render(value, key) {
         r.appendChild(labelEl("th", k));
         const td = el("td");
         td.appendChild(valueNode(v, k));
-        // `_liens` : { ligne: { page, section } } — valeur réglée dans une
-        // autre section, ouverte directement en modification.
+        // `_liens` : { ligne: { page, section } } — valeur réglée dans un
+        // autre écran : lien qui le nomme (pas un « Modifier » sur place).
         const link = (value["_liens"] || {})[k];
-        if (link) td.appendChild(goButton("Modifier", link["page"], null, "secondary small row-link", link["section"]));
+        if (link) td.appendChild(screenLink(link));
         r.appendChild(td);
       });
     if (!value["_note"] && !value["_détails"]) return t;
@@ -1739,6 +1757,7 @@ function actionForm(a, done) {
       nan.focus();
       return false;
     }
+    if (!checkFormats(a["formats"], inputs.filter((i) => !(labelsOf[i.name] && labelsOf[i.name].hidden)))) return false;
     // `confirmer` : fenêtre de confirmation avant l'envoi.
     if (a["confirmer"] && !(await askConfirm(a["confirmer"]))) return false;
     // `preuve_phrase` : mots demandés dans la grille, dans une fenêtre.
@@ -2236,6 +2255,18 @@ function goButton(label, target, tab, cls, section) {
     actionsKey = "";
     go(target);
   });
+  return b;
+}
+
+// Lien vers l'écran où une valeur se règle : son nom et une flèche « ↗ ».
+function screenLink(link) {
+  const p = pagesOf(lastStatus).find((x) => x.id === link["page"]);
+  const b = goButton("", link["page"], null, "row-link", link["section"]);
+  const name = el("span", p ? p.titre : "Modifier");
+  const arrow = el("span", " ↗");
+  arrow.setAttribute("aria-hidden", "true");
+  b.append(name, arrow);
+  b.title = "Se règle dans un autre écran : cliquez pour l'ouvrir";
   return b;
 }
 

@@ -131,14 +131,15 @@ async fn partners_are_probed_while_the_host_is_away() {
     let (down, unknown) = (pk(&[41; 32]), pk(&[42; 32]));
     let dead = format!("/ip4/127.0.0.1/tcp/9/p2p/{}", peer_of_node(&down).unwrap()).parse().unwrap();
     let watch = Watch::default();
+    assert_eq!(reachable(&watch, &up), None, "pas encore interrogé");
     let live = server.listen_addr().await.unwrap();
     watch.lock().unwrap().insert(up, Seen { addrs: vec![live], ok: false });
     watch.lock().unwrap().insert(down, Seen { addrs: vec![dead], ok: true });
     let client = BlockClient::start().unwrap();
     probe_all(&client, None, &[up, down, unknown], &watch).await;
-    assert!(reachable(&watch, &up, false), "répond : joignable");
-    assert!(!reachable(&watch, &down, true), "ne répond pas : injoignable, quoi que dise le rapport");
-    assert!(reachable(&watch, &unknown, true) && !reachable(&watch, &unknown, false), "sans adresse : le rapport");
+    assert_eq!(reachable(&watch, &up), Some(true), "répond : joignable");
+    assert_eq!(reachable(&watch, &down), Some(false), "ne répond pas : injoignable");
+    assert_eq!(reachable(&watch, &unknown), Some(false), "sans adresse : injoignable d'ici");
     // Partenaire quitté : oublié.
     probe_all(&client, None, &[up], &watch).await;
     assert!(!watch.lock().unwrap().contains_key(&down));
