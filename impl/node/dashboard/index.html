@@ -174,7 +174,8 @@ td.short{white-space:nowrap}
   tr.edit-row .path-row input { width: auto; }
   tr.edit-actions > td { border-bottom: 0; padding: 8px; }
   .edit-bar { display: flex; gap: 8px; }
-  .row-link { margin-left: 10px; }
+  button.row-link { margin-left: 12px; padding: 0; border: 0; background: none; color: var(--accent); font: 13px system-ui, "Segoe UI", sans-serif; cursor: pointer; }
+  button.row-link:hover span:first-child, button.row-link:focus-visible span:first-child { text-decoration: underline; }
   .screen-tabs { margin: 0; }
   tr.unread td { font-weight: 700; }
   tr.unread td:first-child { box-shadow: inset 3px 0 0 var(--accent); }
