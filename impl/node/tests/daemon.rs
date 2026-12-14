@@ -198,10 +198,17 @@ async fn node_starts_serves_a_guarded_dashboard_and_persists_its_state() {
         !st.contains("Changer le quota d'un utilisateur"),
         "formulaire en doublon retiré"
     );
-    // Mode simple : écrans essentiels, voyants, chaque action citée existe.
+    // Mode simple : les écrans du mode expert, moins ceux qu'il masque.
     let body: serde_json::Value = serde_json::from_str(st.split("\r\n\r\n").nth(1).unwrap()).unwrap();
     let simple = body["pages simples"].as_array().unwrap();
-    assert!(simple.iter().all(|p| p["id"] == "accueil" || p["groupe"].is_string()));
+    let pages = body["pages"].as_array().unwrap();
+    let hidden: Vec<&str> = pages.iter().filter(|p| !simple.contains(p)).map(|p| p["id"].as_str().unwrap()).collect();
+    assert_eq!(hidden, ["stockage", "reseau", "journal", "diagnostic"]);
+    assert_eq!(simple.len() + hidden.len(), pages.len());
+    let tabs = |g: &str| -> Vec<&str> { pages.iter().filter(|p| p["groupe"] == g).map(|p| p["titre"].as_str().unwrap()).collect() };
+    assert_eq!(tabs("Stockage"), ["Disques", "Espace de secours", "Protection"]);
+    assert_eq!(tabs("Réseau"), ["Partenaires", "Flux et espace", "Carte du monde", "Géolocalisation", "Connexion"]);
+    assert!(pages[0]["sections"].as_array().unwrap().iter().any(|s| s == "2FA du nœud"), "2FA sur l'accueil");
     // Réglages de `node.json` compris (ce test n'a pas de fichier source).
     {
         let cfg = serde_json::to_value(&shared.config).unwrap();

@@ -1219,14 +1219,19 @@ fn full_status(sh: &Shared) -> Value {
         (true, true) => format!("Connecteur S3m {WEB_ONLY_SUFFIX}"),
         (false, true) => format!("Connecteur S3m — {pseudo} {WEB_ONLY_SUFFIX}"),
     });
-    // Signalé une fois à l'ouverture du tableau de bord.
+    // Après les bandeaux de sécurité ; l'écran Messages a déjà son
+    // encadré, avec « Tout marquer comme lu ».
     let unread = sh.channel.lock().unwrap().unread();
     if unread > 0 {
-        v["à signaler"] = json!(format!(
-            "{unread} message{} de votre Nœud non lu{} : page « Messages »",
-            if unread > 1 { "s" } else { "" },
-            if unread > 1 { "s" } else { "" }
-        ));
+        let mut all = banners(&mut v);
+        all.push(json!({
+            "niveau": "info",
+            "texte": unread_text(unread),
+            "page": "messages",
+            "sauf": "messages",
+            "bouton": "Lire les messages",
+        }));
+        v["bandeau"] = Value::Array(all);
     }
     // `groupe` : entrée du menu ; ses écrans en sont les onglets. Les
     // réglages s'affichent et se modifient dans leur section (`section` de
@@ -1267,6 +1272,11 @@ fn full_status(sh: &Shared) -> Value {
     ]);
     simple_pages(sh, &mut v, new_phrase.is_some(), setup.is_some());
     v
+}
+
+fn unread_text(n: usize) -> String {
+    let s = if n > 1 { "s" } else { "" };
+    format!("{n} message{s} de votre Nœud non lu{s}")
 }
 
 /// Favoris et éléments récents, sur l'accueil (`deploiement.packaging#favoris`).
@@ -1359,8 +1369,9 @@ fn simple_pages(sh: &Shared, v: &mut Value, new_phrase: bool, setup: bool) {
         json!({ "id": "fichiers", "titre": "Synchronisation", "groupe": "Fichiers",
                 "sections": ["accès aux fichiers", "libération d'espace", "historique des versions"], "actions": ["sync_now"] }),
         json!({ "id": "partages", "titre": "Partages", "groupe": "Fichiers",
-                "sections": ["partages donnés", "partages reçus", "contacts", "mon identifiant"],
-                "actions": [] }),
+                "sections": ["partages donnés", "partages reçus"], "actions": [] }),
+        json!({ "id": "contacts", "titre": "Contacts", "groupe": "Fichiers",
+                "sections": ["contacts", "mon identifiant"], "actions": [] }),
         json!({ "id": "noeud", "titre": "Mon Nœud", "groupe": "Mon Nœud",
                 "sections": ["nœud rattaché", "espace", "audit de la dispersion"], "actions": [] }),
     ];
@@ -1723,7 +1734,7 @@ fn channel_status(sh: &Shared, v: &mut Value) {
         let unread = c.unread();
         if unread > 0 {
             a.push(json!({ "nom": "mark_all_read", "mise_en_avant": true,
-                "titre": format!("{unread} message{} de votre Nœud non lu{}", if unread > 1 { "s" } else { "" }, if unread > 1 { "s" } else { "" }),
+                "titre": unread_text(unread),
                 "texte": "Cliquez sur un message pour le lire, ou marquez-les tous comme lus.",
                 "libellé": "Tout marquer comme lu", "style": "secondary", "champs": [] }));
         }

@@ -213,11 +213,15 @@ dans le navigateur. En mode simple, seules les sections citées par chaque
 écran s'affichent ; les sections propres au mode simple ne s'affichent
 jamais en mode expert.
 
+**Nœud** (révision du 2026-12-14) : le mode simple est le mode expert moins
+quelques écrans (marqués `expert`) : Protection, Connexion, Journal et Diagnostic. Les écrans
+communs ont le même contenu et le même ordre dans les deux modes. Sur
+l'accueil, une carte qui mène à un écran masqué l'est aussi.
+
 Les écrans de chaque mode sont listés dans [Organisation des
 écrans](#organisation). Propres au mode simple : « En un coup d'œil »
 (Connecteur : état en une phrase avec voyant, que faire, espace, envois en
-attente), le tableau réduit des utilisateurs et la marche à suivre
-« Remplacer un disque » (Nœud).
+attente).
 
 
 Ajout du 2026-11-20. Chaque dashboard est découpé en écrans reliés par un
@@ -494,7 +498,10 @@ Ergonomie (ajout du 2026-11-27) :
   actifs : afficher le lien ou l'invitation, retirer, nouveau partage.
 - **Fenêtres** : confirmations et saisies dans des fenêtres stylées, et non
   plus celles du navigateur. Entrée valide (Échap annule) ; une erreur
-  s'affiche dans la fenêtre.
+  s'affiche dans la fenêtre. Les boutons et une croix de fermeture sont dans
+  une barre fixe en bas, la croix dans le coin inférieur droit : visibles
+  même quand le contenu défile. Même règle dans les tableaux de bord ; une
+  fenêtre qui montre un secret une seule fois n'a pas de croix.
 - **Page** : son titre porte le pseudo de l'identité.
 
 #### Affichage d'un fichier {: #affichage-fichier }
@@ -730,6 +737,8 @@ Connecteur, `node.seed` du Nœud) ne restent plus en clair sur le disque :
   adresse (« Administrer mon Nœud à distance », champ « phrase de
   passe »). « Redémarrer le Nœud » transmet la phrase au nouveau
   processus (entrée standard) sans la redemander.
+  Le formulaire explique à quoi elle sert (disque ou sauvegarde volés), ce
+  qu'elle coûte (plus de démarrage seul) et quand le coffre du système suffit.
 - **En clair** : sur demande explicite (« Remettre en clair », tableau de
   bord local seulement) ; plus de migration automatique ensuite. Le
   tableau de bord le signale (⚠).
@@ -781,8 +790,9 @@ Ajout du 2026-12-10 ([dimensionnement](../04-protocols/espace-secours.md#dimensi
 ### Flux et espace : écrans {: #flux }
 
 Ajout du 2026-12-10 ([`protocols.mesures-flux`](../04-protocols/mesures-flux.md)).
-L'écran « Flux et espace » n'existe qu'en **mode expert**, dans les deux
-tableaux de bord : en mode simple, il n'apparaît ni dans le menu ni par
+L'écran « Flux et espace » est dans les deux modes sur le Nœud (Réseau,
+depuis le 2026-12-14). Sur le Connecteur (Mon Nœud), il n'existe qu'en
+**mode expert** : en mode simple, il n'apparaît ni dans le menu ni par
 `#page=`.
 
 - **Schéma** (disposition du 2026-12-14) : aucun flux n'en croise un autre ni
@@ -906,8 +916,8 @@ WebSocket). Les mêmes protections s'appliquent au Nœud et au Connecteur
 Ajout du 2026-11-28, même principe que le 2FA des utilisateurs
 ([`securite.incidents-compromissions#2fa`](../05-securite/incidents-compromissions.md#2fa)).
 
-- **Activation** : section « 2FA du nœud » (accueil en mode simple, page
-  Administration à distance en mode expert). « Afficher le QR code » demande
+- **Activation** : section « 2FA du nœud », sur l'accueil et sur la page
+  Administration à distance, dans les deux modes. « Afficher le QR code » demande
   d'abord 4 mots de la phrase secrète du Nœud
   ([preuve de la phrase](../05-securite/incidents-compromissions.md#preuve-phrase),
   aussi avant « régénérer le 2FA »), puis montre
@@ -951,14 +961,14 @@ regroupé).
   |---|---|---|
   | Accueil | — | Accueil |
   | Utilisateurs | Utilisateurs, Messages | les mêmes |
-  | Stockage | Disques, Protection, Espace de secours, Flux et espace | Disques, Espace de secours |
-  | Réseau | Partenaires, Carte du monde, Connexion | Partenaires |
-  | Système | Administration à distance, Alertes, Journal, Diagnostic | Alertes |
+  | Stockage | Disques, Espace de secours, Protection | Disques, Espace de secours |
+  | Réseau | Partenaires, Flux et espace, Carte du monde, Géolocalisation, Connexion | tous sauf Connexion |
+  | Système | Administration à distance, Alertes, Journal, Diagnostic | Administration à distance, Alertes |
 
   | Connecteur | Onglets (mode expert) | Mode simple |
   |---|---|---|
   | Accueil | — | Accueil |
-  | Fichiers | Mes fichiers, Synchronisation, Partages, Contacts | Mes fichiers, Synchronisation, Partages |
+  | Fichiers | Mes fichiers, Synchronisation, Partages, Contacts | les mêmes |
   | Mon Nœud | Mon Nœud, Messages, Changer de Nœud, Écriture d'urgence, Flux et espace | Mon Nœud, Messages, Changer de Nœud |
   | Mon compte | Mon compte, Stockage local | les mêmes |
   | Système | État de santé, Journal | — |
@@ -1172,7 +1182,15 @@ Ajout du 2026-11-27, Nœud et Connecteur :
 - **Bandeau persistant** (`bandeau`) en haut de l'écran. Le Connecteur
   l'affiche en rouge tant que le 2FA n'est pas activé, avec les risques
   expliqués simplement et un bouton « Activer le 2FA maintenant ». S3m.exe
-  le rappelle aussi par une notification au lancement.
+  le rappelle aussi par une notification au lancement. Messages du Nœud non
+  lus (ajout du 2026-12-14) : bandeau sur tous les écrans sauf Messages, qui
+  a déjà « Tout marquer comme lu » ; il mène à cet onglet (Mon Nœud,
+  Messages). Il n'est pas rouge et passe après les bandeaux de sécurité.
+- **Liens entre écrans** (bandeaux, « ↗ », cartes ; ajout du 2026-12-14) :
+  la zone indiquée est amenée à l'écran et surlignée 4 secondes. Elle y
+  reste si des données changent au-dessus d'elle ou si elle n'arrive qu'à la
+  mise à jour suivante, jusqu'à ce que l'utilisateur défile, clique ou tape.
+  Un lien vers un écran entier montre son titre, sous les bandeaux.
 - **Utilisateurs rattachés** (Nœud) : colonne « Pseudo / Empreinte ». La
   clé publique (avec « Copier ») et la racine sont dans la fenêtre
   « Éditer », où « Étiquette » devient « Pseudo ».

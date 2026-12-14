@@ -150,7 +150,6 @@
 ["messages.unread_users", "{unread} message{0} d'utilisateur non lu{1}", "{unread} unread user message(s)", "읽지 않은 사용자 메시지 {unread}개"],
 ["messages.unread_users_page", "{unread} message{0} d'utilisateur non lu{1} : page Messages", "{unread} unread user message(s): Messages page", "읽지 않은 사용자 메시지 {unread}개: 메시지 페이지"],
 ["messages.unread_node", "{unread} message{0} de votre Nœud non lu{1}", "{unread} unread message(s) from your Node", "읽지 않은 노드 메시지 {unread}개"],
-["messages.unread_node_page", "{unread} message{0} de votre Nœud non lu{1} : page « Messages »", "{unread} unread message(s) from your Node: “Messages” page", "읽지 않은 노드 메시지 {unread}개: “메시지” 페이지"],
 ["maintenance.progress", "{0} / {1} blocs reconstruits", "{0} / {1} blocks rebuilt", "블록 {1}개 중 {0}개 재구성"],
 ["balance.unused_space", "{0} : l'espace offert aux partenaires est inférieur à l'espace restant (écran Partenaires, « Accueil des partenaires »).", "{0}: the space offered to partners is below the space left (Partners screen, “Hosting partners”).", "{0}: 파트너에게 제공한 공간이 남은 공간보다 작습니다(파트너 화면, “파트너 수용”)."],
 ["release.old_versions", "{0} bloc(s) d'anciennes versions libéré(s) (environ {1} Mo){2}", "{0} block(s) of old versions released (about {1} MB){2}", "이전 버전 블록 {0}개 해제(약 {1}MB){2}"],

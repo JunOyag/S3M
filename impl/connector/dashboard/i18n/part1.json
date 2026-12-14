@@ -1,4 +1,5 @@
 [
+["label.read_messages", "Lire les messages", "Read messages", "메시지 읽기"],
 ["label.expert_mode", "Mode expert", "Expert mode", "전문가 모드"],
 ["label.open", "Ouvrir", "Open", "열기"],
 ["label.page", "Page", "Page", "페이지"],
