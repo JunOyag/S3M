@@ -761,21 +761,33 @@ L'écran « Flux et espace » n'existe qu'en **mode expert**, dans les deux
 tableaux de bord : en mode simple, il n'apparaît ni dans le menu ni par
 `#page=`.
 
-- **Schéma** : les acteurs sont des cartes placées en colonnes, de gauche à
-  droite :
-  - Connecteur ;
-  - Nœud hôte (deux cartes pendant une migration : « Déménagement » pour
-    l'ancien Nœud, « Emménagement » pour le nouveau) ;
-  - partenaires.
+- **Schéma** (disposition du 2026-12-14) : aucun flux n'en croise un autre ni
+  ne passe sous une carte. Pour un Utilisateur (Connecteur, ou Nœud avec un
+  Utilisateur choisi), de gauche à droite :
+  - ses appareils ;
+  - les partenaires, une ligne chacun, et les Nœuds de secours dans une carte
+    à part ;
+  - le Nœud hôte.
 
-  Les Nœuds de secours forment une carte à part, sous le Connecteur. Une
-  flèche va du Connecteur vers eux (dépôts), une autre d'eux vers le Nœud
-  hôte (récupération). Quand le Nœud hôte est injoignable, la carte
+  La liaison entre un appareil et le Nœud hôte passe au-dessus des
+  partenaires. Pendant une migration, il y a deux Nœuds hôtes, chacun avec ses
+  partenaires en face (un partenaire commun a donc deux lignes) :
+  « Déménagement » pour l'ancien, « Emménagement » pour le nouveau. La liaison
+  avec le second passe en dessous. En total (« Tous les utilisateurs »),
+  l'ordre est : appareils, Nœud, partenaires.
+
+  Les dépôts vont du Connecteur vers les Nœuds de secours, la récupération de
+  ceux-ci vers le Nœud hôte. Quand le Nœud hôte est injoignable, la carte
   montre aussi les Nœuds de secours prévus, sans dépôt pour l'instant.
+- **Ligne d'un partenaire** : nom, empreinte si la place le permet, pays, état,
+  latence et volumes sur 24 h. Nœud hôte injoignable : latence et volumes du
+  lien direct avec l'appareil. Le reste est dans l'infobulle et le détail.
 - **Liens** :
   - un trait par lien, d'épaisseur proportionnelle au débit actuel ;
   - le montant en bleu, le descendant en orange ;
-  - latence, débit et volume sur 24 h écrits sur le lien ;
+  - latence, débit et volume sur 24 h écrits sur la liaison entre un
+    appareil et le Nœud hôte (3 appareils au plus), en infobulle sur les
+    autres ;
   - un lien n'est pas tracé si l'un de ses bouts est injoignable. Seule
     exception : un Nœud hôte injoignable garde ses liens vers ses
     partenaires, en pointillés, et le Connecteur reçoit un lien direct vers
@@ -791,7 +803,11 @@ tableaux de bord : en mode simple, il n'apparaît ni dans le menu ni par
 - **Capacités** : toujours en taille et en blocs, par exemple « 320 Mio
   (5 120 blocs) ». La capacité dispersée rappelle sa cible (3 × utilisée)
   et le pourcentage atteint.
-- **Détail** : un clic sur un acteur ou un lien ouvre son panneau. On y
+- **Détail** : un clic sur un acteur ou un lien ouvre son panneau, à droite
+  du schéma sur un écran large (1 400 px), sinon en dessous. Schéma et détail
+  défilent séparément : le détail reste visible quel que soit le nombre de
+  partenaires. Une poignée règle sa taille, retenue par le navigateur. Les
+  flèches haut et bas passent d'un partenaire à l'autre. On y
   trouve ses valeurs, puis un graphique de 288 barres par mesure : une
   barre par tranche de 5 min, de −24 h à maintenant.
   - Capacité : valeur en fin de tranche.
@@ -801,16 +817,16 @@ tableaux de bord : en mode simple, il n'apparaît ni dans le menu ni par
   - **carte Connecteur** : pseudo et empreinte, adresse IP et pays (vus
     par le Nœud), état (en ligne ou hors ligne), et la zone d'urgence de
     cet appareil (utilisée, disponible) ;
-  - **carte d'un partenaire** : sa latence nœud et sa latence connecteur
+  - **détail d'un partenaire** : sa latence nœud et sa latence connecteur
     (avec la date de la mesure), et les fragments de l'Utilisateur.
 - **Nœud** :
   - **sélecteur « Afficher pour »** : « Tous les utilisateurs » (sommes,
     par défaut) ou un Utilisateur. Un Utilisateur choisi donne le même
     schéma que son Connecteur, avec une carte par appareil. Un clic sur
     une ligne du tableau des liens le choisit aussi ;
-  - **en total**, la carte d'un partenaire montre sa capacité négociée,
+  - **en total**, le détail d'un partenaire montre sa capacité négociée,
     utilisée et disponible (remplissage). Dans la vue d'un Utilisateur,
-    elle montre ses fragments, et ces trois valeurs pour le Nœud entier,
+    il montre ses fragments, et ces trois valeurs pour le Nœud entier,
     marquées comme telles ;
   - **tableau « Liens Connecteurs »** sous le schéma : une ligne par
     appareil, regroupée par Utilisateur (Pseudo / Empreinte, adresse IP /
