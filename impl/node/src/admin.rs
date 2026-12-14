@@ -159,13 +159,9 @@ impl Auth {
 
     /// Code TOTP valide (fenêtre ±1 pas), jamais deux fois le même pas.
     fn totp_ok(&mut self, secret: &[u8; 20], code: &str, unix: u64) -> bool {
-        let code = code.trim();
-        let Ok(c) = code.parse::<u32>() else {
+        let Some(c) = s3m_protocol::code_2fa::totp(code).and_then(|c| c.parse::<u32>().ok()) else {
             return false;
         };
-        if code.len() != 6 {
-            return false;
-        }
         let step = unix / TOTP_STEP;
         match [step.wrapping_sub(1), step, step + 1]
             .into_iter()
@@ -275,6 +271,10 @@ impl Auth {
                 }
                 if self.locked(now) {
                     return AdminResponse::Error("trop d'essais : réessayez plus tard".into());
+                }
+                // Pas un code (champ vide, faute de frappe) : essai non compté.
+                if s3m_protocol::code_2fa::totp(&totp).is_none() {
+                    return AdminResponse::Error(s3m_protocol::code_2fa::TOTP_EXPECTED.into());
                 }
                 let Some(secret) = self.current_secret() else {
                     return AdminResponse::Error("administration à distance indisponible".into());

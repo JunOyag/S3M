@@ -2583,7 +2583,9 @@ fn try_2fa_code(sh: &Shared, code: &str, now: u64) -> Result<(), String> {
     let r = sh.node2fa.lock().unwrap().try_code(&secret, code, now);
     twofa_save(sh);
     r.map_err(|e| {
-        note(sh, "2FA code refused (node 2FA)");
+        if e != crate::node2fa::CodeError::Malformed {
+            note(sh, "2FA code refused (node 2FA)");
+        }
         e.to_string()
     })
 }
@@ -2682,7 +2684,7 @@ fn node2fa_status(sh: &Shared, v: &mut Value) {
         json!([
             { "nom": "show_totp", "libellé": "1. Afficher le QR code (2 min)", "style": "secondary", "champs": [] },
             { "nom": "enable_node_2fa", "titre": "2. Confirmer avec un code", "libellé": "Activer le 2FA",
-              "champs": ["code"], "types": { "code": "secret" },
+              "champs": ["code"], "types": { "code": "secret" }, "formats": { "code": s3m_protocol::code_2fa::format(false, false) },
               "aide": { "code": "Code à 6 chiffres affiché par l'application (Aegis, 2FAS, Google Authenticator…) après avoir scanné le QR code" } }
         ])
     };

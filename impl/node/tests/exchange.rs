@@ -693,12 +693,17 @@ fn twofa_guards_identity_rotation_and_deferred_operations_can_be_cancelled() {
     let rot = |c: &str| Body::RotateUser { new_user_id: vec![0x62; 32], new_salt: vec![2; 16], code: c.into() };
     assert_eq!(call(&mut s, rot("")), Response::Failure(Refusal::Unauthorized));
     assert_eq!(call(&mut s, Body::PurgeRoots { before: 0, code: String::new() }), Response::Failure(Refusal::Unauthorized));
+    // Saisies qui ne sont pas un code à 6 chiffres : refusées, pas comptées.
+    for bad in ["zzz", "12345", "ABCD-EF2"] {
+        assert_eq!(call(&mut s, Body::Remove2fa { code: bad.into() }), Response::Failure(Refusal::Unauthorized));
+    }
+    assert_eq!(s.twofa[&pk(&USER)].failures, 0);
     // 5 codes faux (les demandes sans code ne comptent pas) : codes bloqués
     // 15 min, même justes, pour toutes les opérations.
     for _ in 0..4 {
-        assert_eq!(call(&mut s, Body::PurgeRoots { before: 0, code: "zzz".into() }), Response::Failure(Refusal::Unauthorized));
+        assert_eq!(call(&mut s, Body::PurgeRoots { before: 0, code: "000000".into() }), Response::Failure(Refusal::Unauthorized));
     }
-    assert_eq!(call(&mut s, rot("zzz")), Response::Failure(Refusal::RateLimited));
+    assert_eq!(call(&mut s, rot("000000")), Response::Failure(Refusal::RateLimited));
     assert_eq!(call(&mut s, Body::Remove2fa { code: code(NOW + 30) }), Response::Failure(Refusal::RateLimited));
     let mut later = s.twofa[&pk(&USER)].clone();
     assert!(later.verify(&code(NOW + 900), NOW + 900).is_ok(), "blocage fini");

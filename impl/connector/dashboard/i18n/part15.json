@@ -456,6 +456,12 @@
   "오프라인"
  ],
  [
+  "flux.checking",
+  "vérification…",
+  "checking…",
+  "확인 중…"
+ ],
+ [
   "flux.last_known",
   "dernières valeurs connues",
   "last known values",

@@ -388,6 +388,15 @@ async fn critical_actions_need_the_node_2fa_or_wait_72_hours() {
     act(&sh, "enable_node_2fa", serde_json::json!({ "code": code(now - 30) })).unwrap();
     assert!(status(&sh, now).get("bandeau").is_none(), "bandeau retiré");
     assert!(act(&sh, "regenerate_totp", with_proof(&sh, now, serde_json::json!({ "code 2FA": "000000" }))).is_err());
+    // Saisies qui ne peuvent pas être un code : refusées sans compter.
+    for bad in ["12345", "abcdef", "1234567"] {
+        let e = act(&sh, "disable_node_2fa", serde_json::json!({ "code 2FA": bad })).unwrap_err();
+        assert!(e.contains("6 chiffres"), "{e}");
+    }
+    for _ in 0..6 {
+        assert!(act(&sh, "enable_node_2fa", serde_json::json!({ "code": "" })).unwrap_err().contains("6 chiffres"));
+    }
+    assert_eq!(sh.node2fa.lock().unwrap().code_failures, 1, "seul le code 000000 a compté");
     // 5 codes faux de suite : codes refusés 15 min, même justes ; le champ
     // laisse place à une explication, l'action différée reste possible.
     for left in (1..4).rev() {
