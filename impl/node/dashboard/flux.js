@@ -236,7 +236,7 @@ function topPartners(m, parts, host, stale) {
     // (`protocols.mesures-flux#joignabilite`).
     const idle = (x) => ({ ...x, rate_up: 0, rate_down: 0 });
     if (p.off) {
-      p.badge = [p.badge, T("flux.offline")].filter(Boolean).join(" · ");
+      p.badge = [p.badge, p.checking ? T("flux.checking") : T("flux.offline")].filter(Boolean).join(" · ");
       p.flow = idle(p.flow);
     }
     const f = p.flow || {};
@@ -301,6 +301,7 @@ function connectorModel(d) {
         tr("mes fragments") + " " + blocks(p.fragments),
       ],
       off: p.reachable === false,
+      checking: p.checking,
       details: [[tr("Nœud"), p.node_id], [tr("Empreinte"), p.fingerprint || "—"], [tr("Pays"), p.country || "—"], [tr("Latence nœud"), ms(p.latency_ms)], [tr("Latence connecteur"), p.connector_latency_ms ? ms(p.connector_latency_ms) + " — " + when(p.connector_latency_at) : tr("jamais mesurée")], [tr("Mes fragments"), blocks(p.fragments)]],
       charts: [p.fragments_history && { title: tr("Mes fragments"), cap: p.fragments_history }].filter(Boolean),
       volume: (p.up_24h || 0) + (p.down_24h || 0) + ((p.direct && p.direct.up_24h) || 0) + ((p.direct && p.direct.down_24h) || 0),

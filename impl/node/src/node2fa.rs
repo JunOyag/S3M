@@ -49,6 +49,9 @@ pub enum CodeError {
     /// Essais restants avant blocage.
     #[error("code 2FA invalide ou déjà utilisé (vérifiez l'heure du téléphone) : {0} essai(s) restant(s)")]
     Wrong(u32),
+    /// Pas un code (champ vide, faute de frappe) : essai non compté.
+    #[error("{}", s3m_protocol::code_2fa::TOTP_EXPECTED)]
+    Malformed,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -68,13 +71,9 @@ impl State {
 
     /// Code TOTP valide (±1 pas), jamais deux fois le même pas.
     pub fn check(&mut self, secret: &[u8; 20], code: &str, now: u64) -> bool {
-        let code = code.trim();
-        let Ok(c) = code.parse::<u32>() else {
+        let Some(c) = s3m_protocol::code_2fa::totp(code).and_then(|c| c.parse::<u32>().ok()) else {
             return false;
         };
-        if code.len() != 6 {
-            return false;
-        }
         let step = now / crate::admin::TOTP_STEP;
         match [step.wrapping_sub(1), step, step + 1]
             .into_iter()
@@ -94,11 +93,15 @@ impl State {
     }
 
     /// [`Self::check`] avec essais comptés : pendant un blocage, même un
-    /// code juste est refusé. L'appelant enregistre l'état.
+    /// code juste est refusé. Une saisie qui n'est pas un code ne compte
+    /// pas. L'appelant enregistre l'état.
     pub fn try_code(&mut self, secret: &[u8; 20], code: &str, now: u64) -> Result<(), CodeError> {
         use s3m_protocol::phrase_proof::{LOCK_S, MAX_FAILURES};
         if let Some(min) = self.code_locked(now) {
             return Err(CodeError::Locked(min));
+        }
+        if s3m_protocol::code_2fa::totp(code).is_none() {
+            return Err(CodeError::Malformed);
         }
         if self.check(secret, code, now) {
             self.code_failures = 0;
@@ -193,6 +196,8 @@ pub fn add_code_fields(v: &mut Value, critical: &dyn Fn(&str) -> bool, enabled: 
                 }
                 let types = m.entry("types").or_insert_with(|| json!({}));
                 types["code 2FA"] = json!("secret");
+                let formats = m.entry("formats").or_insert_with(|| json!({}));
+                formats["code 2FA"] = s3m_protocol::code_2fa::format(false, true);
                 let aide = m.entry("aide").or_insert_with(|| json!({}));
                 aide["code 2FA"] = json!(if enabled {
                     "Code à 6 chiffres de votre application d'authentification : exécution immédiate. Vide : exécution dans 72 h, annulable."

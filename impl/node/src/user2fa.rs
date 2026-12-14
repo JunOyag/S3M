@@ -83,7 +83,7 @@ pub fn recovery_hash(code: &str) -> [u8; 32] {
 /// Code TOTP valide pour `secret` (pas courant ± 1, postérieur à
 /// `last_step`) : rend le pas accepté.
 pub fn totp_step(secret: &[u8], code: &str, last_step: u64, now: u64) -> Option<u64> {
-    let c: u32 = code.trim().parse().ok().filter(|_| code.trim().len() == 6)?;
+    let c: u32 = s3m_protocol::code_2fa::totp(code)?.parse().ok()?;
     let step = now / TOTP_STEP;
     [step.saturating_sub(1), step, step + 1]
         .into_iter()
@@ -121,7 +121,8 @@ impl TwoFa {
     /// Vérifie un code TOTP ou de secours (consommé). 5 codes faux de suite
     /// bloquent les codes TOTP 15 min (`RateLimited`) ; un code de secours,
     /// trop long pour être deviné, reste accepté : un voleur de la phrase ne
-    /// peut pas bloquer la victime. Un code vide (demande sans code) ne
+    /// peut pas bloquer la victime. Une saisie qui n'est pas un code à 6
+    /// chiffres (vide, faute de frappe, code de secours mal recopié) ne
     /// compte pas comme un essai.
     pub fn verify(&mut self, code: &str, now: u64) -> Result<(), Refusal> {
         use s3m_protocol::phrase_proof::{LOCK_S, MAX_FAILURES};
@@ -136,6 +137,8 @@ impl TwoFa {
             return Err(Refusal::RateLimited);
         } else if let Some(s) = hex::decode(&self.secret).ok().and_then(|k| totp_step(&k, code, self.last_step, now)) {
             self.last_step = s;
+        } else if s3m_protocol::code_2fa::totp(code).is_none() {
+            return Err(Refusal::Unauthorized);
         } else {
             self.failures += 1;
             if self.failures < MAX_FAILURES {
