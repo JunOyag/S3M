@@ -113,7 +113,7 @@ function flowCharts(f) {
 
 // Vue du Nœud : total ou part d'un Utilisateur (`usage`).
 function nodeModel(d) {
-  const m = { selector: { users: d.users || [], current: d.user }, middle: !!d.user, devices: [], hosts: [], partners: [], rescue: null, links: [], table: d.devices || [] };
+  const m = { selector: { users: d.users || [], current: d.user }, devices: [], hosts: [], partners: [], rescue: null, links: [], table: d.devices || [] };
   const total = !d.user;
   // Appareils : un par appareil pour un Utilisateur, une carte en total.
   if (total) {
@@ -282,7 +282,7 @@ function sumFlows(list) {
 
 // Vue du Connecteur (`usage` du Connecteur, `protocols.mesures-flux#connecteur`).
 function connectorModel(d) {
-  const m = { selector: null, middle: true, devices: [], hosts: [], partners: [], rescue: null, links: [], table: null };
+  const m = { selector: null, devices: [], hosts: [], partners: [], rescue: null, links: [], table: null };
   const c = d.connector || {};
   const z = c.emergency || {};
   m.devices.push({
@@ -420,12 +420,11 @@ const LANE_CHIP = 30;
 const LANE = 11;
 let lanes = { top: [], bottom: [], gap: LANE };
 
-// Vue d'un Utilisateur (`model.middle`) : appareils à gauche, partenaires et
-// Nœuds de secours au milieu, Nœud hôte à droite ; les liaisons appareil ↔
-// Nœud hôte contournent le milieu, par-dessus (premier Nœud hôte) ou
-// par-dessous (second, pendant un déménagement). Vue en total : appareils,
-// Nœud, partenaires, de gauche à droite. Dans les deux cas, aucun flux n'en
-// croise un autre ni ne passe sous une carte.
+// Même disposition partout (Connecteur, Nœud en total ou pour un
+// Utilisateur) : appareils à gauche, partenaires et Nœuds de secours au
+// milieu, Nœud hôte à droite ; les liaisons appareil ↔ Nœud hôte contournent
+// le milieu, par-dessus (premier Nœud hôte) ou par-dessous (second, pendant un
+// déménagement). Aucun flux n'en croise un autre ni ne passe sous une carte.
 function render() {
   const cols = document.getElementById("cols");
   const focus = document.activeElement && document.activeElement.dataset ? document.activeElement.dataset.key : null;
@@ -435,18 +434,15 @@ function render() {
     const i = model.hosts.findIndex((h) => !h.off);
     groups[i < 0 ? n - 1 : i].push(model.rescue);
   }
-  cols.className = model.middle ? "middle" : "total";
   cols.replaceChildren(cell(1, "1 / span " + n, model.devices, true));
   model.hosts.forEach((h, i) => {
-    cols.append(cell(model.middle ? 2 : 3, i + 1, groups[i]), cell(model.middle ? 3 : 2, i + 1, [h], true));
+    cols.append(cell(2, i + 1, groups[i]), cell(3, i + 1, [h], true));
   });
   lanes = { top: [], bottom: [], gap: LANE };
-  if (model.middle) {
-    const order = (l) => model.devices.findIndex((c) => c.key === l.from);
-    for (const l of shownLinks().filter((x) => isLane(x))) (l.to === model.hosts[0].key ? lanes.top : lanes.bottom).push(l);
-    lanes.top.sort((a, b) => order(a) - order(b));
-    if ([...lanes.top, ...lanes.bottom].some((l) => l.chip)) lanes.gap = LANE_CHIP;
-  }
+  const order = (l) => model.devices.findIndex((c) => c.key === l.from);
+  for (const l of shownLinks().filter((x) => isLane(x))) (l.to === model.hosts[0].key ? lanes.top : lanes.bottom).push(l);
+  lanes.top.sort((a, b) => order(a) - order(b));
+  if ([...lanes.top, ...lanes.bottom].some((l) => l.chip)) lanes.gap = LANE_CHIP;
   const room = (list) => (list.length ? list.length * lanes.gap + 14 : 0) + "px";
   cols.style.paddingTop = room(lanes.top);
   cols.style.paddingBottom = room(lanes.bottom);
@@ -468,7 +464,7 @@ function cardByKey(key) {
 
 // Liaison entre un appareil et un Nœud hôte, partenaires entre les deux.
 function isLane(l) {
-  return model.middle && l.from.startsWith("device:") && l.to.startsWith("host:");
+  return l.from.startsWith("device:") && l.to.startsWith("host:");
 }
 
 // Un lien n'est tracé que si ses deux bouts répondent, sauf en pointillés.
@@ -601,8 +597,7 @@ function drawLinks() {
     svg.append(hit);
     if (l.chip) {
       const c = el("div", "chip" + (dim ? " dim" : ""));
-      if (isLane(l)) c.textContent = linkText(l).join(" · ");
-      else for (const line of linkText(l)) c.append(el("div", null, line));
+      c.textContent = linkText(l).join(" · ");
       c.addEventListener("click", () => open(l.key));
       stageEl.append(c);
       c.style.left = cx - c.offsetWidth / 2 + "px";
