@@ -86,6 +86,9 @@ async function call(nom, body) {
     method: "POST",
     headers: { Authorization: "Bearer " + token, "Content-Type": "application/json" },
     body: JSON.stringify(body || {}),
+  }).catch(() => {
+    // Aucune réponse : S3m est arrêté ou redémarre (l'explorateur réessaie).
+    throw new Error("● S3m arrêté — nouvelle tentative…");
   });
   if (!r.ok) throw new Error((await r.text()) || r.statusText);
   return r.json().catch(() => ({}));
@@ -377,8 +380,17 @@ const writableEntry = (e) => !version && !e["lecture seule"];
 
 function open(e) {
   if (e["dossier"]) return load(e.path);
-  if (e["indisponible"]) return status("Fichier indisponible hors ligne : votre Nœud et ses partenaires sont injoignables, et ce fichier n'est pas sur cet appareil.", true);
-  download(e.path, e["taille"]);
+  if (kindOf(e.path)) return preview(e);
+  save(e);
+}
+
+function offline(e) {
+  if (e["indisponible"]) status("Fichier indisponible hors ligne : votre Nœud et ses partenaires sont injoignables, et ce fichier n'est pas sur cet appareil.", true);
+  return !!e["indisponible"];
+}
+
+function save(e) {
+  if (!offline(e)) download(e.path, e["taille"]);
 }
 
 function selectClick(ev, e) {
@@ -533,7 +545,7 @@ function rows() {
       t.title = "Encore protégé par votre ancienne clé, compromise : rechiffrez-le (menu ⋯)";
       name.appendChild(t);
     }
-    tr.title = e["dossier"] ? "Double-clic : ouvrir" : "Double-clic : télécharger";
+    tr.title = e["dossier"] ? "Double-clic : ouvrir" : kindOf(path) ? "Double-clic : afficher" : "Double-clic : télécharger";
     tr.addEventListener("click", (ev) => selectClick(ev, e));
     tr.addEventListener("dblclick", () => open(e));
     tr.addEventListener("keydown", (ev) => {
@@ -549,7 +561,7 @@ function rows() {
     // Actions rapides (ligne survolée ou sélectionnée).
     const qa = el("span", undefined, "quick");
     if (writableEntry(e)) qa.appendChild(quick("Partager", "share", () => share(path)));
-    if (!e["dossier"]) qa.appendChild(quick("Télécharger", "down", () => open(e)));
+    if (!e["dossier"]) qa.appendChild(quick("Télécharger", "down", () => save(e)));
     if (writableEntry(e)) qa.appendChild(quick("Renommer", "edit", () => rename(path)));
     if (!version)
       qa.appendChild(quick(e["favori"] ? "Retirer des favoris" : "Ajouter aux favoris", "star", () => favorite(e), e["favori"] ? "#e0a800" : undefined));
@@ -670,7 +682,10 @@ function menuItems(e) {
   const items = [];
   const btn = (label, fn, cls) => items.push({ label, fn, cls });
   if (e["dossier"]) btn("Ouvrir", () => load(path));
-  else btn("Télécharger", () => open(e));
+  else {
+    if (kindOf(path)) btn("Afficher", () => preview(e));
+    btn("Télécharger", () => save(e));
+  }
   if (version) {
     btn("Restaurer cette version", () => restore(path, version, versionLabel));
     return items;
@@ -1194,19 +1209,32 @@ async function editShares(path) {
   }
 }
 
-async function download(path, total) {
-  busy++;
+// Contenu d'un fichier, morceau par morceau. `o` : `version`, `view`
+// (affichage, pas téléchargement), `max` (octets voulus), `on(lus)` avant
+// chaque morceau, qui arrête la lecture en rendant `false` (résultat : null).
+async function readFile(path, o) {
   const parts = [];
   let off = 0;
+  for (;;) {
+    if (o.on(off) === false) return null;
+    const q = { chemin: path, offset: off };
+    if (o.version) q.version = o.version;
+    if (o.view) q["affichage"] = true;
+    const r = await call("explorer_read", q);
+    const b = fromHex(r["données"] || "");
+    parts.push(b);
+    off += b.length;
+    if (r["fin"] || !b.length || (o.max && off >= o.max)) return o.on(off) === false ? null : parts;
+  }
+}
+
+async function download(path, total, v = version) {
+  busy++;
   try {
-    for (;;) {
-      status(total ? T("explorer.downloading_pct", { name: base(path), p: Math.round((100 * off) / total) }) : T("explorer.downloading", { name: base(path) }));
-      const r = await call("explorer_read", version ? { chemin: path, offset: off, version } : { chemin: path, offset: off });
-      const b = fromHex(r["données"] || "");
-      parts.push(b);
-      off += b.length;
-      if (r["fin"] || !b.length) break;
-    }
+    const parts = await readFile(path, {
+      version: v,
+      on: (off) => status(total ? T("explorer.downloading_pct", { name: base(path), p: Math.min(100, Math.round((100 * off) / total)) }) : T("explorer.downloading", { name: base(path) })),
+    });
     const a = el("a");
     a.href = URL.createObjectURL(new Blob(parts));
     a.download = base(path);
@@ -1225,6 +1253,191 @@ async function download(path, total) {
     busy--;
   }
 }
+
+// ------------------------------------------------------------ affichage d'un fichier
+
+// Types affichés dans la page, par extension. Le type MIME vient d'ici,
+// jamais du fichier : HTML et SVG sont montrés en texte, sinon leurs scripts
+// agiraient avec les droits du tableau de bord.
+const MIME = {
+  image: { jpg: "jpeg", jpeg: "jpeg", jfif: "jpeg", png: "png", gif: "gif", webp: "webp", avif: "avif", bmp: "bmp", ico: "x-icon" },
+  audio: { mp3: "mpeg", m4a: "mp4", aac: "aac", wav: "wav", ogg: "ogg", oga: "ogg", opus: "ogg", flac: "flac", weba: "webm" },
+  video: { mp4: "mp4", m4v: "mp4", mov: "mp4", webm: "webm", ogv: "ogg" },
+};
+const TEXT = new Set(
+  ("txt text md markdown rst adoc csv tsv json jsonl json5 ndjson geojson log ini cfg conf config toml yaml yml xml xsl xsd svg html htm xhtml css scss sass less " +
+    "js mjs cjs jsx ts mts cts tsx vue svelte py rs go java kt kts scala c h cc cpp cxx hpp cs fs vb swift m mm rb php pl lua r jl dart ex exs erl hs clj sql graphql gql proto fbs " +
+    "sh bash zsh fish ps1 psm1 bat cmd env properties gradle cmake mk makefile dockerfile gitignore gitattributes editorconfig lock tex bib srt vtt ass diff patch ics vcf eml asc pem crt csr pub").split(" "),
+);
+// Texte : début du fichier seulement. Autres types, entiers : confirmation
+// au-delà de cette taille (octets), tout passe par la mémoire du navigateur.
+const TEXT_MAX = 2 * 1024 * 1024;
+const VIEW_ASK = 100 * 1024 * 1024;
+
+function kindOf(path) {
+  const n = base(path).toLowerCase();
+  const dot = n.lastIndexOf(".");
+  // Sans extension (« LICENSE », « .env ») : texte, vérifié à la lecture.
+  if (dot < 0) return "text";
+  const ext = n.slice(dot + 1);
+  if (ext === "pdf") return "pdf";
+  for (const k in MIME) if (Object.hasOwn(MIME[k], ext)) return k;
+  return TEXT.has(ext) || dot === 0 ? "text" : null;
+}
+
+// Texte décodé, ou null si le contenu n'en est pas un.
+function decodeText(bytes, cut) {
+  const utf16 = bytes[0] === 0xff && bytes[1] === 0xfe ? "utf-16le" : bytes[0] === 0xfe && bytes[1] === 0xff ? "utf-16be" : null;
+  if (utf16) return new TextDecoder(utf16).decode(bytes);
+  if (bytes.subarray(0, 8192).includes(0)) return null;
+  try {
+    // Fichier coupé : dernier caractère incomplet admis.
+    return new TextDecoder("utf-8", { fatal: true }).decode(bytes, { stream: cut });
+  } catch (_) {
+    return new TextDecoder("windows-1252").decode(bytes);
+  }
+}
+
+// Affichage en cours : un nouveau, ou la fermeture, arrête la lecture du
+// précédent.
+let viewing = 0;
+let viewUrl = null;
+function viewReset() {
+  viewing++;
+  $("viewbody").replaceChildren();
+  $("viewtools").replaceChildren();
+  $("viewnote").hidden = true;
+  if (viewUrl) URL.revokeObjectURL(viewUrl);
+  viewUrl = null;
+}
+
+// `e` : élément de la liste (ou { path, taille }) ; `v` : version lue.
+async function preview(e, v = version) {
+  if (offline(e)) return;
+  const path = e.path;
+  const kind = kindOf(path);
+  const total = e["taille"] || 0;
+  if (kind !== "text" && total > VIEW_ASK && !(await uiConfirm("Gros fichier", T("explorer.view_big", { name: base(path), size: size(total) }), "Afficher"))) return;
+  viewReset();
+  const mine = viewing;
+  const body = $("viewbody");
+  const msg = (text, cls) => body.replaceChildren(el("p", text, "msg " + (cls || "muted")));
+  $("viewname").textContent = base(path);
+  $("viewname").title = path;
+  $("viewdown").onclick = () => download(path, total, v);
+  if (!$("view").open) $("view").showModal();
+  // Pas sur un bouton : Entrée, qui vient d'ouvrir le fichier, l'activerait.
+  body.focus();
+  if (kind === "image") imageNav(e, v);
+  let parts;
+  try {
+    parts = await readFile(path, {
+      version: v,
+      view: true,
+      max: kind === "text" ? TEXT_MAX : 0,
+      on: (off) => {
+        if (viewing !== mine) return false;
+        msg(total ? T("explorer.view_loading_pct", { p: Math.min(100, Math.round((100 * off) / total)) }) : "Chargement…");
+      },
+    });
+  } catch (x) {
+    if (viewing === mine) msg(x.message, "dlg-err");
+    return;
+  }
+  if (!parts) return;
+  const unreadable = () => {
+    if (viewing === mine) msg("Ce fichier ne peut pas être affiché ici. Téléchargez-le pour l'ouvrir avec son application.");
+  };
+  if (kind === "text") {
+    const bytes = new Uint8Array(await new Blob(parts).arrayBuffer());
+    if (viewing !== mine) return;
+    const cut = bytes.length < total;
+    const text = decodeText(bytes, cut);
+    if (text === null) return unreadable();
+    const t = el("textarea");
+    t.readOnly = true;
+    t.spellcheck = false;
+    t.value = text;
+    t.setAttribute("aria-label", base(path));
+    body.replaceChildren(t);
+    t.setSelectionRange(0, 0);
+    t.focus();
+    if (cut) {
+      $("viewnote").textContent = T("explorer.view_cut", { size: size(bytes.length), total: size(total) });
+      $("viewnote").hidden = false;
+    }
+    return;
+  }
+  if (kind === "pdf" && !String.fromCharCode(...(parts[0] || []).slice(0, 1024)).includes("%PDF-")) return unreadable();
+  const ext = path.slice(path.lastIndexOf(".") + 1).toLowerCase();
+  viewUrl = URL.createObjectURL(new Blob(parts, { type: kind === "pdf" ? "application/pdf" : kind + "/" + MIME[kind][ext] }));
+  const x = el(kind === "image" ? "img" : kind === "pdf" ? "iframe" : kind);
+  if (kind === "image") {
+    x.alt = base(path);
+    x.className = "fit";
+    x.onload = () => viewing === mine && zoomTools(x);
+  } else if (kind === "pdf") x.title = base(path);
+  else x.controls = x.autoplay = true;
+  if (kind !== "pdf") x.onerror = unreadable;
+  x.src = viewUrl;
+  body.replaceChildren(x);
+}
+
+// Image précédente ou suivante du dossier affiché.
+let viewStep = null;
+function imageNav(e, v) {
+  const list = v === version ? entries.filter((x) => !x["dossier"] && !x["indisponible"] && kindOf(x.path) === "image") : [];
+  const i = list.findIndex((x) => x.path === e.path);
+  viewStep = (d) => i >= 0 && list[i + d] && preview(list[i + d], v);
+  if (i < 0 || list.length < 2) return;
+  for (const [d, sign, label] of [[-1, "‹", "Image précédente"], [1, "›", "Image suivante"]]) {
+    const b = toolButton(sign, label, () => viewStep(d));
+    b.disabled = !list[i + d];
+  }
+}
+
+function toolButton(text, label, fn) {
+  const b = el("button", text, "icon-btn");
+  b.type = "button";
+  b.title = label;
+  b.setAttribute("aria-label", label);
+  b.addEventListener("click", fn);
+  $("viewtools").appendChild(b);
+  return b;
+}
+
+// Image : ajustée à la fenêtre (sans agrandir), ou à l'échelle choisie.
+let viewZoom = null;
+function zoomTools(img) {
+  const set = (k) => {
+    const fit = k === null;
+    img.classList.toggle("fit", fit);
+    img.classList.toggle("big", !fit);
+    img.style.width = fit ? "" : Math.round(img.naturalWidth * k) + "px";
+  };
+  viewZoom = (f) => {
+    if (f === null) return set(null);
+    const k = img.naturalWidth ? img.clientWidth / img.naturalWidth : 1;
+    set(Math.min(16, Math.max(0.05, k * f)));
+  };
+  img.addEventListener("click", () => set(img.classList.contains("fit") ? 1 : null));
+  toolButton("−", "Réduire", () => viewZoom(1 / 1.25));
+  toolButton("+", "Agrandir", () => viewZoom(1.25));
+  toolButton("⤢", "Ajuster à la fenêtre", () => viewZoom(null));
+}
+
+$("viewclose").addEventListener("click", () => $("view").close());
+$("view").addEventListener("close", () => {
+  viewStep = viewZoom = null;
+  viewReset();
+});
+$("view").addEventListener("keydown", (ev) => {
+  if (ev.ctrlKey || ev.metaKey || ev.altKey || !$("viewbody").querySelector("img")) return;
+  if (ev.key === "ArrowLeft") viewStep(-1);
+  else if (ev.key === "ArrowRight") viewStep(1);
+  else if (viewZoom && (ev.key === "+" || ev.key === "-")) viewZoom(ev.key === "+" ? 1.25 : 1 / 1.25);
+  else if (viewZoom && ev.key === "0") viewZoom(null);
+});
 
 // Téléchargement de tous les fichiers sélectionnés (un par un).
 async function downloadMany() {
@@ -1377,7 +1590,7 @@ $("selkeep").addEventListener("click", () => keep([...selected], true));
 $("selfree").addEventListener("click", () => freeSpace([...selected]));
 $("seldownload").addEventListener("click", downloadMany);
 document.addEventListener("keydown", (ev) => {
-  if ($("dlg").open || ev.target.closest("input, textarea")) return;
+  if ($("dlg").open || $("view").open || ev.target.closest("input, textarea")) return;
   if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === "a") {
     ev.preventDefault();
     selected = new Set(entries.map((e) => e.path));
@@ -1426,6 +1639,8 @@ async function versionsOf(path, isDir) {
     path === "/" ? "Historique des versions : mon espace" : T("explorer.history_of", { name: base(path) }),
     (f) => {
       f.appendChild(el("p", T("explorer.versions_kept", { n: r["conservation (jours)"] || 0 }), "muted"));
+      // Nœud injoignable : dernière liste connue de cet appareil.
+      if (r["hors ligne"]) f.appendChild(el("p", T("explorer.versions_offline", { date: when(r["relevées le"]) })));
       const list = r["versions"] || [];
       if (!list.length) f.appendChild(el("p", "Aucune version passée."));
       const days = [];
@@ -1455,7 +1670,7 @@ async function versionsOf(path, isDir) {
             tr.appendChild(el("td", num(v["suppressions"]), "num"));
             tr.appendChild(el("td", num(v["modifications"]), "num"));
           } else {
-            tr.appendChild(el("td", size(v["taille"] || 0), "num"));
+            tr.appendChild(el("td", v["indisponible"] ? "—" : size(v["taille"] || 0), "num"));
           }
           const td = el("td", undefined, "acts");
           const add = (txt, fn) => {
@@ -1468,14 +1683,13 @@ async function versionsOf(path, isDir) {
             td.appendChild(b);
           };
           const label = when(v["du"]);
-          if (!v["actuelle"]) {
+          if (v["indisponible"]) td.appendChild(el("span", "Lisible au retour de votre Nœud", "muted"));
+          else if (!v["actuelle"]) {
             if (isDir) add("Parcourir", () => browse(v["version"], label, path));
-            else
-              add("Télécharger", () => {
-                const keepVersion = version;
-                version = v["version"];
-                download(path, v["taille"]).finally(() => (version = keepVersion));
-              });
+            else {
+              if (kindOf(path)) add("Afficher", () => preview({ path, taille: v["taille"] }, v["version"]));
+              add("Télécharger", () => download(path, v["taille"], v["version"]));
+            }
             if (path !== "/") add("Restaurer", () => restore(path, v["version"], label));
           }
           tr.appendChild(td);

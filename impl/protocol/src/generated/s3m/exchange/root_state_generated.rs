@@ -32,6 +32,7 @@ impl<'a> RootState<'a> {
   pub const VT_CURRENT_ROOT_SEAL: flatbuffers::VOffsetT = 12;
   pub const VT_ALERT: flatbuffers::VOffsetT = 14;
   pub const VT_APPROVED_ROOT: flatbuffers::VOffsetT = 16;
+  pub const VT_HELD_APPROVED: flatbuffers::VOffsetT = 18;
 
   #[inline]
   pub unsafe fn init_from_table(table: flatbuffers::Table<'a>) -> Self {
@@ -49,6 +50,7 @@ impl<'a> RootState<'a> {
     if let Some(x) = args.alert { builder.add_alert(x); }
     if let Some(x) = args.current_root_seal { builder.add_current_root_seal(x); }
     if let Some(x) = args.current_root { builder.add_current_root(x); }
+    builder.add_held_approved(args.held_approved);
     builder.add_committed(args.committed);
     builder.finish()
   }
@@ -103,6 +105,13 @@ impl<'a> RootState<'a> {
     // which contains a valid value in this slot
     unsafe { self._tab.get::<flatbuffers::ForwardsUOffset<flatbuffers::Vector<'a, u8>>>(RootState::VT_APPROVED_ROOT, None)}
   }
+  #[inline]
+  pub fn held_approved(&self) -> bool {
+    // Safety:
+    // Created from valid Table for this object
+    // which contains a valid value in this slot
+    unsafe { self._tab.get::<bool>(RootState::VT_HELD_APPROVED, Some(false)).unwrap()}
+  }
 }
 
 impl flatbuffers::Verifiable for RootState<'_> {
@@ -119,6 +128,7 @@ impl flatbuffers::Verifiable for RootState<'_> {
      .visit_field::<flatbuffers::ForwardsUOffset<flatbuffers::Vector<'_, u8>>>("current_root_seal", Self::VT_CURRENT_ROOT_SEAL, false)?
      .visit_field::<flatbuffers::ForwardsUOffset<MassChangeAlert>>("alert", Self::VT_ALERT, false)?
      .visit_field::<flatbuffers::ForwardsUOffset<flatbuffers::Vector<'_, u8>>>("approved_root", Self::VT_APPROVED_ROOT, false)?
+     .visit_field::<bool>("held_approved", Self::VT_HELD_APPROVED, false)?
      .finish();
     Ok(())
   }
@@ -131,6 +141,7 @@ pub struct RootStateArgs<'a> {
     pub current_root_seal: Option<flatbuffers::WIPOffset<flatbuffers::Vector<'a, u8>>>,
     pub alert: Option<flatbuffers::WIPOffset<MassChangeAlert<'a>>>,
     pub approved_root: Option<flatbuffers::WIPOffset<flatbuffers::Vector<'a, u8>>>,
+    pub held_approved: bool,
 }
 impl<'a> Default for RootStateArgs<'a> {
   #[inline]
@@ -143,6 +154,7 @@ impl<'a> Default for RootStateArgs<'a> {
       current_root_seal: None,
       alert: None,
       approved_root: None,
+      held_approved: false,
     }
   }
 }
@@ -181,6 +193,10 @@ impl<'a: 'b, 'b> RootStateBuilder<'a, 'b> {
     self.fbb_.push_slot_always::<flatbuffers::WIPOffset<_>>(RootState::VT_APPROVED_ROOT, approved_root);
   }
   #[inline]
+  pub fn add_held_approved(&mut self, held_approved: bool) {
+    self.fbb_.push_slot::<bool>(RootState::VT_HELD_APPROVED, held_approved, false);
+  }
+  #[inline]
   pub fn new(_fbb: &'b mut flatbuffers::FlatBufferBuilder<'a>) -> RootStateBuilder<'a, 'b> {
     let start = _fbb.start_table();
     RootStateBuilder {
@@ -205,6 +221,7 @@ impl core::fmt::Debug for RootState<'_> {
       ds.field("current_root_seal", &self.current_root_seal());
       ds.field("alert", &self.alert());
       ds.field("approved_root", &self.approved_root());
+      ds.field("held_approved", &self.held_approved());
       ds.finish()
   }
 }

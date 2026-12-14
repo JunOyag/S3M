@@ -302,8 +302,8 @@ entries:
       - console_lang::console_texts_are_english_by_default_and_follow_the_lang_option
       - app_lang::app_language_comes_from_the_option_then_the_file_then_the_first_launch_dialog
       - app_lang::dashboard_default_is_the_wizard_choice_else_the_app_language
-      - free_dispersed::a_file_is_freed_only_once_every_block_is_held_and_dispersed
-      - free_dispersed::freeing_keeps_a_file_until_the_node_has_dispersed_it
+      - free_dispersed::a_file_is_freed_only_when_every_block_has_two_copies
+      - free_dispersed::a_received_file_is_freed_while_its_encrypted_copy_stays_here
       - console_lang::node_console_is_english_by_default_and_follows_the_lang_option
       - console_lang::node_dashboard_defaults_to_english
     notes: >-
@@ -761,6 +761,8 @@ entries:
       - access_choice::web_access_needs_neither_drive_nor_folder
       - folder_sync::changes_are_read_after_two_quiet_seconds
       - cloud_folder::folder_shows_placeholders_hydrates_and_records_local_changes
+      - cloud_folder::a_folder_deleted_elsewhere_leaves_the_disk_and_comes_back_when_undone
+      - drive::a_whole_folder_is_removed_at_once_and_counts_as_a_new_revision
     notes: >-
       Révision du 2026-12-10 : #mode-web (daemon::access_mode « web », setup::parse_access / access_form ; moteur de fichiers et cache sans montage ni dossier, accès prêt dès le démarrage).
       Moteur (access.rs, drive.rs : vue fusionnée distant + modifications
@@ -846,6 +848,9 @@ entries:
       - emergency::deposits_need_a_bound_vdf_identity_and_respect_the_reserve
       - emergency::release_replay_is_refused_and_forgotten_deposits_are_purged
       - emergency::reserve_is_sized_from_the_rate_of_the_total_volume_and_rebuilt_from_storage
+      - drive::a_change_made_during_the_emergency_deposit_is_not_lost
+      - drive::a_deposited_file_is_freed_and_only_its_encrypted_blocks_stay
+      - drive::a_freed_file_can_be_edited_and_a_damaged_deposit_frees_nothing
       - emergency::deposit_fetch_and_release_against_a_real_partner
       - drive::emergency_tree_is_built_offline_and_committed_unchanged_on_return
       - drive::a_later_change_supersedes_the_emergency_tree
@@ -1726,6 +1731,12 @@ entries:
       - mass_change::a_deleted_folder_counts_with_its_content_and_a_moved_one_does_not
       - mass_change::small_batches_add_up_to_a_mass_change
       - mass_change::batches_add_up_within_the_window
+      - mass_change::a_mass_change_is_held_while_the_node_is_away
+      - mass_change::a_mass_deletion_is_held_within_seconds_without_waiting_for_the_sync
+      - mass_change::a_held_change_is_not_sent_when_the_lock_is_only_lifted_and_can_be_undone
+      - mass_change::only_an_approval_is_announced_to_the_origin_device
+      - drive::pending_changes_are_reverted_and_new_files_are_kept
+      - mass_change::the_version_history_stays_readable_while_the_node_is_away
     notes: >-
       node : historique des racines (exchange.rs, ListRoots / PurgeRoots,
       conservation history_days). connector : blocs remplacés gardés

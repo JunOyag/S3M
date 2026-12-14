@@ -471,8 +471,9 @@ d'attachement renouvelée ».
 
 Ergonomie (ajout du 2026-11-27) :
 
-- **Ouvrir** : double-clic (ou Entrée) ouvre un dossier ou télécharge un
-  fichier ; une ligne fixe « Dossier parent » est en tête, sauf à la racine.
+- **Ouvrir** : double-clic (ou Entrée) ouvre un dossier ou affiche un
+  fichier ([ci-dessous](#affichage-fichier)), sinon le télécharge ; une ligne
+  fixe « Dossier parent » est en tête, sauf à la racine.
 - **Pagination** : 10, 50 ou 100 lignes par page, ou un autre nombre
   (mémorisé), avec numéro de page.
 - **Sélection** : clic (un élément), Ctrl+clic (ajout unitaire), Maj+clic
@@ -495,6 +496,29 @@ Ergonomie (ajout du 2026-11-27) :
   plus celles du navigateur. Entrée valide (Échap annule) ; une erreur
   s'affiche dans la fenêtre.
 - **Page** : son titre porte le pseudo de l'identité.
+
+#### Affichage d'un fichier {: #affichage-fichier }
+
+Ajout du 2026-12-14. Le fichier s'affiche dans l'Explorateur sans être
+enregistré sur le disque : lu par morceaux comme un téléchargement, gardé en
+mémoire, oublié à la fermeture. Valable aussi pour une version passée
+(« Afficher » dans son historique) et pour un partage reçu.
+
+| Type | Affichage |
+|---|---|
+| images (JPEG, PNG, GIF, WebP, AVIF, BMP, ICO) | zoom, image précédente et suivante du dossier (flèches) |
+| PDF | lecteur du navigateur |
+| texte, code, CSV, JSON, journaux, fichiers sans extension | texte brut en lecture seule, 2 Mio au plus (début du fichier) ; UTF-8, UTF-16, sinon Windows-1252 |
+| son et vidéo | lecteur du navigateur, une fois le fichier entier lu |
+| autres, ou format refusé par le navigateur | téléchargement |
+
+- **Plus de 100 Mio** (hors texte) : confirmation, le fichier entier passant
+  par la mémoire du navigateur.
+- **Contenu jamais exécuté** : le type vient de l'extension, jamais du
+  fichier ; HTML et SVG sont montrés en texte. Un fichier reçu par un partage
+  ne peut donc pas agir sur le tableau de bord. La politique de contenu
+  (CSP) de l'Explorateur n'admet les données en mémoire (`blob:`) que comme
+  image, son, vidéo ou cadre PDF, jamais comme script.
 
 Nœud injoignable (ajout du 2026-11-26) : avec des partenaires en ligne, les
 fichiers absents de l'appareil sont reconstruits depuis la parité
@@ -761,21 +785,39 @@ L'écran « Flux et espace » n'existe qu'en **mode expert**, dans les deux
 tableaux de bord : en mode simple, il n'apparaît ni dans le menu ni par
 `#page=`.
 
-- **Schéma** : les acteurs sont des cartes placées en colonnes, de gauche à
-  droite :
-  - Connecteur ;
-  - Nœud hôte (deux cartes pendant une migration : « Déménagement » pour
-    l'ancien Nœud, « Emménagement » pour le nouveau) ;
-  - partenaires.
+- **Schéma** (disposition du 2026-12-14) : aucun flux n'en croise un autre ni
+  ne passe sous une carte. Pour un Utilisateur (Connecteur, ou Nœud avec un
+  Utilisateur choisi), de gauche à droite :
+  - ses appareils ;
+  - les partenaires, une ligne chacun, et les Nœuds de secours dans une carte
+    à part ;
+  - le Nœud hôte.
 
-  Les Nœuds de secours forment une carte à part, sous le Connecteur. Une
-  flèche va du Connecteur vers eux (dépôts), une autre d'eux vers le Nœud
-  hôte (récupération). Quand le Nœud hôte est injoignable, la carte
+  La liaison entre un appareil et le Nœud hôte passe au-dessus des
+  partenaires. Pendant une migration, il y a deux Nœuds hôtes, chacun avec ses
+  partenaires en face (un partenaire commun a donc deux lignes) :
+  « Déménagement » pour l'ancien, « Emménagement » pour le nouveau. La liaison
+  avec le second passe en dessous. En total (« Tous les utilisateurs »),
+  l'ordre est : appareils, Nœud, partenaires.
+
+  Les dépôts vont du Connecteur vers les Nœuds de secours, la récupération de
+  ceux-ci vers le Nœud hôte. Quand le Nœud hôte est injoignable, la carte
   montre aussi les Nœuds de secours prévus, sans dépôt pour l'instant.
+- **Motif de fond** (ajout du 2026-12-14) : chaque type de boîte a le sien,
+  répété et d'une seule couleur, celle du texte, très atténuée : ordinateurs
+  et téléphones (Connecteur), chevrons dans les deux sens (étiquette de la
+  liaison Connecteur ↔ Nœud), réseau d'hexagones (partenaires), bouées (Nœuds
+  de secours), serveurs (Nœud hôte). Plus pâle pour un acteur injoignable ;
+  absent si le système demande un contraste élevé.
+- **Ligne d'un partenaire** : nom, empreinte si la place le permet, pays, état,
+  latence et volumes sur 24 h. Nœud hôte injoignable : latence et volumes du
+  lien direct avec l'appareil. Le reste est dans l'infobulle et le détail.
 - **Liens** :
   - un trait par lien, d'épaisseur proportionnelle au débit actuel ;
   - le montant en bleu, le descendant en orange ;
-  - latence, débit et volume sur 24 h écrits sur le lien ;
+  - latence, débit et volume sur 24 h écrits sur la liaison entre un
+    appareil et le Nœud hôte (3 appareils au plus), en infobulle sur les
+    autres ;
   - un lien n'est pas tracé si l'un de ses bouts est injoignable. Seule
     exception : un Nœud hôte injoignable garde ses liens vers ses
     partenaires, en pointillés, et le Connecteur reçoit un lien direct vers
@@ -791,7 +833,11 @@ tableaux de bord : en mode simple, il n'apparaît ni dans le menu ni par
 - **Capacités** : toujours en taille et en blocs, par exemple « 320 Mio
   (5 120 blocs) ». La capacité dispersée rappelle sa cible (3 × utilisée)
   et le pourcentage atteint.
-- **Détail** : un clic sur un acteur ou un lien ouvre son panneau. On y
+- **Détail** : un clic sur un acteur ou un lien ouvre son panneau, à droite
+  du schéma sur un écran large (1 400 px), sinon en dessous. Schéma et détail
+  défilent séparément : le détail reste visible quel que soit le nombre de
+  partenaires. Une poignée règle sa taille, retenue par le navigateur. Les
+  flèches haut et bas passent d'un partenaire à l'autre. On y
   trouve ses valeurs, puis un graphique de 288 barres par mesure : une
   barre par tranche de 5 min, de −24 h à maintenant.
   - Capacité : valeur en fin de tranche.
@@ -800,17 +846,18 @@ tableaux de bord : en mode simple, il n'apparaît ni dans le menu ni par
 - **Connecteur** :
   - **carte Connecteur** : pseudo et empreinte, adresse IP et pays (vus
     par le Nœud), état (en ligne ou hors ligne), et la zone d'urgence de
-    cet appareil (utilisée, disponible) ;
-  - **carte d'un partenaire** : sa latence nœud et sa latence connecteur
+    cet appareil (utilisée, disponible ; mention « déposée chez les Nœuds de
+    secours » une fois le dépôt fait) ;
+  - **détail d'un partenaire** : sa latence nœud et sa latence connecteur
     (avec la date de la mesure), et les fragments de l'Utilisateur.
 - **Nœud** :
   - **sélecteur « Afficher pour »** : « Tous les utilisateurs » (sommes,
     par défaut) ou un Utilisateur. Un Utilisateur choisi donne le même
     schéma que son Connecteur, avec une carte par appareil. Un clic sur
     une ligne du tableau des liens le choisit aussi ;
-  - **en total**, la carte d'un partenaire montre sa capacité négociée,
+  - **en total**, le détail d'un partenaire montre sa capacité négociée,
     utilisée et disponible (remplissage). Dans la vue d'un Utilisateur,
-    elle montre ses fragments, et ces trois valeurs pour le Nœud entier,
+    il montre ses fragments, et ces trois valeurs pour le Nœud entier,
     marquées comme telles ;
   - **tableau « Liens Connecteurs »** sous le schéma : une ligne par
     appareil, regroupée par Utilisateur (Pseudo / Empreinte, adresse IP /
@@ -1144,10 +1191,11 @@ Ajout du 2026-11-27, Nœud et Connecteur :
   géolocalisation du Nœud) et date et heure
   ([dernière connexion](../05-securite/incidents-compromissions.md#nouvel-appareil)).
 - **« Toujours libérer l'espace »** (Connecteur, mode expert, Accès aux
-  fichiers) : quand plus rien n'attend d'être reçu par le Nœud ni dispersé
-  chez ses partenaires, le contenu local est libéré, sauf les éléments
-  gardés hors connexion. Rien n'est lisible sur l'appareil quand S3m ne
-  tourne pas. Révision du 2026-12-10 : l'option n'a d'effet qu'en accès
+  fichiers) : chaque fichier est libéré dès qu'il existe en
+  [deux copies](#deux-copies), que l'option correspondante soit cochée ou
+  non, sauf les éléments gardés hors connexion (révision du 2026-12-14 :
+  auparavant, seulement quand plus rien n'attendait d'être dispersé). Seuls
+  des blocs chiffrés restent sur l'appareil quand S3m ne tourne pas. Révision du 2026-12-10 : l'option n'a d'effet qu'en accès
   « Dossier synchronisé », décochée par défaut quand cet accès est choisi.
   En accès « Périphérique » ou « Web », elle est cochée, grisée et
   désactivée, avec une infobulle : seul un dossier synchronisé garde des
@@ -1162,29 +1210,39 @@ Ajout du 2026-11-27, Nœud et Connecteur :
     menu affiche « Libération de l'espace… » ; au-delà de 30 s, S3m
     quitte quand même et le signale.
   - Les fichiers dont les modifications ne sont pas encore envoyées au
-    Nœud ne peuvent pas être libérés sans perte : ils restent, et une
+    Nœud, ni [déposées chez les Nœuds de secours](../04-protocols/espace-secours.md#liberation),
+    ne peuvent pas être libérés sans perte : ils restent, et une
     notification dit combien restent lisibles jusqu'à leur envoi.
   - **Fin de session ou arrêt de Windows** : même libération, limitée
     à 4 s (Windows ne laisse que quelques secondes).
   - **Fermeture brutale** (plantage, coupure de courant) : la libération
     est faite dès le démarrage suivant de l'identité.
-- **« Libérer l'espace uniquement après dispersion totale »** (ajout du
-  2026-12-11 ; Connecteur, mode expert, Accès aux fichiers, tout accès ;
-  décochée par défaut) : un fichier ne quitte l'appareil qu'une fois tous
-  ses blocs reçus par le Nœud et dispersés chez ses partenaires, d'après
-  l'état des blocs que le Nœud rend
-  ([copie locale](../04-protocols/dispersion-transactionnelle.md#copie-locale)).
-  Tant que le Nœud détient la seule autre copie, celle de l'appareil
-  reste. La règle vaut pour toute libération : « Libérer l'espace »
-  (Synchronisation, Explorateur), libération automatique, « Toujours libérer
-  l'espace » et fermeture de S3m. Nœud injoignable : rien n'est libéré.
+- <a id="deux-copies"></a>**« Libérer l'espace seulement si le fichier
+  existe en deux copies »** (ajout du 2026-12-11 sous le nom « uniquement
+  après dispersion totale », révisé le 2026-12-14 ; Connecteur, mode expert,
+  Accès aux fichiers, tout accès ; décochée par défaut) : un fichier ne
+  quitte l'appareil que si chacun de ses blocs est dans l'un de ces cas :
+  - dispersé chez les partenaires du Nœud, d'après l'état des blocs que le
+    Nœud rend ;
+  - reçu par le Nœud, pas encore dispersé, et gardé chiffré sur l'appareil
+    ([copie locale](../04-protocols/dispersion-transactionnelle.md#copie-locale)).
+    Nœud injoignable : seuls ces blocs-là comptent ;
+  - déposé chez un Nœud de secours et gardé chiffré dans la zone d'urgence
+    ([libération d'un fichier déposé](../04-protocols/espace-secours.md#liberation)).
+
+  Ce qui quitte l'appareil est la copie lisible ; la copie chiffrée reste
+  jusqu'à la dispersion, la place n'est donc entièrement rendue qu'alors. Au-delà de
+  `Q_max`, les plus anciennes copies chiffrées sont abandonnées : un fichier
+  libéré avant n'existe alors que chez le Nœud jusqu'à sa dispersion. La
+  règle vaut pour toute libération : « Libérer l'espace » (Synchronisation,
+  Explorateur), libération automatique et fermeture de S3m.
   - Le bilan d'une libération ajoute « N fichier(s) gardé(s) en attente
-    de dispersion ».
-  - À la fermeture de S3m, une notification dit combien de fichiers pas
-    encore dispersés restent lisibles ; ils sont libérés au lancement
+    d'une deuxième copie ».
+  - À la fermeture de S3m, une notification dit combien de fichiers sans
+    deuxième copie restent lisibles ; ils sont libérés au lancement
     suivant (même règle).
-  - Une infobulle explique l'option : plus sûr, mais un fichier récent
-    reste lisible sur l'appareil quelques minutes de plus.
+  - Une infobulle explique l'option : plus sûr, mais un fichier qui vient
+    d'être modifié reste lisible jusqu'à son envoi ou son dépôt.
 - **Barre des tâches** : quand l'icône est dans la moitié droite de
   l'écran, le menu s'ouvre à gauche du curseur.
 

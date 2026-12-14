@@ -218,6 +218,10 @@ td.short{white-space:nowrap}
   .lang-switch .lang-list button:hover, .lang-switch .lang-list button[aria-selected="true"] { background: color-mix(in srgb, var(--accent) 12%, transparent); }
   svg.flag { width: 20px; height: 14px; border-radius: 2px; box-shadow: 0 0 0 1px #0002; flex: none; }
   #toasts[popover] { inset: auto 20px 20px auto; margin: 0; padding: 0; border: 0; background: transparent; overflow: visible; color: inherit; }
+  .decisions { border-top: 1px solid var(--line); padding: 12px 0; }
+  .decision { display: grid; grid-template-columns: minmax(0, 17em) minmax(0, 1fr); gap: 4px 16px; align-items: center; margin-top: 10px; }
+  .decision p { margin: 0; font-size: 13px; }
+  @media (max-width: 700px) { .decision { grid-template-columns: 1fr; } }
   .form-buttons { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
   .form-buttons > form, .form-buttons > .form-button { margin: 0; padding: 0; border: 0; }
   /* Tableaux clé / valeur : colonnes de libellés de largeur fixe, valeurs
@@ -237,8 +241,9 @@ td.short{white-space:nowrap}
   .alert-banner { border: 1px solid var(--bad); border-left: 6px solid var(--bad); background: color-mix(in srgb, var(--bad) 12%, var(--card)); border-radius: 8px; padding: 12px 16px; margin-bottom: 12px; }
   .alert-banner strong { color: var(--bad); font-size: 15px; display: block; }
   .alert-banner p { margin: 6px 0; }
-  .alert-banner button { background: var(--bad); color: var(--bg); border: 1px solid var(--bad); font-weight: 600; margin-top: 4px; }
-  .alert-banner button:hover:not(:disabled) { filter: brightness(1.15); }
+  .alert-banner button.row-link { margin: 4px 0 0; color: var(--bad); font-size: 14px; font-weight: 600; }
+  .alert-banner button.row-link span:first-child { text-decoration: underline; text-underline-offset: 3px; }
+  .pointed { outline: 2px solid var(--accent); outline-offset: 6px; border-radius: 6px; }
   .badge { display: inline-block; font-size: 11px; font-weight: 600; color: var(--accent); border: 1px solid var(--accent); border-radius: 10px; padding: 0 7px; margin-left: 8px; vertical-align: 1px; }
   /* Polices Unicode : Segoe UI / Cascadia (barre oblique inverse « \ »
      correcte), Malgun Gothic / Noto Sans KR pour le coréen (jamais Gulim,

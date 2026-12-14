@@ -109,7 +109,7 @@ pub struct Config {
     /// dispersée chez ses partenaires (sauf éléments gardés hors connexion).
     #[serde(default)]
     pub always_free: bool,
-    /// « Libérer l'espace uniquement après dispersion totale » : un fichier
+    /// « Libérer l'espace seulement si le fichier existe en deux copies » : un fichier
     /// n'est retiré de l'appareil qu'une fois tous ses blocs dispersés.
     #[serde(default)]
     pub free_dispersed_only: bool,
@@ -619,6 +619,12 @@ impl NodeIo {
 
 impl BlockIo for NodeIo {
     fn get(&self, hash: &BlockHash) -> Option<Vec<u8>> {
+        // Envoyé, pas encore dispersé : copie chiffrée de cet appareil.
+        if let Some(b) = self.unsent.as_ref().and_then(|u| u.read(hash)) {
+            if s3m_core::symmetric_suite::hash_sha256(&b) == *hash {
+                return Some(b);
+            }
+        }
         match self.wait(self.session.get_block(hash)) {
             Ok(b) => Some(b),
             // Lecture de secours seulement si le Nœud ne répond pas.
@@ -648,6 +654,10 @@ impl BlockIo for NodeIo {
             Ok(_) => Err("hash refusé par le Nœud".into()),
             Err(e) => Err(e.to_string()),
         }
+    }
+
+    fn holds(&self, hash: &BlockHash) -> bool {
+        self.unsent.as_ref().is_some_and(|u| u.has(hash))
     }
 
     fn note_root(&self, root: &Root) {
@@ -734,7 +744,7 @@ pub struct Shared {
     pub free_after_s: Arc<std::sync::atomic::AtomicU64>,
     /// « Toujours libérer l'espace » (réglable à chaud).
     pub always_free: std::sync::atomic::AtomicBool,
-    /// « Libérer l'espace uniquement après dispersion totale » (à chaud).
+    /// « Libérer l'espace seulement si le fichier existe en deux copies » (à chaud).
     pub free_dispersed_only: std::sync::atomic::AtomicBool,
     /// Runtime du démon (appels réseau depuis un fil hors runtime).
     pub runtime: tokio::runtime::Handle,
@@ -763,8 +773,10 @@ pub struct Shared {
     /// Modification massive retenue (rançongiciel ?) : rien ne part avant la
     /// décision de l'Utilisateur ([`Self::mass_approved`]).
     pub mass_change: std::sync::atomic::AtomicBool,
-    /// Accord donné : vaut pour la synchronisation suivante.
+    /// Accord donné : vaut pour les éléments alors en attente, retenus dans
+    /// [`Self::mass_ok`] jusqu'à leur envoi (Nœud absent : plus tard).
     pub mass_approved: std::sync::atomic::AtomicBool,
+    pub mass_ok: Mutex<std::collections::HashSet<String>>,
     /// Éléments retenus pas encore signalés au Nœud (injoignable) ; 0 : rien
     /// à signaler.
     pub mass_unreported: std::sync::atomic::AtomicUsize,
@@ -781,6 +793,9 @@ pub struct Shared {
     /// Historique des versions (`protocols.historique-versions`) : dernière
     /// lecture chez le Nœud.
     pub history: Mutex<Option<HistoryView>>,
+    /// Dernières versions connues, gardées sur le disque
+    /// ([`KNOWN_HISTORY_FILE`]) : affichées quand le Nœud est injoignable.
+    pub history_known: Mutex<Option<HistoryView>>,
     /// Copies des blocs pas encore dispersés par le Nœud.
     pub unsent: Option<Arc<crate::unsent::Unsent>>,
     /// 2FA (`securite.incidents-compromissions#2fa`) : activation en cours
@@ -913,6 +928,7 @@ fn queue_status(sh: &Shared) -> Value {
 pub fn status(sh: &Shared) -> Value {
     let mut v = full_status(sh);
     mark_running(sh, &mut v);
+    mark_mass_change(sh, &mut v);
     v
 }
 
@@ -924,6 +940,7 @@ pub fn page_status(sh: &Arc<Shared>) -> Value {
     let known = || {
         let mut v = sh.last_status.lock().unwrap().clone()?;
         mark_running(sh, &mut v);
+        mark_mass_change(sh, &mut v);
         Some(v)
     };
     if sh.drive_held.load(SeqCst) {
@@ -969,6 +986,67 @@ const CLEANING: &str = "Nettoyage en cours";
 const WAIT_SYNC: &str = "Indisponible pendant la synchronisation en cours";
 const WAIT_CLEANUP: &str = "Indisponible pendant le nettoyage en cours";
 const CLEANUP_NODE_DOWN: &str = "Votre Nœud est hors ligne : le nettoyage a besoin de lui.";
+
+const MASS_BANNER: &str = "Beaucoup de fichiers modifiés ou supprimés : synchronisation bloquée";
+
+/// Bandeau et boutons de la modification massive retenue, ou de l'espace
+/// bloqué. Remis à jour même sur un état gardé ([`page_status`]) : la décision
+/// de l'Utilisateur se voit aussitôt, sans attendre la synchronisation.
+fn mark_mass_change(sh: &Shared, v: &mut Value) {
+    // Texte, et modification retenue ici (pas une version déjà chez le Nœud).
+    let alert = sh.session.space_guard().alert.map(|a| (space_frozen_text(sh, &a), a.suspect_root.is_empty()));
+    let held = sh.mass_change.load(std::sync::atomic::Ordering::Relaxed);
+    let mut all = banners(v);
+    all.retain(|b| b["texte"] != MASS_BANNER);
+    if let Some(text) = alert.as_ref().map(|a| a.0.clone()).or_else(|| held.then(|| MASS_CHANGE_TEXT.to_string())) {
+        // Le plus urgent : en premier.
+        all.insert(0, json!({
+            "texte": MASS_BANNER,
+            "détail": [text],
+            "page": "fichiers",
+            "bouton": "Valider ou restaurer",
+            "montrer": "historique des versions",
+            "action": "mass_change",
+        }));
+    }
+    if let Some(o) = v.as_object_mut() {
+        o.remove("bandeau");
+        if !all.is_empty() {
+            o.insert("bandeau".into(), Value::Array(all));
+        }
+    }
+    let Some(forms) = v.pointer_mut("/historique des versions/_formulaires").and_then(Value::as_array_mut) else { return };
+    forms.retain(|f| f["nom"] != "mass_change");
+    // Un seul bloc : le message une fois, puis chaque choix et son effet.
+    let discard = json!({ "nom": "discard_mass_change", "libellé": "Annuler ces changements", "style": "danger",
+        "texte": "Les fichiers modifiés, supprimés ou déplacés sur cet appareil et pas encore envoyés reviennent à leur état d'avant. Les nouveaux fichiers restent.",
+        "confirmer": "Annuler toutes les modifications, suppressions et déplacements pas encore envoyés de cet appareil ? Ces changements seront perdus." });
+    let (title, text, choices) = match alert {
+        Some((text, in_hold)) => {
+            let mut c = vec![json!({ "nom": "approve_mass_change", "libellé": "C'est normal : valider",
+                "texte": "Ces changements seront appliqués sur tous vos appareils." })];
+            if held && in_hold {
+                c.push(discard);
+            }
+            c.push(json!({ "nom": "lift_space_freeze", "libellé": "Ce n'était pas voulu : lever le blocage", "style": "secondary",
+                "texte": if in_hold {
+                    "Vos autres appareils reprennent leur synchronisation ; ces changements restent retenus sur l'appareil d'origine."
+                } else {
+                    "À faire après avoir restauré vos fichiers (Explorateur, Versions) et vérifié l'appareil d'origine. Ces changements ne sont pas validés."
+                },
+                "confirmer": "Lever le blocage sans valider la modification ?" }));
+            ("Espace bloqué", text, c)
+        }
+        None if held => (
+            "Synchronisation suspendue",
+            MASS_CHANGE_TEXT.to_string(),
+            vec![json!({ "nom": "resume_after_mass_change", "libellé": "C'est normal : reprendre",
+                "texte": "Ces changements seront appliqués sur tous vos appareils." }), discard],
+        ),
+        None => return,
+    };
+    forms.insert(0, json!({ "nom": "mass_change", "titre": title, "texte": text, "décisions": choices }));
+}
 
 /// Début de la synchronisation en cours, demandée ou automatique.
 pub fn sync_since(sh: &Shared) -> Option<u64> {
@@ -1054,20 +1132,8 @@ fn full_status(sh: &Shared) -> Value {
             "détail": detail,
             "page": "noeud",
             "bouton": "Voir l'audit de la dispersion",
+            "montrer": "audit de la dispersion",
         });
-    }
-    // Modification massive retenue, ou espace bloqué : le plus urgent.
-    let held = sh.session.space_guard().alert.map(|a| space_frozen_text(sh, &a))
-        .or_else(|| sh.mass_change.load(std::sync::atomic::Ordering::Relaxed).then(|| MASS_CHANGE_TEXT.to_string()));
-    if let Some(text) = held {
-        let mut all = vec![json!({
-            "texte": "Beaucoup de fichiers modifiés ou supprimés : synchronisation bloquée",
-            "détail": [text],
-            "page": "fichiers",
-            "bouton": "Valider ou restaurer",
-        })];
-        all.extend(banners(&mut v));
-        v["bandeau"] = Value::Array(all);
     }
     v["santé"] = health_status(sh);
     contacts_status(sh, &mut v);
@@ -1914,7 +1980,11 @@ fn usage_view(sh: &Shared, v: &Value) -> Result<Value, String> {
             "ip": main_report.as_ref().map(|r| r.device_ip.clone()).unwrap_or_default(),
             "country": main_report.as_ref().map(|r| r.device_country.clone()).unwrap_or_default(),
             "online": main_up,
-            "emergency": { "used": used, "available": budget.saturating_sub(used) },
+            "emergency": {
+                "used": used, "available": budget.saturating_sub(used),
+                "deposited": used > 0 && sh.drive.as_ref().is_some_and(|d| d.lock().unwrap().emergency_current()),
+                "held": sh.mass_change.load(std::sync::atomic::Ordering::Relaxed),
+            },
         },
         "hosts": host_list,
         "rescue": rescue,
@@ -2124,7 +2194,7 @@ fn status_base(sh: &Shared) -> Value {
                   // Périphérique ou Web : cochée, grisée et désactivée.
                   "valeurs": { "toujours libérer l'espace": access_mode(&sh.config) != "dossier" || sh.always_free.load(std::sync::atomic::Ordering::Relaxed) },
                   "inactifs": if access_mode(&sh.config) == "dossier" { json!({}) } else { json!({ "toujours libérer l'espace": ALWAYS_FREE_FOLDER_ONLY }) },
-                  "aide": { "toujours libérer l'espace": "Ne garde aucun contenu de fichier sur cet appareil une fois reçu par votre Nœud et dispersé chez ses partenaires : un voleur de l'ordinateur ne trouve rien quand S3m n'est pas lancé. Chaque ouverture retélécharge le fichier ; hors connexion, seuls les éléments « gardés sur cet appareil » restent lisibles." } },
+                  "aide": { "toujours libérer l'espace": "Ne garde aucun fichier lisible sur cet appareil une fois reçu par votre Nœud, ou déposé chez des Nœuds de secours s'il est hors ligne : un voleur de l'ordinateur ne trouve que des blocs chiffrés quand S3m n'est pas lancé. Chaque ouverture retélécharge le fichier ; hors connexion, seuls restent lisibles les éléments « gardés sur cet appareil » et les fichiers récents pas encore dispersés." } },
                 { "nom": "set_free_dispersed_only", "section": "accès aux fichiers", "libellé": "Enregistrer la règle de libération", "expert": true,
                   "champs": [FREE_DISPERSED_ONLY], "types": { FREE_DISPERSED_ONLY: "bool" },
                   "valeurs": { FREE_DISPERSED_ONLY: sh.free_dispersed_only.load(std::sync::atomic::Ordering::Relaxed) },
@@ -2198,7 +2268,9 @@ fn emergency_status(sh: &Shared, now: u64) -> Value {
         None => (0, false),
     };
     let blocks: usize = e.deposits.iter().map(|(_, _, h)| h.len()).sum();
-    let etat = if deposited {
+    let etat = if sh.mass_change.load(std::sync::atomic::Ordering::Relaxed) {
+        "modification massive retenue : aucun dépôt avant votre décision".to_string()
+    } else if deposited {
         "modifications déposées chez les partenaires de secours".to_string()
     } else if h.reachable == Some(false) && pending > 0 {
         let since = now.saturating_sub(h.inactivity_detected_at.unwrap_or(now));
@@ -3306,8 +3378,13 @@ pub fn space_frozen_text(sh: &Shared, a: &s3m_protocol::exchange::MassChangeAler
     let device = device_label(sh, &a.origin_peer_id);
     if sh.session.client().peer_id().to_bytes() == a.origin_peer_id {
         format!(
-            "Espace bloqué : {} fichier(s) modifié(s) ou supprimé(s) d'un coup par cet appareil ({device}). Validez si c'est normal ; sinon gardez le blocage et restaurez une version antérieure (Explorateur, Versions).",
-            a.changed
+            "Espace bloqué : {} fichier(s) modifié(s) ou supprimé(s) d'un coup par cet appareil ({device}). {}",
+            a.changed,
+            if a.suspect_root.is_empty() {
+                "Validez si c'est normal ; sinon annulez ces changements (tableau de bord, Fichiers, Synchronisation)."
+            } else {
+                "Validez si c'est normal ; sinon gardez le blocage et restaurez une version antérieure (Explorateur, Versions)."
+            }
         )
     } else {
         format!(
@@ -3317,17 +3394,24 @@ pub fn space_frozen_text(sh: &Shared, a: &s3m_protocol::exchange::MassChangeAler
     }
 }
 
-/// Modification retenue ici, espace bloqué : validée ou levée depuis un
-/// autre appareil, la synchronisation reprend (`protocols.historique-versions#decision`).
-async fn watch_held_freeze(sh: &Arc<Shared>) {
+/// Modification retenue ici, espace bloqué : validée depuis un autre
+/// appareil, la synchronisation reprend (`protocols.historique-versions#decision`).
+pub async fn watch_held_freeze(sh: &Arc<Shared>) {
     use std::sync::atomic::Ordering::Relaxed;
     let read = sh.session.commit_root(&[0u8; 32], &[0u8; 32]);
     if !matches!(tokio::time::timeout(Duration::from_secs(10), read).await, Ok(Ok(_))) {
         return;
     }
-    if sh.session.space_guard().alert.is_none() {
+    let guard = sh.session.space_guard();
+    if guard.alert.is_none() {
         sh.held_freeze.store(false, Relaxed);
+        // Levé sans valider : rien ne part, la modification reste retenue
+        // ici jusqu'à la décision de l'Utilisateur sur cet appareil.
+        if !guard.held_approved {
+            return;
+        }
         sh.mass_approved.store(true, Relaxed);
+        sh.mass_change.store(false, Relaxed);
         sh.paused.store(false, Relaxed);
         sync_now(sh);
     }
@@ -3355,6 +3439,31 @@ pub fn mass_change_action(sh: &Arc<Shared>, name: &str, v: &Value) -> Result<Val
             sh.mass_recent_remote.lock().unwrap().clear();
             Ok(json!({ "ok": true, "message": "Blocage levé" }))
         }
+        // « Annuler ces changements » : blocage levé d'abord, pour ne rien
+        // perdre ici si le Nœud ne répond pas.
+        "discard_mass_change" => {
+            if !sh.mass_change.load(Relaxed) {
+                return Err("aucune modification retenue sur cet appareil".into());
+            }
+            let d = sh.drive.clone().ok_or("accès aux fichiers non configuré")?;
+            if sh.session.space_guard().alert.is_some() || sh.held_freeze.load(Relaxed) {
+                rt.block_on(sh.session.unfreeze_space(false)).map_err(|_| "Votre Nœud est hors ligne : l'annulation a besoin de lui pour débloquer vos autres appareils".to_string())?;
+            }
+            let n = {
+                // Aucune synchronisation en cours pendant l'annulation.
+                let _gate = sh.sync_gate.lock().unwrap_or_else(|e| e.into_inner());
+                let n = d.lock().unwrap().revert_existing().map_err(|e| e.to_string())?;
+                sh.held_freeze.store(false, Relaxed);
+                sh.mass_unreported.store(0, Relaxed);
+                sh.mass_ok.lock().unwrap().clear();
+                sh.mass_recent.lock().unwrap().clear();
+                sh.mass_change.store(false, Relaxed);
+                sh.paused.store(false, Relaxed);
+                n
+            };
+            sync_now(sh);
+            Ok(json!({ "ok": true, "message": format!("{n} changement(s) annulé(s) : vos fichiers sont revenus à leur état d'avant") }))
+        }
         // « C'est normal » : validée pour tous les appareils.
         _ => {
             if sh.session.space_guard().alert.is_some() || sh.held_freeze.load(Relaxed) {
@@ -3366,16 +3475,24 @@ pub fn mass_change_action(sh: &Arc<Shared>, name: &str, v: &Value) -> Result<Val
             sh.mass_recent_remote.lock().unwrap().clear();
             if sh.mass_change.load(Relaxed) {
                 sh.mass_approved.store(true, Relaxed);
+                // Effet immédiat : la synchronisation peut tarder (Nœud absent).
+                sh.mass_change.store(false, Relaxed);
                 sh.paused.store(false, Relaxed);
             }
             sync_now(sh);
-            Ok(json!({ "ok": true, "message": "Modification validée" }))
+            let away = sh.health.lock().unwrap().reachable == Some(false);
+            let message = if away {
+                "Modification validée : elle partira au retour de votre Nœud"
+            } else {
+                "Modification validée"
+            };
+            Ok(json!({ "ok": true, "message": message }))
         }
     }
 }
 /// Conservation supposée de l'historique avant la réponse du Nœud.
 pub const HISTORY_DEFAULT_S: u64 = 30 * 86_400;
-pub const MASS_CHANGE_TEXT: &str = "Beaucoup de fichiers modifiés ou supprimés d'un coup : synchronisation suspendue et espace bloqué sur tous vos appareils. Rien n'est envoyé tant que vous n'avez pas décidé, dans le tableau de bord : si c'est normal, validez (Fichiers, historique des versions) ; sinon, restaurez une version antérieure (Explorateur, Versions).";
+pub const MASS_CHANGE_TEXT: &str = "Beaucoup de fichiers modifiés ou supprimés d'un coup : synchronisation suspendue et espace bloqué sur tous vos appareils. Rien n'est envoyé tant que vous n'avez pas décidé, dans le tableau de bord : si c'est normal, validez ; sinon, annulez ces changements (Fichiers, Synchronisation, historique des versions).";
 
 /// Copies locales : supprimées une fois le bloc dispersé, renvoyées au
 /// Nœud qui ne le détient plus
@@ -3640,6 +3757,8 @@ fn security_status(sh: &Shared, v: &mut Value) {
             ],
             "page": "securite", "page simple": "compte",
             "bouton": "Activer le 2FA maintenant",
+            "montrer": "sécurité renforcée (2FA)",
+            "action": "prepare_2fa",
         }));
         v["bandeau"] = Value::Array(all);
     }
@@ -3971,37 +4090,93 @@ pub struct HistoryView {
     pub retention_s: u64,
 }
 
+/// Dernières versions lues chez le Nœud, gardées entre deux démarrages
+/// (`protocols.historique-versions#cote-connecteur`). Descripteurs scellés,
+/// tels que le Nœud les rend : aucune clé ni aucun sel en clair.
+pub const KNOWN_HISTORY_FILE: &str = "historique.json";
+
+#[derive(Serialize, Deserialize)]
+struct KnownHistory {
+    at: u64,
+    retention_s: u64,
+    /// `(racine, descripteur scellé, valide depuis, remplacée le)`.
+    versions: Vec<(String, String, u64, u64)>,
+}
+
+impl KnownHistory {
+    fn open(self, sh: &Shared) -> HistoryView {
+        let versions = self
+            .versions
+            .into_iter()
+            .filter_map(|(root, seal, valid_from, replaced_at)| {
+                let hash: BlockHash = hex::decode(root).ok()?.try_into().ok()?;
+                let root = sh.session.open_seal(&hash, &hex::decode(seal).ok()?).map(|(salt, ver)| Root {
+                    fs_root_hash: hash,
+                    encryption_salt: salt,
+                    key_version: ver,
+                });
+                Some(Version { root, hash, valid_from, replaced_at })
+            })
+            .collect();
+        HistoryView { at: self.at, versions, retention_s: self.retention_s }
+    }
+}
+
 /// Versions passées, relues chez le Nœud (et mises en cache).
 pub fn read_versions(sh: &Shared) -> Result<HistoryView, String> {
+    let h = fetch_versions(sh)?;
+    *sh.history.lock().unwrap() = Some(h.clone());
+    Ok(h)
+}
+
+/// Versions passées relues chez le Nœud et gardées sur le disque, sans
+/// retarder le contrôle horaire ([`history_tick`]).
+fn fetch_versions(sh: &Shared) -> Result<HistoryView, String> {
     let rt = tokio::runtime::Handle::try_current().map_err(|e| e.to_string())?;
     let (list, retention_s) = rt
         .block_on(sh.session.list_roots())
         .map_err(|e| format!("Nœud : {e}"))?;
-    let versions = list
-        .into_iter()
-        .filter_map(|v| {
-            let hash: BlockHash = v.root.as_slice().try_into().ok()?;
-            let root = sh.session.open_seal(&hash, &v.root_seal).map(|(salt, ver)| Root {
-                fs_root_hash: hash,
-                encryption_salt: salt,
-                key_version: ver,
-            });
-            Some(Version {
-                root,
-                hash,
-                valid_from: v.valid_from,
-                replaced_at: v.replaced_at,
-            })
-        })
-        .collect();
-    let h = HistoryView {
+    let k = KnownHistory {
         at: (sh.clock)(),
-        versions,
         retention_s,
+        versions: list
+            .into_iter()
+            .map(|v| (hex::encode(v.root), hex::encode(v.root_seal), v.valid_from, v.replaced_at))
+            .collect(),
     };
-    *sh.history.lock().unwrap() = Some(h.clone());
+    let json = serde_json::to_vec(&k).expect("sérialisable");
+    let h = k.open(sh);
+    let mut known = sh.history_known.lock().unwrap();
+    let p = sh.config.data_dir.join(KNOWN_HISTORY_FILE);
+    let tmp = p.with_extension("json.tmp");
+    if std::fs::write(&tmp, json).is_ok() {
+        let _ = std::fs::rename(tmp, p);
+    }
+    *known = Some(h.clone());
     Ok(h)
 }
+
+/// Dernières versions connues, sans demander au Nœud : expirées retirées.
+pub fn known_versions(sh: &Shared) -> Option<HistoryView> {
+    let mut known = sh.history_known.lock().unwrap();
+    if known.is_none() {
+        let b = std::fs::read(sh.config.data_dir.join(KNOWN_HISTORY_FILE)).ok()?;
+        *known = Some(serde_json::from_slice::<KnownHistory>(&b).ok()?.open(sh));
+    }
+    let mut h = known.clone()?;
+    let now = (sh.clock)();
+    h.versions.retain(|v| v.replaced_at.saturating_add(h.retention_s) > now);
+    Some(h)
+}
+
+/// Nœud injoignable, d'après la dernière requête ou la dernière sonde.
+pub fn node_down(sh: &Shared) -> bool {
+    sh.session.is_down() || sh.health.lock().unwrap().reachable == Some(false)
+}
+
+/// Historique demandé alors que le Nœud est injoignable et qu'aucune version
+/// n'a encore été relevée.
+pub const HISTORY_OFFLINE: &str = "Votre Nœud est hors ligne et aucune version n'a encore été relevée sur cet appareil : l'historique s'affichera à son retour.";
 
 /// Blocs à ne jamais libérer : racine courante et versions gardées.
 fn history_keep(
@@ -4116,21 +4291,28 @@ fn history_status(sh: &Shared) -> Value {
         .drive
         .as_ref()
         .map_or(0, |d| d.lock().unwrap().held_hashes().len());
-    let h = sh.history.lock().unwrap().clone();
+    let h = known_versions(sh);
+    let offline = node_down(sh);
     let rows: Vec<Value> = h
         .as_ref()
         .map(|h| {
             h.versions
                 .iter()
-                .map(|v| json!({
-                    "version du": format!("le {}", v.valid_from),
-                    "remplacée le": format!("le {}", v.replaced_at),
-                    "lisible": v.root.is_some(),
-                    "_actions": [{ "nom": "purge_versions", "libellé": "Purger celle-ci et les plus anciennes",
-                        "valeurs": { "avant": (v.replaced_at + 1).to_string() }, "champs": ["code 2FA"], "style": "danger",
-                        "formats": { "code 2FA": s3m_protocol::code_2fa::format(true, true) },
-                        "confirmer": "Purger définitivement cette version et toutes les plus anciennes ? Elles ne pourront plus être restaurées." }],
-                }))
+                .map(|v| {
+                    let mut row = json!({
+                        "version du": format!("le {}", v.valid_from),
+                        "remplacée le": format!("le {}", v.replaced_at),
+                        "lisible": v.root.is_some(),
+                    });
+                    // La purge a lieu chez le Nœud.
+                    if !offline {
+                        row["_actions"] = json!([{ "nom": "purge_versions", "libellé": "Purger celle-ci et les plus anciennes",
+                            "valeurs": { "avant": (v.replaced_at + 1).to_string() }, "champs": ["code 2FA"], "style": "danger",
+                            "formats": { "code 2FA": s3m_protocol::code_2fa::format(true, true) },
+                            "confirmer": "Purger définitivement cette version et toutes les plus anciennes ? Elles ne pourront plus être restaurées." }]);
+                    }
+                    row
+                })
                 .collect()
         })
         .unwrap_or_default();
@@ -4143,28 +4325,27 @@ fn history_status(sh: &Shared) -> Value {
         "formats": { "code 2FA": s3m_protocol::code_2fa::format(true, true) },
         "champs": ["code 2FA"], "fixes": { "avant": "0" }, "aide": { "code 2FA": "Si le 2FA est activé ; sans 2FA, la purge prend effet dans 72 h" },
         "confirmer": "Purger définitivement toutes les versions passées ? Seule la version actuelle de vos fichiers restera." })];
+    if offline {
+        forms[0] = json!({ "nom": "purge_versions", "libellé": "Purger tout l'historique", "style": "danger", "champs": [],
+            "désactivé": "Votre Nœud est hors ligne : la purge a besoin de lui." });
+    }
     for f in purge_pending.into_iter().rev() {
         forms.insert(0, f);
     }
-    if let Some(a) = sh.session.space_guard().alert {
-        let text = space_frozen_text(sh, &a);
-        forms.insert(0, json!({ "nom": "lift_space_freeze", "titre": "Espace bloqué", "texte": text.clone(),
-            "libellé": "Lever le blocage (appareil nettoyé)", "champs": [],
-            "confirmer": "Lever le blocage sans valider la modification ? Faites-le une fois l'appareil d'origine vérifié." }));
-        forms.insert(0, json!({ "nom": "approve_mass_change", "titre": "Espace bloqué", "texte": text,
-            "libellé": "C'est normal : valider la modification", "champs": [] }));
-    } else if sh.mass_change.load(std::sync::atomic::Ordering::Relaxed) {
-        forms.insert(0, json!({ "nom": "resume_after_mass_change", "titre": "Synchronisation suspendue",
-            "texte": MASS_CHANGE_TEXT, "libellé": "C'est normal : reprendre", "champs": [] }));
-    }
+    let note = match (&h, offline) {
+        (None, true) => HISTORY_OFFLINE,
+        (Some(_), true) => "Votre Nœud est hors ligne : voici les dernières versions connues de cet appareil. Parcourez-les depuis l'Explorateur (bouton « Versions ») ; les fichiers présents sur cet appareil ou chez les partenaires de votre Nœud restent restaurables, les autres le seront à son retour.",
+        _ => "Les versions passées de vos fichiers sont comptées dans votre quota. Parcourez-les et restaurez-les depuis l'Explorateur (bouton « Versions », ou « Versions… » sur un fichier ou un dossier).",
+    };
     json!({
         "_contenu": {
+            "liste relevée": h.as_ref().filter(|_| offline).map(|h| format!("le {}", h.at)),
             "purge programmée": purge_due.map(|d| format!("le {} (annulable)", local_date(d))),
             "conservation (jours)": h.as_ref().map(|h| h.retention_s / 86_400),
             "seuil de modification massive": mass_threshold(sh),
             "versions conservées": h.as_ref().map(|h| h.versions.len()),
             "espace occupé par l'historique (octets)": held as u64 * 65_536,
-            "_note": "Les versions passées de vos fichiers sont comptées dans votre quota. Parcourez-les et restaurez-les depuis l'Explorateur (bouton « Versions », ou « Versions… » sur un fichier ou un dossier).",
+            "_note": note,
             "versions": rows,
         },
         "_formulaires": forms,
@@ -4203,13 +4384,19 @@ fn send_releases(sh: &Shared, drive: &mut crate::drive::Drive) {
 /// désigné comme origine.
 fn mass_gate(sh: &Shared, drive: &mut Drive) -> Option<Vec<String>> {
     use std::sync::atomic::Ordering::Relaxed;
-    if sh.mass_approved.load(Relaxed) {
-        return Some(Vec::new());
-    }
-    if sh.mass_change.load(Relaxed) {
+    let approved = sh.mass_approved.swap(false, Relaxed);
+    if sh.mass_change.load(Relaxed) && !approved {
         return None;
     }
-    let touched = drive.touched_existing();
+    let mut touched = drive.touched_existing();
+    {
+        let mut ok = sh.mass_ok.lock().unwrap();
+        if approved {
+            ok.extend(touched.iter().cloned());
+            sh.mass_change.store(false, Relaxed);
+        }
+        touched.retain(|p| !ok.contains(p));
+    }
     let n = sh.mass_recent.lock().unwrap().count_with(&touched, (sh.clock)());
     if touched.is_empty() || n < mass_threshold(sh) {
         return Some(touched);
@@ -4218,9 +4405,6 @@ fn mass_gate(sh: &Shared, drive: &mut Drive) -> Option<Vec<String>> {
     sh.paused.store(true, Relaxed);
     sh.mass_unreported.store(n, Relaxed);
     eprintln!("{}", s3m_protocol::i18n::tr("changement massif : synchronisation suspendue"));
-    if let Ok(rt) = tokio::runtime::Handle::try_current() {
-        rt.block_on(report_mass_change(sh));
-    }
     None
 }
 
@@ -4238,12 +4422,67 @@ pub async fn report_mass_change(sh: &Shared) {
     }
 }
 
+/// Calme après la dernière modification avant le contrôle immédiat du seuil
+/// (`protocols.historique-versions#detection`) : une suppression ou une copie
+/// en cours n'est pas comptée à moitié.
+pub const MASS_CHECK_QUIET: Duration = Duration::from_secs(3);
+
+/// Contrôle immédiat du seuil, sans attendre l'échéance de l'envoi : retient
+/// une modification massive ou ne fait rien ; n'envoie jamais de fichier.
+/// `false` : synchronisation en cours (elle contrôle elle-même), à refaire.
+pub fn check_mass_change(sh: &Shared) -> bool {
+    let Some(d) = sh.drive.as_ref() else { return true };
+    let Ok(_gate) = sh.sync_gate.try_lock() else { return false };
+    if sh.paused.load(std::sync::atomic::Ordering::Relaxed) {
+        return false;
+    }
+    let mut g = d.lock().unwrap();
+    if g.pending() > 0 {
+        // Éléments ajoutés à la fenêtre seulement une fois envoyés.
+        let _ = mass_gate(sh, &mut g);
+    }
+    true
+}
+
+/// Surveille les modifications de cet appareil et contrôle le seuil dès
+/// [`MASS_CHECK_QUIET`] sans nouvelle modification.
+async fn watch_mass_change(sh: Arc<Shared>) {
+    let Some(d) = sh.drive.clone() else { return };
+    let (mut seen, mut since, mut checked) = (0, tokio::time::Instant::now(), None);
+    loop {
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        let rev = with_drive(&d, |g| g.revision()).await;
+        if rev != seen {
+            (seen, since) = (rev, tokio::time::Instant::now());
+        }
+        if checked == Some(rev) || since.elapsed() < MASS_CHECK_QUIET {
+            continue;
+        }
+        let s2 = sh.clone();
+        if tokio::task::spawn_blocking(move || check_mass_change(&s2)).await.unwrap_or(false) {
+            checked = Some(rev);
+            // Nœud injoignable : réessayé ensuite toutes les
+            // [`REMOTE_ROOT_POLL_S`].
+            report_mass_change(&sh).await;
+        }
+    }
+}
+
 pub fn sync_drive(sh: &Shared) -> Option<Result<usize, DriveError>> {
     let d = sh.drive.as_ref()?;
     let _gate = sh.sync_gate.lock().unwrap_or_else(|e| e.into_inner());
     use std::sync::atomic::Ordering::Relaxed;
-    if mass_gate(sh, &mut d.lock().unwrap()).is_none() {
-        return Some(Ok(0));
+    // Signalée au Nœud une fois l'espace local rendu : l'alerte s'affiche
+    // sans attendre le réseau.
+    let held = || {
+        if let Ok(rt) = tokio::runtime::Handle::try_current() {
+            rt.block_on(report_mass_change(sh));
+        }
+        Some(Ok(0))
+    };
+    let open = mass_gate(sh, &mut d.lock().unwrap()).is_some();
+    if !open {
+        return held();
     }
     if !sh.sync_running.load(Relaxed) {
         *sh.sync_started_at.lock().unwrap() = (sh.clock)();
@@ -4267,16 +4506,17 @@ pub fn sync_drive(sh: &Shared) -> Option<Result<usize, DriveError>> {
         d.lock().unwrap().preseal_done(job);
     }
     let mut drive = d.lock().unwrap();
-    let _held = Held::new(&sh.drive_held);
     // Modifications arrivées pendant l'envoi d'avance : comptées aussi.
-    let approved = sh.mass_approved.load(Relaxed);
     let Some(touched) = mass_gate(sh, &mut drive) else {
         sh.syncing.store(false, Relaxed);
-        return Some(Ok(0));
+        drop(drive);
+        return held();
     };
+    let _held = Held::new(&sh.drive_held);
     history_tick(sh, &mut drive, false);
     // Libérations en attente d'abord : elles rendent du quota.
     send_releases(sh, &mut drive);
+    let before = drive.root_hash();
     let mut r = drive.sync();
     // Conflit : un autre appareil a écrit. Sa racine (et son sel) est relue
     // dans l'entrée User ; les modifications locales sont rejouées dessus.
@@ -4290,16 +4530,9 @@ pub fn sync_drive(sh: &Shared) -> Option<Result<usize, DriveError>> {
         }
     }
     if r.is_ok() {
-        let mut recent = sh.mass_recent.lock().unwrap();
-        if approved {
-            // Accord utilisé : le comptage repart de zéro.
-            recent.clear();
-            sh.mass_approved.store(false, Relaxed);
-            sh.mass_change.store(false, Relaxed);
-            sh.held_freeze.store(false, Relaxed);
-        } else {
-            recent.add(touched, (sh.clock)());
-        }
+        sh.mass_recent.lock().unwrap().add(touched, (sh.clock)());
+        // Accord utilisé.
+        sh.mass_ok.lock().unwrap().clear();
     }
     send_releases(sh, &mut drive);
     sh.syncing
@@ -4313,7 +4546,15 @@ pub fn sync_drive(sh: &Shared) -> Option<Result<usize, DriveError>> {
         }
         Err(e) => st.last_sync_error = Some(e.to_string()),
     }
+    drop(st);
+    let changed = r.is_ok() && drive.root_hash() != before;
+    drop(_held);
     drop(drive);
+    // Version remplacée à l'instant : relevée maintenant, pour rester
+    // affichée si le Nœud s'arrête.
+    if changed {
+        let _ = fetch_versions(sh);
+    }
     Some(r)
 }
 
@@ -4906,12 +5147,14 @@ pub async fn start(
         paused: Default::default(),
         mass_change: Default::default(),
         mass_approved: Default::default(),
+        mass_ok: Default::default(),
         mass_unreported: Default::default(),
         mass_recent: Default::default(),
         mass_recent_remote: Default::default(),
         held_freeze: Default::default(),
         mass_threshold: Mutex::new(load_mass_threshold(&config.data_dir)),
         history: Mutex::new(None),
+        history_known: Mutex::new(None),
         unsent: Some(unsent),
         twofa_setup: Mutex::new(None),
         local_storage: Mutex::new(Default::default()),
@@ -5035,7 +5278,7 @@ pub async fn start(
                     let _ = std::fs::remove_file(sh.config.data_dir.join(NEW_PHRASE_FILE));
                     Ok(json!({ "ok": true, "message": "Merci : la phrase n'est plus affichée" }))
                 }
-                "resume_after_mass_change" | "approve_mass_change" | "lift_space_freeze" | "set_mass_change_threshold" => {
+                "resume_after_mass_change" | "approve_mass_change" | "lift_space_freeze" | "discard_mass_change" | "set_mass_change_threshold" => {
                     mass_change_action(&sh, name, &v)
                 }
                 "admin_node" => admin_node(&sh.config.node.addr, &sh.config.data_dir, &v),
@@ -5090,6 +5333,7 @@ pub async fn start(
         ensure_keys(&shared);
         ensure_tree_keychain(&shared);
         mount_drive(&shared);
+        spawn_tracked(&shared, watch_mass_change(shared.clone()));
         // Écriture différée : synchronisation quand un fichier modifié
         // atteint son échéance (`protocols.ecriture-differee`).
         let sh = shared.clone();
@@ -5150,7 +5394,7 @@ pub async fn start(
             tokio::time::sleep(Duration::from_secs(HEALTH_PROBE_S)).await;
             let ok = matches!(sh.session.probe().await, Err(ExchangeError::Refused(Refusal::NotFound)));
             let was = sh.health.lock().unwrap().reachable;
-            if was.is_some() && was != Some(ok) {
+            if was.is_some() && was != Some(ok) || !ok && emergency_due(&sh).await {
                 sh.wake.notify_one();
             }
         }
@@ -5236,12 +5480,14 @@ where
 /// lisible ne reste sur l'appareil, sauf les éléments gardés hors connexion
 /// et les modifications pas encore envoyées). Rend `(modifications en
 /// attente, message de libération)`.
-/// `(modifications pas encore envoyées, fichiers gardés en attente de
-/// dispersion, bilan)`.
+/// `(modifications pas encore envoyées et lisibles ici, fichiers gardés en
+/// attente d'une deuxième copie, bilan)`.
 pub fn prepare_unmount(sh: &Shared) -> (usize, usize, String) {
-    let pending = sh.drive.as_ref().map_or(0, |d| d.lock().unwrap().pending());
     let r = free_space_action(sh, &json!({ "élément": "/" })).unwrap_or_default();
-    let waiting = r["en attente de dispersion"].as_u64().unwrap_or(0) as usize;
+    // Après la libération : les fichiers déposés chez les Nœuds de secours
+    // n'ont plus que des blocs chiffrés ici.
+    let pending = sh.drive.as_ref().map_or(0, |d| d.lock().unwrap().pending_readable());
+    let waiting = r["en attente d'une deuxième copie"].as_u64().unwrap_or(0) as usize;
     (pending, waiting, r["message"].as_str().unwrap_or_default().to_string())
 }
 
@@ -5712,11 +5958,11 @@ pub fn drive_free(sh: &Shared, v: &Value) -> Result<Value, String> {
         if !d.lock().unwrap().is_local(f) {
             continue;
         }
-        if !may_free(sh, f) {
+        let Some(sealed) = prepare_free(sh, f, false) else {
             waiting += 1;
             continue;
-        }
-        let b = d.lock().unwrap().free_local(f);
+        };
+        let b = sealed + d.lock().unwrap().free_local(f);
         if b > 0 {
             n += 1;
             bytes += b;
@@ -5732,35 +5978,53 @@ fn freed_reply(files: u64, bytes: u64, waiting: u64) -> Value {
         bytes as f64 / 1_048_576.0
     );
     if waiting > 0 {
-        m.push_str(&format!(" ; {waiting} fichier(s) gardé(s) en attente de dispersion"));
+        m.push_str(&format!(" ; {waiting} fichier(s) gardé(s) en attente d'une deuxième copie"));
     }
-    json!({ "ok": true, "message": m, "en attente de dispersion": waiting })
+    json!({ "ok": true, "message": m, "en attente d'une deuxième copie": waiting })
 }
 
-/// Tous les blocs `blocks` sont reçus par le Nœud et dispersés chez ses
-/// partenaires, d'après `status` (réponse `BlockStatus` : `(détenu, pas
-/// encore dispersé)` par bloc, `None` : Nœud injoignable).
-pub fn all_dispersed(
+/// Chaque bloc existe en deux copies au moins, sans compter le fichier
+/// lisible : dispersé chez les partenaires du Nœud, ou reçu par le Nœud et
+/// gardé chiffré ici (`here`). `status` : réponse `BlockStatus`, `(détenu,
+/// pas encore dispersé)` par bloc ; `None` : Nœud injoignable, seuls
+/// comptent les blocs gardés ici (il les a reçus, et ils ne sont retirés
+/// d'ici qu'une fois dispersés).
+pub fn two_copies(
     blocks: &[BlockHash],
     status: impl Fn(&[BlockHash]) -> Option<Vec<(bool, bool)>>,
+    here: impl Fn(&BlockHash) -> bool,
 ) -> bool {
-    blocks.chunks(s3m_protocol::exchange::MAX_RELEASE_BLOCKS).all(|c| {
-        status(c).is_some_and(|s| s.len() == c.len() && s.iter().all(|&(held, pending)| held && !pending))
+    blocks.chunks(s3m_protocol::exchange::MAX_RELEASE_BLOCKS).all(|c| match status(c) {
+        Some(s) => s.len() == c.len() && s.iter().zip(c).all(|(&(held, pending), h)| held && (!pending || here(h))),
+        None => c.iter().all(&here),
     })
 }
 
-/// Le fichier `path` (chemin du lecteur) peut quitter cet appareil : option
-/// « Libérer l'espace uniquement après dispersion totale » décochée, ou
-/// tous ses blocs dispersés. Nœud injoignable : gardé.
+/// Le fichier `path` (chemin du lecteur) peut quitter cet appareil
+/// ([`prepare_free`]).
 pub fn may_free(sh: &Shared, path: &str) -> bool {
-    if !sh.free_dispersed_only.load(std::sync::atomic::Ordering::Relaxed) {
-        return true;
+    prepare_free(sh, path, false).is_some()
+}
+
+/// Prépare la libération de `path` (chemin du lecteur) ; `None` : il doit
+/// rester. En attente d'envoi mais déposé chez les Nœuds de secours : sa
+/// copie de travail en clair est remplacée par ses blocs chiffrés de la
+/// zone d'urgence (`protocols.espace-secours#liberation`) ; rend les octets
+/// ainsi libérés. Sinon, option « Libérer l'espace seulement si le fichier
+/// existe en deux copies » (ou `strict`) : [`two_copies`].
+fn prepare_free(sh: &Shared, path: &str, strict: bool) -> Option<u64> {
+    let Some(d) = sh.drive.as_ref() else { return Some(0) };
+    let sealed = d.lock().unwrap().seal_deposited(path);
+    if sealed.is_some() {
+        return sealed;
     }
-    let Some(d) = sh.drive.as_ref() else { return true };
-    let Some(blocks) = d.lock().unwrap().file_blocks(path) else {
-        return false;
-    };
-    all_dispersed(&blocks, |c| sh.wait(sh.session.block_status(c)).ok())
+    if !strict && !sh.free_dispersed_only.load(std::sync::atomic::Ordering::Relaxed) {
+        return Some(0);
+    }
+    let blocks = d.lock().unwrap().file_blocks(path)?;
+    let here = |h: &BlockHash| sh.unsent.as_ref().is_some_and(|u| u.has(h));
+    two_copies(&blocks, |c| if node_down(sh) { None } else { sh.wait(sh.session.block_status(c)).ok() }, here)
+        .then_some(0)
 }
 
 /// Écrit une clé de `connector.json`.
@@ -5785,8 +6049,13 @@ pub(crate) fn write_config_key(sh: &Shared, key: &str, value: Value) -> Result<(
 
 /// Libère la place des fichiers à jour du dossier synchronisé (tout, ou un
 /// dossier), sans les supprimer.
-#[cfg(all(windows, feature = "folder"))]
 fn free_space_action(sh: &Shared, v: &Value) -> Result<Value, String> {
+    free_space_rule(sh, v, false)
+}
+
+/// `strict` : seulement les fichiers en deux copies, option cochée ou non.
+#[cfg(all(windows, feature = "folder"))]
+fn free_space_rule(sh: &Shared, v: &Value, strict: bool) -> Result<Value, String> {
     if access_mode(&sh.config) != "dossier" {
         return drive_free(sh, v);
     }
@@ -5814,37 +6083,36 @@ fn free_space_action(sh: &Shared, v: &Value) -> Result<Value, String> {
         (sh.clock)(),
         &Default::default(),
         &keep,
-        &|p| may_free(sh, p),
+        &|p| prepare_free(sh, p, strict).is_some(),
     );
     Ok(freed_reply(f.files, f.bytes, f.kept))
 }
 
 #[cfg(not(all(windows, feature = "folder")))]
-fn free_space_action(sh: &Shared, v: &Value) -> Result<Value, String> {
+fn free_space_rule(sh: &Shared, v: &Value, _strict: bool) -> Result<Value, String> {
     drive_free(sh, v)
 }
 
 /// Infobulle de « Toujours libérer l'espace » hors dossier synchronisé.
 pub const ALWAYS_FREE_FOLDER_ONLY: &str = "Seul un dossier synchronisé garde des données écrites physiquement sur le disque local (accès et dépôts plus rapides) : en accès Périphérique ou Web, rien de lisible n'est gardé sur cet appareil.";
 
-/// « Toujours libérer l'espace » : dès que tout ce qui a été envoyé est reçu
-/// par le Nœud et dispersé chez ses partenaires (plus aucun bloc en attente
-/// sur cet appareil), le contenu local est libéré — rien à voler sur cet
-/// appareil quand S3m ne tourne pas.
+/// « Toujours libérer l'espace » : chaque fichier est libéré dès qu'il
+/// existe en deux copies ([`two_copies`], ou dépôt de secours) — rien à voler
+/// sur cet appareil quand S3m ne tourne pas, seulement des blocs chiffrés.
 async fn always_free_tick(sh: &Shared) {
     // Sans effet hors dossier synchronisé (`deploiement.packaging#affichage`).
     if !sh.always_free.load(std::sync::atomic::Ordering::Relaxed) || access_mode(&sh.config) != "dossier" {
         return;
     }
-    let undispersed = sh.unsent.as_ref().is_some_and(|u| u.usage().0 > 0);
     let pending = match sh.drive.as_ref() {
-        Some(d) => with_drive(d, |g| g.pending() > 0).await,
+        Some(d) => with_drive(d, |g| g.pending_readable() > 0 && !g.emergency_current()).await,
         None => false,
     };
-    if undispersed || pending {
+    // Envoi ou dépôt à venir : au tour suivant.
+    if pending {
         return;
     }
-    let _ = tokio::task::block_in_place(|| free_space_action(sh, &json!({ "élément": "/" })));
+    let _ = tokio::task::block_in_place(|| free_space_rule(sh, &json!({ "élément": "/" }), true));
 }
 
 /// Contenu local à libérer à la fermeture de S3m et au démarrage suivant une
@@ -5853,18 +6121,18 @@ pub fn frees_on_quit(sh: &Shared) -> bool {
     sh.always_free.load(std::sync::atomic::Ordering::Relaxed) && access_mode(&sh.config) == "dossier"
 }
 
-/// Option « Libérer l'espace uniquement après dispersion totale ».
-pub const FREE_DISPERSED_ONLY: &str = "libérer l'espace uniquement après dispersion totale";
+/// Option « Libérer l'espace seulement si le fichier existe en deux copies ».
+pub const FREE_DISPERSED_ONLY: &str = "libérer l'espace seulement si le fichier existe en deux copies";
 /// Son infobulle.
-pub const FREE_DISPERSED_ONLY_HELP: &str = "Un fichier ne quitte cet appareil (« Libérer l'espace », libération automatique, « Toujours libérer l'espace », fermeture de S3m) qu'une fois tous ses blocs reçus par votre Nœud et dispersés chez ses partenaires : la copie de cet appareil n'est jamais retirée tant que votre Nœud détient la seule autre. Plus sûr, mais un fichier récent reste lisible sur cet appareil quelques minutes de plus ; Nœud injoignable, rien n'est libéré.";
+pub const FREE_DISPERSED_ONLY_HELP: &str = "Un fichier ne quitte cet appareil (« Libérer l'espace », libération automatique, « Toujours libérer l'espace », fermeture de S3m) que s'il en reste deux copies : chez les partenaires de votre Nœud, ou bien une copie ailleurs (votre Nœud, ou un Nœud de secours s'il est hors ligne) et une copie chiffrée ici, gardée jusqu'à la dispersion. Plus sûr, mais un fichier qui vient d'être modifié reste lisible sur cet appareil jusqu'à son envoi ou son dépôt de secours.";
 
 fn set_free_dispersed_only(sh: &Shared, v: &Value) -> Result<Value, String> {
     let on = v.get(FREE_DISPERSED_ONLY).and_then(Value::as_bool).unwrap_or(false);
     write_config_key(sh, "free_dispersed_only", json!(on))?;
     sh.free_dispersed_only.store(on, std::sync::atomic::Ordering::Relaxed);
     Ok(json!({ "ok": true, "message": if on {
-        "Un fichier ne sera retiré de cet appareil qu'une fois dispersé par votre Nœud"
-    } else { "Un fichier reçu par votre Nœud peut être retiré de cet appareil avant sa dispersion" } }))
+        "Un fichier ne sera retiré de cet appareil que s'il en reste deux copies"
+    } else { "Un fichier reçu par votre Nœud peut être retiré de cet appareil même sans deuxième copie" } }))
 }
 
 fn set_always_free(sh: &Shared, v: &Value) -> Result<Value, String> {
@@ -5875,7 +6143,7 @@ fn set_always_free(sh: &Shared, v: &Value) -> Result<Value, String> {
     write_config_key(sh, "always_free", json!(on))?;
     sh.always_free.store(on, std::sync::atomic::Ordering::Relaxed);
     Ok(json!({ "ok": true, "message": if on {
-        "Rien ne sera gardé sur cet appareil une fois vos fichiers dispersés par votre Nœud (sauf ce que vous gardez hors connexion)"
+        "Plus aucun fichier lisible ne restera sur cet appareil une fois envoyé (sauf ce que vous gardez hors connexion)"
     } else { "Les fichiers ouverts restent sur cet appareil" } }))
 }
 
@@ -6117,6 +6385,27 @@ impl Shared {
     }
 }
 
+/// Un dépôt d'urgence est-il à faire maintenant ? Contrôlé à chaque sonde :
+/// le dépôt part dès le délai passé, sans attendre le tour de surveillance.
+async fn emergency_due(sh: &Arc<Shared>) -> bool {
+    let now = (sh.clock)();
+    let h = sh.health.lock().unwrap().clone();
+    let late = |t: Option<u64>| t.is_none_or(|t| now.saturating_sub(t) >= EMERGENCY_DELAY_S);
+    if !sh.config.emergency_write
+        || h.reachable != Some(false)
+        || h.inactivity_detected_at.is_none()
+        || !late(h.inactivity_detected_at)
+        || !late(sh.emergency.lock().unwrap().last_attempt)
+        || sh.mass_change.load(std::sync::atomic::Ordering::Relaxed)
+    {
+        return false;
+    }
+    match sh.drive.as_ref() {
+        Some(d) => with_drive(d, |g| g.pending() > 0 && !g.emergency_current()).await,
+        None => false,
+    }
+}
+
 /// Un tour d'écriture d'urgence (`protocols.espace-secours`) : dépôt chez
 /// les partenaires de secours quand le Nœud est injoignable depuis
 /// `EMERGENCY_DELAY_S`, réconciliation et libération à son retour.
@@ -6137,6 +6426,14 @@ pub async fn emergency_tick(sh: &Arc<Shared>) {
         return;
     };
     if now.saturating_sub(since) < EMERGENCY_DELAY_S {
+        return;
+    }
+    // Modification massive : pas de dépôt non plus avant la décision de
+    // l'Utilisateur (`protocols.historique-versions#detection`).
+    let s2 = sh.clone();
+    let d2 = drive.clone();
+    let open = tokio::task::spawn_blocking(move || mass_gate(&s2, &mut d2.lock().unwrap()).is_some()).await;
+    if !matches!(open, Ok(true)) {
         return;
     }
     let d2 = drive.clone();
@@ -6525,21 +6822,36 @@ async fn adopt_from_manifest(sh: &Arc<Shared>, drive: &Arc<Mutex<Drive>>, now: u
             return;
         }
     }
+    let next_root = Root {
+        fs_root_hash: change.new_root,
+        encryption_salt: change.encryption_salt,
+        key_version: change.key_version,
+    };
+    let r2 = next_root.clone();
+    let touched = with_drive(drive, move |g| {
+        let old = g.root();
+        g.touched_between(&old, &r2)
+    })
+    .await;
     let Ok((committed, current)) = sh.session.commit_root(&root, &change.new_root).await else {
         return;
     };
     if !committed && current != change.new_root.to_vec() {
         return;
     }
-    let next_root = Root {
-        fs_root_hash: change.new_root,
-        encryption_salt: change.encryption_salt,
-        key_version: change.key_version,
-    };
+    // Contrôlée comme une version écrite ailleurs : validée chez le Nœud
+    // (restaurable), mais pas adoptée avant la décision de l'Utilisateur.
+    let n = sh.mass_recent_remote.lock().unwrap().count_with(&touched, now);
+    if !touched.is_empty() && n >= mass_threshold(sh) {
+        eprintln!("{}", s3m_protocol::i18n::tr("modification massive d'un autre appareil : version non adoptée, espace bloqué"));
+        let _ = sh.session.freeze_space(Some(&change.new_root), u32::try_from(n).unwrap_or(u32::MAX)).await;
+        return;
+    }
     let adopted = with_drive(drive, move |g| g.advance_root(&root, next_root)).await;
     if !matches!(adopted, Ok(true)) {
         return;
     }
+    sh.mass_recent_remote.lock().unwrap().add(touched, now);
     let mut next = sh.emergency.lock().unwrap().last_release_ts.max(now) + 1;
     let mut freed = 0;
     for p in &m.partners {

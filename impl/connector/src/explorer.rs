@@ -77,8 +77,7 @@ pub const OFFLINE_TEXT: &str = "Votre Nœud et ses partenaires sont injoignables
 /// partenaires en ligne, les fichiers sont reconstruits depuis la parité.
 pub fn remote_unreadable(sh: &Shared) -> bool {
     let h = sh.health.lock().unwrap().clone();
-    let node_down = sh.session.is_down() || h.reachable == Some(false);
-    if !node_down {
+    if !crate::daemon::node_down(sh) {
         return false;
     }
     let partners = h.partners_online.is_some_and(|(online, _)| online > 0);
@@ -166,9 +165,11 @@ fn version_root(sh: &Arc<Shared>, id: &str) -> Result<crate::access::Root, Strin
             .find(|v| hex::encode(v.hash) == id)
             .map(|v| v.root.clone())
     };
-    let cached = sh.history.lock().unwrap().as_ref().and_then(find);
+    // Dernières versions connues : lisibles sans le Nœud.
+    let cached = crate::daemon::known_versions(sh).as_ref().and_then(find);
     let found = match cached {
         Some(r) => Some(r),
+        None if crate::daemon::node_down(sh) => return Err(crate::daemon::HISTORY_OFFLINE.into()),
         None => find(&crate::daemon::read_versions(sh)?),
     };
     found
@@ -237,17 +238,6 @@ fn reencrypt(d: &mut crate::drive::Drive, p: &str) -> Result<u64, String> {
     Ok(1)
 }
 
-/// Supprime un élément, dossier compris avec tout son contenu.
-fn remove_all(d: &mut crate::drive::Drive, p: &str) -> Result<(), String> {
-    let m = d.stat(p).map_err(|e| e.to_string())?.ok_or("introuvable")?;
-    if m.is_dir {
-        for (n, _) in d.list(p).map_err(|e| e.to_string())? {
-            remove_all(d, &format!("{}/{n}", p.trim_end_matches('/')))?;
-        }
-    }
-    d.remove(p).map_err(|e| e.to_string())
-}
-
 /// Actions de l'explorateur ; `None` si le nom n'en est pas une.
 pub fn action(sh: &Arc<Shared>, name: &str, v: &Value) -> Option<Result<Value, String>> {
     if !name.starts_with("explorer_") {
@@ -280,13 +270,19 @@ pub fn action(sh: &Arc<Shared>, name: &str, v: &Value) -> Option<Result<Value, S
         }
         "explorer_versions" => {
             let p = norm(&text(v, "chemin"));
-            let h = crate::daemon::read_versions(sh)?;
+            // Nœud injoignable : dernières versions connues.
+            let live = if crate::daemon::node_down(sh) { None } else { crate::daemon::read_versions(sh).ok() };
+            let offline = live.is_none();
+            let h = live
+                .or_else(|| crate::daemon::known_versions(sh))
+                .ok_or(crate::daemon::HISTORY_OFFLINE)?;
             let mut d = drive.lock().unwrap();
             let current = d.stat(&p).map_err(|e| e.to_string())?;
             let mut rows = Vec::new();
             // Chaque version comparée à la précédente (plus ancienne) : ce
             // qu'elle a ajouté, supprimé, modifié. La plus récente vient de
             // l'actuelle.
+            let split = |c: Option<(u64, u64, u64)>| (c.map(|c| c.0), c.map(|c| c.1), c.map(|c| c.2));
             let readable: Vec<(&crate::daemon::Version, crate::access::Root)> = h
                 .versions
                 .iter()
@@ -296,16 +292,23 @@ pub fn action(sh: &Arc<Shared>, name: &str, v: &Value) -> Option<Result<Value, S
             let is_dir = current.map(|m| m.is_dir).unwrap_or(true);
             if is_dir {
                 if let Some((_, newest)) = readable.first() {
-                    let (a, s, m) = d.diff_at(newest, &current_root, &p);
+                    let (a, s, m) = split(d.diff_at(newest, &current_root, &p));
                     rows.push(json!({ "version": Value::Null, "du": readable[0].0.replaced_at,
                         "actuelle": true, "dossier": true, "ajouts": a, "suppressions": s, "modifications": m }));
                 }
             }
             for (i, (ver, root)) in readable.iter().enumerate() {
-                if let Ok(Some(m)) = d.stat_at(root, &p) {
+                let found = d.stat_at(root, &p);
+                // Dossiers de cette version absents de l'appareil et
+                // injoignables : montrée, sans action possible.
+                if found.is_err() {
+                    rows.push(json!({ "version": hex::encode(ver.hash), "du": ver.valid_from,
+                        "remplacée le": ver.replaced_at, "dossier": is_dir, "indisponible": true }));
+                }
+                if let Ok(Some(m)) = found {
                     let counts = match (m.is_dir, readable.get(i + 1)) {
                         (true, Some((_, older))) => {
-                            let (a, s, md) = d.diff_at(older, root, &p);
+                            let (a, s, md) = split(d.diff_at(older, root, &p));
                             json!([a, s, md])
                         }
                         _ => Value::Null,
@@ -317,7 +320,8 @@ pub fn action(sh: &Arc<Shared>, name: &str, v: &Value) -> Option<Result<Value, S
                 }
             }
             Ok(json!({ "chemin": p, "actuelle": current.map(|m| json!({ "taille": m.size, "modifié": m.modified_at })),
-                "versions": rows, "conservation (jours)": h.retention_s / 86_400 }))
+                "versions": rows, "conservation (jours)": h.retention_s / 86_400,
+                "hors ligne": offline, "relevées le": h.at }))
         }
         "explorer_favorite" => {
             let p = norm(&text(v, "chemin"));
@@ -567,7 +571,9 @@ pub fn action(sh: &Arc<Shared>, name: &str, v: &Value) -> Option<Result<Value, S
             }
             .map_err(|e| e.to_string())?;
             if offset == 0 && version.is_empty() {
-                note_recent(sh, &p, "téléchargé");
+                // `affichage` : montré dans la page, rien n'est enregistré.
+                let shown = v.get("affichage").and_then(|x| x.as_bool()).unwrap_or(false);
+                note_recent(sh, &p, if shown { "affiché" } else { "téléchargé" });
             }
             Ok(json!({ "données": hex::encode(&data), "fin": data.len() < CHUNK }))
         }
@@ -611,7 +617,7 @@ pub fn action(sh: &Arc<Shared>, name: &str, v: &Value) -> Option<Result<Value, S
         "explorer_delete" => {
             let p = norm(&text(v, "chemin"));
             writable(&p)?;
-            remove_all(&mut drive.lock().unwrap(), &p)?;
+            drive.lock().unwrap().remove_tree(&p).map_err(|e| e.to_string())?;
             changed(sh, &p, 0);
             Ok(json!({ "ok": true, "message": format!("{p} supprimé") }))
         }

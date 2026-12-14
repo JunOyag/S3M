@@ -41,6 +41,7 @@ fn samples() -> (Vec<Vec<u8>>, Vec<Vec<u8>>) {
             current_root_seal: vec![2; 47],
             alert: None,
             approved_root: vec![],
+            held_approved: false,
         }),
         encode_response(&Response::RootList {
             versions: vec![RootVersion { root: vec![3; 32], root_seal: vec![], valid_from: 1, replaced_at: 2, committed_by: vec![] }],

@@ -36,7 +36,7 @@ fn config(dir: &std::path::Path, device: &str, addr: &str, salt: &[u8; 16]) -> C
         folder: None,
         dht_bootstrap: vec![],
         auto_attach: true,
-        emergency_write: false,
+        emergency_write: true,
         n_secours: 4,
         free_after_days: 0,
         always_free: false,
@@ -148,7 +148,9 @@ async fn a_mass_change_is_held_by_the_other_devices_restored_then_approved() {
     s3m_protocol::i18n::assert_no_french(&st);
     let forms = st["historique des versions"]["_formulaires"].as_array().unwrap().clone();
     let names: Vec<&str> = forms.iter().filter_map(|f| f["nom"].as_str()).collect();
-    assert_eq!(&names[..2], &["approve_mass_change", "lift_space_freeze"], "{names:?}");
+    // Un seul bloc ; version déjà chez le Nœud : rien à annuler ici.
+    assert_eq!(names[0], "mass_change");
+    assert_eq!(choices(&st), ["approve_mass_change", "lift_space_freeze"]);
     // Le seuil se règle sur la ligne qui l'affiche, pas dans un formulaire à part.
     assert!(!names.contains(&"set_mass_change_threshold"));
     let seuil = st["actions"].as_array().unwrap().iter().find(|f| f["nom"] == "set_mass_change_threshold").unwrap();
@@ -228,6 +230,18 @@ async fn a_mass_change_is_held_by_the_other_devices_restored_then_approved() {
     stop(a).await;
     stop(b).await;
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Choix proposés dans le bloc de décision.
+fn choices(st: &Value) -> Vec<String> {
+    let forms = st["historique des versions"]["_formulaires"].as_array().unwrap();
+    let blocks: Vec<&Value> = forms.iter().filter(|f| f["nom"] == "mass_change").collect();
+    assert!(blocks.len() <= 1, "un seul bloc");
+    blocks
+        .iter()
+        .flat_map(|f| f["décisions"].as_array().unwrap())
+        .map(|d| d["nom"].as_str().unwrap().to_string())
+        .collect()
 }
 
 /// Nœud d'essai et deux appareils de la même identité, seuil de 10.
@@ -321,6 +335,92 @@ async fn a_deleted_folder_counts_with_its_content_and_a_moved_one_does_not() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// `protocols.historique-versions#decision` : blocage levé depuis un autre
+/// appareil sans valider, la modification retenue ne part pas ; annulée sur
+/// son appareil, les fichiers reviennent et les nouveaux restent. Validée
+/// depuis un autre appareil, elle part.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_held_change_is_not_sent_when_the_lock_is_only_lifted_and_can_be_undone() {
+    let dir = std::env::temp_dir().join(format!("p2p-mass-lift-{}", std::process::id()));
+    let (a, b, _node) = two_devices(&dir).await;
+    let a2 = a.clone();
+    off(move || {
+        write_all(&a2, "original");
+        sync_drive(&a2).unwrap().unwrap();
+    })
+    .await;
+    adopt_known_root(&b).await;
+    let sane = root(&a);
+    let hold = |tag: &'static str| {
+        let a = a.clone();
+        off(move || {
+            write_all(&a, tag);
+            assert_eq!(sync_drive(&a).unwrap().unwrap(), 0);
+            assert!(a.mass_change.load(Relaxed) && a.held_freeze.load(Relaxed));
+        })
+    };
+    hold("abîmé").await;
+    let st = status(&a);
+    s3m_protocol::i18n::assert_no_french(&st);
+    assert_eq!(choices(&st), ["approve_mass_change", "discard_mass_change", "lift_space_freeze"]);
+    // B l'apprend et lève le blocage sans valider.
+    follow_remote_root(&b).await;
+    assert!(b.session.space_guard().alert.is_some());
+    assert_eq!(choices(&status(&b)), ["approve_mass_change", "lift_space_freeze"], "rien à annuler sur B");
+    let b2 = b.clone();
+    off(move || mass_change_action(&b2, "lift_space_freeze", &json!({})).unwrap()).await;
+    watch_held_freeze(&a).await;
+    let a2 = a.clone();
+    off(move || {
+        for _ in 0..3 {
+            assert_eq!(sync_drive(&a2).unwrap().unwrap(), 0, "toujours retenue");
+        }
+    })
+    .await;
+    assert!(a.mass_change.load(Relaxed));
+    assert!(a.session.space_guard().alert.is_none(), "pas de nouveau blocage");
+    assert_eq!(root(&a), sane);
+    assert_eq!(choices(&status(&a)), ["resume_after_mass_change", "discard_mass_change"]);
+    // Annulée sur A : fichiers d'avant, nouveau fichier gardé.
+    let a2 = a.clone();
+    off(move || {
+        let mut d = a2.drive.as_ref().unwrap().lock().unwrap();
+        d.create("/nouveau.txt", false).unwrap();
+        d.write("/nouveau.txt", 0, b"neuf").unwrap();
+        drop(d);
+        let r = mass_change_action(&a2, "discard_mass_change", &json!({})).unwrap();
+        assert!(r["message"].as_str().unwrap().starts_with("12 changement"), "{r}");
+        assert!(mass_change_action(&a2, "discard_mass_change", &json!({})).is_err(), "plus rien à annuler");
+        sync_drive(&a2).unwrap().unwrap();
+        assert_eq!(a2.drive.as_ref().unwrap().lock().unwrap().read("/nouveau.txt", 0, 10).unwrap(), b"neuf");
+    })
+    .await;
+    assert!(!a.mass_change.load(Relaxed) && !a.paused.load(Relaxed));
+    let a2 = a.clone();
+    assert_eq!(off(move || read(&a2, 3)).await, "original 3");
+    assert!(follow_remote_root(&b).await, "B suit, sans alerte");
+    assert!(choices(&status(&a)).is_empty());
+    // Nouvelle modification retenue, validée depuis B : elle part.
+    hold("voulu").await;
+    follow_remote_root(&b).await;
+    let b2 = b.clone();
+    off(move || mass_change_action(&b2, "approve_mass_change", &json!({})).unwrap()).await;
+    watch_held_freeze(&a).await;
+    assert!(!a.mass_change.load(Relaxed));
+    let a2 = a.clone();
+    off(move || {
+        let _ = sync_drive(&a2);
+        assert_eq!(a2.drive.as_ref().unwrap().lock().unwrap().pending(), 0, "envoyée");
+    })
+    .await;
+    assert!(follow_remote_root(&b).await);
+    let b2 = b.clone();
+    assert_eq!(off(move || read(&b2, 3)).await, "voulu 3");
+    stop(a).await;
+    stop(b).await;
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// Suppressions une par une, chacune synchronisée (Explorateur) : elles
 /// s'additionnent, sur le poste qui écrit comme sur les autres.
 #[tokio::test(flavor = "multi_thread")]
@@ -369,5 +469,192 @@ async fn small_batches_add_up_to_a_mass_change() {
     assert_eq!(left(&b, "/f"), 3, "B garde ses fichiers");
     stop(a).await;
     stop(b).await;
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// `protocols.historique-versions#detection` : le seuil est contrôlé dès
+/// quelques secondes de calme, sans attendre l'échéance de l'envoi ; sous le
+/// seuil, rien n'est retenu et rien ne part.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_mass_deletion_is_held_within_seconds_without_waiting_for_the_sync() {
+    let dir = std::env::temp_dir().join(format!("p2p-mass-fast-{}", std::process::id()));
+    let (a, b, _node) = two_devices(&dir).await;
+    let a2 = a.clone();
+    off(move || {
+        write_all(&a2, "original");
+        sync_drive(&a2).unwrap().unwrap();
+    })
+    .await;
+    stop(b).await;
+    let sent = root(&a);
+    let remove = |p: &'static str| {
+        let a = a.clone();
+        off(move || a.drive.as_ref().unwrap().lock().unwrap().remove_tree(p).unwrap())
+    };
+    remove("/f/0.txt").await;
+    tokio::time::sleep(MASS_CHECK_QUIET + std::time::Duration::from_secs(3)).await;
+    assert!(!a.mass_change.load(Relaxed), "un seul fichier : rien n'est retenu");
+    // Dossier entier : une seule modification en attente, tout son contenu.
+    remove("/f").await;
+    let t = std::time::Instant::now();
+    while a.session.space_guard().alert.is_none() {
+        assert!(t.elapsed().as_secs() < 20, "espace bloqué sans synchronisation");
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    }
+    assert!(t.elapsed() >= MASS_CHECK_QUIET, "après le calme seulement");
+    assert!(a.mass_change.load(Relaxed) && a.paused.load(Relaxed));
+    assert_eq!(a.session.space_guard().alert.unwrap().changed, FILES as u32 + 1);
+    assert_eq!(root(&a), sent, "rien n'est parti");
+    // Validée : elle part, sans être retenue de nouveau.
+    let a2 = a.clone();
+    off(move || {
+        mass_change_action(&a2, "approve_mass_change", &json!({})).unwrap();
+        sync_drive(&a2).unwrap().unwrap();
+    })
+    .await;
+    tokio::time::sleep(MASS_CHECK_QUIET + std::time::Duration::from_secs(2)).await;
+    assert!(!a.mass_change.load(Relaxed) && a.session.space_guard().alert.is_none());
+    assert_ne!(root(&a), sent);
+    stop(a).await;
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Nœud hôte absent (`protocols.historique-versions#detection`) : la
+/// suppression massive est retenue et signalée sans attendre son retour, et
+/// rien ne part chez les Nœuds de secours.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_mass_change_is_held_while_the_node_is_away() {
+    let dir = std::env::temp_dir().join(format!("p2p-mass-away-{}", std::process::id()));
+    let (a, b, node) = two_devices(&dir).await;
+    let a2 = a.clone();
+    off(move || {
+        write_all(&a2, "original");
+        sync_drive(&a2).unwrap().unwrap();
+    })
+    .await;
+    stop(b).await;
+    drop(node);
+    let a2 = a.clone();
+    let t = std::time::Instant::now();
+    off(move || {
+        // Comme l'Explorateur de Windows : le contenu, puis le dossier.
+        let mut d = a2.drive.as_ref().unwrap().lock().unwrap();
+        for i in 0..FILES {
+            d.remove(&format!("/f/{i}.txt")).unwrap();
+        }
+        d.remove("/f").unwrap();
+    })
+    .await;
+    eprintln!("supprimé en {:?}", t.elapsed());
+    s3m_connector::daemon::sync_now(&a);
+    while !a.mass_change.load(Relaxed) && t.elapsed().as_secs() < 90 {
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    eprintln!("retenu en {:?}", t.elapsed());
+    assert!(a.mass_change.load(Relaxed), "retenue sans le Nœud");
+    let a2 = a.clone();
+    let v = off(move || tray_view(&a2)).await;
+    eprintln!("icône en {:?}", t.elapsed());
+    assert_eq!(v.text, MASS_CHANGE_TEXT);
+    assert!(t.elapsed().as_secs() < 10, "alerte immédiate : {:?}", t.elapsed());
+    // Nœud absent depuis plus de 5 min : pas de dépôt de secours avant la
+    // décision, dépôt tenté ensuite (annuaire absent ici).
+    {
+        let mut h = a.health.lock().unwrap();
+        h.reachable = Some(false);
+        h.inactivity_detected_at = Some(1_000_000 - EMERGENCY_DELAY_S);
+    }
+    emergency_tick(&a).await;
+    assert_eq!(a.emergency.lock().unwrap().last_attempt, None, "rien de déposé");
+    // Tableau de bord : bandeau et bouton disparaissent dès l'accord, même
+    // quand la page affiche un état gardé (synchronisation en cours).
+    let button = |v: &Value| v["historique des versions"]["_formulaires"].to_string().contains("resume_after_mass_change");
+    let banner = |v: &Value| v["bandeau"].to_string().contains("synchronisation bloquée");
+    let a2 = a.clone();
+    let (before, r, after) = off(move || {
+        let before = page_status(&a2);
+        let r = mass_change_action(&a2, "resume_after_mass_change", &json!({})).unwrap();
+        a2.drive_held.store(true, Relaxed);
+        let after = page_status(&a2);
+        a2.drive_held.store(false, Relaxed);
+        (before, r, after)
+    })
+    .await;
+    assert!(banner(&before) && button(&before), "{}", before["bandeau"]);
+    assert!(!banner(&after) && !button(&after), "{}", after["bandeau"]);
+    assert!(r["message"].as_str().unwrap().contains("au retour de votre Nœud"), "{r}");
+    emergency_tick(&a).await;
+    assert!(!a.mass_change.load(Relaxed), "accord pris en compte sans le Nœud");
+    assert!(a.emergency.lock().unwrap().last_attempt.is_some(), "dépôt tenté");
+    // L'accord vaut pour ces éléments, pas pour les suivants.
+    let a2 = a.clone();
+    off(move || assert!(sync_drive(&a2).unwrap().is_err())).await;
+    assert!(!a.mass_change.load(Relaxed), "déjà validés");
+    stop(a).await;
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Nœud hôte absent (`protocols.historique-versions#cote-connecteur`) : les
+/// versions restent listées, parcourables et restaurables, même après un
+/// redémarrage du Connecteur ; la purge attend le Nœud.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_version_history_stays_readable_while_the_node_is_away() {
+    let dir = std::env::temp_dir().join(format!("p2p-history-away-{}", std::process::id()));
+    let (a, b, node) = two_devices(&dir).await;
+    stop(b).await;
+    let a2 = a.clone();
+    off(move || {
+        let put = |text: &str| {
+            let mut d = a2.drive.as_ref().unwrap().lock().unwrap();
+            if d.stat("/a.txt").unwrap().is_none() {
+                d.create("/a.txt", false).unwrap();
+            }
+            d.set_size("/a.txt", 0).unwrap();
+            d.write("/a.txt", 0, text.as_bytes()).unwrap();
+            drop(d);
+            sync_drive(&a2).unwrap().unwrap();
+        };
+        put("version 1");
+        put("version 2");
+    })
+    .await;
+    // Sans rien avoir consulté : relevée à chaque synchronisation.
+    let file = dir.join("a").join(KNOWN_HISTORY_FILE);
+    assert!(std::fs::read_to_string(&file).unwrap().contains("versions"));
+    let config = a.config.clone();
+    stop(a).await;
+    drop(node);
+    let (a, _) = start(config, Arc::new(|| 1_000_100)).await.unwrap();
+    a.health.lock().unwrap().reachable = Some(false);
+    let a2 = a.clone();
+    off(move || {
+        let act = |n: &str, v: Value| s3m_connector::explorer::action(&a2, n, &v).unwrap();
+        let t = std::time::Instant::now();
+        let st = status(&a2);
+        s3m_protocol::i18n::assert_no_french(&st);
+        let h = &st["historique des versions"];
+        let rows = h["_contenu"]["versions"].as_array().unwrap();
+        assert!(!rows.is_empty(), "{h}");
+        assert!(rows.iter().all(|r| r.get("_actions").is_none()), "{h}");
+        assert!(h["_contenu"]["liste relevée"].is_string(), "{h}");
+        assert!(h["_formulaires"].as_array().unwrap().iter().any(|f| f["nom"] == "purge_versions" && f["désactivé"].is_string()), "{h}");
+        let r = act("explorer_versions", json!({ "chemin": "/a.txt" })).unwrap();
+        assert_eq!(r["hors ligne"], true);
+        let old = r["versions"].as_array().unwrap().iter().find(|v| v["taille"] == 9).expect("version 1").clone();
+        let id = old["version"].as_str().unwrap();
+        let listed = act("explorer_list", json!({ "chemin": "/", "version": id })).unwrap();
+        assert_eq!(listed["entrées"][0]["nom"], "a.txt");
+        assert!(t.elapsed().as_secs() < 10, "sans attente : {:?}", t.elapsed());
+        // Liste expirée selon la conservation du Nœud : retirée.
+        a2.history_known.lock().unwrap().as_mut().unwrap().retention_s = 10;
+        assert!(known_versions(&a2).unwrap().versions.is_empty());
+        // Jamais relevée : message clair.
+        *a2.history_known.lock().unwrap() = None;
+        std::fs::remove_file(&file).unwrap();
+        assert_eq!(act("explorer_versions", json!({ "chemin": "/" })).unwrap_err(), HISTORY_OFFLINE);
+        assert_eq!(status(&a2)["historique des versions"]["_contenu"]["_note"], HISTORY_OFFLINE);
+    })
+    .await;
+    stop(a).await;
     let _ = std::fs::remove_dir_all(&dir);
 }
