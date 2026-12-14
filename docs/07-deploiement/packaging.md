@@ -779,6 +779,12 @@ tableaux de bord : en mode simple, il n'apparaît ni dans le menu ni par
   Les dépôts vont du Connecteur vers les Nœuds de secours, la récupération de
   ceux-ci vers le Nœud hôte. Quand le Nœud hôte est injoignable, la carte
   montre aussi les Nœuds de secours prévus, sans dépôt pour l'instant.
+- **Motif de fond** (ajout du 2026-12-14) : chaque type de boîte a le sien,
+  répété et d'une seule couleur, celle du texte, très atténuée : ordinateurs
+  et téléphones (Connecteur), chevrons dans les deux sens (étiquette de la
+  liaison Connecteur ↔ Nœud), réseau d'hexagones (partenaires), bouées (Nœuds
+  de secours), serveurs (Nœud hôte). Plus pâle pour un acteur injoignable ;
+  absent si le système demande un contraste élevé.
 - **Ligne d'un partenaire** : nom, empreinte si la place le permet, pays, état,
   latence et volumes sur 24 h. Nœud hôte injoignable : latence et volumes du
   lien direct avec l'appareil. Le reste est dans l'infobulle et le détail.
