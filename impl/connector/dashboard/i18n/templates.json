@@ -207,6 +207,7 @@
 ["explorer.uploading_pct", "Envoi de {name} : {p} %", "Uploading {name}: {p} %", "{name} 업로드 중: {p}%"],
 ["explorer.downloaded_one", "{name} téléchargé", "{name} downloaded", "{name} 다운로드됨"],
 ["explorer.version_readonly", "Version du {date} — lecture seule", "Version of {date} — read-only", "{date} 버전 — 읽기 전용"],
+["explorer.versions_offline", "Votre Nœud est hors ligne : dernières versions connues, relevées le {date}.", "Your Node is offline: latest known versions, read on {date}.", "노드가 오프라인입니다. {date}에 확인한 최신 버전 목록입니다."],
 ["explorer.versions_kept", "Versions gardées {n} jours, comptées dans votre quota (Mon compte pour les purger).", "Versions kept {n} days, counted in your quota (My account to purge them).", "버전은 {n}일 보관되며 할당량에 포함됩니다(정리는 내 계정에서)."],
 ["explorer.old_key_items", "{n} élément(s) de ce dossier sont encore protégés par votre ancienne clé, compromise (marqués 🔓). Rechiffrez-les pour qu'elle ne permette plus de les lire.", "{n} item(s) in this folder are still protected by your old, compromised key (marked 🔓). Re-encrypt them so it can no longer read them.", "이 폴더의 {n}개 항목이 아직 유출된 이전 키로 보호되어 있습니다(🔓 표시). 이전 키로 더 이상 읽을 수 없도록 다시 암호화하세요."],
 ["explorer.page_of", "Page {p} / {n}", "Page {p} / {n}", "{p} / {n} 페이지"],

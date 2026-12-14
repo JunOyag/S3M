@@ -35,10 +35,18 @@
 ["flux.emergency_state", "Dépôt de secours", "Rescue deposit", "비상 보관"],
 ["flux.emergency_deposited", "déposée chez les Nœuds de secours, copie gardée ici jusqu'au retour de votre Nœud", "deposited on the rescue Nodes, copy kept here until your Node is back", "비상 노드에 보관됨, 내 노드가 돌아올 때까지 여기에 사본 유지"],
 ["flux.emergency_held", "dépôt suspendu : modification massive à valider", "deposit on hold: mass change to approve", "보관 보류: 대량 변경 승인 필요"],
+["label.mass_change_approved_later", "Modification validée : elle partira au retour de votre Nœud", "Change approved: it will be sent when your Node is back", "변경이 승인되었습니다. 노드가 돌아오면 전송됩니다"],
 ["flux.resize_detail", "Glisser pour régler la taille du détail", "Drag to resize the details", "드래그하여 세부 정보 크기 조정"],
 ["banner.mass_change_button", "Valider ou restaurer", "Approve or restore", "승인 또는 복원"],
 ["audit.in_progress", "Audit en cours", "Audit in progress", "감사 진행 중"],
 ["audit.node_offline", "Votre Nœud est hors ligne : l'audit a besoin de lui.", "Your Node is offline: the audit needs it.", "노드가 오프라인입니다. 감사에는 노드가 필요합니다."],
 ["label.twofa_active_enter_code", "le 2FA est actif : saisissez un code de votre application", "2FA is active: enter a code from your app", "2FA가 활성화되어 있습니다: 앱의 코드를 입력하세요"],
-["label.twofa_active_enter_code_or_recovery", "le 2FA est actif : saisissez un code de votre application (ou un code de secours)", "2FA is active: enter a code from your app (or a recovery code)", "2FA가 활성화되어 있습니다: 앱의 코드(또는 복구 코드)를 입력하세요"]
+["label.twofa_active_enter_code_or_recovery", "le 2FA est actif : saisissez un code de votre application (ou un code de secours)", "2FA is active: enter a code from your app (or a recovery code)", "2FA가 활성화되어 있습니다: 앱의 코드(또는 복구 코드)를 입력하세요"],
+["history.offline_none", "Votre Nœud est hors ligne et aucune version n'a encore été relevée sur cet appareil : l'historique s'affichera à son retour.", "Your Node is offline and no version has been read on this device yet: the history will appear when it is back.", "노드가 오프라인이며 이 기기에서 아직 확인된 버전이 없습니다. 노드가 돌아오면 기록이 표시됩니다."],
+["history.offline_note", "Votre Nœud est hors ligne : voici les dernières versions connues de cet appareil. Parcourez-les depuis l'Explorateur (bouton « Versions ») ; les fichiers présents sur cet appareil ou chez les partenaires de votre Nœud restent restaurables, les autres le seront à son retour.", "Your Node is offline: here are the latest versions known to this device. Browse them from the Explorer (“Versions” button); files held on this device or by your Node's partners can still be restored, the others when it is back.", "노드가 오프라인입니다. 이 기기에 알려진 최신 버전 목록입니다. 탐색기의 「버전」 버튼에서 찾아보세요. 이 기기나 노드의 파트너에 있는 파일은 지금 복원할 수 있고, 나머지는 노드가 돌아온 뒤 복원할 수 있습니다."],
+["history.offline_purge", "Votre Nœud est hors ligne : la purge a besoin de lui.", "Your Node is offline: the purge needs it.", "노드가 오프라인입니다. 정리에는 노드가 필요합니다."],
+["history.read_at", "liste relevée", "list read", "목록 확인"],
+["history.row_offline", "Lisible au retour de votre Nœud", "Readable when your Node is back", "노드가 돌아오면 읽을 수 있음"],
+["label.reading_in_progress", "lecture en cours…", "reading…", "읽는 중…"],
+["label.computing_one_minute", "calcul en cours (≈ 1 min)", "computing (≈ 1 min)", "계산 중 (약 1분)"]
 ]
