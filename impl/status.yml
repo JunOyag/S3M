@@ -302,8 +302,8 @@ entries:
       - console_lang::console_texts_are_english_by_default_and_follow_the_lang_option
       - app_lang::app_language_comes_from_the_option_then_the_file_then_the_first_launch_dialog
       - app_lang::dashboard_default_is_the_wizard_choice_else_the_app_language
-      - free_dispersed::a_file_is_freed_only_once_every_block_is_held_and_dispersed
-      - free_dispersed::freeing_keeps_a_file_until_the_node_has_dispersed_it
+      - free_dispersed::a_file_is_freed_only_when_every_block_has_two_copies
+      - free_dispersed::a_received_file_is_freed_while_its_encrypted_copy_stays_here
       - console_lang::node_console_is_english_by_default_and_follows_the_lang_option
       - console_lang::node_dashboard_defaults_to_english
     notes: >-
@@ -846,6 +846,9 @@ entries:
       - emergency::deposits_need_a_bound_vdf_identity_and_respect_the_reserve
       - emergency::release_replay_is_refused_and_forgotten_deposits_are_purged
       - emergency::reserve_is_sized_from_the_rate_of_the_total_volume_and_rebuilt_from_storage
+      - drive::a_change_made_during_the_emergency_deposit_is_not_lost
+      - drive::a_deposited_file_is_freed_and_only_its_encrypted_blocks_stay
+      - drive::a_freed_file_can_be_edited_and_a_damaged_deposit_frees_nothing
       - emergency::deposit_fetch_and_release_against_a_real_partner
       - drive::emergency_tree_is_built_offline_and_committed_unchanged_on_return
       - drive::a_later_change_supersedes_the_emergency_tree

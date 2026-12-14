@@ -48,12 +48,40 @@ Précisions du 2026-12-14 :
 - une [modification massive](historique-versions.md#detection) retenue n'est
   pas déposée avant la décision de l'Utilisateur ;
 - un dépôt ne vide pas la zone d'urgence de l'appareil : les copies locales
-  y restent jusqu'à la réconciliation.
+  y restent jusqu'à la réconciliation ;
+- un dépôt ne couvre que l'arborescence au moment de sa construction : une
+  modification faite pendant l'envoi attend le dépôt suivant.
 
 Le changement de racine se note comme une mutation `update_entry` sur le
 chemin `/`, dont l'`entry` porte la nouvelle racine (`first_block_hash`,
 `encryption_salt`, `key_version`) ; `base_fs_root_hash` est la racine sur
 laquelle elle a été construite.
+
+## Libération d'un fichier déposé {: #liberation }
+
+Ajout du 2026-12-14. Un fichier en attente d'envoi occupe deux ou trois
+fois sa place sur l'appareil : dossier synchronisé, copie de travail (en
+clair) et, après un dépôt, blocs chiffrés de la zone d'urgence. Une fois
+**tous ses blocs déposés** chez les partenaires de secours, il peut être
+[libéré](../07-deploiement/packaging.md#deux-copies) comme un fichier reçu
+par le Nœud :
+
+- le Connecteur relit ses blocs dans la zone d'urgence, hash vérifiés, les
+  déchiffre et les compare à la copie de travail ; un écart ou un bloc
+  manquant : rien n'est libéré ;
+- la copie de travail est alors retirée. Le fichier reste en attente
+  d'envoi, représenté par ses seuls blocs chiffrés ; il s'ouvre sans réseau
+  depuis la zone d'urgence ;
+- ces blocs y restent, quels que soient les dépôts suivants, jusqu'à leur
+  réception par le Nœud, puis passent dans la
+  [copie locale](dispersion-transactionnelle.md#copie-locale) jusqu'à la
+  dispersion ;
+- modifié ensuite, le fichier redevient une copie de travail, à déposer de
+  nouveau avant d'être libérable.
+
+Limite : un bloc n'est déposé que chez un partenaire de secours. Si
+l'appareil et ce partenaire sont perdus avant le retour du Nœud, le bloc
+l'est aussi — libéré ou non.
 
 ## Dépôt chez les partenaires de secours {: #depot }
 
