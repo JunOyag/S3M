@@ -165,7 +165,8 @@ function fromHex(s) {
 // [{ label, value, cls }] — le dernier est le bouton par défaut (Entrée).
 // `check(value)` (async) peut refuser la validation en rendant un message,
 // affiché dans la fenêtre qui reste ouverte. Rend la valeur du bouton, ou
-// null (Échap, Annuler).
+// null (Échap, Annuler, croix). Boutons et croix sont dans une barre fixe en
+// bas : toujours visibles, même si le contenu défile.
 function modal(title, build, buttons, check) {
   return new Promise((resolve) => {
     const d = $("dlg");
@@ -183,27 +184,36 @@ function modal(title, build, buttons, check) {
       d.close();
       resolve(v);
     };
+    const cross = el("button", "✕", "act secondary cross");
+    cross.type = "button";
+    cross.title = "Fermer";
+    cross.setAttribute("aria-label", "Fermer");
+    cross.addEventListener("click", () => finish(null));
+    // Bouton par défaut ; la croix tient lieu de « Fermer ».
+    let main = cross;
     buttons.forEach((b, i) => {
+      if (b.label === "Fermer") return;
       const last = i === buttons.length - 1;
       const x = el("button", b.label, "act" + (b.cls ? " " + b.cls : last ? "" : " secondary"));
       x.type = last ? "submit" : "button";
       if (!last) x.addEventListener("click", () => finish(b.value));
+      if (last) main = x;
       row.appendChild(x);
     });
+    row.appendChild(cross);
     f.appendChild(row);
     f.onsubmit = async (ev) => {
       ev.preventDefault();
       const v = buttons[buttons.length - 1].value;
       if (check) {
-        const sub = row.lastChild;
-        sub.disabled = true;
+        main.disabled = true;
         let msg = null;
         try {
           msg = await check(v);
         } catch (e) {
           msg = e.message;
         }
-        sub.disabled = false;
+        main.disabled = false;
         if (msg) {
           err.textContent = msg;
           err.hidden = false;
@@ -218,8 +228,9 @@ function modal(title, build, buttons, check) {
     };
     d.onclose = null;
     d.showModal();
-    const first = f.querySelector("input, textarea, select") || row.lastChild;
-    first.focus();
+    d.scrollTop = 0;
+    const first = f.querySelector("input, textarea, select") || main;
+    first.focus({ preventScroll: true });
     if (first.select && first.dataset.sel) first.setSelectionRange(0, Number(first.dataset.sel));
     else if (first.select) first.select();
   });
