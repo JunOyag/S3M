@@ -44,7 +44,7 @@ eq(fr.s3mT("⟦label.save⟧"), "Enregistrer", "marqueur en français");
 eq(ko.s3mT('⟦node2fa.done|{"0":"⟦label.save⟧"}⟧'), "지연 작업 실행됨: 저장", "marqueur imbriqué");
 eq(en.s3mT('⟦explorer.moved_n|{"n":"3"}⟧ !'), "3 item(s) moved !", "marqueur dans un texte");
 // Retours de la passe de traduction (2026-11-30).
-const hint = "Double-clic : ouvrir un dossier ou télécharger un fichier. Clic : sélectionner (Ctrl+clic : ajouter, Maj+clic : intervalle, Ctrl+A : tout, toutes pages). Glissez des fichiers ou des dossiers ici pour les importer ; glissez des éléments sur un dossier (ou sur l'emplacement en haut) pour les y déplacer.";
+const hint = "Double-clic : ouvrir un dossier ou afficher un fichier. Clic : sélectionner (Ctrl+clic : ajouter, Maj+clic : intervalle, Ctrl+A : tout, toutes pages). Glissez des fichiers ou des dossiers ici pour les importer ; glissez des éléments sur un dossier (ou sur l'emplacement en haut) pour les y déplacer.";
 eq(ko.s3mT(hint).startsWith("두 번 클릭"), true, "aide de l'explorateur, pas avalée par « {0} sur {1} »");
 eq(en.s3mT("Favoris"), "Favourites", "titre de section");
 eq(en.s3mT("État"), "State", "colonne");
