@@ -816,7 +816,8 @@ tableaux de bord : en mode simple, il n'apparaît ni dans le menu ni par
 - **Connecteur** :
   - **carte Connecteur** : pseudo et empreinte, adresse IP et pays (vus
     par le Nœud), état (en ligne ou hors ligne), et la zone d'urgence de
-    cet appareil (utilisée, disponible) ;
+    cet appareil (utilisée, disponible ; mention « déposée chez les Nœuds de
+    secours » une fois le dépôt fait) ;
   - **détail d'un partenaire** : sa latence nœud et sa latence connecteur
     (avec la date de la mesure), et les fragments de l'Utilisateur.
 - **Nœud** :
