@@ -213,9 +213,11 @@ function rescueCard(list, total) {
   ]);
   const charts = [];
   for (const r of list) {
-    if (r.pending) charts.push({ title: tr("Blocs non repris") + " — " + short(r.node_id), cap: r.pending });
-    if (r.down) charts.push({ title: tr("Récupéré") + " — " + short(r.node_id), up: null, down: r.down });
-    if (r.up) charts.push({ title: tr("Déposé") + " — " + short(r.node_id), up: r.up, down: null });
+    // Même empreinte que dans la liste au-dessus des graphiques.
+    const node = r.fingerprint || short(r.node_id);
+    if (r.pending) charts.push({ title: T("flux.rescue_not_taken", { node }), cap: r.pending });
+    if (r.down) charts.push({ title: T("flux.rescue_fetched", { node }), up: null, down: r.down });
+    if (r.up) charts.push({ title: T("flux.rescue_sent", { node }), up: r.up, down: null });
   }
   return {
     key: "rescue",
@@ -291,9 +293,11 @@ function connectorModel(d) {
       ...(c.ip ? [c.ip + (c.country ? " · " + c.country : "")] : []),
       c.online ? tr("en ligne") : T("flux.offline"),
       tr("zone d'urgence") + " " + bytes(z.used) + " / " + bytes((z.used || 0) + (z.available || 0)),
+      // Le dépôt ne vide pas la zone : copie gardée jusqu'au retour du Nœud.
+      ...(z.held ? [T("flux.emergency_held")] : z.deposited ? [T("flux.emergency_deposited")] : []),
     ],
     meter: { value: z.used || 0, max: (z.used || 0) + (z.available || 0) },
-    details: [[tr("Pseudo"), c.pseudo || "—"], [tr("Empreinte"), c.fingerprint || "—"], [tr("Adresse IP"), c.ip || "—"], [tr("Pays"), c.country || "—"], [tr("Zone d'urgence utilisée"), bytes(z.used)], [tr("Zone d'urgence disponible"), bytes(z.available)]],
+    details: [[tr("Pseudo"), c.pseudo || "—"], [tr("Empreinte"), c.fingerprint || "—"], [tr("Adresse IP"), c.ip || "—"], [tr("Pays"), c.country || "—"], [tr("Zone d'urgence utilisée"), bytes(z.used)], [tr("Zone d'urgence disponible"), bytes(z.available)], ...(z.held ? [[T("flux.emergency_state"), T("flux.emergency_held")]] : z.deposited ? [[T("flux.emergency_state"), T("flux.emergency_deposited")]] : [])],
     charts: [],
   });
   for (const h of d.hosts || []) {
