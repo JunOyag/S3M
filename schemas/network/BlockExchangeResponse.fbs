@@ -59,6 +59,9 @@ table RootState {
   // cours (absent : aucun) ; dernière racine massive acceptée par l'Utilisateur.
   alert: MassChangeAlert;
   approved_root: [ubyte];
+  // Ajout du 2026-12-14 : la modification retenue par l'appareil qui demande
+  // a été validée (faux : rien de tel, ou blocage levé sans valider).
+  held_approved: bool;
 }
 // StoreFragment
 table FragmentReceipt {

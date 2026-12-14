@@ -142,7 +142,7 @@ Requêtes Connecteur → son Nœud (`UserCredential`), réponse `RootState` :
 | Requête | Règle |
 |---|---|
 | `FreezeSpace { suspect_root, changed }` | sans effet si l'espace est déjà bloqué, si `suspect_root` n'est pas la racine courante, ou si elle est `approved_root` ; sinon bloque. Poste d'origine : celui qui a validé `suspect_root`, ou le demandeur si `suspect_root` est vide |
-| `UnfreezeSpace { approve }` | lève le blocage ; avec `approve`, la racine suspecte devient `approved_root` (racine vide : la prochaine racine validée par le poste d'origine le devient) |
+| `UnfreezeSpace { approve }` | lève le blocage ; avec `approve`, la racine suspecte devient `approved_root` (racine vide : la prochaine racine validée par le poste d'origine le devient, et `RootState.held_approved` l'annonce à ce poste jusque-là) |
 
 - Le Nœud retient pour chaque racine validée le `PeerId` de l'appareil qui
   l'a validée (`RootVersion.committed_by`) et le blocage (`MassChangeAlert` :
@@ -172,12 +172,24 @@ barre des tâches — en nommant le poste
 d'origine, en moins de 30 s environ quand ils sont en ligne. Sur
 n'importe quel appareil, **poste d'origine compris** :
 
-- **« C'est normal »** : `UnfreezeSpace { approve: true }` ; les autres
-  appareils adoptent la version sans nouveau contrôle.
+- **« C'est normal : valider »** : `UnfreezeSpace { approve: true }` ; les
+  autres appareils adoptent la version sans nouveau contrôle. Modification
+  encore retenue sur le poste d'origine : il l'envoie quand il lit
+  `RootState.held_approved`.
+- **« Annuler ces changements »**, seulement sur l'appareil qui retient la
+  modification : le blocage est levé (`approve: false`), puis les fichiers
+  modifiés, supprimés ou déplacés et pas encore envoyés reviennent à la
+  dernière version synchronisée. Les nouveaux fichiers restent et partent.
+  Confirmation demandée : les modifications annulées sont perdues.
 - **« Garder le blocage »**, puis **« Restaurer à la date… »** : retour
   arrière ci-dessus, aussitôt effectif sur l'appareil qui restaure ; les
   autres l'adoptent à leur relève suivante (~30 s). **« Lever le blocage »**
-  (`approve: false`) une fois le poste d'origine nettoyé.
+  (`approve: false`) une fois le poste d'origine nettoyé : une modification
+  encore retenue sur ce poste n'est **pas** envoyée, elle y attend une
+  validation ou une annulation.
+
+Les choix sont réunis dans un seul bloc, sous un seul message, chacun avec
+son effet.
 
 Le passage par le Nœud, et non par l'annuaire, assure la convergence : la
 racine et l'historique ne sont gardés que par lui.
@@ -188,7 +200,11 @@ racine et l'historique ne sont gardés que par lui.
   n'est pas possible : seul le blocage protège les autres appareils.
 - Un appareil qui a des modifications en attente ne peut pas restaurer
   pendant le blocage : la restauration se fait depuis un autre appareil, ou
-  après avoir écarté ces modifications.
+  après avoir annulé ces modifications (« Annuler ces changements »).
+- « Annuler ces changements » demande que le Nœud réponde si l'espace est
+  bloqué : le blocage est levé d'abord.
+- Un Nœud qui n'annonce pas encore `held_approved` : la modification retenue
+  se valide sur le poste d'origine.
 - Un appareil unique n'a que le garde-fou local.
 - Le poste d'origine peut valider : la protection vise les bugs et les
   erreurs, pas un attaquant qui contrôle ce poste.
