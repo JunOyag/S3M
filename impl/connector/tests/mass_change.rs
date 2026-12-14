@@ -36,7 +36,7 @@ fn config(dir: &std::path::Path, device: &str, addr: &str, salt: &[u8; 16]) -> C
         folder: None,
         dht_bootstrap: vec![],
         auto_attach: true,
-        emergency_write: false,
+        emergency_write: true,
         n_secours: 4,
         free_after_days: 0,
         always_free: false,
@@ -369,5 +369,65 @@ async fn small_batches_add_up_to_a_mass_change() {
     assert_eq!(left(&b, "/f"), 3, "B garde ses fichiers");
     stop(a).await;
     stop(b).await;
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Nœud hôte absent (`protocols.historique-versions#detection`) : la
+/// suppression massive est retenue et signalée sans attendre son retour, et
+/// rien ne part chez les Nœuds de secours.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_mass_change_is_held_while_the_node_is_away() {
+    let dir = std::env::temp_dir().join(format!("p2p-mass-away-{}", std::process::id()));
+    let (a, b, node) = two_devices(&dir).await;
+    let a2 = a.clone();
+    off(move || {
+        write_all(&a2, "original");
+        sync_drive(&a2).unwrap().unwrap();
+    })
+    .await;
+    stop(b).await;
+    drop(node);
+    let a2 = a.clone();
+    let t = std::time::Instant::now();
+    off(move || {
+        // Comme l'Explorateur de Windows : le contenu, puis le dossier.
+        let mut d = a2.drive.as_ref().unwrap().lock().unwrap();
+        for i in 0..FILES {
+            d.remove(&format!("/f/{i}.txt")).unwrap();
+        }
+        d.remove("/f").unwrap();
+    })
+    .await;
+    eprintln!("supprimé en {:?}", t.elapsed());
+    s3m_connector::daemon::sync_now(&a);
+    while !a.mass_change.load(Relaxed) && t.elapsed().as_secs() < 90 {
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    eprintln!("retenu en {:?}", t.elapsed());
+    assert!(a.mass_change.load(Relaxed), "retenue sans le Nœud");
+    let a2 = a.clone();
+    let v = off(move || tray_view(&a2)).await;
+    eprintln!("icône en {:?}", t.elapsed());
+    assert_eq!(v.text, MASS_CHANGE_TEXT);
+    assert!(t.elapsed().as_secs() < 10, "alerte immédiate : {:?}", t.elapsed());
+    // Nœud absent depuis plus de 5 min : pas de dépôt de secours avant la
+    // décision, dépôt tenté ensuite (annuaire absent ici).
+    {
+        let mut h = a.health.lock().unwrap();
+        h.reachable = Some(false);
+        h.inactivity_detected_at = Some(1_000_000 - EMERGENCY_DELAY_S);
+    }
+    emergency_tick(&a).await;
+    assert_eq!(a.emergency.lock().unwrap().last_attempt, None, "rien de déposé");
+    let a2 = a.clone();
+    off(move || mass_change_action(&a2, "resume_after_mass_change", &json!({})).unwrap()).await;
+    emergency_tick(&a).await;
+    assert!(!a.mass_change.load(Relaxed), "accord pris en compte sans le Nœud");
+    assert!(a.emergency.lock().unwrap().last_attempt.is_some(), "dépôt tenté");
+    // L'accord vaut pour ces éléments, pas pour les suivants.
+    let a2 = a.clone();
+    off(move || assert!(sync_drive(&a2).unwrap().is_err())).await;
+    assert!(!a.mass_change.load(Relaxed), "déjà validés");
+    stop(a).await;
     let _ = std::fs::remove_dir_all(&dir);
 }
