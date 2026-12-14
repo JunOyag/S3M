@@ -571,7 +571,9 @@ pub fn action(sh: &Arc<Shared>, name: &str, v: &Value) -> Option<Result<Value, S
             }
             .map_err(|e| e.to_string())?;
             if offset == 0 && version.is_empty() {
-                note_recent(sh, &p, "téléchargé");
+                // `affichage` : montré dans la page, rien n'est enregistré.
+                let shown = v.get("affichage").and_then(|x| x.as_bool()).unwrap_or(false);
+                note_recent(sh, &p, if shown { "affiché" } else { "téléchargé" });
             }
             Ok(json!({ "données": hex::encode(&data), "fin": data.len() < CHUNK }))
         }

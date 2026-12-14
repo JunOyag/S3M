@@ -166,6 +166,12 @@ async fn connector_watches_its_node_keeps_a_rescue_grant_and_serves_its_dashboar
         ok.starts_with("HTTP/1.1 200") && ok.contains("label.s3m_connector"),
         "{ok}"
     );
+    // Données en mémoire (`blob:`) : seulement dans l'Explorateur, et jamais
+    // comme script (`#affichage-fichier`).
+    let csp = |r: String| r.lines().find(|l| l.to_lowercase().starts_with("content-security-policy")).unwrap().to_string();
+    assert!(!csp(http_get(port, "/index.html", token).await).contains("blob:"));
+    let c = csp(http_get(port, "/explorer.html", token).await);
+    assert!(c.contains("default-src 'self';") && c.contains("frame-src blob:;") && !c.contains("script-src"), "{c}");
     assert!(http_get(port, "/api/status", "00")
         .await
         .starts_with("HTTP/1.1 403"));
