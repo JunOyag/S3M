@@ -86,6 +86,9 @@ async function call(nom, body) {
     method: "POST",
     headers: { Authorization: "Bearer " + token, "Content-Type": "application/json" },
     body: JSON.stringify(body || {}),
+  }).catch(() => {
+    // Aucune réponse : S3m est arrêté ou redémarre (l'explorateur réessaie).
+    throw new Error("● S3m arrêté — nouvelle tentative…");
   });
   if (!r.ok) throw new Error((await r.text()) || r.statusText);
   return r.json().catch(() => ({}));

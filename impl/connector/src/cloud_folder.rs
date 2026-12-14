@@ -46,6 +46,8 @@ pub struct Folder {
     on_write: WriteHook,
     /// Dossiers dont les fantômes ont été fournis (chemins du lecteur).
     populated: Mutex<BTreeSet<String>>,
+    /// Sorties du dossier autorisées, pas encore constatées.
+    leaving: Mutex<BTreeSet<String>>,
     pending: Mutex<Debounce>,
     started: Instant,
     /// Arrêt demandé (identité arrêtée sans quitter S3m).
@@ -465,27 +467,42 @@ impl Folder {
         let _ = unsafe { CfExecute(&op, &mut p) };
     }
 
+    /// Demande de suppression : seulement autorisée. Windows la pose aussi
+    /// sur chaque élément d'un dossier mis à la corbeille, avant de le
+    /// déplacer, et peut y renoncer : rien n'est retiré du lecteur avant la
+    /// fin de l'opération ([`Folder::gone`]).
     fn delete(&self, info: &CF_CALLBACK_INFO) {
-        let ok = match self.callback_path(info.NormalizedPath) {
-            Some(path) => {
-                let mut d = self.drive.lock().unwrap();
-                match d.stat(&path) {
-                    Ok(None) => true,
-                    Ok(Some(_)) => {
-                        let r = d.remove(&path).is_ok();
-                        drop(d);
-                        if r {
-                            (self.on_write)(&path, 0);
-                            self.forget(&path);
-                        }
-                        r
-                    }
-                    Err(_) => false,
-                }
-            }
-            None => false,
-        };
+        let ok = self
+            .callback_path(info.NormalizedPath)
+            .is_some_and(|p| !self.drive.lock().unwrap().read_only(&p));
         Self::ack(info, false, ok);
+    }
+
+    /// Éléments dont la sortie du dossier est autorisée : Windows n'en
+    /// annonce pas la fin, constatée sur le disque.
+    fn left(&self) {
+        let out: Vec<String> = self.leaving.lock().unwrap().iter().cloned().collect();
+        for p in out {
+            if self.gone(&p) {
+                self.leaving.lock().unwrap().remove(&p);
+            }
+        }
+    }
+
+    /// Élément supprimé ou sorti du dossier : retiré du lecteur avec son
+    /// contenu, seulement s'il n'est plus sur le disque (et que le dossier
+    /// synchronisé, lui, y est toujours).
+    fn gone(&self, path: &str) -> bool {
+        use std::io::ErrorKind::NotFound;
+        let absent = |p: &Path| matches!(p.symlink_metadata(), Err(e) if e.kind() == NotFound);
+        if path == "/" || !absent(&local_path(&self.root, path)) || !self.root.is_dir() {
+            return false;
+        }
+        if self.drive.lock().unwrap().remove_tree(path).is_ok() {
+            (self.on_write)(path, 0);
+        }
+        self.forget(path);
+        true
     }
 
     fn rename(&self, info: &CF_CALLBACK_INFO, p: &CF_CALLBACK_PARAMETERS_0_10) {
@@ -519,17 +536,15 @@ impl Folder {
                     Err(_) => false,
                 }
             }
-            // Sortie du dossier : retrait du lecteur.
+            // Sortie du dossier, corbeille comprise : autorisée, retirée du
+            // lecteur une fois faite ([`Folder::gone`]). Windows relit
+            // d'abord les fichiers libérés pour les déplacer.
             (Some(from), None) => {
-                let r = self.drive.lock().unwrap().remove(&from);
-                match r {
-                    Ok(()) | Err(crate::drive::DriveError::NotFound) => {
-                        (self.on_write)(&from, 0);
-                        self.forget(&from);
-                        true
-                    }
-                    Err(_) => false,
+                let ok = !self.drive.lock().unwrap().read_only(&from);
+                if ok {
+                    self.leaving.lock().unwrap().insert(from);
                 }
+                ok
             }
             _ => false,
         };
@@ -577,6 +592,13 @@ impl Folder {
             };
             if created {
                 (self.on_write)(&path, 0);
+                // Dossier arrivé d'un bloc (déplacé, restauré de la
+                // corbeille) : Windows ne signale que lui, pas son contenu.
+                let now = self.now_ms();
+                let mut pending = self.pending.lock().unwrap();
+                for e in std::fs::read_dir(full).into_iter().flatten().flatten() {
+                    pending.touch(&e.path().to_string_lossy(), now);
+                }
             }
             if state.is_none() {
                 let id = path.as_bytes();
@@ -824,6 +846,17 @@ unsafe extern "system" fn on_rename(
 ) {
     if let (Some((f, info)), Some(p)) = (folder(info), p.as_ref()) {
         f.rename(info, &p.Anonymous.Rename);
+    }
+}
+
+unsafe extern "system" fn on_deleted(
+    info: *const CF_CALLBACK_INFO,
+    _: *const CF_CALLBACK_PARAMETERS,
+) {
+    if let Some((f, info)) = folder(info) {
+        if let Some(p) = f.callback_path(info.NormalizedPath) {
+            f.gone(&p);
+        }
     }
 }
 
@@ -1076,6 +1109,7 @@ pub fn start_with(
         drive,
         on_write,
         populated: Mutex::new(populated),
+        leaving: Default::default(),
         pending: Mutex::new(Debounce::default()),
         started: Instant::now(),
         stopped: Default::default(),
@@ -1107,6 +1141,10 @@ pub fn start_with(
             Callback: Some(on_rename),
         },
         CF_CALLBACK_REGISTRATION {
+            Type: CF_CALLBACK_TYPE_NOTIFY_DELETE_COMPLETION,
+            Callback: Some(on_deleted),
+        },
+        CF_CALLBACK_REGISTRATION {
             Type: CF_CALLBACK_TYPE_NONE,
             Callback: None,
         },
@@ -1130,6 +1168,11 @@ pub fn start_with(
     let worker = std::thread::spawn(move || {
         let mut last_root = folder.drive.lock().unwrap().root_hash();
         let mut last_shared = folder.drive.lock().unwrap().shared_version();
+        // Modification faite hors du dossier (Explorateur de S3m, annulation)
+        // et pas encore envoyée : dossiers mis à jour une fois le calme
+        // revenu, pas à chaque étape d'un import.
+        let mut last_revision = folder.drive.lock().unwrap().revision();
+        let mut moving: Option<(u64, Instant)> = None;
         let mut last_upkeep = Instant::now();
         loop {
             std::thread::sleep(Duration::from_millis(500));
@@ -1149,20 +1192,34 @@ pub fn start_with(
                     hydrate_all(&local_path(&folder.root, &k));
                 }
             }
+            folder.left();
             let now = folder.now_ms();
             let due = folder.pending.lock().unwrap().due(now);
             for p in due {
                 folder.process_local(Path::new(&p));
             }
-            let (r, v) = {
+            let (r, v, rev) = {
                 let d = folder.drive.lock().unwrap();
-                (d.root_hash(), d.shared_version())
+                (d.root_hash(), d.shared_version(), d.revision())
+            };
+            let settled = if rev == last_revision {
+                moving = None;
+                false
+            } else if moving.is_some_and(|(m, at)| m == rev && at.elapsed() >= Duration::from_secs(2)) {
+                true
+            } else {
+                if moving.is_none_or(|(m, _)| m != rev) {
+                    moving = Some((rev, Instant::now()));
+                }
+                false
             };
             // Nouvelle racine, ou partages reçus changés : dossiers ouverts
             // mis à jour.
-            if r != last_root || v != last_shared {
+            if r != last_root || v != last_shared || settled {
                 last_root = r;
                 last_shared = v;
+                last_revision = rev;
+                moving = None;
                 folder.refresh();
             }
         }

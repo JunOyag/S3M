@@ -238,17 +238,6 @@ fn reencrypt(d: &mut crate::drive::Drive, p: &str) -> Result<u64, String> {
     Ok(1)
 }
 
-/// Supprime un élément, dossier compris avec tout son contenu.
-fn remove_all(d: &mut crate::drive::Drive, p: &str) -> Result<(), String> {
-    let m = d.stat(p).map_err(|e| e.to_string())?.ok_or("introuvable")?;
-    if m.is_dir {
-        for (n, _) in d.list(p).map_err(|e| e.to_string())? {
-            remove_all(d, &format!("{}/{n}", p.trim_end_matches('/')))?;
-        }
-    }
-    d.remove(p).map_err(|e| e.to_string())
-}
-
 /// Actions de l'explorateur ; `None` si le nom n'en est pas une.
 pub fn action(sh: &Arc<Shared>, name: &str, v: &Value) -> Option<Result<Value, String>> {
     if !name.starts_with("explorer_") {
@@ -626,7 +615,7 @@ pub fn action(sh: &Arc<Shared>, name: &str, v: &Value) -> Option<Result<Value, S
         "explorer_delete" => {
             let p = norm(&text(v, "chemin"));
             writable(&p)?;
-            remove_all(&mut drive.lock().unwrap(), &p)?;
+            drive.lock().unwrap().remove_tree(&p).map_err(|e| e.to_string())?;
             changed(sh, &p, 0);
             Ok(json!({ "ok": true, "message": format!("{p} supprimé") }))
         }
