@@ -1868,6 +1868,11 @@ impl Drive {
             write_directory(&list, &mut sealing)?
         };
         self.upload(&chain)?;
+        // Répertoires relisibles sans le Nœud : sinon, rien ne s'ouvre ni ne
+        // se supprime s'il s'arrête juste après une synchronisation.
+        for (h, frame) in &chain.blocks {
+            self.cache.put(h, frame, Kind::Dir);
+        }
         Ok((chain.first, salt))
     }
 

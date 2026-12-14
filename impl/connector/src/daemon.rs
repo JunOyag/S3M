@@ -763,8 +763,10 @@ pub struct Shared {
     /// Modification massive retenue (rançongiciel ?) : rien ne part avant la
     /// décision de l'Utilisateur ([`Self::mass_approved`]).
     pub mass_change: std::sync::atomic::AtomicBool,
-    /// Accord donné : vaut pour la synchronisation suivante.
+    /// Accord donné : vaut pour les éléments alors en attente, retenus dans
+    /// [`Self::mass_ok`] jusqu'à leur envoi (Nœud absent : plus tard).
     pub mass_approved: std::sync::atomic::AtomicBool,
+    pub mass_ok: Mutex<std::collections::HashSet<String>>,
     /// Éléments retenus pas encore signalés au Nœud (injoignable) ; 0 : rien
     /// à signaler.
     pub mass_unreported: std::sync::atomic::AtomicUsize,
@@ -1914,7 +1916,11 @@ fn usage_view(sh: &Shared, v: &Value) -> Result<Value, String> {
             "ip": main_report.as_ref().map(|r| r.device_ip.clone()).unwrap_or_default(),
             "country": main_report.as_ref().map(|r| r.device_country.clone()).unwrap_or_default(),
             "online": main_up,
-            "emergency": { "used": used, "available": budget.saturating_sub(used) },
+            "emergency": {
+                "used": used, "available": budget.saturating_sub(used),
+                "deposited": used > 0 && sh.drive.as_ref().is_some_and(|d| d.lock().unwrap().emergency_current()),
+                "held": sh.mass_change.load(std::sync::atomic::Ordering::Relaxed),
+            },
         },
         "hosts": host_list,
         "rescue": rescue,
@@ -2198,7 +2204,9 @@ fn emergency_status(sh: &Shared, now: u64) -> Value {
         None => (0, false),
     };
     let blocks: usize = e.deposits.iter().map(|(_, _, h)| h.len()).sum();
-    let etat = if deposited {
+    let etat = if sh.mass_change.load(std::sync::atomic::Ordering::Relaxed) {
+        "modification massive retenue : aucun dépôt avant votre décision".to_string()
+    } else if deposited {
         "modifications déposées chez les partenaires de secours".to_string()
     } else if h.reachable == Some(false) && pending > 0 {
         let since = now.saturating_sub(h.inactivity_detected_at.unwrap_or(now));
@@ -4203,13 +4211,19 @@ fn send_releases(sh: &Shared, drive: &mut crate::drive::Drive) {
 /// désigné comme origine.
 fn mass_gate(sh: &Shared, drive: &mut Drive) -> Option<Vec<String>> {
     use std::sync::atomic::Ordering::Relaxed;
-    if sh.mass_approved.load(Relaxed) {
-        return Some(Vec::new());
-    }
-    if sh.mass_change.load(Relaxed) {
+    let approved = sh.mass_approved.swap(false, Relaxed);
+    if sh.mass_change.load(Relaxed) && !approved {
         return None;
     }
-    let touched = drive.touched_existing();
+    let mut touched = drive.touched_existing();
+    {
+        let mut ok = sh.mass_ok.lock().unwrap();
+        if approved {
+            ok.extend(touched.iter().cloned());
+            sh.mass_change.store(false, Relaxed);
+        }
+        touched.retain(|p| !ok.contains(p));
+    }
     let n = sh.mass_recent.lock().unwrap().count_with(&touched, (sh.clock)());
     if touched.is_empty() || n < mass_threshold(sh) {
         return Some(touched);
@@ -4218,9 +4232,6 @@ fn mass_gate(sh: &Shared, drive: &mut Drive) -> Option<Vec<String>> {
     sh.paused.store(true, Relaxed);
     sh.mass_unreported.store(n, Relaxed);
     eprintln!("{}", s3m_protocol::i18n::tr("changement massif : synchronisation suspendue"));
-    if let Ok(rt) = tokio::runtime::Handle::try_current() {
-        rt.block_on(report_mass_change(sh));
-    }
     None
 }
 
@@ -4242,8 +4253,17 @@ pub fn sync_drive(sh: &Shared) -> Option<Result<usize, DriveError>> {
     let d = sh.drive.as_ref()?;
     let _gate = sh.sync_gate.lock().unwrap_or_else(|e| e.into_inner());
     use std::sync::atomic::Ordering::Relaxed;
-    if mass_gate(sh, &mut d.lock().unwrap()).is_none() {
-        return Some(Ok(0));
+    // Signalée au Nœud une fois l'espace local rendu : l'alerte s'affiche
+    // sans attendre le réseau.
+    let held = || {
+        if let Ok(rt) = tokio::runtime::Handle::try_current() {
+            rt.block_on(report_mass_change(sh));
+        }
+        Some(Ok(0))
+    };
+    let open = mass_gate(sh, &mut d.lock().unwrap()).is_some();
+    if !open {
+        return held();
     }
     if !sh.sync_running.load(Relaxed) {
         *sh.sync_started_at.lock().unwrap() = (sh.clock)();
@@ -4267,13 +4287,13 @@ pub fn sync_drive(sh: &Shared) -> Option<Result<usize, DriveError>> {
         d.lock().unwrap().preseal_done(job);
     }
     let mut drive = d.lock().unwrap();
-    let _held = Held::new(&sh.drive_held);
     // Modifications arrivées pendant l'envoi d'avance : comptées aussi.
-    let approved = sh.mass_approved.load(Relaxed);
     let Some(touched) = mass_gate(sh, &mut drive) else {
         sh.syncing.store(false, Relaxed);
-        return Some(Ok(0));
+        drop(drive);
+        return held();
     };
+    let _held = Held::new(&sh.drive_held);
     history_tick(sh, &mut drive, false);
     // Libérations en attente d'abord : elles rendent du quota.
     send_releases(sh, &mut drive);
@@ -4290,16 +4310,9 @@ pub fn sync_drive(sh: &Shared) -> Option<Result<usize, DriveError>> {
         }
     }
     if r.is_ok() {
-        let mut recent = sh.mass_recent.lock().unwrap();
-        if approved {
-            // Accord utilisé : le comptage repart de zéro.
-            recent.clear();
-            sh.mass_approved.store(false, Relaxed);
-            sh.mass_change.store(false, Relaxed);
-            sh.held_freeze.store(false, Relaxed);
-        } else {
-            recent.add(touched, (sh.clock)());
-        }
+        sh.mass_recent.lock().unwrap().add(touched, (sh.clock)());
+        // Accord utilisé.
+        sh.mass_ok.lock().unwrap().clear();
     }
     send_releases(sh, &mut drive);
     sh.syncing
@@ -4906,6 +4919,7 @@ pub async fn start(
         paused: Default::default(),
         mass_change: Default::default(),
         mass_approved: Default::default(),
+        mass_ok: Default::default(),
         mass_unreported: Default::default(),
         mass_recent: Default::default(),
         mass_recent_remote: Default::default(),
@@ -5150,7 +5164,7 @@ pub async fn start(
             tokio::time::sleep(Duration::from_secs(HEALTH_PROBE_S)).await;
             let ok = matches!(sh.session.probe().await, Err(ExchangeError::Refused(Refusal::NotFound)));
             let was = sh.health.lock().unwrap().reachable;
-            if was.is_some() && was != Some(ok) {
+            if was.is_some() && was != Some(ok) || !ok && emergency_due(&sh).await {
                 sh.wake.notify_one();
             }
         }
@@ -6117,6 +6131,27 @@ impl Shared {
     }
 }
 
+/// Un dépôt d'urgence est-il à faire maintenant ? Contrôlé à chaque sonde :
+/// le dépôt part dès le délai passé, sans attendre le tour de surveillance.
+async fn emergency_due(sh: &Arc<Shared>) -> bool {
+    let now = (sh.clock)();
+    let h = sh.health.lock().unwrap().clone();
+    let late = |t: Option<u64>| t.is_none_or(|t| now.saturating_sub(t) >= EMERGENCY_DELAY_S);
+    if !sh.config.emergency_write
+        || h.reachable != Some(false)
+        || h.inactivity_detected_at.is_none()
+        || !late(h.inactivity_detected_at)
+        || !late(sh.emergency.lock().unwrap().last_attempt)
+        || sh.mass_change.load(std::sync::atomic::Ordering::Relaxed)
+    {
+        return false;
+    }
+    match sh.drive.as_ref() {
+        Some(d) => with_drive(d, |g| g.pending() > 0 && !g.emergency_current()).await,
+        None => false,
+    }
+}
+
 /// Un tour d'écriture d'urgence (`protocols.espace-secours`) : dépôt chez
 /// les partenaires de secours quand le Nœud est injoignable depuis
 /// `EMERGENCY_DELAY_S`, réconciliation et libération à son retour.
@@ -6137,6 +6172,14 @@ pub async fn emergency_tick(sh: &Arc<Shared>) {
         return;
     };
     if now.saturating_sub(since) < EMERGENCY_DELAY_S {
+        return;
+    }
+    // Modification massive : pas de dépôt non plus avant la décision de
+    // l'Utilisateur (`protocols.historique-versions#detection`).
+    let s2 = sh.clone();
+    let d2 = drive.clone();
+    let open = tokio::task::spawn_blocking(move || mass_gate(&s2, &mut d2.lock().unwrap()).is_some()).await;
+    if !matches!(open, Ok(true)) {
         return;
     }
     let d2 = drive.clone();
@@ -6525,21 +6568,36 @@ async fn adopt_from_manifest(sh: &Arc<Shared>, drive: &Arc<Mutex<Drive>>, now: u
             return;
         }
     }
+    let next_root = Root {
+        fs_root_hash: change.new_root,
+        encryption_salt: change.encryption_salt,
+        key_version: change.key_version,
+    };
+    let r2 = next_root.clone();
+    let touched = with_drive(drive, move |g| {
+        let old = g.root();
+        g.touched_between(&old, &r2)
+    })
+    .await;
     let Ok((committed, current)) = sh.session.commit_root(&root, &change.new_root).await else {
         return;
     };
     if !committed && current != change.new_root.to_vec() {
         return;
     }
-    let next_root = Root {
-        fs_root_hash: change.new_root,
-        encryption_salt: change.encryption_salt,
-        key_version: change.key_version,
-    };
+    // Contrôlée comme une version écrite ailleurs : validée chez le Nœud
+    // (restaurable), mais pas adoptée avant la décision de l'Utilisateur.
+    let n = sh.mass_recent_remote.lock().unwrap().count_with(&touched, now);
+    if !touched.is_empty() && n >= mass_threshold(sh) {
+        eprintln!("{}", s3m_protocol::i18n::tr("modification massive d'un autre appareil : version non adoptée, espace bloqué"));
+        let _ = sh.session.freeze_space(Some(&change.new_root), u32::try_from(n).unwrap_or(u32::MAX)).await;
+        return;
+    }
     let adopted = with_drive(drive, move |g| g.advance_root(&root, next_root)).await;
     if !matches!(adopted, Ok(true)) {
         return;
     }
+    sh.mass_recent_remote.lock().unwrap().add(touched, now);
     let mut next = sh.emergency.lock().unwrap().last_release_ts.max(now) + 1;
     let mut freed = 0;
     for p in &m.partners {
