@@ -70,7 +70,7 @@
   dialog.panel .panel-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 8px; }
   dialog.panel .panel-head h2 { margin: 0; font-size: 18px; }
   dialog.panel form { margin: 12px 0; }
-  ol.words { display: grid; grid-template-columns: repeat(4, max-content); gap: 4px 28px; margin: 4px 0; padding-left: 2.2em; font-family: ui-monospace, Consolas, monospace; }
+  ol.words { display: grid; grid-template-columns: repeat(4, max-content); gap: 4px 7ch; margin: 4px 0; padding-left: 4ch; font-family: ui-monospace, Consolas, monospace; }
   ol.words li { padding-left: 4px; }
   .proof-grid { display: grid; grid-template-columns: repeat(4, max-content); gap: 6px 18px; margin: 6px 0 10px; font-family: var(--mono); }
   .proof-cell { display: flex; align-items: center; gap: 6px; }
@@ -107,6 +107,7 @@
   td table.kv { margin: -2px 0; }
   td table.kv th, td table.kv td { border-bottom: 0; padding: 2px 8px 2px 0; }
   @media (max-width: 760px) {
+    ol.words { grid-template-columns: repeat(2, max-content); }
     body.with-menu { display: block; }
     #menu { flex-direction: row; overflow-x: auto; border-right: 0; border-bottom: 1px solid var(--line); position: static; padding: 8px 16px; }
     #menu button { white-space: nowrap; }
