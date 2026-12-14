@@ -419,8 +419,23 @@ async fn a_mass_change_is_held_while_the_node_is_away() {
     }
     emergency_tick(&a).await;
     assert_eq!(a.emergency.lock().unwrap().last_attempt, None, "rien de déposé");
+    // Tableau de bord : bandeau et bouton disparaissent dès l'accord, même
+    // quand la page affiche un état gardé (synchronisation en cours).
+    let button = |v: &Value| v["historique des versions"]["_formulaires"].to_string().contains("resume_after_mass_change");
+    let banner = |v: &Value| v["bandeau"].to_string().contains("synchronisation bloquée");
     let a2 = a.clone();
-    off(move || mass_change_action(&a2, "resume_after_mass_change", &json!({})).unwrap()).await;
+    let (before, r, after) = off(move || {
+        let before = page_status(&a2);
+        let r = mass_change_action(&a2, "resume_after_mass_change", &json!({})).unwrap();
+        a2.drive_held.store(true, Relaxed);
+        let after = page_status(&a2);
+        a2.drive_held.store(false, Relaxed);
+        (before, r, after)
+    })
+    .await;
+    assert!(banner(&before) && button(&before), "{}", before["bandeau"]);
+    assert!(!banner(&after) && !button(&after), "{}", after["bandeau"]);
+    assert!(r["message"].as_str().unwrap().contains("au retour de votre Nœud"), "{r}");
     emergency_tick(&a).await;
     assert!(!a.mass_change.load(Relaxed), "accord pris en compte sans le Nœud");
     assert!(a.emergency.lock().unwrap().last_attempt.is_some(), "dépôt tenté");

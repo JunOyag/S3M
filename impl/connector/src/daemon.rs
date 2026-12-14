@@ -915,6 +915,7 @@ fn queue_status(sh: &Shared) -> Value {
 pub fn status(sh: &Shared) -> Value {
     let mut v = full_status(sh);
     mark_running(sh, &mut v);
+    mark_mass_change(sh, &mut v);
     v
 }
 
@@ -926,6 +927,7 @@ pub fn page_status(sh: &Arc<Shared>) -> Value {
     let known = || {
         let mut v = sh.last_status.lock().unwrap().clone()?;
         mark_running(sh, &mut v);
+        mark_mass_change(sh, &mut v);
         Some(v)
     };
     if sh.drive_held.load(SeqCst) {
@@ -971,6 +973,45 @@ const CLEANING: &str = "Nettoyage en cours";
 const WAIT_SYNC: &str = "Indisponible pendant la synchronisation en cours";
 const WAIT_CLEANUP: &str = "Indisponible pendant le nettoyage en cours";
 const CLEANUP_NODE_DOWN: &str = "Votre Nœud est hors ligne : le nettoyage a besoin de lui.";
+
+const MASS_BANNER: &str = "Beaucoup de fichiers modifiés ou supprimés : synchronisation bloquée";
+
+/// Bandeau et boutons de la modification massive retenue, ou de l'espace
+/// bloqué. Remis à jour même sur un état gardé ([`page_status`]) : la décision
+/// de l'Utilisateur se voit aussitôt, sans attendre la synchronisation.
+fn mark_mass_change(sh: &Shared, v: &mut Value) {
+    let alert = sh.session.space_guard().alert.map(|a| space_frozen_text(sh, &a));
+    let held = sh.mass_change.load(std::sync::atomic::Ordering::Relaxed);
+    let mut all = banners(v);
+    all.retain(|b| b["texte"] != MASS_BANNER);
+    if let Some(text) = alert.clone().or_else(|| held.then(|| MASS_CHANGE_TEXT.to_string())) {
+        // Le plus urgent : en premier.
+        all.insert(0, json!({
+            "texte": MASS_BANNER,
+            "détail": [text],
+            "page": "fichiers",
+            "bouton": "Valider ou restaurer",
+        }));
+    }
+    if let Some(o) = v.as_object_mut() {
+        o.remove("bandeau");
+        if !all.is_empty() {
+            o.insert("bandeau".into(), Value::Array(all));
+        }
+    }
+    let Some(forms) = v.pointer_mut("/historique des versions/_formulaires").and_then(Value::as_array_mut) else { return };
+    forms.retain(|f| !matches!(f["nom"].as_str(), Some("approve_mass_change" | "lift_space_freeze" | "resume_after_mass_change")));
+    if let Some(text) = alert {
+        forms.insert(0, json!({ "nom": "lift_space_freeze", "titre": "Espace bloqué", "texte": text.clone(),
+            "libellé": "Lever le blocage (appareil nettoyé)", "champs": [],
+            "confirmer": "Lever le blocage sans valider la modification ? Faites-le une fois l'appareil d'origine vérifié." }));
+        forms.insert(0, json!({ "nom": "approve_mass_change", "titre": "Espace bloqué", "texte": text,
+            "libellé": "C'est normal : valider la modification", "champs": [] }));
+    } else if held {
+        forms.insert(0, json!({ "nom": "resume_after_mass_change", "titre": "Synchronisation suspendue",
+            "texte": MASS_CHANGE_TEXT, "libellé": "C'est normal : reprendre", "champs": [] }));
+    }
+}
 
 /// Début de la synchronisation en cours, demandée ou automatique.
 pub fn sync_since(sh: &Shared) -> Option<u64> {
@@ -1057,19 +1098,6 @@ fn full_status(sh: &Shared) -> Value {
             "page": "noeud",
             "bouton": "Voir l'audit de la dispersion",
         });
-    }
-    // Modification massive retenue, ou espace bloqué : le plus urgent.
-    let held = sh.session.space_guard().alert.map(|a| space_frozen_text(sh, &a))
-        .or_else(|| sh.mass_change.load(std::sync::atomic::Ordering::Relaxed).then(|| MASS_CHANGE_TEXT.to_string()));
-    if let Some(text) = held {
-        let mut all = vec![json!({
-            "texte": "Beaucoup de fichiers modifiés ou supprimés : synchronisation bloquée",
-            "détail": [text],
-            "page": "fichiers",
-            "bouton": "Valider ou restaurer",
-        })];
-        all.extend(banners(&mut v));
-        v["bandeau"] = Value::Array(all);
     }
     v["santé"] = health_status(sh);
     contacts_status(sh, &mut v);
@@ -3336,6 +3364,7 @@ async fn watch_held_freeze(sh: &Arc<Shared>) {
     if sh.session.space_guard().alert.is_none() {
         sh.held_freeze.store(false, Relaxed);
         sh.mass_approved.store(true, Relaxed);
+        sh.mass_change.store(false, Relaxed);
         sh.paused.store(false, Relaxed);
         sync_now(sh);
     }
@@ -3374,10 +3403,18 @@ pub fn mass_change_action(sh: &Arc<Shared>, name: &str, v: &Value) -> Result<Val
             sh.mass_recent_remote.lock().unwrap().clear();
             if sh.mass_change.load(Relaxed) {
                 sh.mass_approved.store(true, Relaxed);
+                // Effet immédiat : la synchronisation peut tarder (Nœud absent).
+                sh.mass_change.store(false, Relaxed);
                 sh.paused.store(false, Relaxed);
             }
             sync_now(sh);
-            Ok(json!({ "ok": true, "message": "Modification validée" }))
+            let away = sh.health.lock().unwrap().reachable == Some(false);
+            let message = if away {
+                "Modification validée : elle partira au retour de votre Nœud"
+            } else {
+                "Modification validée"
+            };
+            Ok(json!({ "ok": true, "message": message }))
         }
     }
 }
