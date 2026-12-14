@@ -104,6 +104,7 @@ fn attached_connector_reads_writes_and_commits_with_conflict_detection() {
         current_root_seal: seal,
         alert: None,
         approved_root: vec![],
+        held_approved: false,
     };
     // Aucune racine connue (Utilisateur repris) : une base ancienne est
     // acceptée telle quelle, une seule fois ; le descripteur est gardé.

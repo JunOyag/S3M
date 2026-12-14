@@ -367,6 +367,8 @@ pub struct SpaceGuard {
     pub alert: Option<s3m_protocol::exchange::MassChangeAlert>,
     /// Dernière racine massive acceptée par l'Utilisateur.
     pub approved_root: Vec<u8>,
+    /// La modification retenue ici est validée par l'Utilisateur.
+    pub held_approved: bool,
 }
 
 /// Durée pendant laquelle un Nœud injoignable n'est plus appelé.
@@ -617,8 +619,8 @@ impl NodeSession {
                 self.guard.lock().unwrap().alert = Some(a.clone());
                 return Err(ExchangeError::SpaceFrozen(a.clone()));
             }
-            Ok(Response::RootState { alert, approved_root, .. }) => {
-                *self.guard.lock().unwrap() = SpaceGuard { alert: alert.clone(), approved_root: approved_root.clone() };
+            Ok(Response::RootState { alert, approved_root, held_approved, .. }) => {
+                *self.guard.lock().unwrap() = SpaceGuard { alert: alert.clone(), approved_root: approved_root.clone(), held_approved: *held_approved };
             }
             _ => {}
         }

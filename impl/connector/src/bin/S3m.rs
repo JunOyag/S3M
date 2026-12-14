@@ -184,6 +184,9 @@ fn ask_language() -> Option<Lang> {
     order.get(usize::try_from(radio - 100).ok()?).copied()
 }
 
+/// Intervalle entre deux relevés de l'état des identités.
+const TICK: Duration = Duration::from_secs(2);
+
 fn log(msg: &str) {
     if let Some(f) = LOG.lock().unwrap().as_mut() {
         let now = std::time::SystemTime::now()
@@ -886,8 +889,12 @@ fn main() {
     let mut last_overall: Option<(TrayState, String)> = None;
     // Fermeture en cours (libération de l'espace), puis faite.
     let (mut quitting, mut freed) = (false, false);
+    // Prochain relevé de l'état : échéance fixe. Repoussée à chaque événement,
+    // elle n'arriverait jamais quand ils se suivent de près, et plus aucune
+    // alerte ne s'afficherait.
+    let mut next_tick = Instant::now() + TICK;
     event_loop.run(move |event, _, flow| {
-        *flow = ControlFlow::WaitUntil(Instant::now() + Duration::from_secs(2));
+        *flow = ControlFlow::WaitUntil(next_tick);
         let many = idents.len() > 1;
         // Notification préfixée du nom de l'identité s'il y en a plusieurs.
         let say = |id: &Ident, text: &str| {
@@ -1005,7 +1012,7 @@ fn main() {
                         }
                         if waiting > 0 {
                             notify(&format!(
-                                "{waiting} fichier(s) pas encore dispersé(s) par votre Nœud restent lisibles sur cet ordinateur jusqu'au prochain lancement de S3m."
+                                "{waiting} fichier(s) sans deuxième copie restent lisibles sur cet ordinateur jusqu'au prochain lancement de S3m."
                             ));
                         }
                     }
@@ -1172,7 +1179,9 @@ fn main() {
                     }
                 }
             }
-            Event::NewEvents(StartCause::ResumeTimeReached { .. }) => {
+            Event::NewEvents(_) if Instant::now() >= next_tick => {
+                next_tick = Instant::now() + TICK;
+                *flow = ControlFlow::WaitUntil(next_tick);
                 for (i, id) in idents.iter_mut().enumerate() {
                     if id.num == 1 {
                         if let Some(r) = &id.remove {

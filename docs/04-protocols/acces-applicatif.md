@@ -98,9 +98,17 @@ monte sans être root.
   puis le marque synchronisé ; la suite est celle de
   [`protocols.ecriture-differee`](ecriture-differee.md). Créations,
   suppressions et renommages suivent le même chemin.
-- **Modifications distantes** (autre appareil) : dans les dossiers déjà
+- **Suppression et corbeille** (2026-12-14) : le Connecteur autorise la
+  demande de Windows, mais ne retire l'élément de l'espace qu'une fois parti
+  du disque. Windows demande en effet pour chaque fichier d'un dossier avant
+  de le mettre à la corbeille, relit alors les fichiers libérés, et peut
+  renoncer. Un dossier remis en place (corbeille, déplacement) est enregistré
+  avec son contenu.
+- **Modifications faites ailleurs** (autre appareil, Explorateur du tableau
+  de bord, changements annulés) : dans les dossiers déjà
   ouverts, les fantômes sont créés, supprimés ou remplacés ; un fichier
-  modifié localement et pas encore enregistré n'est pas remplacé.
+  modifié localement et pas encore enregistré n'est pas remplacé. Celles de
+  cet appareil n'attendent pas l'envoi : 2 s de calme suffisent.
 - **Limite** : un fichier lu est conservé en clair dans le profil de
   l'utilisateur, comme la copie locale du lecteur monté.
 

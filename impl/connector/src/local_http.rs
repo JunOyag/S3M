@@ -45,6 +45,12 @@ struct AppState {
 /// données de l'identité.
 pub const DASHBOARD_LANG_FILE: &str = "langue-tableau-de-bord";
 
+/// Contenus admis dans les pages servies.
+const CSP: &str = "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; connect-src 'self' ws://127.0.0.1:*";
+/// Explorateur : affiche aussi un fichier lu en mémoire (`blob:`) comme image,
+/// son, vidéo ou PDF, jamais comme script.
+const EXPLORER_CSP: &str = "default-src 'self'; img-src 'self' data: blob:; media-src blob:; frame-src blob:; style-src 'self' 'unsafe-inline'; connect-src 'self' ws://127.0.0.1:*";
+
 /// Langue par défaut d'un tableau de bord : celle choisie dans l'assistant
 /// pour cette identité, sinon celle du processus (langue de S3m).
 pub fn default_dashboard_lang(data_dir: Option<&std::path::Path>) -> s3m_protocol::i18n::Lang {
@@ -98,14 +104,11 @@ async fn asset(State(st): State<AppState>, h: HeaderMap, path: Option<Path<Strin
             .into_response();
     }
     match st.assets.iter().find(|(p, _, _)| *p == want) {
-        Some((_, mime, body)) => (
+        Some((path, mime, body)) => (
             [
                 (header::CONTENT_TYPE, *mime),
                 (header::CACHE_CONTROL, "no-store"),
-                (
-                    header::CONTENT_SECURITY_POLICY,
-                    "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; connect-src 'self' ws://127.0.0.1:*",
-                ),
+                (header::CONTENT_SECURITY_POLICY, if *path == "explorer.html" { EXPLORER_CSP } else { CSP }),
                 (header::REFERRER_POLICY, "no-referrer"),
             ],
             *body,

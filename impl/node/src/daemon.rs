@@ -2708,6 +2708,7 @@ fn node2fa_status(sh: &Shared, v: &mut Value) {
                 "Avec le 2FA, elles demandent un code à 6 chiffres affiché par une application de votre téléphone : sans votre téléphone, personne ne peut les faire. L'activation prend deux minutes.",
             ],
             "page": "distance", "page simple": "accueil", "bouton": "Activer le 2FA maintenant",
+            "montrer": "2FA du nœud", "action": "show_totp",
         });
     }
     let critical = |n: &str| is_critical(sh, n);

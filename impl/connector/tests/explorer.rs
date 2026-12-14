@@ -126,6 +126,11 @@ async fn explorer_creates_uploads_reads_moves_and_deletes() {
     )
     .unwrap();
     assert_eq!(r["données"], "0303", "remplacé, pas complété");
+    let last = || s3m_connector::explorer::recents(&sh)[0].action.clone();
+    assert_eq!(last(), "téléchargé");
+    // Affiché dans la page (`#affichage-fichier`) : pas un téléchargement.
+    act("explorer_read", json!({ "chemin": "/Photos/a.bin", "offset": 0, "affichage": true })).unwrap();
+    assert_eq!(last(), "affiché");
 
     // Liste : dossiers d'abord.
     assert_eq!(names("/Photos"), vec!["2026", "a.bin"]);
@@ -181,7 +186,15 @@ async fn explorer_creates_uploads_reads_moves_and_deletes() {
     while sh.sync_running.load(std::sync::atomic::Ordering::SeqCst) {
         tokio::time::sleep(std::time::Duration::from_millis(10)).await;
     }
+    // Pas encore dispersé : lisible sans le Nœud depuis sa copie chiffrée.
     sh.health.lock().unwrap().reachable = Some(false);
+    let l = act("explorer_list", json!({ "chemin": "/" })).unwrap();
+    assert_eq!(l["entrées"].as_array().unwrap().iter().find(|e| e["nom"] == "loin.txt").unwrap()["indisponible"], false);
+    // Dispersé : cette copie est retirée.
+    let unsent = sh.unsent.clone().unwrap();
+    for h in unsent.list(1000) {
+        unsent.remove(&h);
+    }
     let l = act("explorer_list", json!({ "chemin": "/" })).unwrap();
     let e = l["entrées"].as_array().unwrap().iter().find(|e| e["nom"] == "loin.txt").unwrap().clone();
     assert_eq!(e["indisponible"], true, "{l}");

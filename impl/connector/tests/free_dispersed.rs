@@ -1,20 +1,28 @@
-//! « Libérer l'espace uniquement après dispersion totale »
+//! « Libérer l'espace seulement si le fichier existe en deux copies »
 //! (`deploiement.packaging`, Accès aux fichiers) : un fichier ne quitte
-//! l'appareil qu'une fois tous ses blocs reçus par le Nœud et dispersés.
+//! l'appareil qu'une fois tous ses blocs dispersés, ou reçus par le Nœud et
+//! gardés chiffrés ici.
 
-use s3m_connector::daemon::{all_dispersed, Config};
+use s3m_connector::daemon::{two_copies, Config};
 
 #[test]
-fn a_file_is_freed_only_once_every_block_is_held_and_dispersed() {
+fn a_file_is_freed_only_when_every_block_has_two_copies() {
     let blocks: Vec<[u8; 32]> = (0..3u8).map(|i| [i; 32]).collect();
+    let none = |_: &[u8; 32]| false;
     // Tout détenu et dispersé.
-    assert!(all_dispersed(&blocks, |c| Some(vec![(true, false); c.len()])));
-    // Un bloc encore en attente de dispersion, ou absent du Nœud : gardé.
-    assert!(!all_dispersed(&blocks, |c| Some(c.iter().map(|h| (true, h[0] == 1)).collect())));
-    assert!(!all_dispersed(&blocks, |c| Some(c.iter().map(|h| (h[0] != 2, false)).collect())));
-    // Nœud injoignable ou réponse incomplète : gardé.
-    assert!(!all_dispersed(&blocks, |_| None));
-    assert!(!all_dispersed(&blocks, |_| Some(vec![(true, false)])));
+    assert!(two_copies(&blocks, |c| Some(vec![(true, false); c.len()]), none));
+    // Un bloc en attente de dispersion : copie chiffrée d'ici exigée.
+    let one_pending = |c: &[[u8; 32]]| Some(c.iter().map(|h| (true, h[0] == 1)).collect::<Vec<_>>());
+    assert!(!two_copies(&blocks, one_pending, none));
+    assert!(two_copies(&blocks, one_pending, |h| h[0] == 1));
+    // Absent du Nœud : gardé, même avec une copie chiffrée ici.
+    assert!(!two_copies(&blocks, |c| Some(c.iter().map(|h| (h[0] != 2, false)).collect()), |_| true));
+    // Nœud injoignable : seulement si chaque bloc est aussi gardé ici.
+    assert!(!two_copies(&blocks, |_| None, none));
+    assert!(!two_copies(&blocks, |_| None, |h| h[0] != 2));
+    assert!(two_copies(&blocks, |_| None, |_| true));
+    // Réponse incomplète : gardé.
+    assert!(!two_copies(&blocks, |_| Some(vec![(true, false)]), none));
     // Plus de blocs qu'une requête n'en porte : demandés par lots.
     let many: Vec<[u8; 32]> = (0..5000u32)
         .map(|i| {
@@ -24,11 +32,12 @@ fn a_file_is_freed_only_once_every_block_is_held_and_dispersed() {
         })
         .collect();
     let calls = std::cell::Cell::new(0);
-    assert!(all_dispersed(&many, |c| {
+    let status = |c: &[[u8; 32]]| {
         calls.set(calls.get() + 1);
         assert!(c.len() <= s3m_protocol::exchange::MAX_RELEASE_BLOCKS);
         Some(vec![(true, false); c.len()])
-    }));
+    };
+    assert!(two_copies(&many, status, none));
     assert_eq!(calls.get(), 3);
 }
 
@@ -41,7 +50,7 @@ fn pk(s: &[u8; 32]) -> [u8; 32] {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn freeing_keeps_a_file_until_the_node_has_dispersed_it() {
+async fn a_received_file_is_freed_while_its_encrypted_copy_stays_here() {
     use s3m_node::exchange::{BlockServer, NodeService, UserAccount};
     use std::sync::atomic::Ordering::Relaxed;
     use std::sync::Arc;
@@ -112,12 +121,28 @@ async fn freeing_keeps_a_file_until_the_node_has_dispersed_it() {
             let ok = s3m_connector::daemon::may_free(&sh, "/a.txt");
             let r = s3m_connector::daemon::drive_free(&sh, &serde_json::json!({ "élément": "/" })).unwrap();
             let local = sh.drive.as_ref().unwrap().lock().unwrap().is_local("/a.txt");
-            (ok, r["en attente de dispersion"].as_u64().unwrap(), local)
+            (ok, r["en attente d'une deuxième copie"].as_u64().unwrap(), local)
         })
         .await
         .unwrap()
     };
-    // Reçu mais pas encore dispersé : gardé sur l'appareil.
+    // Reçu, pas encore dispersé, copie chiffrée gardée ici : libéré, et
+    // relu depuis cette copie.
+    let (ok, waiting, local) = free(sh.clone()).await;
+    assert!(ok && waiting == 0 && local, "{ok} {waiting} {local}");
+    let unsent = sh.unsent.clone().unwrap();
+    assert!(unsent.usage().0 > 0);
+    // Copie chiffrée abandonnée (plafond) : le Nœud détient la seule autre,
+    // le fichier lisible reste.
+    for h in unsent.list(1000) {
+        unsent.remove(&h);
+    }
+    let s2 = sh.clone();
+    tokio::task::spawn_blocking(move || {
+        s2.drive.as_ref().unwrap().lock().unwrap().read("/a.txt", 0, 100).unwrap();
+    })
+    .await
+    .unwrap();
     let (ok, waiting, local) = free(sh.clone()).await;
     assert!(!ok && waiting == 1 && local, "{ok} {waiting} {local}");
     // Option décochée : libérable aussitôt.

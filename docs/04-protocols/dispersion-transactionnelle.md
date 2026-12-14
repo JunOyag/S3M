@@ -104,6 +104,8 @@ plus anciennes copies sont abandonnées), quel que soit l'accès aux fichiers.
   bloc renvoyé (`PutBlock`).
 
 Un bloc libéré par l'Utilisateur (`ReleaseBlocks`) perd aussitôt sa copie.
+Les lectures se servent d'abord de cette copie : un fichier libéré de
+l'appareil avant sa dispersion s'ouvre sans le Nœud (2026-12-14).
 Le Nœud tient « pas encore dispersé » pour tout bloc en file ou en attente
 de stripe, y compris pendant un cycle de dispersion, et pour tout bloc
 dispersé qui ne figure pas encore dans un catalogue publié (cadence

@@ -107,6 +107,23 @@
   #banner { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 8px 16px; background: var(--drop); border-bottom: 1px solid var(--line); }
   #banner strong { flex: 1 1 240px; }
   dialog table { margin-top: 8px; }
+  /* Aperçu d'un fichier : presque toute la fenêtre. */
+  #view { width: 96vw; height: 94vh; max-width: none; max-height: none; padding: 0; overflow: hidden; }
+  #view[open] { display: flex; flex-direction: column; }
+  #view header { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; padding: 8px 12px; border-bottom: 1px solid var(--line); }
+  #viewname { flex: 1 1 160px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #viewtools { display: inline-flex; gap: 6px; align-items: center; }
+  #viewnote { padding: 6px 12px; border-bottom: 1px solid var(--line); color: var(--muted); font-size: 13px; }
+  #viewbody { flex: 1; min-height: 0; overflow: auto; display: flex; background: var(--bg); }
+  #viewbody:focus { outline: none; }
+  #viewbody > * { margin: auto; }
+  #viewbody .msg { padding: 24px; text-align: center; }
+  #viewbody iframe, #viewbody textarea { width: 100%; height: 100%; border: 0; border-radius: 0; margin: 0; }
+  #viewbody textarea { resize: none; padding: 12px 16px; font: 13px/1.5 var(--mono); tab-size: 4; background: var(--card); }
+  #viewbody img { cursor: zoom-in; image-orientation: from-image; }
+  #viewbody img.fit { max-width: 100%; max-height: 100%; }
+  #viewbody img.big { cursor: zoom-out; }
+  #viewbody video { max-width: 100%; max-height: 100%; }
   @media (max-width: 640px) { td.num.date, th.num.date { display: none; } }
   /* Polices Unicode : Segoe UI / Cascadia (barre oblique inverse « \ »
      correcte), Malgun Gothic / Noto Sans KR pour le coréen (jamais Gulim,
@@ -155,9 +172,19 @@
       <tbody id="rows"></tbody>
     </table>
     <div id="pager"></div>
-    <p class="muted" id="hint">Double-clic : ouvrir un dossier ou télécharger un fichier. Clic : sélectionner (Ctrl+clic : ajouter, Maj+clic : intervalle, Ctrl+A : tout, toutes pages). Glissez des fichiers ou des dossiers ici pour les importer ; glissez des éléments sur un dossier (ou sur l'emplacement en haut) pour les y déplacer.</p>
+    <p class="muted" id="hint">Double-clic : ouvrir un dossier ou afficher un fichier. Clic : sélectionner (Ctrl+clic : ajouter, Maj+clic : intervalle, Ctrl+A : tout, toutes pages). Glissez des fichiers ou des dossiers ici pour les importer ; glissez des éléments sur un dossier (ou sur l'emplacement en haut) pour les y déplacer.</p>
   </div>
 </main>
+<dialog id="view" aria-labelledby="viewname">
+  <header>
+    <strong id="viewname" translate="no"></strong>
+    <span id="viewtools"></span>
+    <button class="act secondary" id="viewdown" type="button">Télécharger</button>
+    <button class="act" id="viewclose" type="button">Fermer</button>
+  </header>
+  <div id="viewnote" hidden></div>
+  <div id="viewbody" tabindex="-1"></div>
+</dialog>
 <dialog id="dlg"><form method="dialog" id="dlgform"></form></dialog>
 <script src="lang.js"></script>
 <script src="i18n.js"></script>
