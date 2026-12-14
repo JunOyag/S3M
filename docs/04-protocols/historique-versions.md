@@ -49,10 +49,12 @@ L'historique est gardé dans l'état du Nœud, pas dans son snapshot.
   plus anciennes » ou « Purger tout l'historique » (confirmation) :
   `PurgeRoots`, puis libération des blocs gardés qui ne sont plus atteints.
   « Libérer les anciennes versions » ne touche jamais l'historique.
-- **Garde-fou** : au moins *seuil* fichiers existants modifiés ou
-  supprimés dans une même synchronisation suspendent l'envoi et bloquent
-  l'espace ([modification massive](#modification-massive)) ; la reprise vaut
-  accord pour cette synchronisation.
+- **Garde-fou** : au moins *seuil* éléments existants modifiés ou
+  supprimés en 10 minutes suspendent l'envoi et bloquent l'espace
+  ([modification massive](#modification-massive)). Rien ne part tant que
+  l'Utilisateur n'a pas [décidé](#decision) : ni une nouvelle
+  synchronisation, ni « Reprendre la synchronisation » dans le menu de la
+  barre des tâches ne valent accord (2026-12-14).
 
 ## Retour arrière {: #retour-arriere }
 
@@ -87,14 +89,32 @@ porté par l'entrée User (`mass_change_threshold`, `mass_change_threshold_at`
 de [`network.UserEntryPlaintext`](../02-schemas/network/UserEntryPlaintext.md),
 chiffrés sous `K_self`), le plus récent l'emporte ; 0 : 100.
 
+Ce qui compte (2026-12-14) :
+
+- **Dossier supprimé** : le dossier et tout son contenu, pas un seul élément.
+- **Fenêtre de 10 minutes** : les éléments touchés s'additionnent d'une
+  synchronisation (ou d'une version reçue) à l'autre. Une suppression
+  fichier par fichier, synchronisée au fur et à mesure, est donc détectée.
+  Un même élément touché plusieurs fois compte une fois.
+- **Déplacements et renommages** : ne comptent pas, le contenu existe
+  toujours dans l'espace. Un élément disparu est excusé par un élément
+  apparu de même contenu, un pour un.
+- **Décision de l'Utilisateur** (validation ou levée du blocage) : le compte
+  repart de zéro.
+
+La fenêtre est propre à chaque appareil et perdue à son redémarrage.
+
 ### Détection {: #detection }
 
 - **Sur le poste qui écrit** : le garde-fou ci-dessus suspend l'envoi et
   envoie `FreezeSpace` sans racine : le poste d'origine est le demandeur.
+  Nœud injoignable : la demande est répétée jusqu'à ce qu'elle passe ou que
+  l'Utilisateur décide.
 - **Sur les autres appareils** : un appareil au repos qui va adopter une
   racine écrite ailleurs ([`protocols.write-queue#appareil-au-repos`](write-queue.md#appareil-au-repos))
   compare d'abord les deux versions (il les déchiffre ; le Nœud ne le peut
-  pas). Au-delà du seuil, il ne l'adopte pas et envoie
+  pas). À partir du seuil, versions des 10 dernières minutes comprises, il
+  ne l'adopte pas et envoie
   `FreezeSpace { suspect_root }` avec le nombre d'éléments touchés. Il
   l'adopte sans contrôle si elle est `RootState.approved_root`, ou si
   l'espace est bloqué et qu'elle n'est pas la racine suspecte (retour
@@ -131,7 +151,8 @@ Requêtes Connecteur → son Nœud (`UserCredential`), réponse `RootState` :
 
 Chaque appareil relève la racine toutes les 30 s (appareil au repos) ou à
 chaque synchronisation (refus `SpaceFrozen`) : tous affichent l'alerte —
-bandeau, notification de la barre des tâches — en nommant le poste
+bandeau en tête de toutes les pages du tableau de bord, notification de la
+barre des tâches — en nommant le poste
 d'origine, en moins de 30 s environ quand ils sont en ligne. Sur
 n'importe quel appareil, **poste d'origine compris** :
 
