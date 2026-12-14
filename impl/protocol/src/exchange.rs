@@ -526,6 +526,8 @@ pub enum Response {
         alert: Option<MassChangeAlert>,
         /// Dernière racine massive acceptée par l'Utilisateur ; vide : aucune.
         approved_root: Vec<u8>,
+        /// La modification retenue par l'appareil qui demande est validée.
+        held_approved: bool,
     },
     FragmentReceipt {
         hash: Vec<u8>,
@@ -1522,6 +1524,7 @@ pub fn encode_response(r: &Response) -> Vec<u8> {
             current_root_seal,
             alert,
             approved_root,
+            held_approved,
         } => {
             let c = b.create_vector(current_root);
             let z = (!current_root_seal.is_empty()).then(|| b.create_vector(current_root_seal));
@@ -1537,6 +1540,7 @@ pub fn encode_response(r: &Response) -> Vec<u8> {
                     current_root_seal: z,
                     alert: al,
                     approved_root: ap,
+                    held_approved: *held_approved,
                 },
             );
             (fb::ResponseBody::RootState, o.as_union_value())
@@ -1932,6 +1936,7 @@ pub fn decode_response(buf: &[u8]) -> Result<Response, Refusal> {
                 current_root_seal: bytes(s.current_root_seal()),
                 alert: s.alert().map(alert_of),
                 approved_root: bytes(s.approved_root()),
+                held_approved: s.held_approved(),
             }
         }
         fb::ResponseBody::FragmentReceipt => {
