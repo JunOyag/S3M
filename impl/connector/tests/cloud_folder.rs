@@ -225,3 +225,78 @@ fn folder_shows_placeholders_hydrates_and_records_local_changes() {
     let _ = std::fs::remove_dir_all(&base);
     assert!(!Path::new(&root).join("b.bin").exists());
 }
+
+/// Suppression faite hors du dossier synchronisé (Explorateur de S3m, autre
+/// appareil) : le dossier part aussi du disque, en entier, sans redémarrage ;
+/// suppression locale annulée : tout y revient.
+#[test]
+fn a_folder_deleted_elsewhere_leaves_the_disk_and_comes_back_when_undone() {
+    let base = std::env::temp_dir().join(format!("p2p-cloud-del-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    let root = base.join("S3m");
+    let mut d = Drive::open(Arc::new(MemNode::default()), [9; 32], base.join("ws"), Arc::new(|| 1_000)).unwrap();
+    for p in ["/p", "/p/data", "/p/src", "/p/node_modules", "/p/node_modules/undici-types"] {
+        d.create(p, true).unwrap();
+        for i in 0..6 {
+            let f = format!("{p}/{i}.txt");
+            d.create(&f, false).unwrap();
+            d.write(&f, 0, f.as_bytes()).unwrap();
+        }
+    }
+    d.create("/reste.txt", false).unwrap();
+    d.sync().unwrap();
+    let drive = Arc::new(Mutex::new(d));
+    let stop = s3m_connector::cloud_folder::start(&root, drive.clone(), Arc::new(|_, _| {})).unwrap();
+    let p = root.join("p");
+    let list = || shell(&["dir", "/B", "/S"], &[&p]);
+    let count = || list().lines().count();
+    // Dossiers ouverts un à un, comme l'Explorateur Windows.
+    for s in ["", "data", "src", "node_modules", "node_modules\\undici-types"] {
+        shell(&["dir", "/B"], &[&p.join(s)]);
+    }
+    assert_eq!(count(), 34);
+    let _ = std::fs::read(p.join("0.txt")).unwrap();
+    // Pas encore envoyée : déjà retirée du disque.
+    drive.lock().unwrap().remove_tree("/p").unwrap();
+    wait("retrait du dossier", || !p.exists());
+    // Annulée : de retour, contenu lisible.
+    drive.lock().unwrap().revert_existing().unwrap();
+    wait("retour du dossier", || p.exists());
+    for s in ["", "data", "src", "node_modules", "node_modules\\undici-types"] {
+        shell(&["dir", "/B"], &[&p.join(s)]);
+    }
+    assert_eq!(count(), 34);
+    assert_eq!(std::fs::read(p.join("src").join("3.txt")).unwrap(), b"/p/src/3.txt");
+    // Supprimée depuis Windows puis annulée.
+    shell(&["rd", "/S", "/Q"], &[&p]);
+    wait("suppression enregistrée", || drive.lock().unwrap().stat("/p").unwrap().is_none());
+    assert!(!p.exists());
+    drive.lock().unwrap().revert_existing().unwrap();
+    wait("retour après suppression locale", || p.exists());
+    // Sorti du dossier d'un bloc (la corbeille fait de même) : Windows relit
+    // les fichiers encore en fantômes, puis le lecteur suit.
+    for s in ["", "data", "src", "node_modules", "node_modules\\undici-types"] {
+        shell(&["dir", "/B"], &[&p.join(s)]);
+    }
+    let out = base.join("dehors");
+    shell(&["move"], &[&p, &out]);
+    assert!(!p.exists(), "déplacement refusé");
+    assert_eq!(std::fs::read(out.join("src").join("3.txt")).unwrap(), b"/p/src/3.txt");
+    wait("sortie enregistrée", || drive.lock().unwrap().stat("/p").unwrap().is_none());
+    // Remis en place (restauré de la corbeille) : contenu enregistré aussi.
+    shell(&["move"], &[&out, &p]);
+    wait("retour enregistré", || {
+        drive.lock().unwrap().read("/p/node_modules/undici-types/5.txt", 0, 99).is_ok_and(|b| b == b"/p/node_modules/undici-types/5.txt")
+    });
+    // Envoyée.
+    {
+        let mut d = drive.lock().unwrap();
+        d.remove_tree("/p").unwrap();
+        d.sync().unwrap();
+    }
+    wait("retrait après envoi", || !p.exists());
+    assert!(root.join("reste.txt").exists());
+    stop();
+    let _ = s3m_connector::cloud_folder::unregister(&root);
+    let _ = std::fs::remove_dir_all(&base);
+}

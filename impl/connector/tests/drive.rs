@@ -365,6 +365,32 @@ fn a_freed_file_can_be_edited_and_a_damaged_deposit_frees_nothing() {
     assert_eq!(d.read("/a.txt", 0, 100).unwrap(), b"bonSOIR");
 }
 
+/// Dossier supprimé d'un bloc, contenu compris.
+#[test]
+fn a_whole_folder_is_removed_at_once_and_counts_as_a_new_revision() {
+    let node = Arc::new(MemNode::default());
+    let ws = workspace("tree");
+    let mut d = drive(&node, &ws);
+    for p in ["/f", "/f/g"] {
+        d.create(p, true).unwrap();
+    }
+    for p in ["/f/a", "/f/g/b", "/c"] {
+        d.create(p, false).unwrap();
+    }
+    d.sync().unwrap();
+    d.create("/f/g/neuf", false).unwrap();
+    assert!(matches!(d.remove("/f"), Err(DriveError::NotEmpty)));
+    let before = d.revision();
+    d.remove_tree("/f").unwrap();
+    // Sinon une suppression faite pendant un dépôt de secours serait perdue.
+    assert!(d.revision() > before);
+    assert_eq!(d.pending(), 1);
+    assert_eq!(names(&mut d, "/"), vec!["c"]);
+    d.sync().unwrap();
+    let mut d = drive(&node, &ws);
+    assert_eq!(names(&mut d, "/"), vec!["c"]);
+}
+
 /// `protocols.historique-versions#decision` : modifications, suppressions
 /// et déplacements annulés ; ce qui est nouveau reste, même rangé dans un
 /// dossier renommé entre-temps.

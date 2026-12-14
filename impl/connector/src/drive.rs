@@ -1080,6 +1080,11 @@ impl Drive {
         Ok(n)
     }
 
+    /// Change à chaque modification enregistrée, envoyée ou non.
+    pub fn revision(&self) -> u64 {
+        self.journal.revision
+    }
+
     /// Nombre de modifications en attente.
     pub fn pending(&self) -> usize {
         self.journal.changes.len()
@@ -1774,13 +1779,24 @@ impl Drive {
     /// Supprime un fichier ou un répertoire vide.
     pub fn remove(&mut self, path: &str) -> Result<(), DriveError> {
         let p = norm(path);
-        if shared_rel(&p).is_some() && self.shared.is_some() {
-            return Err(DriveError::ReadOnly);
-        }
-        let m = self.stat(&p)?.ok_or(DriveError::NotFound)?;
-        if m.is_dir && !self.list(&p)?.is_empty() {
+        if !self.read_only(&p) && self.stat(&p)?.is_some_and(|m| m.is_dir) && !self.list(&p)?.is_empty() {
             return Err(DriveError::NotEmpty);
         }
+        self.remove_tree(&p)
+    }
+
+    /// Partage reçu : ni modifiable ni supprimable.
+    pub fn read_only(&self, path: &str) -> bool {
+        self.shared.is_some() && shared_rel(&norm(path)).is_some()
+    }
+
+    /// Supprime un fichier, ou un répertoire avec tout son contenu.
+    pub fn remove_tree(&mut self, path: &str) -> Result<(), DriveError> {
+        let p = norm(path);
+        if self.read_only(&p) {
+            return Err(DriveError::ReadOnly);
+        }
+        self.stat(&p)?.ok_or(DriveError::NotFound)?;
         let below: Vec<String> = self
             .journal
             .changes
@@ -1795,7 +1811,7 @@ impl Drive {
         if self.remote_entry(&p)?.is_some() {
             self.journal.changes.insert(p, Change::Deleted);
         }
-        self.persist()
+        self.changed()
     }
 
     /// Déplace / renomme `from` vers `to` (`replace` : écrase la cible).
