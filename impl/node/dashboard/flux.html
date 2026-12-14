@@ -8,10 +8,10 @@
 <link rel="icon" href="logo.png">
 <style>
   :root { color-scheme: light dark; --bg: #f7f6f2; --card: #ffffff; --border: #cfcec6; --fg: #1d1d1b; --muted: #6b6b66;
-          --up: #2f6fb3; --down: #d9822b; --cap: #5b8c5a; --off: #9a9a94; --accent: #2e7d4f; }
+          --up: #2f6fb3; --down: #d9822b; --cap: #5b8c5a; --off: #9a9a94; --accent: #2e7d4f; --motif-opacity: .11; }
   @media (prefers-color-scheme: dark) {
     :root { --bg: #161615; --card: #22221f; --border: #46463f; --fg: #ecece8; --muted: #9a9a94;
-            --up: #6aa5e6; --down: #f0a45a; --cap: #7fbf7d; --off: #6b6b66; --accent: #5fc48a; }
+            --up: #6aa5e6; --down: #f0a45a; --cap: #7fbf7d; --off: #6b6b66; --accent: #5fc48a; --motif-opacity: .1; }
   }
   html, body { margin: 0; background: var(--bg); color: var(--fg); font: 14px/1.4 system-ui, sans-serif; }
   #bar { display: flex; gap: 12px; align-items: center; padding: 10px 14px; flex-wrap: wrap; }
@@ -69,6 +69,18 @@
   .card.line .l { font-variant-numeric: tabular-nums; }
   @container (max-width: 400px) { .card.line .fp { display: none; } }
   @container (max-width: 250px) { .card.line .lat { display: none; } }
+  /* Motif de fond de chaque acteur : tuile SVG répétée, utilisée en masque,
+     donc d'une seule couleur, celle du texte, en thème clair comme sombre. */
+  .card::before, .chip::before { content: ""; position: absolute; inset: 0; z-index: -1; border-radius: inherit; pointer-events: none;
+    background: var(--fg); opacity: var(--motif-opacity); -webkit-mask: var(--motif) 0 0 repeat; mask: var(--motif) 0 0 repeat; }
+  .card[data-kind="device"] { --motif: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='56' height='48' viewBox='0 0 56 48' fill='none' stroke='black' stroke-width='1.3' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='6' y='5' width='17' height='11' rx='1.5'/%3E%3Cpath d='M3 19h23'/%3E%3Crect x='38' y='27' width='9' height='16' rx='2'/%3E%3Cpath d='M41.5 40h2'/%3E%3C/svg%3E"); }
+  .chip { --motif: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='44' height='20' viewBox='0 0 44 20' fill='none' stroke='black' stroke-width='1.3' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M8 2l3 3-3 3M14 2l3 3-3 3M36 12l-3 3 3 3M30 12l-3 3 3 3'/%3E%3C/svg%3E"); }
+  .card[data-kind="partner"] { --motif: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='21' height='36' viewBox='0 0 28 48' fill='none' stroke='black' stroke-width='1.3' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M14 0v8L0 16v16l14 8v8M14 8l14 8v16l-14 8'/%3E%3Cg fill='black' stroke='none'%3E%3Ccircle cx='14' cy='8' r='2.4'/%3E%3Ccircle cx='14' cy='40' r='2.4'/%3E%3Ccircle cx='0' cy='16' r='2.4'/%3E%3Ccircle cx='28' cy='16' r='2.4'/%3E%3Ccircle cx='0' cy='32' r='2.4'/%3E%3Ccircle cx='28' cy='32' r='2.4'/%3E%3C/g%3E%3C/svg%3E"); }
+  .card[data-kind="rescue"] { --motif: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='52' height='52' viewBox='0 0 52 52' fill='none' stroke='black' stroke-width='1.3' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='13' cy='13' r='9'/%3E%3Ccircle cx='13' cy='13' r='4'/%3E%3Cpath stroke-width='3' stroke-linecap='butt' d='M6.6 6.6l3.6 3.6M19.4 6.6l-3.6 3.6M6.6 19.4l3.6-3.6M19.4 19.4l-3.6-3.6'/%3E%3Ccircle cx='39' cy='39' r='9'/%3E%3Ccircle cx='39' cy='39' r='4'/%3E%3Cpath stroke-width='3' stroke-linecap='butt' d='M32.6 32.6l3.6 3.6M45.4 32.6l-3.6 3.6M32.6 45.4l3.6-3.6M45.4 45.4l-3.6-3.6'/%3E%3C/svg%3E"); }
+  .card[data-kind="host"] { --motif: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='64' height='44' viewBox='0 0 64 44' fill='none' stroke='black' stroke-width='1.3' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='4' y='4' width='24' height='7' rx='1.5'/%3E%3Cpath d='M8 7.5h.01M12 7.5h.01M18 7.5h6'/%3E%3Crect x='4' y='11' width='24' height='7' rx='1.5'/%3E%3Cpath d='M8 14.5h.01M12 14.5h.01M18 14.5h6'/%3E%3Crect x='36' y='26' width='24' height='7' rx='1.5'/%3E%3Cpath d='M40 29.5h.01M44 29.5h.01M50 29.5h6'/%3E%3Crect x='36' y='33' width='24' height='7' rx='1.5'/%3E%3Cpath d='M40 36.5h.01M44 36.5h.01M50 36.5h6'/%3E%3C/svg%3E"); }
+  .chip::before { opacity: calc(var(--motif-opacity) * .8); }
+  .card.off::before { opacity: calc(var(--motif-opacity) / 2); }
+  @media (prefers-contrast: more), (forced-colors: active) { .card::before, .chip::before { display: none; } }
   .meter { height: 6px; background: var(--border); border-radius: 3px; overflow: hidden; margin: 3px 0; }
   .meter > span { display: block; height: 100%; background: var(--cap); }
   .label { font-size: 11px; fill: var(--muted); }

@@ -362,6 +362,8 @@ function rowNode(c, n) {
 function cardNode(c) {
   const n = el("div", "card" + (c.row ? " line" : "") + (c.off ? " off" : "") + (c.extraClass ? " " + c.extraClass : "") + (selected === c.key ? " selected" : ""));
   n.dataset.key = c.key;
+  // Motif de fond : device, host, partner ou rescue.
+  n.dataset.kind = c.others ? "partner" : c.key.split(":")[0];
   n.tabIndex = 0;
   c.node = n;
   if (c.row) rowNode(c, n);
