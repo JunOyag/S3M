@@ -472,6 +472,53 @@ async fn small_batches_add_up_to_a_mass_change() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// `protocols.historique-versions#detection` : le seuil est contrôlé dès
+/// quelques secondes de calme, sans attendre l'échéance de l'envoi ; sous le
+/// seuil, rien n'est retenu et rien ne part.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_mass_deletion_is_held_within_seconds_without_waiting_for_the_sync() {
+    let dir = std::env::temp_dir().join(format!("p2p-mass-fast-{}", std::process::id()));
+    let (a, b, _node) = two_devices(&dir).await;
+    let a2 = a.clone();
+    off(move || {
+        write_all(&a2, "original");
+        sync_drive(&a2).unwrap().unwrap();
+    })
+    .await;
+    stop(b).await;
+    let sent = root(&a);
+    let remove = |p: &'static str| {
+        let a = a.clone();
+        off(move || a.drive.as_ref().unwrap().lock().unwrap().remove_tree(p).unwrap())
+    };
+    remove("/f/0.txt").await;
+    tokio::time::sleep(MASS_CHECK_QUIET + std::time::Duration::from_secs(3)).await;
+    assert!(!a.mass_change.load(Relaxed), "un seul fichier : rien n'est retenu");
+    // Dossier entier : une seule modification en attente, tout son contenu.
+    remove("/f").await;
+    let t = std::time::Instant::now();
+    while a.session.space_guard().alert.is_none() {
+        assert!(t.elapsed().as_secs() < 20, "espace bloqué sans synchronisation");
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    }
+    assert!(t.elapsed() >= MASS_CHECK_QUIET, "après le calme seulement");
+    assert!(a.mass_change.load(Relaxed) && a.paused.load(Relaxed));
+    assert_eq!(a.session.space_guard().alert.unwrap().changed, FILES as u32 + 1);
+    assert_eq!(root(&a), sent, "rien n'est parti");
+    // Validée : elle part, sans être retenue de nouveau.
+    let a2 = a.clone();
+    off(move || {
+        mass_change_action(&a2, "approve_mass_change", &json!({})).unwrap();
+        sync_drive(&a2).unwrap().unwrap();
+    })
+    .await;
+    tokio::time::sleep(MASS_CHECK_QUIET + std::time::Duration::from_secs(2)).await;
+    assert!(!a.mass_change.load(Relaxed) && a.session.space_guard().alert.is_none());
+    assert_ne!(root(&a), sent);
+    stop(a).await;
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// Nœud hôte absent (`protocols.historique-versions#detection`) : la
 /// suppression massive est retenue et signalée sans attendre son retour, et
 /// rien ne part chez les Nœuds de secours.

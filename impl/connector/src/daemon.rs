@@ -4422,6 +4422,52 @@ pub async fn report_mass_change(sh: &Shared) {
     }
 }
 
+/// Calme après la dernière modification avant le contrôle immédiat du seuil
+/// (`protocols.historique-versions#detection`) : une suppression ou une copie
+/// en cours n'est pas comptée à moitié.
+pub const MASS_CHECK_QUIET: Duration = Duration::from_secs(3);
+
+/// Contrôle immédiat du seuil, sans attendre l'échéance de l'envoi : retient
+/// une modification massive ou ne fait rien ; n'envoie jamais de fichier.
+/// `false` : synchronisation en cours (elle contrôle elle-même), à refaire.
+pub fn check_mass_change(sh: &Shared) -> bool {
+    let Some(d) = sh.drive.as_ref() else { return true };
+    let Ok(_gate) = sh.sync_gate.try_lock() else { return false };
+    if sh.paused.load(std::sync::atomic::Ordering::Relaxed) {
+        return false;
+    }
+    let mut g = d.lock().unwrap();
+    if g.pending() > 0 {
+        // Éléments ajoutés à la fenêtre seulement une fois envoyés.
+        let _ = mass_gate(sh, &mut g);
+    }
+    true
+}
+
+/// Surveille les modifications de cet appareil et contrôle le seuil dès
+/// [`MASS_CHECK_QUIET`] sans nouvelle modification.
+async fn watch_mass_change(sh: Arc<Shared>) {
+    let Some(d) = sh.drive.clone() else { return };
+    let (mut seen, mut since, mut checked) = (0, tokio::time::Instant::now(), None);
+    loop {
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        let rev = with_drive(&d, |g| g.revision()).await;
+        if rev != seen {
+            (seen, since) = (rev, tokio::time::Instant::now());
+        }
+        if checked == Some(rev) || since.elapsed() < MASS_CHECK_QUIET {
+            continue;
+        }
+        let s2 = sh.clone();
+        if tokio::task::spawn_blocking(move || check_mass_change(&s2)).await.unwrap_or(false) {
+            checked = Some(rev);
+            // Nœud injoignable : réessayé ensuite toutes les
+            // [`REMOTE_ROOT_POLL_S`].
+            report_mass_change(&sh).await;
+        }
+    }
+}
+
 pub fn sync_drive(sh: &Shared) -> Option<Result<usize, DriveError>> {
     let d = sh.drive.as_ref()?;
     let _gate = sh.sync_gate.lock().unwrap_or_else(|e| e.into_inner());
@@ -5287,6 +5333,7 @@ pub async fn start(
         ensure_keys(&shared);
         ensure_tree_keychain(&shared);
         mount_drive(&shared);
+        spawn_tracked(&shared, watch_mass_change(shared.clone()));
         // Écriture différée : synchronisation quand un fichier modifié
         // atteint son échéance (`protocols.ecriture-differee`).
         let sh = shared.clone();
