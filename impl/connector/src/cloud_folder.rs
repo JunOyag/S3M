@@ -77,7 +77,7 @@ pub struct FolderOptions {
     /// aussitôt (l'Explorateur Windows ne reste pas bloqué).
     pub offline: Option<Arc<dyn Fn() -> bool + Send + Sync>>,
     /// Fichier libérable (chemin du lecteur) : « Libérer l'espace
-    /// uniquement après dispersion totale ». Absent : tous.
+    /// seulement si le fichier existe en deux copies ». Absent : tous.
     pub may_free: Option<MayFree>,
 }
 

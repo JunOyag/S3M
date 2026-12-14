@@ -1012,7 +1012,7 @@ fn main() {
                         }
                         if waiting > 0 {
                             notify(&format!(
-                                "{waiting} fichier(s) pas encore dispersé(s) par votre Nœud restent lisibles sur cet ordinateur jusqu'au prochain lancement de S3m."
+                                "{waiting} fichier(s) sans deuxième copie restent lisibles sur cet ordinateur jusqu'au prochain lancement de S3m."
                             ));
                         }
                     }

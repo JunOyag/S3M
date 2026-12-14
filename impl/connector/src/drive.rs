@@ -41,6 +41,11 @@ pub trait BlockIo: Send + Sync {
     /// Racine connue (sel et version) : son descripteur scellé accompagnera
     /// sa validation (`crypto.k-self#k-root`).
     fn note_root(&self, _root: &Root) {}
+    /// Copie chiffrée du bloc gardée sur cet appareil (blocs envoyés pas
+    /// encore dispersés) : lisible sans le Nœud.
+    fn holds(&self, _hash: &BlockHash) -> bool {
+        false
+    }
 }
 
 /// Blocs lus au Nœud, gardés dans le cache local (`Kind::Dir` : blocs de
@@ -188,6 +193,10 @@ enum Change {
     /// Élément distant inchangé, déplacé ici.
     Moved(SavedEntry),
     Deleted,
+    /// Contenu local déposé chez les Nœuds de secours puis libéré : il ne
+    /// reste ici que ses blocs chiffrés, dans la zone d'urgence
+    /// (`protocols.espace-secours#liberation`). Toujours à envoyer.
+    Sealed { entry: SavedEntry, blocks: Vec<String> },
 }
 
 /// Arborescence déposée en urgence (`protocols.espace-secours`).
@@ -228,6 +237,8 @@ struct Journal {
 /// nouvelle racine et blocs chiffrés à déposer.
 #[derive(Debug, Clone)]
 pub struct EmergencyBuild {
+    /// `Journal::revision` de l'arborescence construite.
+    pub revision: u64,
     pub base: BlockHash,
     pub root: Root,
     pub blocks: Vec<(BlockHash, Vec<u8>)>,
@@ -247,8 +258,42 @@ impl BlockIo for Collector {
         self.blocks.lock().unwrap().push((*hash, frame));
         Ok(())
     }
+    fn holds(&self, hash: &BlockHash) -> bool {
+        self.inner.holds(hash)
+    }
     fn commit(&self, _: &BlockHash, _: &BlockHash) -> Result<Option<BlockHash>, String> {
         Err("dépôt d'urgence : pas de validation".into())
+    }
+}
+
+/// Zone d'urgence de l'appareil d'abord (hash vérifié), puis le Nœud.
+struct Vault {
+    dir: PathBuf,
+    inner: Arc<dyn BlockIo>,
+}
+
+/// Bloc chiffré de la zone d'urgence `dir`, vérifié.
+fn vault_block(dir: &std::path::Path, hash: &BlockHash) -> Option<Vec<u8>> {
+    std::fs::read(dir.join(hex::encode(hash)))
+        .ok()
+        .filter(|b| s3m_core::symmetric_suite::hash_sha256(b) == *hash)
+}
+
+impl BlockIo for Vault {
+    fn get(&self, hash: &BlockHash) -> Option<Vec<u8>> {
+        vault_block(&self.dir, hash).or_else(|| self.inner.get(hash))
+    }
+    fn put(&self, hash: &BlockHash, frame: Vec<u8>) -> Result<(), String> {
+        self.inner.put(hash, frame)
+    }
+    fn commit(&self, base: &BlockHash, new: &BlockHash) -> Result<Option<BlockHash>, String> {
+        self.inner.commit(base, new)
+    }
+    fn note_root(&self, root: &Root) {
+        self.inner.note_root(root)
+    }
+    fn holds(&self, hash: &BlockHash) -> bool {
+        self.inner.holds(hash)
     }
 }
 
@@ -566,6 +611,7 @@ impl Drive {
         let p = norm(path);
         let own = match self.journal.changes.get(&p) {
             Some(Change::File { .. }) => return false,
+            Some(Change::Sealed { entry, .. }) => return entry.key_version < self.version,
             Some(Change::Dir { .. }) => self.version,
             Some(Change::Moved(e)) => Entry::from(e).key_version,
             Some(Change::Deleted) => return false,
@@ -616,10 +662,10 @@ impl Drive {
                     self.gone_children(&p, &old, &mut kept, &mut out, &mut budget)
                 }
                 Change::Dir { .. } => self.gone(&p, &old, &mut kept, &mut out, &mut budget),
-                Change::File { .. } if old.mime_type == DIRECTORY_MIME => {
+                Change::File { .. } | Change::Sealed { .. } if old.mime_type == DIRECTORY_MIME => {
                     self.gone(&p, &old, &mut kept, &mut out, &mut budget)
                 }
-                Change::File { .. } => out.push(p),
+                Change::File { .. } | Change::Sealed { .. } => out.push(p),
             }
         }
         out
@@ -966,12 +1012,12 @@ impl Drive {
                     // contenu (les ajouts locaux dedans restent).
                     self.journal.changes.remove(&p);
                 }
-                (
-                    ch @ Change::File {
-                        modified_at: local, ..
-                    },
-                    Some(r),
-                ) => {
+                (ch @ (Change::File { .. } | Change::Sealed { .. }), Some(r)) => {
+                    let local = match &ch {
+                        Change::File { modified_at, .. } => *modified_at,
+                        Change::Sealed { entry, .. } => entry.modified_at,
+                        _ => 0,
+                    };
                     let name = conflict_name(&p, now, &copies);
                     if r.mime_type != DIRECTORY_MIME && r.modified_at <= local {
                         // Local plus récent : la version du Nœud est gardée à côté.
@@ -1006,11 +1052,19 @@ impl Drive {
             .changes
             .values()
             .filter_map(|c| match c {
-                Change::File { cache, .. } => std::fs::metadata(self.workspace.join("files").join(cache)).ok(),
+                Change::File { cache, .. } => {
+                    std::fs::metadata(self.workspace.join("files").join(cache)).ok().map(|m| m.len())
+                }
+                Change::Sealed { entry, .. } => Some(entry.size_bytes),
                 _ => None,
             })
-            .map(|m| m.len())
             .sum()
+    }
+
+    /// Fichiers en attente d'envoi dont le contenu est lisible sur
+    /// l'appareil (pas seulement en blocs chiffrés).
+    pub fn pending_readable(&self) -> usize {
+        self.journal.changes.values().filter(|c| matches!(c, Change::File { .. })).count()
     }
 
     /// Modification locale : nouvelle révision, puis écriture du journal.
@@ -1158,7 +1212,7 @@ impl Drive {
                 created_at,
                 modified_at: created_at,
             })),
-            Some(Change::Moved(e)) => Ok(Some(Meta::of(&Entry::from(&e)))),
+            Some(Change::Moved(e) | Change::Sealed { entry: e, .. }) => Ok(Some(Meta::of(&Entry::from(&e)))),
             Some(Change::Deleted) => Ok(None),
             None => Ok(self.remote_entry(&p)?.map(|e| Meta::of(&e))),
         }
@@ -1284,18 +1338,22 @@ impl Drive {
     /// Blocs d'un fichier présents dans le cache, et si toute la chaîne y est.
     fn local_blocks(&mut self, e: &Entry) -> (Vec<BlockHash>, bool) {
         if let Some(c) = self.chains.get(&e.first_block_hash) {
-            let present: Vec<BlockHash> = c.blocks.iter().filter(|h| self.cache.contains(h)).copied().collect();
+            let io = self.io.clone();
+            let present: Vec<BlockHash> =
+                c.blocks.iter().filter(|h| self.cache.contains(h) || io.holds(h)).copied().collect();
             let complete = present.len() == c.blocks.len();
             return (present, complete);
         }
         let mut versions = vec![e.key_version];
         versions.extend(self.keys.keys().copied().filter(|v| *v != e.key_version));
         let cache = self.cache.clone();
+        let io = self.io.clone();
+        let local = |h: &BlockHash| cache.peek(h).or_else(|| if io.holds(h) { io.get(h) } else { None });
         for v in versions {
             let Some(k) = self.keys.get(&v).and_then(|m| s3m_core::k_block::derive_k_elem(m, &e.encryption_salt).ok()) else {
                 continue;
             };
-            let (blocks, complete) = crate::fs::file_chain_prefix(&e.first_block_hash, &k, &|h| cache.peek(h));
+            let (blocks, complete) = crate::fs::file_chain_prefix(&e.first_block_hash, &k, &local);
             if complete {
                 self.remember_chain(e.first_block_hash, FileChain { k_elem: k, blocks: blocks.clone() });
             }
@@ -1322,7 +1380,7 @@ impl Drive {
 
     fn file_entry(&mut self, p: &str) -> Result<Entry, DriveError> {
         let e = match self.journal.changes.get(p).cloned() {
-            Some(Change::Moved(e)) => Some(Entry::from(&e)),
+            Some(Change::Moved(e) | Change::Sealed { entry: e, .. }) => Some(Entry::from(&e)),
             Some(_) => None,
             None => self.remote_entry(p)?,
         };
@@ -1385,12 +1443,85 @@ impl Drive {
     /// revient à l'ouverture) ; rend les octets libérés.
     pub fn free_local(&mut self, path: &str) -> u64 {
         let p = norm(path);
+        if let Some(Change::Sealed { blocks, .. }) = self.journal.changes.get(&p) {
+            // Relu depuis la zone d'urgence : copies du cache inutiles.
+            let blocks: Vec<BlockHash> = blocks.iter().map(|h| arr(h)).collect();
+            return self.cache.remove(&blocks);
+        }
         if self.journal.changes.contains_key(&p) {
             return 0;
         }
         let Ok(e) = self.file_entry(&p) else { return 0 };
         let (blocks, _) = self.local_blocks(&e);
         self.cache.remove(&blocks)
+    }
+
+    /// Fichier en attente d'envoi, dont tout le contenu est déposé chez les
+    /// Nœuds de secours et gardé chiffré dans la zone d'urgence
+    /// (`protocols.espace-secours#liberation`) : sa copie de travail, en
+    /// clair, est retirée. Le contenu est d'abord relu en entier dans la
+    /// zone d'urgence et comparé. Rend les octets libérés (0 : déjà fait),
+    /// `None` si le fichier n'est pas en attente ou pas couvert par le
+    /// dernier dépôt.
+    pub fn seal_deposited(&mut self, path: &str) -> Option<u64> {
+        let p = norm(path);
+        let cache = match self.journal.changes.get(&p)? {
+            Change::Sealed { .. } => return Some(0),
+            Change::File { cache, .. } => cache.clone(),
+            _ => return None,
+        };
+        let saved = self.current_emergency()?;
+        let root = Root {
+            fs_root_hash: arr(&saved.first),
+            encryption_salt: arr(&saved.salt),
+            key_version: saved.key_version,
+        };
+        let e = self.with_vault(|d| d.lookup_in(&root, &p)).ok().flatten()?;
+        let dir = self.workspace.join("emergency");
+        let get = |h: &BlockHash| vault_block(&dir, h);
+        let k = self.k_elem_of(&e)?;
+        let (blocks, complete) = crate::fs::file_chain_prefix(&e.first_block_hash, &k, &get);
+        if !complete {
+            return None;
+        }
+        // Comparaison bloc à bloc avec la copie de travail.
+        let local = self.workspace.join("files").join(&cache);
+        let mut f = std::io::BufReader::new(std::fs::File::open(&local).ok()?);
+        let mut total = 0u64;
+        for (i, h) in blocks.iter().enumerate() {
+            let data = crate::fs::read_file_block(h, i as u32, &k, &get).ok()?;
+            let mut mine = vec![0u8; data.len()];
+            f.read_exact(&mut mine).ok()?;
+            if mine != data {
+                return None;
+            }
+            total += data.len() as u64;
+        }
+        if total != e.size_bytes || f.read(&mut [0u8; 1]).ok()? != 0 {
+            return None;
+        }
+        let previous = self.journal.changes.insert(
+            p.clone(),
+            Change::Sealed { entry: SavedEntry::from(&e), blocks: blocks.iter().map(hex::encode).collect() },
+        );
+        // Journal d'abord : la copie de travail n'est retirée qu'une fois
+        // sa remplaçante enregistrée.
+        if self.persist().is_err() {
+            self.journal.changes.insert(p, previous?);
+            return None;
+        }
+        drop(f);
+        let _ = std::fs::remove_file(local);
+        Some(total)
+    }
+
+    /// Exécute `f` en lisant d'abord les blocs de la zone d'urgence.
+    fn with_vault<T>(&mut self, f: impl FnOnce(&mut Self) -> T) -> T {
+        let vault = Arc::new(Vault { dir: self.workspace.join("emergency"), inner: self.io.clone() });
+        let orig = std::mem::replace(&mut self.io, vault);
+        let r = f(self);
+        self.io = orig;
+        r
     }
 
     /// Épingle les blocs des éléments gardés hors connexion (jamais retirés
@@ -1475,7 +1606,7 @@ impl Drive {
     pub fn is_local(&mut self, path: &str) -> bool {
         let p = norm(path);
         match self.journal.changes.get(&p) {
-            Some(Change::File { .. }) | Some(Change::Dir { .. }) => return true,
+            Some(Change::File { .. } | Change::Dir { .. } | Change::Sealed { .. }) => return true,
             Some(Change::Deleted) => return false,
             _ => {}
         }
@@ -1500,6 +1631,9 @@ impl Drive {
             return Ok(buf);
         }
         let e = self.file_entry(&p)?;
+        if matches!(self.journal.changes.get(&p), Some(Change::Sealed { .. })) {
+            return self.with_vault(|d| d.remote_range(&e, offset, len));
+        }
         self.remote_range(&e, offset, len)
     }
 
@@ -1509,7 +1643,10 @@ impl Drive {
             return Ok(self.workspace.join("files").join(cache));
         }
         let e = self.file_entry(p)?;
-        let data = self.remote_content(&e)?;
+        let data = match self.journal.changes.get(p) {
+            Some(Change::Sealed { .. }) => self.with_vault(|d| d.remote_content(&e))?,
+            _ => self.remote_content(&e)?,
+        };
         let name = self.new_file_name();
         let path = self.workspace.join("files").join(&name);
         std::fs::write(&path, data)?;
@@ -1830,6 +1967,20 @@ impl Drive {
                             wrapped_key: Vec::new(),
                         },
                     );
+                }
+                Some(Change::Sealed { entry, blocks }) => {
+                    // Déjà chiffré : mêmes blocs, jamais une entrée dont un
+                    // bloc manquerait.
+                    let dir = self.workspace.join("emergency");
+                    for h in &blocks {
+                        let hash: BlockHash = arr(h);
+                        let frame = vault_block(&dir, &hash)
+                            .ok_or_else(|| DriveError::Node(format!("zone d'urgence : bloc {h} illisible")))?;
+                        self.io.put(&hash, frame).map_err(DriveError::Node)?;
+                    }
+                    let mut en = Entry::from(&entry);
+                    en.name = name.clone();
+                    entries.insert(name.clone(), en);
                 }
                 Some(Change::Moved(e)) => {
                     // Le nom est celui de l'emplacement (copie de conflit).
@@ -2184,7 +2335,33 @@ impl Drive {
 
     fn clear_emergency(&mut self) {
         self.journal.emergency = None;
-        let _ = std::fs::remove_dir_all(self.workspace.join("emergency"));
+        self.prune_vault(&HashSet::new());
+    }
+
+    /// Retire de la zone d'urgence les blocs hors de `keep` que plus aucun
+    /// fichier en attente n'attend.
+    fn prune_vault(&self, keep: &HashSet<String>) {
+        let dir = self.workspace.join("emergency");
+        let sealed: HashSet<&String> = self
+            .journal
+            .changes
+            .values()
+            .filter_map(|c| match c {
+                Change::Sealed { blocks, .. } => Some(blocks),
+                _ => None,
+            })
+            .flatten()
+            .collect();
+        if keep.is_empty() && sealed.is_empty() {
+            let _ = std::fs::remove_dir_all(&dir);
+            return;
+        }
+        for f in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
+            let name = f.file_name().to_string_lossy().into_owned();
+            if !keep.contains(&name) && !sealed.contains(&name) {
+                let _ = std::fs::remove_file(f.path());
+            }
+        }
     }
 
     /// Un dépôt d'urgence couvre-t-il les modifications en attente ?
@@ -2213,6 +2390,7 @@ impl Drive {
         let (first, salt) = built?;
         let blocks = std::mem::take(&mut *collector.blocks.lock().unwrap());
         Ok(Some(EmergencyBuild {
+            revision: self.journal.revision,
             base: self.root.fs_root_hash,
             root: Root {
                 fs_root_hash: first,
@@ -2224,22 +2402,31 @@ impl Drive {
     }
 
     /// Dépôt réussi : l'arborescence déposée sera validée telle quelle au
-    /// retour du Nœud si rien ne change d'ici là.
+    /// retour du Nœud si rien ne change d'ici là. Modifiée pendant le dépôt :
+    /// il ne la couvre plus, le suivant la reprendra.
     pub fn emergency_confirm(&mut self, b: &EmergencyBuild) -> Result<(), DriveError> {
+        // Nouveaux blocs d'abord, anciens retirés une fois le journal écrit :
+        // ceux des fichiers libérés n'ont pas d'autre copie ici.
         let dir = self.workspace.join("emergency");
-        let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir)?;
+        let mut keep = HashSet::new();
         for (h, frame) in &b.blocks {
-            std::fs::write(dir.join(hex::encode(h)), frame)?;
+            let name = hex::encode(h);
+            if vault_block(&dir, h).is_none() {
+                std::fs::write(dir.join(&name), frame)?;
+            }
+            keep.insert(name);
         }
         self.journal.emergency = Some(SavedEmergency {
-            revision: self.journal.revision,
+            revision: b.revision,
             base: hex::encode(b.base),
             first: hex::encode(b.root.fs_root_hash),
             salt: hex::encode(b.root.encryption_salt),
             key_version: b.root.key_version,
         });
-        self.persist()
+        self.persist()?;
+        self.prune_vault(&keep);
+        Ok(())
     }
 
     /// Racine validée par un autre Connecteur (réconciliation d'un dépôt
