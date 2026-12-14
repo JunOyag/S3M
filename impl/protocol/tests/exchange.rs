@@ -121,6 +121,7 @@ fn every_request_and_response_roundtrips() {
             current_root_seal: vec![8; 47],
             alert: None,
             approved_root: vec![],
+            held_approved: false,
         },
         Response::FragmentReceipt {
             hash: vec![4; 32],

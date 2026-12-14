@@ -35,6 +35,7 @@ fn freeze_messages_roundtrip() {
             current_root_seal: vec![],
             alert: Some(alert()),
             approved_root: vec![4; 32],
+            held_approved: true,
         },
         Response::SpaceFrozen(alert()),
         Response::RootList {
