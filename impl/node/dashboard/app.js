@@ -1994,6 +1994,7 @@ function cachedForm(a) {
   if (a["expert"] && !expert) return document.createDocumentFragment();
   const k = JSON.stringify(a);
   const f = formCache.get(k) || actionForm(a);
+  if (a["nom"]) f.dataset.action = a["nom"];
   formCacheNext.set(k, f);
   return f;
 }
@@ -2159,8 +2160,16 @@ function bannerNode(b) {
   s.appendChild(el("strong", b["texte"] || ""));
   (Array.isArray(b["détail"]) ? b["détail"] : b["détail"] ? [b["détail"]] : []).forEach((t) => s.appendChild(el("p", t)));
   const target = (!expert && b["page simple"]) || b["page"];
+  // Un lien (« ↗ »), pas un bouton : il mène à l'écran où décider, où la
+  // section `montrer` (et son formulaire `action`) est amenée et surlignée.
   // `onglet` : onglet des réglages à ouvrir.
-  if (target) s.appendChild(goButton(b["bouton"] || "Régler maintenant", target, b["onglet"], "", b["section"]));
+  if (target) {
+    const link = goButton("", target, b["onglet"], "row-link", b["section"], b["montrer"] && { section: b["montrer"], action: b["action"] });
+    const arrow = el("span", " ↗");
+    arrow.setAttribute("aria-hidden", "true");
+    link.append(el("span", b["bouton"] || "Régler maintenant"), arrow);
+    s.appendChild(link);
+  }
   return s;
 }
 // Mode simple (par défaut) ou expert : `pages simples` / `pages` du moteur
@@ -2245,13 +2254,30 @@ function pagesOf(status) {
 let pendingTab = null;
 // Section à ouvrir en modification sur la prochaine page (`_liens`, bandeau).
 let pendingSection = null;
-function goButton(label, target, tab, cls, section) {
+// Section à amener à l'écran et à surligner, sans l'ouvrir en modification :
+// `{ section, action }` (lien d'un bandeau).
+let pendingFocus = null;
+function focusSection({ section, action }) {
+  const s = [...main.querySelectorAll("section")].find((x) => x.dataset.section === section);
+  if (!s) return;
+  const fold = s.querySelector("details.foldable");
+  if (fold) fold.open = true;
+  const form = action && [...s.querySelectorAll("[data-action]")].find((x) => x.dataset.action === action);
+  const at = form || s;
+  at.scrollIntoView({ block: form ? "center" : "start" });
+  const b = form && form.querySelector("button:not(:disabled)");
+  if (b) b.focus({ preventScroll: true });
+  at.classList.add("pointed");
+  setTimeout(() => at.classList.remove("pointed"), 4000);
+}
+function goButton(label, target, tab, cls, section, focus) {
   const b = el("button", label, cls || "secondary");
   b.type = "button";
   b.title = tab ? "Ouvrir les réglages : onglet « " + tab + " »" : "";
   b.addEventListener("click", () => {
     pendingTab = tab || null;
     pendingSection = section || null;
+    pendingFocus = focus || null;
     actionsKey = "";
     go(target);
   });
@@ -2678,6 +2704,13 @@ function show(status) {
         if (b && !b.hidden) b.click();
         s.scrollIntoView({ block: "start" });
       }, 0);
+  }
+  if (pendingFocus) {
+    const f = pendingFocus;
+    pendingFocus = null;
+    const n = groups.findIndex((g) => (g.sections || []).includes(f.section));
+    if (n >= 0) tabState[page + "#sections"] = n;
+    setTimeout(() => focusSection(f), 0);
   }
   if (groups.length) pickSectionTab(Math.min(tabState[page + "#sections"] || 0, groups.length - 1));
   // Formulaires des sections gardées telles quelles : toujours en cache.
