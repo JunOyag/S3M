@@ -761,6 +761,8 @@ entries:
       - access_choice::web_access_needs_neither_drive_nor_folder
       - folder_sync::changes_are_read_after_two_quiet_seconds
       - cloud_folder::folder_shows_placeholders_hydrates_and_records_local_changes
+      - cloud_folder::a_folder_deleted_elsewhere_leaves_the_disk_and_comes_back_when_undone
+      - drive::a_whole_folder_is_removed_at_once_and_counts_as_a_new_revision
     notes: >-
       Révision du 2026-12-10 : #mode-web (daemon::access_mode « web », setup::parse_access / access_form ; moteur de fichiers et cache sans montage ni dossier, accès prêt dès le démarrage).
       Moteur (access.rs, drive.rs : vue fusionnée distant + modifications
