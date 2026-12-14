@@ -991,6 +991,8 @@ fn mark_mass_change(sh: &Shared, v: &mut Value) {
             "détail": [text],
             "page": "fichiers",
             "bouton": "Valider ou restaurer",
+            "montrer": "historique des versions",
+            "action": if alert.is_some() { "approve_mass_change" } else { "resume_after_mass_change" },
         }));
     }
     if let Some(o) = v.as_object_mut() {
@@ -1097,6 +1099,7 @@ fn full_status(sh: &Shared) -> Value {
             "détail": detail,
             "page": "noeud",
             "bouton": "Voir l'audit de la dispersion",
+            "montrer": "audit de la dispersion",
         });
     }
     v["santé"] = health_status(sh);
@@ -3685,6 +3688,8 @@ fn security_status(sh: &Shared, v: &mut Value) {
             ],
             "page": "securite", "page simple": "compte",
             "bouton": "Activer le 2FA maintenant",
+            "montrer": "sécurité renforcée (2FA)",
+            "action": "prepare_2fa",
         }));
         v["bandeau"] = Value::Array(all);
     }
