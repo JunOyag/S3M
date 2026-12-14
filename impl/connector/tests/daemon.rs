@@ -377,16 +377,28 @@ async fn a_new_identity_explains_its_setup_steps() {
     assert!(f.get("désactivé").is_some() && f.get("preuve_phrase").is_none(), "{f}");
     shared.phrase_proof.lock().unwrap().locked_until = 0;
     assert!(form(&status(&shared)).get("désactivé").is_none());
+    // Messages du Nœud non lus : bandeau, sauf sur l'écran Messages où il mène.
+    let unread = |st: &serde_json::Value| st["bandeau"].as_array().into_iter().flatten().find(|b| b["page"] == "messages").cloned();
+    assert!(unread(&st).is_none());
+    shared.channel.lock().unwrap().received.push(
+        serde_json::from_value(serde_json::json!({ "kind": "Info", "seq": 1, "timestamp": 1, "text": "Bonjour", "successor": null, "read": false })).unwrap(),
+    );
+    let b = unread(&status(&shared)).expect("bandeau des messages non lus");
+    assert!(b["texte"] == "1 message de votre Nœud non lu" && b["sauf"] == "messages" && b["niveau"] == "info", "{b}");
+    shared.channel.lock().unwrap().mark_all_read();
+    assert!(unread(&status(&shared)).is_none(), "bandeau retiré une fois lus");
     // Ligne d'emplacement : selon le type d'accès et la plateforme.
     assert_settings_in_place(&st, &["dossier", "lettre", "point de montage"]);
-    // Onglets de « Mon Nœud » : les mêmes dans les deux modes, puis ceux du
-    // mode expert.
-    let tabs = |k: &str| -> Vec<String> {
-        let p = st[k].as_array().unwrap().iter().filter(|p| p["groupe"] == "Mon Nœud");
+    // Onglets : les mêmes dans les deux modes, puis ceux du mode expert.
+    let tabs = |k: &str, g: &str| -> Vec<String> {
+        let p = st[k].as_array().unwrap().iter().filter(|p| p["groupe"] == g);
         p.map(|p| p["id"].as_str().unwrap().to_string()).collect()
     };
-    assert_eq!(tabs("pages simples"), ["noeud", "messages", "changer-noeud"]);
-    assert_eq!(tabs("pages"), ["noeud", "messages", "changer-noeud", "urgence", "flux"]);
+    for k in ["pages simples", "pages"] {
+        assert_eq!(tabs(k, "Fichiers"), ["explorateur", "fichiers", "partages", "contacts"]);
+    }
+    assert_eq!(tabs("pages simples", "Mon Nœud"), ["noeud", "messages", "changer-noeud"]);
+    assert_eq!(tabs("pages", "Mon Nœud"), ["noeud", "messages", "changer-noeud", "urgence", "flux"]);
     // Mode simple : quatre écrans au moins, chaque action citée existe.
     let simple = st["pages simples"].as_array().unwrap();
     assert!(simple.len() >= 4);

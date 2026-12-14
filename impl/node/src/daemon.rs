@@ -1043,33 +1043,35 @@ pub fn status(sh: &Shared, now: u64) -> Value {
     }
     // `groupe` : entrée du menu ; ses écrans en sont les onglets. Les
     // réglages s'affichent et se modifient dans leur section (`section` de
-    // chaque action) : aucun écran ne les regroupe.
+    // chaque action) : aucun écran ne les regroupe. `expert` : écran masqué en
+    // mode simple, seule différence entre les deux modes.
     v["pages"] = json!([
         { "id": "accueil", "titre": "Accueil", "résumé": true, "carte": true,
-          "sections": ["opérations critiques en attente", "horloge", "alertes matérielles", "maintenance", "restauration", "alertes d'intégrité signalées", "santé du nœud", "équilibre du stockage", "identité"], "actions": ["restart_node"] },
+          "sections": ["opérations critiques en attente", "2FA du nœud", "horloge", "alertes matérielles", "maintenance", "restauration", "alertes d'intégrité signalées", "santé du nœud", "équilibre du stockage", "identité"], "actions": ["restart_node"] },
         { "id": "utilisateurs", "titre": "Utilisateurs", "groupe": "Utilisateurs",
           "sections": ["utilisateurs rattachés", "rattachement automatique", "historique des versions"], "actions": [] },
         { "id": "messages", "titre": "Messages", "groupe": "Utilisateurs",
           "sections": ["messages des utilisateurs", "messages envoyés", "clé d'annonce"],
           "actions": ["mark_all_user_messages_read", "send_message", "create_announce_key", "replace_announce_key", "send_alert"] },
         { "id": "volumes", "titre": "Disques", "groupe": "Stockage",
-          "sections": ["volumes", "liste des actions", "imports de volumes", "journal des volumes"],
+          "sections": ["volumes", "liste des actions", "remplacer un disque", "imports de volumes", "journal des volumes"],
           "actions": ["volume_apply", "volume_draft_clear"] },
-        { "id": "stockage", "titre": "Protection", "groupe": "Stockage",
-          "sections": ["dispersion", "contrôles et réparation", "snapshot du nœud"], "actions": [] },
         { "id": "secours", "titre": "Espace de secours", "groupe": "Stockage",
           "sections": ["espace de secours"], "actions": [] },
-        { "id": "flux", "titre": "Flux et espace", "groupe": "Stockage", "cadre": "flux.html", "sections": [], "actions": [] },
+        { "id": "stockage", "titre": "Protection", "groupe": "Stockage", "expert": true,
+          "sections": ["dispersion", "contrôles et réparation", "snapshot du nœud"], "actions": [] },
         { "id": "partenaires", "titre": "Partenaires", "groupe": "Réseau", "carte": true,
           "sections": ["partenaires", "accueil des partenaires", "recherche de partenaires"], "actions": ["add_partner", "rehabilitate_partners"] },
+        { "id": "flux", "titre": "Flux et espace", "groupe": "Réseau", "cadre": "flux.html", "sections": [], "actions": [] },
         { "id": "carte", "titre": "Carte du monde", "groupe": "Réseau", "cadre": "map.html", "sections": [], "actions": [] },
-        { "id": "reseau", "titre": "Connexion", "groupe": "Réseau",
-          "sections": ["adresses et ports", "traversée de NAT", "annuaire (entrée Node)", "republication DHT", "géolocalisation"], "actions": [] },
+        { "id": "geolocalisation", "titre": "Géolocalisation", "groupe": "Réseau", "sections": ["géolocalisation"], "actions": [] },
+        { "id": "reseau", "titre": "Connexion", "groupe": "Réseau", "expert": true,
+          "sections": ["adresses et ports", "traversée de NAT", "annuaire (entrée Node)", "republication DHT"], "actions": [] },
         { "id": "distance", "titre": "Administration à distance", "groupe": "Système",
           "sections": ["2FA du nœud", "opérations critiques en attente", "administration à distance", "phrase secrète du Nœud"], "actions": [] },
         { "id": "alertes", "titre": "Alertes", "groupe": "Système", "sections": ["alertes"], "actions": [] },
-        { "id": "journal", "titre": "Journal", "groupe": "Système", "sections": ["journal"], "actions": [] },
-        { "id": "diagnostic", "titre": "Diagnostic", "groupe": "Système", "autres": true,
+        { "id": "journal", "titre": "Journal", "groupe": "Système", "expert": true, "sections": ["journal"], "actions": [] },
+        { "id": "diagnostic", "titre": "Diagnostic", "groupe": "Système", "expert": true, "autres": true,
           "sections": ["configuration", "migration"], "actions": [] }
     ]);
     node2fa_status(sh, &mut v);
@@ -1082,9 +1084,9 @@ pub fn status(sh: &Shared, now: u64) -> Value {
     v
 }
 
-/// Mode simple (`deploiement.packaging#modes`) : écrans essentiels, voyants de
-/// santé, tableau des utilisateurs réduit, guide de remplacement d'un
-/// disque, réglages essentiels. Le mode expert garde tous les écrans.
+/// Voyants de santé, guide de remplacement d'un disque, et mode simple
+/// (`deploiement.packaging#modes`) : les écrans du mode expert, moins ceux
+/// marqués `expert`.
 fn simple_pages(v: &mut Value) {
     let voyant = |ok: Option<bool>, quoi: &str, etat: String, faire: &str| {
         json!({ "": match ok { Some(true) => "🟢", Some(false) => "🔴", None => "🟠" },
@@ -1133,36 +1135,16 @@ fn simple_pages(v: &mut Value) {
         if tenable { "" } else { "Voir « Équilibre du stockage » ci-dessous : ajoutez des disques, ou réduisez le quota par utilisateur, le nombre maxi d'utilisateurs ou l'espace de secours." },
     );
     v["santé du nœud"] = json!([disks, net, part, usr, bal]);
-    v["mes utilisateurs"] = json!(users
-        .iter()
-        .map(|u| json!({
-            "pseudo / empreinte": u["pseudo / empreinte"], "espace utilisé (octets)": u["utilisé (octets)"], "quota (octets)": u["quota (octets)"],
-            "dernière activité": u["dernière activité"], "jours avant suppression": u["jours avant suppression"],
-            "_gras": u["_gras"], "_actions": u["_actions"],
-        }))
-        .collect::<Vec<_>>());
     v["remplacer un disque"] = json!({
         "_contenu": {
             "1": "Branchez le nouveau disque et créez-y un dossier vide (par exemple E:\\S3m).",
             "2": "Ci-dessus, « Ajouter un volume » avec ce dossier, puis « Appliquer » : le Nœud y range désormais les nouveaux blocs.",
             "3": "Sur l'ancien disque : « Retirer » s'il est encore lisible (ses blocs sont déplacés), ou « Déclarer perdu » s'il est hors d'usage (ses blocs sont reconstruits depuis le réseau), puis « Appliquer ».",
-            "4": "Attendez la fin (journal des volumes, mode expert) avant de débrancher l'ancien disque.",
+            "4": "Attendez la fin (« Journal des volumes », ci-dessous) avant de débrancher l'ancien disque.",
         },
     });
-    v["pages simples"] = json!([
-        { "id": "accueil", "titre": "Accueil",
-          "sections": ["opérations critiques en attente", "2FA du nœud", "horloge", "alertes matérielles", "maintenance", "restauration", "santé du nœud", "équilibre du stockage", "identité"], "actions": ["restart_node"] },
-        { "id": "utilisateurs", "titre": "Utilisateurs", "groupe": "Utilisateurs",
-          "sections": ["mes utilisateurs", "rattachement automatique"], "actions": [] },
-        { "id": "messages", "titre": "Messages", "groupe": "Utilisateurs", "sections": ["messages des utilisateurs", "messages envoyés"],
-          "actions": ["mark_all_user_messages_read", "send_message"] },
-        { "id": "volumes", "titre": "Disques", "groupe": "Stockage",
-          "sections": ["alertes matérielles", "volumes", "liste des actions", "remplacer un disque"],
-          "actions": ["volume_apply", "volume_draft_clear"] },
-        { "id": "secours", "titre": "Espace de secours", "groupe": "Stockage", "sections": ["espace de secours"], "actions": [] },
-        { "id": "partenaires", "titre": "Partenaires", "groupe": "Réseau", "sections": ["accueil des partenaires"], "actions": [] },
-        { "id": "alertes", "titre": "Alertes", "groupe": "Système", "sections": ["alertes"], "actions": [] }
-    ]);
+    let simple: Vec<Value> = v["pages"].as_array().into_iter().flatten().filter(|p| p["expert"] != true).cloned().collect();
+    v["pages simples"] = json!(simple);
 }
 
 /// Indicateurs de la vue d'ensemble (`état` : ok, attention, probleme, neutre).
@@ -1293,7 +1275,7 @@ fn node_summary(v: &Value) -> Value {
         { "libellé": "Utilisateurs", "valeur": len("utilisateurs rattachés"), "état": "neutre", "page": "utilisateurs" },
         { "libellé": "Partenaires", "valeur": partners, "détail": format!("{target} visés"),
           "état": if partners == 0 { "attention" } else { "ok" }, "page": "partenaires" },
-        { "libellé": "Capacité", "valeur": capacity, "unité": "octets", "état": "neutre", "page": "stockage" },
+        { "libellé": "Capacité", "valeur": capacity, "unité": "octets", "état": "neutre", "page": "volumes" },
         { "libellé": "Alertes d'intégrité", "valeur": alerts,
           "état": if alerts == 0 { "ok" } else { "probleme" }, "page": "accueil" },
         { "libellé": "Messages non lus", "valeur": unread,
@@ -1352,7 +1334,14 @@ fn vault_status(sh: &Shared) -> Value {
         Storage::System => "Phrase rangée dans le coffre du système (compte Windows / macOS qui fait tourner le Nœud) : le Nœud démarre seul.",
         _ => "Phrase chiffrée sous une phrase de passe : à chaque démarrage, le Nœud attend cette phrase de passe (ici, ou à distance depuis S3m).",
     };
-    let mut forms = vec![json!({ "nom": "vault_passphrase", "libellé": if st == Storage::Passphrase { "Changer la phrase de passe" } else { "Protéger par une phrase de passe" },
+    let mut forms = vec![json!({ "nom": "vault_passphrase", "titre": "Phrase de passe",
+        "texte": [
+            "À quoi sert-elle ? Elle chiffre les 24 mots sur ce disque. Si la machine, le disque ou une de ses sauvegardes est volé ou copié, les 24 mots sont illisibles sans elle : personne ne peut se faire passer pour votre Nœud.",
+            "En contrepartie, le Nœud ne démarre plus seul : après une coupure de courant ou un redémarrage de la machine, il attend que vous la saisissiez, ici ou à distance depuis S3m. Vos utilisateurs ne le joignent pas pendant ce temps.",
+            "Elle est utile si d'autres personnes ont accès à la machine (bureau, hébergeur, ordinateur portable). Sur une machine que vous êtes seul à utiliser, le coffre du système suffit, et le Nœud redémarre seul.",
+            "Elle ne remplace pas les 24 mots, qui restent le seul moyen de reconstruire le Nœud : gardez les deux, séparément.",
+        ],
+        "libellé": if st == Storage::Passphrase { "Changer la phrase de passe" } else { "Protéger par une phrase de passe" },
         "champs": ["phrase de passe", "confirmation"], "types": { "phrase de passe": "secret", "confirmation": "secret" },
         "aide": { "phrase de passe": "8 caractères au moins ; elle n'est enregistrée nulle part : si vous l'oubliez, seule la phrase de récupération (24 mots) permet de reconstruire le Nœud" },
         "confirmer": "Le Nœud devra être déverrouillé à chaque démarrage. Continuer ?" })];
@@ -1368,7 +1357,8 @@ fn vault_status(sh: &Shared) -> Value {
         c["identifiant de déverrouillage"] =
             json!(crate::unlock::unlock_peer(seed).map(|p| p.to_string()).unwrap_or_default());
     }
-    json!({ "_contenu": c, "_formulaires": forms })
+    json!({ "_contenu": c, "_formulaires": forms,
+        "_note": "La phrase secrète du Nœud (ses 24 mots de récupération) est son identité : qui la possède peut agir à sa place. Le Nœud la relit à chaque démarrage, elle est donc gardée sur cette machine ; vous choisissez ici comment elle est protégée." })
 }
 
 fn vault_action(sh: &Shared, name: &str, v: &Value) -> Result<Value, String> {
@@ -2446,10 +2436,8 @@ fn users_buttons(v: &mut Value) {
                 "types": { "quota (Gio)": "number" },
                 "aide": { "user_id": "Affiché par l'assistant de S3m de l'utilisateur", "salt": "Affiché à côté de l'identifiant (32 caractères)" } }] } }
     ]);
-    for k in ["utilisateurs rattachés", "mes utilisateurs"] {
-        let rows = v[k].take();
-        v[k] = json!({ "_contenu": rows, "_formulaires": forms });
-    }
+    let rows = v["utilisateurs rattachés"].take();
+    v["utilisateurs rattachés"] = json!({ "_contenu": rows, "_formulaires": forms });
 }
 
 /// Section « équilibre du stockage » (`node.PartnerAccount#dimensionnement`) :
@@ -2540,7 +2528,7 @@ fn store_status(sh: &Shared, v: &mut Value) {
         push_banner(v, json!({
             "texte": format!("Stockage : {}", store_alert_title(&a).to_lowercase()),
             "détail": store_alert_lines(&a),
-            "page": "accueil", "page simple": "accueil",
+            "page": "accueil",
         }));
     }
 }
@@ -2707,7 +2695,7 @@ fn node2fa_status(sh: &Shared, v: &mut Value) {
                 "Toute personne qui ouvre ce tableau de bord (session laissée ouverte, ordinateur partagé ou piraté) peut, par exemple, envoyer une fausse alerte de compromission à vos utilisateurs, remplacer votre clé d'annonce ou déclarer un disque perdu. Ces actions attendent 72 h et vous êtes prévenu, mais seulement si vous voyez l'alerte à temps.",
                 "Avec le 2FA, elles demandent un code à 6 chiffres affiché par une application de votre téléphone : sans votre téléphone, personne ne peut les faire. L'activation prend deux minutes.",
             ],
-            "page": "distance", "page simple": "accueil", "bouton": "Activer le 2FA maintenant",
+            "page": "accueil", "bouton": "Activer le 2FA maintenant",
             "montrer": "2FA du nœud", "action": "show_totp",
         });
     }

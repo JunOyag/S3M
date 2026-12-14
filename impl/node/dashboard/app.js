@@ -284,7 +284,6 @@ const LABELS = {
   "messages non lus de mon nœud": ["Messages non lus", "Messages de l'opérateur de votre Nœud (écran Messages)."],
   "santé du nœud": ["Santé du Nœud", "Un voyant par domaine : vert, tout va bien ; orange, à surveiller ; rouge, une action est nécessaire."],
   "domaine": ["Domaine", ""],
-  "mes utilisateurs": ["Utilisateurs", "Personnes qui gardent leurs fichiers sur ce Nœud. « Éditer » : quota, message, durée d'inactivité."],
   "remplacer un disque": ["Remplacer un disque", "Marche à suivre pour changer un disque défaillant sans perdre de données."],
   "réglages essentiels": ["Réglages essentiels", "Les réglages utiles au quotidien ; tous les autres sont en mode expert."],
   "alertes matérielles": ["Alertes matérielles", "Erreurs de disque constatées sur les volumes, avec la conduite à tenir."],
@@ -441,7 +440,7 @@ function loadJsQR() {
 // Fenêtre de lecture : rend le texte du QR code (ou null si fermée).
 function scanQr() {
   return new Promise(async (resolve) => {
-    const { d, close } = modal("Scanner un QR code");
+    const { d, close, show } = modal("Scanner un QR code");
     const video = el("video");
     video.setAttribute("playsinline", "");
     video.muted = true;
@@ -449,7 +448,7 @@ function scanQr() {
     video.style.borderRadius = "8px";
     const note = el("p", "Présentez le QR code devant la caméra.", "muted");
     d.append(video, note);
-    d.showModal();
+    show();
     let stream = null;
     let done = false;
     const finish = (text) => {
@@ -628,27 +627,36 @@ async function runAction(nom, body, button, label) {
 
 // ---------------------------------------------------------------- panneaux
 
-// Panneau modal : titre, croix de fermeture, contenu ; fermé par Échap.
+// Panneau modal : titre, contenu, puis barre fixe en bas (`foot`) avec la
+// croix de fermeture, toujours visible même si le contenu défile ; fermé par
+// Échap. `show` l'affiche, une fois le contenu ajouté.
 function modal(title, closable = true) {
   const d = el("dialog", undefined, "panel");
   const head = el("div", undefined, "panel-head");
   head.appendChild(el("h2", title));
+  const foot = el("div", undefined, "panel-foot");
   const close = () => {
     d.close();
     d.remove();
   };
+  const show = () => {
+    d.appendChild(foot);
+    d.showModal();
+    d.scrollTop = 0;
+  };
   if (closable) {
-    const x = el("button", "✕", "small close");
+    const x = el("button", "✕", "secondary close");
     x.type = "button";
     x.title = "Fermer";
+    x.setAttribute("aria-label", "Fermer");
     x.addEventListener("click", close);
-    head.appendChild(x);
+    foot.appendChild(x);
   } else {
     d.addEventListener("cancel", (e) => e.preventDefault());
   }
   d.appendChild(head);
   document.body.appendChild(d);
-  return { d, close };
+  return { d, close, foot, show };
 }
 
 // Panneau d'édition d'une ligne : formulaires préremplis ; fermé après une
@@ -698,7 +706,7 @@ function refreshPanel(status) {
 }
 
 function openPanel(p) {
-  const { d, close } = modal(p["titre"] || "Modifier");
+  const { d, close, show } = modal(p["titre"] || "Modifier");
   // `large` : panneau élargi (tableaux).
   d.classList.toggle("wide", !!p["large"]);
   const texts = Array.isArray(p["texte"]) ? p["texte"] : p["texte"] ? [p["texte"]] : [];
@@ -707,7 +715,7 @@ function openPanel(p) {
   d.appendChild(body);
   if (p["clé"]) livePanel = { key: p["clé"], d, close, body, json: JSON.stringify([p["contenu"], p["message"]]) };
   (p["formulaires"] || []).forEach((a) => d.appendChild(actionForm(a, close)));
-  d.showModal();
+  show();
   // `ouverture` : action silencieuse à l'ouverture (ex. marquer lu).
   if (p["ouverture"]) callAction(p["ouverture"]["nom"], p["ouverture"]["valeurs"] || {}).then(refresh, () => {});
   const first = d.querySelector("textarea, input:not([type=hidden])");
@@ -716,7 +724,7 @@ function openPanel(p) {
 
 // Secret affiché une seule fois (24 mots en grille 6 × 4) et démarche.
 function showReveal(r) {
-  const { d, close } = modal(r["titre"] || "À noter", false);
+  const { d, close, foot, show } = modal(r["titre"] || "À noter", false);
   (r["texte"] || []).forEach((t, i) => d.appendChild(el("p", `${i + 1}. ${t}`)));
   if (r["24 mots"]) d.appendChild(wordGrid(r["24 mots"]));
   // `à copier` : texte à transmettre (lien, invitation), avec bouton de copie.
@@ -742,8 +750,8 @@ function showReveal(r) {
   b.addEventListener("click", async () => {
     if (!r["24 mots"] || (await askConfirm("Avez-vous bien noté les 24 mots ? Ils ne seront plus affichés.", "Oui, je les ai notés"))) close();
   });
-  d.appendChild(b);
-  d.showModal();
+  foot.appendChild(b);
+  show();
 }
 
 function cell(v) {
@@ -1038,10 +1046,9 @@ function copyButton(text) {
 // Confirmation dans une vraie fenêtre (remplace window.confirm).
 function askConfirm(text, okLabel, title) {
   return new Promise((resolve) => {
-    const { d, close } = modal(title || "Confirmer");
+    const { d, close, foot, show } = modal(title || "Confirmer");
     d.classList.add("confirm");
     d.appendChild(el("p", text));
-    const row = el("div", undefined, "confirm-btns");
     const no = el("button", "Annuler", "secondary");
     no.type = "button";
     const yes = el("button", okLabel || "Confirmer", /supprim|retir|purg|oubli|effac|révoqu/i.test(text) ? "danger" : "");
@@ -1056,9 +1063,8 @@ function askConfirm(text, okLabel, title) {
     no.addEventListener("click", () => end(false));
     yes.addEventListener("click", () => end(true));
     d.addEventListener("close", () => end(false));
-    row.append(no, yes);
-    d.appendChild(row);
-    d.showModal();
+    foot.prepend(no, yes);
+    show();
     yes.focus();
   });
 }
@@ -1067,19 +1073,19 @@ function askConfirm(text, okLabel, title) {
 // demandées ouvertes. Rend { "mot N": saisie } ou null (annulé).
 function askProof(a) {
   return new Promise((resolve) => {
-    const { d, close } = modal(a["libellé"] || "Preuve de la phrase");
+    const { d, close, foot, show } = modal(a["libellé"] || "Preuve de la phrase");
     d.classList.add("proof");
     const f = el("form");
+    f.id = "proof-form";
     f.appendChild(el("p", T("label.proof_help"), "form-text"));
     const proof = proofGrid(a["preuve_phrase"], Number(a["preuve_phrase_mots"]) || 24);
     f.appendChild(proof.grid);
-    const row = el("div", undefined, "confirm-btns");
     const no = el("button", "Annuler", "secondary");
     no.type = "button";
     const yes = el("button", "Valider");
     yes.type = "submit";
-    row.append(no, yes);
-    f.appendChild(row);
+    yes.setAttribute("form", f.id);
+    foot.prepend(no, yes);
     d.appendChild(f);
     let done = false;
     const end = (v) => {
@@ -1099,7 +1105,7 @@ function askProof(a) {
       Object.entries(proof.fields).forEach(([n, i]) => (v[n] = i.value.trim()));
       end(v);
     });
-    d.showModal();
+    show();
     if (fields[0]) fields[0].focus();
   });
 }
@@ -2028,7 +2034,7 @@ function spaceText(e) {
 // Choix d'un dossier : racines (disques, points de montage), dossier parent,
 // sous-dossiers, création d'un dossier, chemin saisissable ; espace affiché.
 function openBrowser(start, pick, explorer = "fs_browse") {
-  const { d, close } = modal("Choisir un dossier");
+  const { d, close, foot, show } = modal("Choisir un dossier");
   const bar = el("form", undefined, "browser-bar");
   const path = el("input");
   path.value = start || "";
@@ -2048,7 +2054,8 @@ function openBrowser(start, pick, explorer = "fs_browse") {
   const choose = el("button", "Choisir ce dossier");
   choose.type = "button";
   const err = el("p", "", "error");
-  d.append(bar, roots, space, list, mk, err, choose);
+  d.append(bar, roots, space, list, mk, err);
+  foot.prepend(choose);
   let current = "";
   const load = async (p) => {
     err.textContent = "";
@@ -2109,7 +2116,7 @@ function openBrowser(start, pick, explorer = "fs_browse") {
     }
   });
   choose.addEventListener("click", () => { pick(current); close(); });
-  d.showModal();
+  show();
   load(start || "");
 }
 
@@ -2241,7 +2248,9 @@ function pagesOf(status) {
   const simple = status["pages simples"];
   if (!expert && Array.isArray(simple) && simple.length) {
     // Mode simple : seulement ce que chaque écran cite.
-    return simple.map((p) => ({ ...p, sections: [...(p.sections || [])], extra: [] }));
+    return simple
+      .filter((p) => p["cadre"] !== "map.html" || status["carte"])
+      .map((p) => ({ ...p, sections: [...(p.sections || [])], extra: [] }));
   }
   const pages = status["pages"];
   // Sections propres au mode simple : jamais reversées dans « autres ».
@@ -2270,23 +2279,51 @@ function pagesOf(status) {
 
 // Onglet à ouvrir à la prochaine page (bouton « Configurer »).
 let pendingTab = null;
-// Section à ouvrir en modification sur la prochaine page (`_liens`, bandeau).
-let pendingSection = null;
-// Section à amener à l'écran et à surligner, sans l'ouvrir en modification :
-// `{ section, action }` (lien d'un bandeau).
-let pendingFocus = null;
-function focusSection({ section, action }) {
-  const s = [...main.querySelectorAll("section")].find((x) => x.dataset.section === section);
-  if (!s) return;
-  const fold = s.querySelector("details.foldable");
-  if (fold) fold.open = true;
-  const form = action && [...s.querySelectorAll("[data-action]")].find((x) => x.dataset.action === action);
+// Zone visée par le dernier lien suivi : `{ section, action, edit }` (`edit` :
+// section ouverte en modification). Sans section : le haut de l'écran, sous
+// les bandeaux. Elle est amenée à l'écran et surlignée, et y reste quand les
+// données changent au-dessus d'elle ou qu'elle n'arrive qu'à la mise à jour
+// suivante ; abandonnée dès que l'utilisateur défile, clique ou tape.
+const AIM_MS = 4000;
+let aim = null;
+["wheel", "touchstart", "pointerdown", "keydown"].forEach((e) =>
+  window.addEventListener(e, () => aim && aim.seen && (aim = null), { capture: true, passive: true }),
+);
+function placeAim() {
+  if (!aim || aim.page !== page) return (aim = null);
+  // Section absente : attendue 15 s, le temps d'une mise à jour de l'état.
+  if (Date.now() > (aim.until || aim.born + 15000)) return (aim = null);
+  const top = (x) => x.getBoundingClientRect().top + window.scrollY;
+  const s = aim.section && [...main.querySelectorAll("section")].find((x) => x.dataset.section === aim.section);
+  if (!s) {
+    const title = main.querySelector(".page-title");
+    // Titre déjà en haut de la fenêtre : rien ne le cache.
+    window.scrollTo(0, title && top(title) > window.innerHeight / 3 ? top(title) - 12 : 0);
+    aim.seen = true;
+    if (!aim.section) aim.until = aim.until || Date.now() + AIM_MS;
+    return;
+  }
+  const first = !aim.until;
+  if (first) {
+    aim.until = Date.now() + AIM_MS;
+    const fold = s.querySelector("details.foldable");
+    if (fold) fold.open = true;
+    const b = aim.edit && s.querySelector(":scope > .section-head button");
+    if (b && !b.hidden) b.click();
+  }
+  const form = aim.action && [...s.querySelectorAll("[data-action]")].find((x) => x.dataset.action === aim.action);
   const at = form || s;
-  at.scrollIntoView({ block: form ? "center" : "start" });
-  const b = form && form.querySelector("button:not(:disabled)");
+  const end = top(at) + at.offsetHeight + 12;
+  // Déjà entière en haut de l'écran : la page ne bouge pas. Sinon le titre de
+  // la section, ou le formulaire s'il ne tient pas avec elle.
+  window.scrollTo(0, end <= window.innerHeight ? 0 : (end - top(s) <= window.innerHeight ? top(s) : top(at)) - 12);
+  const b = first && form && form.querySelector("button:not(:disabled)");
   if (b) b.focus({ preventScroll: true });
-  at.classList.add("pointed");
-  setTimeout(() => at.classList.remove("pointed"), 4000);
+  if (!at.classList.contains("pointed")) {
+    at.classList.add("pointed");
+    setTimeout(() => at.classList.remove("pointed"), Math.max(0, aim.until - Date.now()));
+  }
+  aim.seen = true;
 }
 function goButton(label, target, tab, cls, section, focus) {
   const b = el("button", label, cls || "secondary");
@@ -2294,10 +2331,8 @@ function goButton(label, target, tab, cls, section, focus) {
   b.title = tab ? "Ouvrir les réglages : onglet « " + tab + " »" : "";
   b.addEventListener("click", () => {
     pendingTab = tab || null;
-    pendingSection = section || null;
-    pendingFocus = focus || null;
     actionsKey = "";
-    go(target);
+    go(target, focus || { section, edit: true });
   });
   return b;
 }
@@ -2314,8 +2349,10 @@ function screenLink(link) {
   return b;
 }
 
-function go(id) {
+// `to` : zone visée ([`aim`]) ; sans elle, le haut de la page.
+function go(id, to) {
   page = id;
+  aim = to ? { ...to, page: id, born: Date.now() } : null;
   try {
     sessionStorage.setItem("s3m-page", id);
   } catch (e) {
@@ -2386,7 +2423,7 @@ function cards(list) {
     const d = el(c["page"] ? "button" : "div", undefined, "card " + (c["état"] || "neutre"));
     if (c["page"]) {
       d.type = "button";
-      d.addEventListener("click", () => go(c["page"]));
+      d.addEventListener("click", () => go(c["page"], {}));
     }
     d.appendChild(el("span", c["libellé"], "card-label"));
     d.appendChild(el("span", c["unité"] === "octets" ? bytes(c["valeur"] || 0) : cell(c["valeur"]), "card-value"));
@@ -2566,7 +2603,10 @@ function show(status) {
   const blocks = [];
   const add = (k, data, build) => blocks.push({ key: page + "\u0000" + k, sig: salt + JSON.stringify(data === undefined ? null : data), build });
   // `bandeau` : un objet, ou une liste de bandeaux.
-  [].concat(status["bandeau"] || []).forEach((b, i) => add("bandeau:" + i, b, () => bannerNode(b)));
+  // `sauf` : écran où il serait en double (il y mène).
+  [].concat(status["bandeau"] || [])
+    .filter((b) => b["sauf"] !== page)
+    .forEach((b, i) => add("bandeau:" + i, b, () => bannerNode(b)));
   // Import en cours dans un cadre caché : avancement, retour d'un clic.
   if (parked && frameImporting(parked)) {
     let text = "";
@@ -2597,7 +2637,11 @@ function show(status) {
       return b;
     });
   }
-  if (p["résumé"] && Array.isArray(status["résumé"])) add("résumé", status["résumé"], () => cards(status["résumé"]));
+  if (p["résumé"] && Array.isArray(status["résumé"])) {
+    // Carte menant à un écran masqué en mode simple : masquée aussi.
+    const shown = status["résumé"].filter((c) => expert || !c["page"] || pages.some((x) => x.id === c["page"]));
+    add("résumé", shown, () => cards(shown));
+  }
   const mapPage = pages.find((x) => x["cadre"] === "map.html");
   // Inutile si la carte est un onglet voisin.
   if (status["carte"] && p.carte && !(mapPage && p.groupe && mapPage.groupe === p.groupe)) {
@@ -2713,23 +2757,12 @@ function show(status) {
     const pane = [...main.children].find((c) => c.dataset.block === page + "\u0000volet:" + n);
     if (pane) reconcile(pane, (g.sections || []).filter((k) => k in status).map(section));
   });
-  if (pendingSection) {
-    const s = [...main.querySelectorAll("section")].find((x) => x.dataset.section === pendingSection);
-    const b = s && s.querySelector(":scope > .section-head button");
-    pendingSection = null;
-    if (s)
-      setTimeout(() => {
-        if (b && !b.hidden) b.click();
-        s.scrollIntoView({ block: "start" });
-      }, 0);
-  }
-  if (pendingFocus) {
-    const f = pendingFocus;
-    pendingFocus = null;
-    const n = groups.findIndex((g) => (g.sections || []).includes(f.section));
+  if (aim && aim.section && !aim.until) {
+    const n = groups.findIndex((g) => (g.sections || []).includes(aim.section));
     if (n >= 0) tabState[page + "#sections"] = n;
-    setTimeout(() => focusSection(f), 0);
   }
+  // Après le redessin (actions comprises) et la remise du défilement.
+  if (aim) setTimeout(placeAim, 0);
   if (groups.length) pickSectionTab(Math.min(tabState[page + "#sections"] || 0, groups.length - 1));
   // Formulaires des sections gardées telles quelles : toujours en cache.
   formCache.forEach((f, k) => {
