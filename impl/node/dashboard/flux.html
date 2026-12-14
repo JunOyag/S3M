@@ -38,10 +38,7 @@
   #stage { position: relative; padding: 8px 14px 18px; min-width: 820px; }
   #links { position: absolute; left: 0; top: 0; pointer-events: none; z-index: 0; }
   #links .hit { pointer-events: stroke; cursor: pointer; stroke: transparent; }
-  #cols { display: grid; column-gap: 100px; row-gap: 22px; }
-  #cols.middle { grid-template-columns: minmax(160px, .75fr) minmax(290px, 1.5fr) minmax(190px, .9fr); }
-  #cols.total { grid-template-columns: minmax(160px, .7fr) minmax(190px, .8fr) minmax(290px, 1.2fr); }
-  #cols.total .cell:first-child { margin-right: 60px; }
+  #cols { display: grid; column-gap: 100px; row-gap: 22px; grid-template-columns: minmax(160px, .75fr) minmax(290px, 1.5fr) minmax(190px, .9fr); }
   .cell { display: flex; flex-direction: column; justify-content: center; min-width: 0; }
   .stack { display: flex; flex-direction: column; gap: 7px; }
   .pole .stack { position: sticky; top: 8px; bottom: 8px; gap: 12px; }
