@@ -783,6 +783,9 @@ pub struct Shared {
     /// Historique des versions (`protocols.historique-versions`) : dernière
     /// lecture chez le Nœud.
     pub history: Mutex<Option<HistoryView>>,
+    /// Dernières versions connues, gardées sur le disque
+    /// ([`KNOWN_HISTORY_FILE`]) : affichées quand le Nœud est injoignable.
+    pub history_known: Mutex<Option<HistoryView>>,
     /// Copies des blocs pas encore dispersés par le Nœud.
     pub unsent: Option<Arc<crate::unsent::Unsent>>,
     /// 2FA (`securite.incidents-compromissions#2fa`) : activation en cours
@@ -4021,37 +4024,93 @@ pub struct HistoryView {
     pub retention_s: u64,
 }
 
+/// Dernières versions lues chez le Nœud, gardées entre deux démarrages
+/// (`protocols.historique-versions#cote-connecteur`). Descripteurs scellés,
+/// tels que le Nœud les rend : aucune clé ni aucun sel en clair.
+pub const KNOWN_HISTORY_FILE: &str = "historique.json";
+
+#[derive(Serialize, Deserialize)]
+struct KnownHistory {
+    at: u64,
+    retention_s: u64,
+    /// `(racine, descripteur scellé, valide depuis, remplacée le)`.
+    versions: Vec<(String, String, u64, u64)>,
+}
+
+impl KnownHistory {
+    fn open(self, sh: &Shared) -> HistoryView {
+        let versions = self
+            .versions
+            .into_iter()
+            .filter_map(|(root, seal, valid_from, replaced_at)| {
+                let hash: BlockHash = hex::decode(root).ok()?.try_into().ok()?;
+                let root = sh.session.open_seal(&hash, &hex::decode(seal).ok()?).map(|(salt, ver)| Root {
+                    fs_root_hash: hash,
+                    encryption_salt: salt,
+                    key_version: ver,
+                });
+                Some(Version { root, hash, valid_from, replaced_at })
+            })
+            .collect();
+        HistoryView { at: self.at, versions, retention_s: self.retention_s }
+    }
+}
+
 /// Versions passées, relues chez le Nœud (et mises en cache).
 pub fn read_versions(sh: &Shared) -> Result<HistoryView, String> {
+    let h = fetch_versions(sh)?;
+    *sh.history.lock().unwrap() = Some(h.clone());
+    Ok(h)
+}
+
+/// Versions passées relues chez le Nœud et gardées sur le disque, sans
+/// retarder le contrôle horaire ([`history_tick`]).
+fn fetch_versions(sh: &Shared) -> Result<HistoryView, String> {
     let rt = tokio::runtime::Handle::try_current().map_err(|e| e.to_string())?;
     let (list, retention_s) = rt
         .block_on(sh.session.list_roots())
         .map_err(|e| format!("Nœud : {e}"))?;
-    let versions = list
-        .into_iter()
-        .filter_map(|v| {
-            let hash: BlockHash = v.root.as_slice().try_into().ok()?;
-            let root = sh.session.open_seal(&hash, &v.root_seal).map(|(salt, ver)| Root {
-                fs_root_hash: hash,
-                encryption_salt: salt,
-                key_version: ver,
-            });
-            Some(Version {
-                root,
-                hash,
-                valid_from: v.valid_from,
-                replaced_at: v.replaced_at,
-            })
-        })
-        .collect();
-    let h = HistoryView {
+    let k = KnownHistory {
         at: (sh.clock)(),
-        versions,
         retention_s,
+        versions: list
+            .into_iter()
+            .map(|v| (hex::encode(v.root), hex::encode(v.root_seal), v.valid_from, v.replaced_at))
+            .collect(),
     };
-    *sh.history.lock().unwrap() = Some(h.clone());
+    let json = serde_json::to_vec(&k).expect("sérialisable");
+    let h = k.open(sh);
+    let mut known = sh.history_known.lock().unwrap();
+    let p = sh.config.data_dir.join(KNOWN_HISTORY_FILE);
+    let tmp = p.with_extension("json.tmp");
+    if std::fs::write(&tmp, json).is_ok() {
+        let _ = std::fs::rename(tmp, p);
+    }
+    *known = Some(h.clone());
     Ok(h)
 }
+
+/// Dernières versions connues, sans demander au Nœud : expirées retirées.
+pub fn known_versions(sh: &Shared) -> Option<HistoryView> {
+    let mut known = sh.history_known.lock().unwrap();
+    if known.is_none() {
+        let b = std::fs::read(sh.config.data_dir.join(KNOWN_HISTORY_FILE)).ok()?;
+        *known = Some(serde_json::from_slice::<KnownHistory>(&b).ok()?.open(sh));
+    }
+    let mut h = known.clone()?;
+    let now = (sh.clock)();
+    h.versions.retain(|v| v.replaced_at.saturating_add(h.retention_s) > now);
+    Some(h)
+}
+
+/// Nœud injoignable, d'après la dernière requête ou la dernière sonde.
+pub fn node_down(sh: &Shared) -> bool {
+    sh.session.is_down() || sh.health.lock().unwrap().reachable == Some(false)
+}
+
+/// Historique demandé alors que le Nœud est injoignable et qu'aucune version
+/// n'a encore été relevée.
+pub const HISTORY_OFFLINE: &str = "Votre Nœud est hors ligne et aucune version n'a encore été relevée sur cet appareil : l'historique s'affichera à son retour.";
 
 /// Blocs à ne jamais libérer : racine courante et versions gardées.
 fn history_keep(
@@ -4166,21 +4225,28 @@ fn history_status(sh: &Shared) -> Value {
         .drive
         .as_ref()
         .map_or(0, |d| d.lock().unwrap().held_hashes().len());
-    let h = sh.history.lock().unwrap().clone();
+    let h = known_versions(sh);
+    let offline = node_down(sh);
     let rows: Vec<Value> = h
         .as_ref()
         .map(|h| {
             h.versions
                 .iter()
-                .map(|v| json!({
-                    "version du": format!("le {}", v.valid_from),
-                    "remplacée le": format!("le {}", v.replaced_at),
-                    "lisible": v.root.is_some(),
-                    "_actions": [{ "nom": "purge_versions", "libellé": "Purger celle-ci et les plus anciennes",
-                        "valeurs": { "avant": (v.replaced_at + 1).to_string() }, "champs": ["code 2FA"], "style": "danger",
-                        "formats": { "code 2FA": s3m_protocol::code_2fa::format(true, true) },
-                        "confirmer": "Purger définitivement cette version et toutes les plus anciennes ? Elles ne pourront plus être restaurées." }],
-                }))
+                .map(|v| {
+                    let mut row = json!({
+                        "version du": format!("le {}", v.valid_from),
+                        "remplacée le": format!("le {}", v.replaced_at),
+                        "lisible": v.root.is_some(),
+                    });
+                    // La purge a lieu chez le Nœud.
+                    if !offline {
+                        row["_actions"] = json!([{ "nom": "purge_versions", "libellé": "Purger celle-ci et les plus anciennes",
+                            "valeurs": { "avant": (v.replaced_at + 1).to_string() }, "champs": ["code 2FA"], "style": "danger",
+                            "formats": { "code 2FA": s3m_protocol::code_2fa::format(true, true) },
+                            "confirmer": "Purger définitivement cette version et toutes les plus anciennes ? Elles ne pourront plus être restaurées." }]);
+                    }
+                    row
+                })
                 .collect()
         })
         .unwrap_or_default();
@@ -4193,28 +4259,27 @@ fn history_status(sh: &Shared) -> Value {
         "formats": { "code 2FA": s3m_protocol::code_2fa::format(true, true) },
         "champs": ["code 2FA"], "fixes": { "avant": "0" }, "aide": { "code 2FA": "Si le 2FA est activé ; sans 2FA, la purge prend effet dans 72 h" },
         "confirmer": "Purger définitivement toutes les versions passées ? Seule la version actuelle de vos fichiers restera." })];
+    if offline {
+        forms[0] = json!({ "nom": "purge_versions", "libellé": "Purger tout l'historique", "style": "danger", "champs": [],
+            "désactivé": "Votre Nœud est hors ligne : la purge a besoin de lui." });
+    }
     for f in purge_pending.into_iter().rev() {
         forms.insert(0, f);
     }
-    if let Some(a) = sh.session.space_guard().alert {
-        let text = space_frozen_text(sh, &a);
-        forms.insert(0, json!({ "nom": "lift_space_freeze", "titre": "Espace bloqué", "texte": text.clone(),
-            "libellé": "Lever le blocage (appareil nettoyé)", "champs": [],
-            "confirmer": "Lever le blocage sans valider la modification ? Faites-le une fois l'appareil d'origine vérifié." }));
-        forms.insert(0, json!({ "nom": "approve_mass_change", "titre": "Espace bloqué", "texte": text,
-            "libellé": "C'est normal : valider la modification", "champs": [] }));
-    } else if sh.mass_change.load(std::sync::atomic::Ordering::Relaxed) {
-        forms.insert(0, json!({ "nom": "resume_after_mass_change", "titre": "Synchronisation suspendue",
-            "texte": MASS_CHANGE_TEXT, "libellé": "C'est normal : reprendre", "champs": [] }));
-    }
+    let note = match (&h, offline) {
+        (None, true) => HISTORY_OFFLINE,
+        (Some(_), true) => "Votre Nœud est hors ligne : voici les dernières versions connues de cet appareil. Parcourez-les depuis l'Explorateur (bouton « Versions ») ; les fichiers présents sur cet appareil ou chez les partenaires de votre Nœud restent restaurables, les autres le seront à son retour.",
+        _ => "Les versions passées de vos fichiers sont comptées dans votre quota. Parcourez-les et restaurez-les depuis l'Explorateur (bouton « Versions », ou « Versions… » sur un fichier ou un dossier).",
+    };
     json!({
         "_contenu": {
+            "liste relevée": h.as_ref().filter(|_| offline).map(|h| format!("le {}", h.at)),
             "purge programmée": purge_due.map(|d| format!("le {} (annulable)", local_date(d))),
             "conservation (jours)": h.as_ref().map(|h| h.retention_s / 86_400),
             "seuil de modification massive": mass_threshold(sh),
             "versions conservées": h.as_ref().map(|h| h.versions.len()),
             "espace occupé par l'historique (octets)": held as u64 * 65_536,
-            "_note": "Les versions passées de vos fichiers sont comptées dans votre quota. Parcourez-les et restaurez-les depuis l'Explorateur (bouton « Versions », ou « Versions… » sur un fichier ou un dossier).",
+            "_note": note,
             "versions": rows,
         },
         "_formulaires": forms,
@@ -4339,6 +4404,7 @@ pub fn sync_drive(sh: &Shared) -> Option<Result<usize, DriveError>> {
     history_tick(sh, &mut drive, false);
     // Libérations en attente d'abord : elles rendent du quota.
     send_releases(sh, &mut drive);
+    let before = drive.root_hash();
     let mut r = drive.sync();
     // Conflit : un autre appareil a écrit. Sa racine (et son sel) est relue
     // dans l'entrée User ; les modifications locales sont rejouées dessus.
@@ -4368,7 +4434,15 @@ pub fn sync_drive(sh: &Shared) -> Option<Result<usize, DriveError>> {
         }
         Err(e) => st.last_sync_error = Some(e.to_string()),
     }
+    drop(st);
+    let changed = r.is_ok() && drive.root_hash() != before;
+    drop(_held);
     drop(drive);
+    // Version remplacée à l'instant : relevée maintenant, pour rester
+    // affichée si le Nœud s'arrête.
+    if changed {
+        let _ = fetch_versions(sh);
+    }
     Some(r)
 }
 
@@ -4968,6 +5042,7 @@ pub async fn start(
         held_freeze: Default::default(),
         mass_threshold: Mutex::new(load_mass_threshold(&config.data_dir)),
         history: Mutex::new(None),
+        history_known: Mutex::new(None),
         unsent: Some(unsent),
         twofa_setup: Mutex::new(None),
         local_storage: Mutex::new(Default::default()),
