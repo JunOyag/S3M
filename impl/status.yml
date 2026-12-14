@@ -1732,6 +1732,7 @@ entries:
       - mass_change::small_batches_add_up_to_a_mass_change
       - mass_change::batches_add_up_within_the_window
       - mass_change::a_mass_change_is_held_while_the_node_is_away
+      - mass_change::a_mass_deletion_is_held_within_seconds_without_waiting_for_the_sync
       - mass_change::a_held_change_is_not_sent_when_the_lock_is_only_lifted_and_can_be_undone
       - mass_change::only_an_approval_is_announced_to_the_origin_device
       - drive::pending_changes_are_reverted_and_new_files_are_kept
