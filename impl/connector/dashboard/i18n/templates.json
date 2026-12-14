@@ -137,6 +137,7 @@
 ["integrity.mass_corruption", "{n} blocs altérés en moins de {0} min : maintenance, relecture complète et reconstruction", "{n} blocks damaged in under {0} min: maintenance, full re-read and rebuild", "{0}분 안에 블록 {n}개 손상: 유지 보수, 전체 재검사 및 재구성"],
 ["files.freed_n", "{n} fichier(s) libéré(s), {0} Mo : ils restent visibles et reviennent à l'ouverture", "{n} file(s) freed, {0} MB: they stay visible and come back when opened", "파일 {n}개 공간 확보, {0}MB: 계속 보이며 열면 다시 내려받습니다"],
 ["files.reencrypted", "{n} fichier(s) rechiffré(s) avec la nouvelle clé (envoi en cours)", "{n} file(s) re-encrypted with the new key (uploading)", "파일 {n}개를 새 키로 다시 암호화함(업로드 중)"],
+["summary.n_pending", "{pending} en attente", "{pending} pending", "대기 중 {pending}개"],
 ["volumes.pending_changes", "{n} modification{0} de volume en attente", "{n} pending volume change(s)", "대기 중인 볼륨 변경 {n}개"],
 ["partners.rehabilitated", "{n} partenaire(s) en retrait réhabilité(s)", "{n} retired partner(s) reinstated", "퇴출된 파트너 {n}개 복권"],
 ["health.partners_keep_copies", "{partners} partenaire(s) gardent vos copies de secours (objectif : {wanted})", "{partners} partner(s) keep your backup copies (target: {wanted})", "파트너 {partners}개가 백업 사본을 보관 중(목표: {wanted})"],

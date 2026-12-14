@@ -27,6 +27,8 @@
 ["label.twofa_code_or_recovery_expected", "saisissez les 6 chiffres affichés par votre application, ou un code de secours (8 caractères)", "enter the 6 digits shown by your app, or a recovery code (8 characters)", "앱에 표시된 6자리 숫자 또는 복구 코드(8자)를 입력하세요"],
 ["label.set_in_other_screen", "Se règle dans un autre écran : cliquez pour l'ouvrir", "Set in another screen: click to open it", "다른 화면에서 설정합니다. 클릭하여 여세요"],
 ["help.retention_set_by_node", "Durée pendant laquelle les versions passées de vos fichiers restent récupérables. Elle est fixée par l'opérateur de votre Nœud, pour tous ses utilisateurs : vous ne pouvez pas la modifier ici.", "How long past versions of your files can be recovered. It is set by your Node's operator, for all its users: you cannot change it here.", "파일의 이전 버전을 복구할 수 있는 기간입니다. 노드 운영자가 모든 사용자에 대해 정하며, 여기서는 변경할 수 없습니다."],
+["banner.mass_change", "Beaucoup de fichiers modifiés ou supprimés : synchronisation bloquée", "Many files changed or deleted: sync blocked", "많은 파일이 변경되거나 삭제됨: 동기화 차단됨"],
+["banner.mass_change_button", "Valider ou restaurer", "Approve or restore", "승인 또는 복원"],
 ["audit.in_progress", "Audit en cours", "Audit in progress", "감사 진행 중"],
 ["audit.node_offline", "Votre Nœud est hors ligne : l'audit a besoin de lui.", "Your Node is offline: the audit needs it.", "노드가 오프라인입니다. 감사에는 노드가 필요합니다."],
 ["label.twofa_active_enter_code", "le 2FA est actif : saisissez un code de votre application", "2FA is active: enter a code from your app", "2FA가 활성화되어 있습니다: 앱의 코드를 입력하세요"],
