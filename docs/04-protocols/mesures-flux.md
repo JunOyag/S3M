@@ -236,10 +236,13 @@ Réponse : `UsageReport`, la part de l'Utilisateur seulement.
   - du Nœud hôte (`reachable`, d'après son dernier échange avec lui ; il
     sonde chaque partenaire toutes les minutes) ;
   - du Connecteur lui-même quand le Nœud hôte principal est injoignable :
-    toutes les 30 s, il envoie un `Probe`, sans identité, à chaque
-    partenaire du dernier rapport, aux adresses de l'annuaire. Un
-    partenaire dont l'adresse est introuvable garde l'état du dernier
-    rapport. Au retour du Nœud, son rapport fait foi.
+    dès qu'il constate cette absence, puis toutes les 30 s, il envoie un
+    `Probe`, sans identité, à chaque partenaire du dernier rapport, aux
+    adresses de l'annuaire. Un partenaire dont l'adresse est introuvable
+    (annuaire muet, par exemple quand aucun Nœud n'est en ligne) est « hors
+    ligne ». En attendant la première réponse, il porte la mention
+    « vérification… ». L'état du dernier rapport n'est jamais repris
+    (révisé le 2026-12-14). Au retour du Nœud, son rapport fait foi.
 
 <!-- GENERATED:BACKLINKS:START (ne pas éditer, voir gen_docs.py) -->
 

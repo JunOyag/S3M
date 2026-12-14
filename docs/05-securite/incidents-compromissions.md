@@ -119,7 +119,9 @@ Opérations protégées : `RotateUser`, `PurgeRoots` et le retrait du 2FA
   sinon refus (`Unauthorized`).
 - **Essais limités** (ajout du 2026-12-13) : 5 codes faux de suite bloquent
   les codes TOTP de l'Utilisateur **15 min** (`RateLimited`), même justes.
-  Une demande sans code ne compte pas. Un **code de secours** reste accepté
+  Une saisie qui ne peut pas être un code à 6 chiffres (vide, faute de
+  frappe, code de secours mal recopié) ne compte pas : les tableaux de bord
+  la refusent avant l'envoi (révisé le 2026-12-14). Un **code de secours** reste accepté
   pendant le blocage et y met fin : trop long pour être deviné, il évite
   qu'un voleur de la phrase empêche la victime d'agir.
 - **Sans 2FA** : l'opération est **différée de 72 h** (`Deferred`), un
