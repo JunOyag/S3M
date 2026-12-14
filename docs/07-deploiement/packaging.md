@@ -796,9 +796,10 @@ depuis le 2026-12-14). Sur le Connecteur (Mon Nœud), il n'existe qu'en
 `#page=`.
 
 - **Schéma** (disposition du 2026-12-14) : aucun flux n'en croise un autre ni
-  ne passe sous une carte. Pour un Utilisateur (Connecteur, ou Nœud avec un
-  Utilisateur choisi), de gauche à droite :
-  - ses appareils ;
+  ne passe sous une carte. La même partout (Connecteur, Nœud pour tous les
+  utilisateurs ou pour un seul), de gauche à droite :
+  - les appareils : une carte chacun, ou une seule carte « Connecteurs » pour
+    « Tous les utilisateurs » ;
   - les partenaires, une ligne chacun, et les Nœuds de secours dans une carte
     à part ;
   - le Nœud hôte.
@@ -807,8 +808,7 @@ depuis le 2026-12-14). Sur le Connecteur (Mon Nœud), il n'existe qu'en
   partenaires. Pendant une migration, il y a deux Nœuds hôtes, chacun avec ses
   partenaires en face (un partenaire commun a donc deux lignes) :
   « Déménagement » pour l'ancien, « Emménagement » pour le nouveau. La liaison
-  avec le second passe en dessous. En total (« Tous les utilisateurs »),
-  l'ordre est : appareils, Nœud, partenaires.
+  avec le second passe en dessous.
 
   Les dépôts vont du Connecteur vers les Nœuds de secours, la récupération de
   ceux-ci vers le Nœud hôte. Quand le Nœud hôte est injoignable, la carte
