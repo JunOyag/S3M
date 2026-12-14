@@ -143,6 +143,29 @@ fn a_held_local_change_freezes_then_its_next_commit_is_approved() {
     assert_eq!(approved, vec![5; 32]);
 }
 
+/// `#decision` : le poste d'origine sait si sa modification retenue est
+/// validée (il l'envoie) ou si le blocage est seulement levé (il la garde).
+#[test]
+fn only_an_approval_is_announced_to_the_origin_device() {
+    let held = |s: &mut NodeService, from: &[u8], now: u64| match call(s, from, neutral(), now) {
+        Response::RootState { held_approved, .. } => held_approved,
+        other => panic!("RootState attendu : {other:?}"),
+    };
+    let mut s = with_suspect_root();
+    let freeze = || Body::FreezeSpace { suspect_root: vec![], changed: 120 };
+    call(&mut s, ORIGIN, freeze(), NOW + 3);
+    assert!(!held(&mut s, ORIGIN, NOW + 4));
+    call(&mut s, OTHER, Body::UnfreezeSpace { approve: false }, NOW + 5);
+    assert!(!held(&mut s, ORIGIN, NOW + 6), "levé sans valider");
+    call(&mut s, ORIGIN, freeze(), NOW + 7);
+    call(&mut s, OTHER, Body::UnfreezeSpace { approve: true }, NOW + 8);
+    assert!(held(&mut s, ORIGIN, NOW + 9));
+    assert!(!held(&mut s, OTHER, NOW + 9), "l'autre appareil n'est pas concerné");
+    // Une fois la modification validée chez le Nœud, l'accord est consommé.
+    assert!(state(call(&mut s, ORIGIN, commit(3, 4), NOW + 10)).0);
+    assert!(!held(&mut s, ORIGIN, NOW + 11));
+}
+
 #[test]
 fn the_freeze_and_the_committing_device_survive_a_restart() {
     let dir = std::env::temp_dir().join(format!("s3m-guard-{}", std::process::id()));

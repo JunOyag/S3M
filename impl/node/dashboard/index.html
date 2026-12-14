@@ -218,6 +218,10 @@ td.short{white-space:nowrap}
   .lang-switch .lang-list button:hover, .lang-switch .lang-list button[aria-selected="true"] { background: color-mix(in srgb, var(--accent) 12%, transparent); }
   svg.flag { width: 20px; height: 14px; border-radius: 2px; box-shadow: 0 0 0 1px #0002; flex: none; }
   #toasts[popover] { inset: auto 20px 20px auto; margin: 0; padding: 0; border: 0; background: transparent; overflow: visible; color: inherit; }
+  .decisions { border-top: 1px solid var(--line); padding: 12px 0; }
+  .decision { display: grid; grid-template-columns: minmax(0, 17em) minmax(0, 1fr); gap: 4px 16px; align-items: center; margin-top: 10px; }
+  .decision p { margin: 0; font-size: 13px; }
+  @media (max-width: 700px) { .decision { grid-template-columns: 1fr; } }
   .form-buttons { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
   .form-buttons > form, .form-buttons > .form-button { margin: 0; padding: 0; border: 0; }
   /* Tableaux clé / valeur : colonnes de libellés de largeur fixe, valeurs
