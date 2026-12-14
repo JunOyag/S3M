@@ -770,46 +770,62 @@ impl Drive {
 
     /// Éléments (fichiers et dossiers) ajoutés, supprimés et modifiés sous
     /// `path` de la version `old` à la version `new` ; les sous-arbres
-    /// identiques ne sont pas parcourus.
-    pub fn diff_at(&mut self, old: &Root, new: &Root, path: &str) -> (u64, u64, u64) {
+    /// identiques ne sont pas parcourus. `None` : un dossier est illisible
+    /// (hors ligne), le décompte serait faux.
+    pub fn diff_at(&mut self, old: &Root, new: &Root, path: &str) -> Option<(u64, u64, u64)> {
         let mut budget = 20_000usize;
         let mut acc = (0, 0, 0);
-        self.diff_dir(old, new, &norm(path), &mut acc, &mut budget);
-        acc
+        self.diff_dir(old, new, &norm(path), &mut acc, &mut budget)?;
+        Some(acc)
     }
 
-    fn diff_dir(&mut self, old: &Root, new: &Root, p: &str, acc: &mut (u64, u64, u64), budget: &mut usize) {
+    /// Entrées de `path` dans la version `root` ; vide s'il n'y existe pas,
+    /// `None` s'il est illisible.
+    fn readable_entries_at(&mut self, root: &Root, path: &str) -> Option<Vec<Entry>> {
+        if root.fs_root_hash == NO_ROOT {
+            return Some(Vec::new());
+        }
+        match self.with_volume(root.clone(), |v| v.list(&norm(path))) {
+            Ok(e) => Some(e),
+            Err(DriveError::Access(AccessError::NotFound(_) | AccessError::NotADirectory(_))) => Some(Vec::new()),
+            Err(_) => None,
+        }
+    }
+
+    fn diff_dir(&mut self, old: &Root, new: &Root, p: &str, acc: &mut (u64, u64, u64), budget: &mut usize) -> Option<()> {
         if *budget == 0 {
-            return;
+            return Some(());
         }
         *budget -= 1;
-        let a: BTreeMap<String, Entry> = self.entries_at(old, p).into_iter().map(|e| (e.name.clone(), e)).collect();
-        let b: BTreeMap<String, Entry> = self.entries_at(new, p).into_iter().map(|e| (e.name.clone(), e)).collect();
+        let a: BTreeMap<String, Entry> = self.readable_entries_at(old, p)?.into_iter().map(|e| (e.name.clone(), e)).collect();
+        let b: BTreeMap<String, Entry> = self.readable_entries_at(new, p)?.into_iter().map(|e| (e.name.clone(), e)).collect();
         let names: std::collections::BTreeSet<&String> = a.keys().chain(b.keys()).collect();
         for n in names {
             let child = format!("{}/{n}", p.trim_end_matches('/'));
             match (a.get(n), b.get(n)) {
-                (None, Some(e)) => acc.0 += self.count_at(new, &child, e, budget),
-                (Some(e), None) => acc.1 += self.count_at(old, &child, e, budget),
+                (None, Some(e)) => acc.0 += self.count_at(new, &child, e, budget)?,
+                (Some(e), None) => acc.1 += self.count_at(old, &child, e, budget)?,
                 (Some(x), Some(y)) if x.first_block_hash == y.first_block_hash => {}
                 (Some(x), Some(y)) if x.mime_type == DIRECTORY_MIME && y.mime_type == DIRECTORY_MIME => {
-                    self.diff_dir(old, new, &child, acc, budget)
+                    self.diff_dir(old, new, &child, acc, budget)?
                 }
                 _ => acc.2 += 1,
             }
         }
+        Some(())
     }
 
-    fn count_at(&mut self, root: &Root, p: &str, e: &Entry, budget: &mut usize) -> u64 {
+    fn count_at(&mut self, root: &Root, p: &str, e: &Entry, budget: &mut usize) -> Option<u64> {
         if e.mime_type != DIRECTORY_MIME || *budget == 0 {
-            return 1;
+            return Some(1);
         }
         *budget -= 1;
-        let children = self.entries_at(root, p);
-        1 + children
-            .iter()
-            .map(|c| self.count_at(root, &format!("{}/{}", p.trim_end_matches('/'), c.name), c, budget))
-            .sum::<u64>()
+        let children = self.readable_entries_at(root, p)?;
+        let mut n = 1;
+        for c in &children {
+            n += self.count_at(root, &format!("{}/{}", p.trim_end_matches('/'), c.name), c, budget)?;
+        }
+        Some(n)
     }
 
     /// Attributs de `path` dans la version `root`.

@@ -1426,6 +1426,8 @@ async function versionsOf(path, isDir) {
     path === "/" ? "Historique des versions : mon espace" : T("explorer.history_of", { name: base(path) }),
     (f) => {
       f.appendChild(el("p", T("explorer.versions_kept", { n: r["conservation (jours)"] || 0 }), "muted"));
+      // Nœud injoignable : dernière liste connue de cet appareil.
+      if (r["hors ligne"]) f.appendChild(el("p", T("explorer.versions_offline", { date: when(r["relevées le"]) })));
       const list = r["versions"] || [];
       if (!list.length) f.appendChild(el("p", "Aucune version passée."));
       const days = [];
@@ -1455,7 +1457,7 @@ async function versionsOf(path, isDir) {
             tr.appendChild(el("td", num(v["suppressions"]), "num"));
             tr.appendChild(el("td", num(v["modifications"]), "num"));
           } else {
-            tr.appendChild(el("td", size(v["taille"] || 0), "num"));
+            tr.appendChild(el("td", v["indisponible"] ? "—" : size(v["taille"] || 0), "num"));
           }
           const td = el("td", undefined, "acts");
           const add = (txt, fn) => {
@@ -1468,7 +1470,8 @@ async function versionsOf(path, isDir) {
             td.appendChild(b);
           };
           const label = when(v["du"]);
-          if (!v["actuelle"]) {
+          if (v["indisponible"]) td.appendChild(el("span", "Lisible au retour de votre Nœud", "muted"));
+          else if (!v["actuelle"]) {
             if (isDir) add("Parcourir", () => browse(v["version"], label, path));
             else
               add("Télécharger", () => {

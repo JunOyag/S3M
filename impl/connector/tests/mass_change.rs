@@ -446,3 +446,68 @@ async fn a_mass_change_is_held_while_the_node_is_away() {
     stop(a).await;
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// Nœud hôte absent (`protocols.historique-versions#cote-connecteur`) : les
+/// versions restent listées, parcourables et restaurables, même après un
+/// redémarrage du Connecteur ; la purge attend le Nœud.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_version_history_stays_readable_while_the_node_is_away() {
+    let dir = std::env::temp_dir().join(format!("p2p-history-away-{}", std::process::id()));
+    let (a, b, node) = two_devices(&dir).await;
+    stop(b).await;
+    let a2 = a.clone();
+    off(move || {
+        let put = |text: &str| {
+            let mut d = a2.drive.as_ref().unwrap().lock().unwrap();
+            if d.stat("/a.txt").unwrap().is_none() {
+                d.create("/a.txt", false).unwrap();
+            }
+            d.set_size("/a.txt", 0).unwrap();
+            d.write("/a.txt", 0, text.as_bytes()).unwrap();
+            drop(d);
+            sync_drive(&a2).unwrap().unwrap();
+        };
+        put("version 1");
+        put("version 2");
+    })
+    .await;
+    // Sans rien avoir consulté : relevée à chaque synchronisation.
+    let file = dir.join("a").join(KNOWN_HISTORY_FILE);
+    assert!(std::fs::read_to_string(&file).unwrap().contains("versions"));
+    let config = a.config.clone();
+    stop(a).await;
+    drop(node);
+    let (a, _) = start(config, Arc::new(|| 1_000_100)).await.unwrap();
+    a.health.lock().unwrap().reachable = Some(false);
+    let a2 = a.clone();
+    off(move || {
+        let act = |n: &str, v: Value| s3m_connector::explorer::action(&a2, n, &v).unwrap();
+        let t = std::time::Instant::now();
+        let st = status(&a2);
+        s3m_protocol::i18n::assert_no_french(&st);
+        let h = &st["historique des versions"];
+        let rows = h["_contenu"]["versions"].as_array().unwrap();
+        assert!(!rows.is_empty(), "{h}");
+        assert!(rows.iter().all(|r| r.get("_actions").is_none()), "{h}");
+        assert!(h["_contenu"]["liste relevée"].is_string(), "{h}");
+        assert!(h["_formulaires"].as_array().unwrap().iter().any(|f| f["nom"] == "purge_versions" && f["désactivé"].is_string()), "{h}");
+        let r = act("explorer_versions", json!({ "chemin": "/a.txt" })).unwrap();
+        assert_eq!(r["hors ligne"], true);
+        let old = r["versions"].as_array().unwrap().iter().find(|v| v["taille"] == 9).expect("version 1").clone();
+        let id = old["version"].as_str().unwrap();
+        let listed = act("explorer_list", json!({ "chemin": "/", "version": id })).unwrap();
+        assert_eq!(listed["entrées"][0]["nom"], "a.txt");
+        assert!(t.elapsed().as_secs() < 10, "sans attente : {:?}", t.elapsed());
+        // Liste expirée selon la conservation du Nœud : retirée.
+        a2.history_known.lock().unwrap().as_mut().unwrap().retention_s = 10;
+        assert!(known_versions(&a2).unwrap().versions.is_empty());
+        // Jamais relevée : message clair.
+        *a2.history_known.lock().unwrap() = None;
+        std::fs::remove_file(&file).unwrap();
+        assert_eq!(act("explorer_versions", json!({ "chemin": "/" })).unwrap_err(), HISTORY_OFFLINE);
+        assert_eq!(status(&a2)["historique des versions"]["_contenu"]["_note"], HISTORY_OFFLINE);
+    })
+    .await;
+    stop(a).await;
+    let _ = std::fs::remove_dir_all(&dir);
+}
