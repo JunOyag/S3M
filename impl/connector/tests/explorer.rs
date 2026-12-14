@@ -181,7 +181,15 @@ async fn explorer_creates_uploads_reads_moves_and_deletes() {
     while sh.sync_running.load(std::sync::atomic::Ordering::SeqCst) {
         tokio::time::sleep(std::time::Duration::from_millis(10)).await;
     }
+    // Pas encore dispersé : lisible sans le Nœud depuis sa copie chiffrée.
     sh.health.lock().unwrap().reachable = Some(false);
+    let l = act("explorer_list", json!({ "chemin": "/" })).unwrap();
+    assert_eq!(l["entrées"].as_array().unwrap().iter().find(|e| e["nom"] == "loin.txt").unwrap()["indisponible"], false);
+    // Dispersé : cette copie est retirée.
+    let unsent = sh.unsent.clone().unwrap();
+    for h in unsent.list(1000) {
+        unsent.remove(&h);
+    }
     let l = act("explorer_list", json!({ "chemin": "/" })).unwrap();
     let e = l["entrées"].as_array().unwrap().iter().find(|e| e["nom"] == "loin.txt").unwrap().clone();
     assert_eq!(e["indisponible"], true, "{l}");

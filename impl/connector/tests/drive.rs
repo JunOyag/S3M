@@ -257,6 +257,114 @@ fn a_later_change_supersedes_the_emergency_tree() {
     assert_eq!(d.read("/a.txt", 0, 10).unwrap(), b"2");
 }
 
+/// Modifié pendant l'envoi du dépôt : le dépôt ne couvre pas cette
+/// modification, elle n'est ni validée ni perdue au retour du Nœud.
+#[test]
+fn a_change_made_during_the_emergency_deposit_is_not_lost() {
+    let node = Arc::new(FlakyNode::default());
+    let mut d = Drive::open(node.clone(), [9; 32], workspace("emergency-during"), Arc::new(|| 1000)).unwrap();
+    d.create("/a.txt", false).unwrap();
+    d.sync().unwrap();
+    node.set_down(true);
+    d.write("/a.txt", 0, b"1").unwrap();
+    let b = d.emergency_build().unwrap().unwrap();
+    d.write("/a.txt", 0, b"2").unwrap();
+    d.emergency_confirm(&b).unwrap();
+    assert!(!d.emergency_current(), "dépôt antérieur à la modification");
+    assert_eq!(d.seal_deposited("/a.txt"), None, "contenu pas déposé : gardé");
+    assert!(d.emergency_build().unwrap().is_some(), "dépôt suivant");
+    node.set_down(false);
+    d.sync().unwrap();
+    assert_eq!(d.read("/a.txt", 0, 10).unwrap(), b"2");
+}
+
+/// `protocols.espace-secours#liberation` : fichier en attente, déposé chez
+/// les Nœuds de secours, puis libéré. Plus rien de lisible sur l'appareil ;
+/// il s'ouvre sans réseau, suit les modifications des autres fichiers, les
+/// redémarrages et les dépôts suivants, et arrive entier chez le Nœud.
+#[test]
+fn a_deposited_file_is_freed_and_only_its_encrypted_blocks_stay() {
+    let node = Arc::new(FlakyNode::default());
+    let ws = workspace("emergency-sealed");
+    let open = || Drive::open(node.clone(), [9; 32], ws.clone(), Arc::new(|| 1000)).unwrap();
+    let clear = |needle: &[u8]| {
+        std::fs::read_dir(ws.join("files"))
+            .unwrap()
+            .flatten()
+            .any(|f| std::fs::read(f.path()).unwrap().windows(needle.len()).any(|w| w == needle))
+    };
+    let big: Vec<u8> = (0..200_000u32).map(|i| (i % 251) as u8).collect();
+    let mut d = open();
+    d.create("/docs", true).unwrap();
+    d.sync().unwrap();
+    node.set_down(true);
+    d.create("/docs/a.bin", false).unwrap();
+    d.write("/docs/a.bin", 0, &big).unwrap();
+    d.create("/b.txt", false).unwrap();
+    d.write("/b.txt", 0, b"autre").unwrap();
+    assert_eq!(d.seal_deposited("/docs/a.bin"), None, "pas déposé : reste lisible");
+    let b = d.emergency_build().unwrap().unwrap();
+    d.emergency_confirm(&b).unwrap();
+    let before = d.stat("/docs/a.bin").unwrap();
+    assert_eq!(d.seal_deposited("/docs/a.bin"), Some(200_000));
+    assert_eq!(d.seal_deposited("/docs/a.bin"), Some(0), "déjà fait");
+    assert!(!clear(&big[..64]), "plus de copie en clair");
+    assert!(d.emergency_current(), "le dépôt reste valable");
+    assert_eq!((d.pending(), d.pending_readable()), (2, 1));
+    assert_eq!(d.stat("/docs/a.bin").unwrap(), before);
+    assert!(d.is_local("/docs/a.bin"));
+    // Nœud éteint, S3m redémarré : toujours lisible.
+    drop(d);
+    let mut d = open();
+    assert_eq!(d.read("/docs/a.bin", 65_000, 1000).unwrap(), big[65_000..66_000]);
+    // Autre fichier modifié puis nouveau dépôt : les blocs du fichier
+    // libéré y sont repris et restent ici.
+    d.write("/b.txt", 0, b"AUTRE").unwrap();
+    assert!(!d.emergency_current());
+    let b2 = d.emergency_build().unwrap().unwrap();
+    d.emergency_confirm(&b2).unwrap();
+    d.free_local("/docs/a.bin");
+    assert_eq!(d.read("/docs/a.bin", 0, big.len()).unwrap(), big);
+    // Déplacé, puis envoyé par une synchronisation normale (dépôt périmé).
+    d.rename("/docs/a.bin", "/a2.bin", false).unwrap();
+    d.free_local("/a2.bin");
+    assert!(!d.emergency_current());
+    node.set_down(false);
+    d.sync().unwrap();
+    assert_eq!((d.pending(), d.emergency_current()), (0, false));
+    assert!(!ws.join("emergency").exists(), "zone d'urgence vidée après l'envoi");
+    // Lu par un autre appareil : tous les blocs sont chez le Nœud.
+    let mut other = Drive::open(node.clone(), [9; 32], workspace("emergency-sealed-2"), Arc::new(|| 1000)).unwrap();
+    other.adopt_root(d.root()).unwrap();
+    assert_eq!(other.read("/a2.bin", 0, big.len()).unwrap(), big);
+    assert_eq!(other.read("/b.txt", 0, 10).unwrap(), b"AUTRE");
+}
+
+/// Un fichier libéré puis modifié redevient une copie de travail ; bloc
+/// abîmé dans la zone d'urgence : jamais de libération.
+#[test]
+fn a_freed_file_can_be_edited_and_a_damaged_deposit_frees_nothing() {
+    let node = Arc::new(FlakyNode::default());
+    let ws = workspace("emergency-edit");
+    let mut d = Drive::open(node.clone(), [9; 32], ws.clone(), Arc::new(|| 1000)).unwrap();
+    node.set_down(true);
+    d.create("/a.txt", false).unwrap();
+    d.write("/a.txt", 0, b"bonjour").unwrap();
+    let b = d.emergency_build().unwrap().unwrap();
+    d.emergency_confirm(&b).unwrap();
+    d.seal_deposited("/a.txt").unwrap();
+    d.write("/a.txt", 3, b"SOIR").unwrap();
+    assert_eq!(d.read("/a.txt", 0, 100).unwrap(), b"bonSOIR");
+    assert_eq!(d.pending_readable(), 1);
+    let b = d.emergency_build().unwrap().unwrap();
+    d.emergency_confirm(&b).unwrap();
+    for f in std::fs::read_dir(ws.join("emergency")).unwrap().flatten() {
+        std::fs::write(f.path(), b"x").unwrap();
+    }
+    assert_eq!(d.seal_deposited("/a.txt"), None);
+    assert_eq!(d.read("/a.txt", 0, 100).unwrap(), b"bonSOIR");
+}
+
 /// Appareil au repos (`protocols.write-queue#appareil-au-repos`) : adopte
 /// la racine écrite par un autre appareil, jamais par-dessus des
 /// modifications en attente ni si sa racine a changé entre-temps.

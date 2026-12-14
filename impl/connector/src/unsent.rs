@@ -98,6 +98,11 @@ impl Unsent {
         std::fs::read(self.path(h)).ok()
     }
 
+    /// La copie chiffrée de ce bloc est-elle sur cet appareil ?
+    pub fn has(&self, h: &BlockHash) -> bool {
+        self.path(h).exists()
+    }
+
     /// Bloc dispersé ou libéré : copie inutile.
     pub fn remove(&self, h: &BlockHash) {
         let _ = std::fs::remove_file(self.path(h));

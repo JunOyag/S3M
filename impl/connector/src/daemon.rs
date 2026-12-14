@@ -109,7 +109,7 @@ pub struct Config {
     /// dispersée chez ses partenaires (sauf éléments gardés hors connexion).
     #[serde(default)]
     pub always_free: bool,
-    /// « Libérer l'espace uniquement après dispersion totale » : un fichier
+    /// « Libérer l'espace seulement si le fichier existe en deux copies » : un fichier
     /// n'est retiré de l'appareil qu'une fois tous ses blocs dispersés.
     #[serde(default)]
     pub free_dispersed_only: bool,
@@ -619,6 +619,12 @@ impl NodeIo {
 
 impl BlockIo for NodeIo {
     fn get(&self, hash: &BlockHash) -> Option<Vec<u8>> {
+        // Envoyé, pas encore dispersé : copie chiffrée de cet appareil.
+        if let Some(b) = self.unsent.as_ref().and_then(|u| u.read(hash)) {
+            if s3m_core::symmetric_suite::hash_sha256(&b) == *hash {
+                return Some(b);
+            }
+        }
         match self.wait(self.session.get_block(hash)) {
             Ok(b) => Some(b),
             // Lecture de secours seulement si le Nœud ne répond pas.
@@ -648,6 +654,10 @@ impl BlockIo for NodeIo {
             Ok(_) => Err("hash refusé par le Nœud".into()),
             Err(e) => Err(e.to_string()),
         }
+    }
+
+    fn holds(&self, hash: &BlockHash) -> bool {
+        self.unsent.as_ref().is_some_and(|u| u.has(hash))
     }
 
     fn note_root(&self, root: &Root) {
@@ -734,7 +744,7 @@ pub struct Shared {
     pub free_after_s: Arc<std::sync::atomic::AtomicU64>,
     /// « Toujours libérer l'espace » (réglable à chaud).
     pub always_free: std::sync::atomic::AtomicBool,
-    /// « Libérer l'espace uniquement après dispersion totale » (à chaud).
+    /// « Libérer l'espace seulement si le fichier existe en deux copies » (à chaud).
     pub free_dispersed_only: std::sync::atomic::AtomicBool,
     /// Runtime du démon (appels réseau depuis un fil hors runtime).
     pub runtime: tokio::runtime::Handle,
@@ -2164,7 +2174,7 @@ fn status_base(sh: &Shared) -> Value {
                   // Périphérique ou Web : cochée, grisée et désactivée.
                   "valeurs": { "toujours libérer l'espace": access_mode(&sh.config) != "dossier" || sh.always_free.load(std::sync::atomic::Ordering::Relaxed) },
                   "inactifs": if access_mode(&sh.config) == "dossier" { json!({}) } else { json!({ "toujours libérer l'espace": ALWAYS_FREE_FOLDER_ONLY }) },
-                  "aide": { "toujours libérer l'espace": "Ne garde aucun contenu de fichier sur cet appareil une fois reçu par votre Nœud et dispersé chez ses partenaires : un voleur de l'ordinateur ne trouve rien quand S3m n'est pas lancé. Chaque ouverture retélécharge le fichier ; hors connexion, seuls les éléments « gardés sur cet appareil » restent lisibles." } },
+                  "aide": { "toujours libérer l'espace": "Ne garde aucun fichier lisible sur cet appareil une fois reçu par votre Nœud, ou déposé chez des Nœuds de secours s'il est hors ligne : un voleur de l'ordinateur ne trouve que des blocs chiffrés quand S3m n'est pas lancé. Chaque ouverture retélécharge le fichier ; hors connexion, seuls restent lisibles les éléments « gardés sur cet appareil » et les fichiers récents pas encore dispersés." } },
                 { "nom": "set_free_dispersed_only", "section": "accès aux fichiers", "libellé": "Enregistrer la règle de libération", "expert": true,
                   "champs": [FREE_DISPERSED_ONLY], "types": { FREE_DISPERSED_ONLY: "bool" },
                   "valeurs": { FREE_DISPERSED_ONLY: sh.free_dispersed_only.load(std::sync::atomic::Ordering::Relaxed) },
@@ -5367,12 +5377,14 @@ where
 /// lisible ne reste sur l'appareil, sauf les éléments gardés hors connexion
 /// et les modifications pas encore envoyées). Rend `(modifications en
 /// attente, message de libération)`.
-/// `(modifications pas encore envoyées, fichiers gardés en attente de
-/// dispersion, bilan)`.
+/// `(modifications pas encore envoyées et lisibles ici, fichiers gardés en
+/// attente d'une deuxième copie, bilan)`.
 pub fn prepare_unmount(sh: &Shared) -> (usize, usize, String) {
-    let pending = sh.drive.as_ref().map_or(0, |d| d.lock().unwrap().pending());
     let r = free_space_action(sh, &json!({ "élément": "/" })).unwrap_or_default();
-    let waiting = r["en attente de dispersion"].as_u64().unwrap_or(0) as usize;
+    // Après la libération : les fichiers déposés chez les Nœuds de secours
+    // n'ont plus que des blocs chiffrés ici.
+    let pending = sh.drive.as_ref().map_or(0, |d| d.lock().unwrap().pending_readable());
+    let waiting = r["en attente d'une deuxième copie"].as_u64().unwrap_or(0) as usize;
     (pending, waiting, r["message"].as_str().unwrap_or_default().to_string())
 }
 
@@ -5843,11 +5855,11 @@ pub fn drive_free(sh: &Shared, v: &Value) -> Result<Value, String> {
         if !d.lock().unwrap().is_local(f) {
             continue;
         }
-        if !may_free(sh, f) {
+        let Some(sealed) = prepare_free(sh, f, false) else {
             waiting += 1;
             continue;
-        }
-        let b = d.lock().unwrap().free_local(f);
+        };
+        let b = sealed + d.lock().unwrap().free_local(f);
         if b > 0 {
             n += 1;
             bytes += b;
@@ -5863,35 +5875,53 @@ fn freed_reply(files: u64, bytes: u64, waiting: u64) -> Value {
         bytes as f64 / 1_048_576.0
     );
     if waiting > 0 {
-        m.push_str(&format!(" ; {waiting} fichier(s) gardé(s) en attente de dispersion"));
+        m.push_str(&format!(" ; {waiting} fichier(s) gardé(s) en attente d'une deuxième copie"));
     }
-    json!({ "ok": true, "message": m, "en attente de dispersion": waiting })
+    json!({ "ok": true, "message": m, "en attente d'une deuxième copie": waiting })
 }
 
-/// Tous les blocs `blocks` sont reçus par le Nœud et dispersés chez ses
-/// partenaires, d'après `status` (réponse `BlockStatus` : `(détenu, pas
-/// encore dispersé)` par bloc, `None` : Nœud injoignable).
-pub fn all_dispersed(
+/// Chaque bloc existe en deux copies au moins, sans compter le fichier
+/// lisible : dispersé chez les partenaires du Nœud, ou reçu par le Nœud et
+/// gardé chiffré ici (`here`). `status` : réponse `BlockStatus`, `(détenu,
+/// pas encore dispersé)` par bloc ; `None` : Nœud injoignable, seuls
+/// comptent les blocs gardés ici (il les a reçus, et ils ne sont retirés
+/// d'ici qu'une fois dispersés).
+pub fn two_copies(
     blocks: &[BlockHash],
     status: impl Fn(&[BlockHash]) -> Option<Vec<(bool, bool)>>,
+    here: impl Fn(&BlockHash) -> bool,
 ) -> bool {
-    blocks.chunks(s3m_protocol::exchange::MAX_RELEASE_BLOCKS).all(|c| {
-        status(c).is_some_and(|s| s.len() == c.len() && s.iter().all(|&(held, pending)| held && !pending))
+    blocks.chunks(s3m_protocol::exchange::MAX_RELEASE_BLOCKS).all(|c| match status(c) {
+        Some(s) => s.len() == c.len() && s.iter().zip(c).all(|(&(held, pending), h)| held && (!pending || here(h))),
+        None => c.iter().all(&here),
     })
 }
 
-/// Le fichier `path` (chemin du lecteur) peut quitter cet appareil : option
-/// « Libérer l'espace uniquement après dispersion totale » décochée, ou
-/// tous ses blocs dispersés. Nœud injoignable : gardé.
+/// Le fichier `path` (chemin du lecteur) peut quitter cet appareil
+/// ([`prepare_free`]).
 pub fn may_free(sh: &Shared, path: &str) -> bool {
-    if !sh.free_dispersed_only.load(std::sync::atomic::Ordering::Relaxed) {
-        return true;
+    prepare_free(sh, path, false).is_some()
+}
+
+/// Prépare la libération de `path` (chemin du lecteur) ; `None` : il doit
+/// rester. En attente d'envoi mais déposé chez les Nœuds de secours : sa
+/// copie de travail en clair est remplacée par ses blocs chiffrés de la
+/// zone d'urgence (`protocols.espace-secours#liberation`) ; rend les octets
+/// ainsi libérés. Sinon, option « Libérer l'espace seulement si le fichier
+/// existe en deux copies » (ou `strict`) : [`two_copies`].
+fn prepare_free(sh: &Shared, path: &str, strict: bool) -> Option<u64> {
+    let Some(d) = sh.drive.as_ref() else { return Some(0) };
+    let sealed = d.lock().unwrap().seal_deposited(path);
+    if sealed.is_some() {
+        return sealed;
     }
-    let Some(d) = sh.drive.as_ref() else { return true };
-    let Some(blocks) = d.lock().unwrap().file_blocks(path) else {
-        return false;
-    };
-    all_dispersed(&blocks, |c| sh.wait(sh.session.block_status(c)).ok())
+    if !strict && !sh.free_dispersed_only.load(std::sync::atomic::Ordering::Relaxed) {
+        return Some(0);
+    }
+    let blocks = d.lock().unwrap().file_blocks(path)?;
+    let here = |h: &BlockHash| sh.unsent.as_ref().is_some_and(|u| u.has(h));
+    two_copies(&blocks, |c| if node_down(sh) { None } else { sh.wait(sh.session.block_status(c)).ok() }, here)
+        .then_some(0)
 }
 
 /// Écrit une clé de `connector.json`.
@@ -5916,8 +5946,13 @@ pub(crate) fn write_config_key(sh: &Shared, key: &str, value: Value) -> Result<(
 
 /// Libère la place des fichiers à jour du dossier synchronisé (tout, ou un
 /// dossier), sans les supprimer.
-#[cfg(all(windows, feature = "folder"))]
 fn free_space_action(sh: &Shared, v: &Value) -> Result<Value, String> {
+    free_space_rule(sh, v, false)
+}
+
+/// `strict` : seulement les fichiers en deux copies, option cochée ou non.
+#[cfg(all(windows, feature = "folder"))]
+fn free_space_rule(sh: &Shared, v: &Value, strict: bool) -> Result<Value, String> {
     if access_mode(&sh.config) != "dossier" {
         return drive_free(sh, v);
     }
@@ -5945,37 +5980,36 @@ fn free_space_action(sh: &Shared, v: &Value) -> Result<Value, String> {
         (sh.clock)(),
         &Default::default(),
         &keep,
-        &|p| may_free(sh, p),
+        &|p| prepare_free(sh, p, strict).is_some(),
     );
     Ok(freed_reply(f.files, f.bytes, f.kept))
 }
 
 #[cfg(not(all(windows, feature = "folder")))]
-fn free_space_action(sh: &Shared, v: &Value) -> Result<Value, String> {
+fn free_space_rule(sh: &Shared, v: &Value, _strict: bool) -> Result<Value, String> {
     drive_free(sh, v)
 }
 
 /// Infobulle de « Toujours libérer l'espace » hors dossier synchronisé.
 pub const ALWAYS_FREE_FOLDER_ONLY: &str = "Seul un dossier synchronisé garde des données écrites physiquement sur le disque local (accès et dépôts plus rapides) : en accès Périphérique ou Web, rien de lisible n'est gardé sur cet appareil.";
 
-/// « Toujours libérer l'espace » : dès que tout ce qui a été envoyé est reçu
-/// par le Nœud et dispersé chez ses partenaires (plus aucun bloc en attente
-/// sur cet appareil), le contenu local est libéré — rien à voler sur cet
-/// appareil quand S3m ne tourne pas.
+/// « Toujours libérer l'espace » : chaque fichier est libéré dès qu'il
+/// existe en deux copies ([`two_copies`], ou dépôt de secours) — rien à voler
+/// sur cet appareil quand S3m ne tourne pas, seulement des blocs chiffrés.
 async fn always_free_tick(sh: &Shared) {
     // Sans effet hors dossier synchronisé (`deploiement.packaging#affichage`).
     if !sh.always_free.load(std::sync::atomic::Ordering::Relaxed) || access_mode(&sh.config) != "dossier" {
         return;
     }
-    let undispersed = sh.unsent.as_ref().is_some_and(|u| u.usage().0 > 0);
     let pending = match sh.drive.as_ref() {
-        Some(d) => with_drive(d, |g| g.pending() > 0).await,
+        Some(d) => with_drive(d, |g| g.pending_readable() > 0 && !g.emergency_current()).await,
         None => false,
     };
-    if undispersed || pending {
+    // Envoi ou dépôt à venir : au tour suivant.
+    if pending {
         return;
     }
-    let _ = tokio::task::block_in_place(|| free_space_action(sh, &json!({ "élément": "/" })));
+    let _ = tokio::task::block_in_place(|| free_space_rule(sh, &json!({ "élément": "/" }), true));
 }
 
 /// Contenu local à libérer à la fermeture de S3m et au démarrage suivant une
@@ -5984,18 +6018,18 @@ pub fn frees_on_quit(sh: &Shared) -> bool {
     sh.always_free.load(std::sync::atomic::Ordering::Relaxed) && access_mode(&sh.config) == "dossier"
 }
 
-/// Option « Libérer l'espace uniquement après dispersion totale ».
-pub const FREE_DISPERSED_ONLY: &str = "libérer l'espace uniquement après dispersion totale";
+/// Option « Libérer l'espace seulement si le fichier existe en deux copies ».
+pub const FREE_DISPERSED_ONLY: &str = "libérer l'espace seulement si le fichier existe en deux copies";
 /// Son infobulle.
-pub const FREE_DISPERSED_ONLY_HELP: &str = "Un fichier ne quitte cet appareil (« Libérer l'espace », libération automatique, « Toujours libérer l'espace », fermeture de S3m) qu'une fois tous ses blocs reçus par votre Nœud et dispersés chez ses partenaires : la copie de cet appareil n'est jamais retirée tant que votre Nœud détient la seule autre. Plus sûr, mais un fichier récent reste lisible sur cet appareil quelques minutes de plus ; Nœud injoignable, rien n'est libéré.";
+pub const FREE_DISPERSED_ONLY_HELP: &str = "Un fichier ne quitte cet appareil (« Libérer l'espace », libération automatique, « Toujours libérer l'espace », fermeture de S3m) que s'il en reste deux copies : chez les partenaires de votre Nœud, ou bien une copie ailleurs (votre Nœud, ou un Nœud de secours s'il est hors ligne) et une copie chiffrée ici, gardée jusqu'à la dispersion. Plus sûr, mais un fichier qui vient d'être modifié reste lisible sur cet appareil jusqu'à son envoi ou son dépôt de secours.";
 
 fn set_free_dispersed_only(sh: &Shared, v: &Value) -> Result<Value, String> {
     let on = v.get(FREE_DISPERSED_ONLY).and_then(Value::as_bool).unwrap_or(false);
     write_config_key(sh, "free_dispersed_only", json!(on))?;
     sh.free_dispersed_only.store(on, std::sync::atomic::Ordering::Relaxed);
     Ok(json!({ "ok": true, "message": if on {
-        "Un fichier ne sera retiré de cet appareil qu'une fois dispersé par votre Nœud"
-    } else { "Un fichier reçu par votre Nœud peut être retiré de cet appareil avant sa dispersion" } }))
+        "Un fichier ne sera retiré de cet appareil que s'il en reste deux copies"
+    } else { "Un fichier reçu par votre Nœud peut être retiré de cet appareil même sans deuxième copie" } }))
 }
 
 fn set_always_free(sh: &Shared, v: &Value) -> Result<Value, String> {
@@ -6006,7 +6040,7 @@ fn set_always_free(sh: &Shared, v: &Value) -> Result<Value, String> {
     write_config_key(sh, "always_free", json!(on))?;
     sh.always_free.store(on, std::sync::atomic::Ordering::Relaxed);
     Ok(json!({ "ok": true, "message": if on {
-        "Rien ne sera gardé sur cet appareil une fois vos fichiers dispersés par votre Nœud (sauf ce que vous gardez hors connexion)"
+        "Plus aucun fichier lisible ne restera sur cet appareil une fois envoyé (sauf ce que vous gardez hors connexion)"
     } else { "Les fichiers ouverts restent sur cet appareil" } }))
 }
 
