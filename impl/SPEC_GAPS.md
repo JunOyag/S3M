@@ -13,15 +13,13 @@ Arbitrés le 2026-12-16, travail à faire (tâches de code distinctes) :
 **Modules testés mais jamais appelés par les binaires** (à implémenter et
 tester) ; **Campagne de bout en bout du 2026-12-09 : correctifs non
 intégrés** (à intégrer, puis campagne rejouée) ; **Texte système Windows en
-transit** (à investiguer).
+transit** (à investiguer) ; **`network.reseaux` — Protocoles libp2p standard
+sur QUIC** (règle actuelle gardée, test à écrire).
 
 Encore ouvertes :
 
 1. **`network.reseaux` — PeerId du Nœud d'amorçage testnet** : `PeerId`
    mainnet encore à fournir (fourni plus tard par l'utilisateur, 2026-12-16).
-2. **`network.reseaux` — Protocoles libp2p standard sur QUIC** : fenêtre
-   avant Identify, ou filtrage en amont ? (explication demandée par
-   l'utilisateur le 2026-12-16)
 
 Format d'entrée :
 
@@ -839,6 +837,12 @@ non identifiés) ? À trancher à l'implémentation de la partie node.
 
 **Impact si non résolu** : contournable — fenêtre courte, aucune donnée S3m
 échangée (protocoles S3m préfixés).
+
+**Résolution** (utilisateur, 2026-12-16) : la fenêtre avant Identify suffit
+(fermeture à `IDENTIFY_DEADLINE` = 10 s, `impl/node/src/net.rs`). À faire :
+un test qui vérifie qu'aucun service relais ni AutoNAT n'est rendu à un pair
+avant son Identify (non vérifié au 2026-12-16). Filtrage en amont seulement
+si un abus est constaté.
 
 ## network.decouverte-noeuds — Découverte de Nœuds ; mDNS des Nœuds configurés rétabli
 
