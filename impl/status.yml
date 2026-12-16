@@ -228,16 +228,18 @@ entries:
     status: done
     owner: claude-code
     tests:
-      - restore::node_restores_snapshot_pointer_and_user_keys_from_seed_alone
       - bootstrap::cold_path_resolves_current_node_from_seed_alone
-      - incidents::user_rotation_keeps_old_blocks_readable_without_reencryption
       - migration::new_node_rebuilds_from_parity_and_signs_with_its_own_key
       - publish::user_entry_is_published_on_new_roots_and_restores_a_new_device
       - recovery::node_restored_from_seed_alone_recovers_users_partners_and_every_block
       - snapshot::snapshot_spans_the_k_blocks_and_needs_the_node_key_and_salt
       - snapshot::pointer_travels_encrypted_in_the_node_entry
       - k_node_self_vectors::snapshot_keys_are_separated_by_salt_index_and_from_k_node_self
+      - snapshot::manifest_roundtrips_users_partners_allowance_and_blacklist
+      - recovery::restore_state_freezes_until_the_snapshot_is_handled
+      - files_missing::a_root_unknown_to_the_node_is_not_committed
     notes: >-
+      Resynchronisation du 2026-12-16 : restore.rs n'est appelé par aucun binaire ; s3m-node restaure par recovery.rs (snapshot_engine.rs), couvert par recovery::* et, en bout en bout automatisé, par PER-01 et PER-02 (campagne du 2026-12-09, avec correctifs-proposes.patch). Tests restore::* et incidents::* retirés de la liste (SPEC_GAPS « Modules testés mais jamais appelés par les binaires »).
       node : impl/node/src/restore.rs, depuis la seule seed Node : pointeur de
       snapshot de l'entrée Node déchiffré sous K_node_self, K_attach et clé
       DHT du DispersalManifest de chaque Utilisateur rattaché, reconstruction
@@ -306,6 +308,30 @@ entries:
       - free_dispersed::a_received_file_is_freed_while_its_encrypted_copy_stays_here
       - console_lang::node_console_is_english_by_default_and_follows_the_lang_option
       - console_lang::node_dashboard_defaults_to_english
+      - i18n::known_texts_become_english_keys_with_their_parameters
+      - i18n::keyed_texts_render_back_to_french
+      - i18n::units_dated_events_and_map_kinds
+      - i18n::journal_is_english
+      - i18n::texts_are_rendered_in_the_chosen_language_english_by_default
+      - i18n::lang_option_is_taken_from_the_arguments
+      - local_fs::browse_lists_folders_creates_one_and_reports_space
+      - vault::the_system_store_keeps_the_phrase
+      - daemon::mnemonic_is_validated_and_generated_phrases_are_usable
+      - daemon::settings_apply_edits_file
+      - daemon::listen_setting_is_single_and_old_files_still_load
+      - dashboard_keep::token_and_port_are_kept_across_restarts
+      - rir::country_is_found_from_registry_ranges
+      - rir::map_falls_back_to_the_country_without_dbip
+      - daemon::user_identity_comes_from_the_recovery_phrase
+      - daemon::stale_folders_spares_folders_in_use
+      - daemon::a_new_identity_explains_its_setup_steps
+      - dashboard_shared::node_and_connector_dashboards_are_identical
+      - explorer::explorer_creates_uploads_reads_moves_and_deletes
+      - identities::identities_are_listed_added_and_set_aside
+      - identities::archived_identities_are_restored_or_purged
+      - identities::icon_follows_the_worst_identity
+      - identities::each_identity_gets_its_own_synced_folder
+      - journal::old_log_lines_are_purged_and_the_retention_is_configurable
     notes: >-
       2026-12-11 : option « Libérer l'espace uniquement après dispersion
       totale » livrée (Connecteur, mode expert, décochée par défaut ; toute
@@ -535,7 +561,9 @@ entries:
       réseau (Kademlia de proche en proche, adresses publiques seules dans la
       table de routage) ; entrées rechargées du disque relues et remplacées
       par les plus récentes à la première requête d'amorçage réussie ; plus
-      de mDNS pour un Nœud configuré.
+      de mDNS pour un Nœud configuré [périmé : règle révisée le même jour, mDNS
+      rétabli et activé par défaut — SPEC_GAPS « network.decouverte-noeuds —
+      Découverte de Nœuds ; mDNS des Nœuds configurés rétabli »].
       impl/connector/src/bootstrap.rs : resolve() — chemin à froid (seed ->
       user_dht_key -> entrée User vérifiée -> K_self -> attachement le plus
       récent -> entrée Node), chemin rapide par LocalCache (l'entrée DHT plus
@@ -576,6 +604,9 @@ entries:
       - entries::user_entry_is_accepted_and_opens_with_the_user_key_only
       - publish::node_entry_is_published_cached_proof_reused_and_republished_on_schedule
       - publish::user_entry_is_published_on_new_roots_and_restores_a_new_device
+      - entries::proof_cache_roundtrips
+      - dht_records::records_survive_a_restart_until_they_expire
+      - dht_client::known_peers_reach_the_directory_when_the_bootstrap_node_is_down
     notes: >-
       Trois tâches livrées. protocol : impl/protocol/src/dht.rs (enveloppe
       signée sur L(libellé) || payload, file_identifier, tags, VDF injectée,
@@ -714,6 +745,8 @@ entries:
     tests:
       - schemas::every_generated_table_builds_and_verifies
       - upkeep::orphan_fragments_are_reconciled_and_full_partners_are_not_failures
+      - daemon::storage_balance_follows_attach_and_manual_offer_settings
+      - exchange::failures_suspend_and_reset_trust_which_doubles_after_a_clean_period
     notes: >-
       Révision du 2026-12-05 : #reconciliation, première passe (UpkeepState.first_pass, posée par la reprise et par la restauration depuis la seed) — aussitôt, même sans sauvegarde du Nœud ; fragments référencés absents chez le partenaire oubliés sans manquement (upkeep::forget) puis replacés ; pas de contrôle chez ce partenaire avant cette passe.
       Type Rust généré par flatc 23.5.26 dans impl/protocol/src/generated
@@ -763,6 +796,11 @@ entries:
       - cloud_folder::folder_shows_placeholders_hydrates_and_records_local_changes
       - cloud_folder::a_folder_deleted_elsewhere_leaves_the_disk_and_comes_back_when_undone
       - drive::a_whole_folder_is_removed_at_once_and_counts_as_a_new_revision
+      - access_choice::access_choice_is_validated_and_the_form_fits_the_platform
+      - access_choice::default_folder_is_never_a_missing_path
+      - access_choice::start_form_takes_everything_typed_in_one_click
+      - daemon::drive_letter_is_normalised_and_system_disk_refused
+      - node_down::requests_to_a_stopped_node_fail_fast_after_the_first_failure
     notes: >-
       Révision du 2026-12-10 : #mode-web (daemon::access_mode « web », setup::parse_access / access_form ; moteur de fichiers et cache sans montage ni dossier, accès prêt dès le démarrage).
       Moteur (access.rs, drive.rs : vue fusionnée distant + modifications
@@ -776,7 +814,7 @@ entries:
       prévoit la page.
   protocols.dispersion-transactionnelle:
     kind: narrative
-    status: done
+    status: in_progress
     owner: claude-code
     tests:
       - dispersion::parent_waits_for_k_plus_2_confirmations_on_every_child
@@ -792,7 +830,12 @@ entries:
       - dispersal_db::dispersal_state_round_trips_through_sqlite_with_removals
       - dispersal_db::legacy_json_state_is_migrated_once
       - dispersal_db::backup_copy_is_written_on_failure_preferred_at_start_and_removed_on_success
+      - dispersal::placement_orders_partners_by_xor_distance_and_ids_are_content_derived
+      - dispersal_engine::minimum_confirmations_can_be_lowered_for_local_tests_only_within_bounds
+      - dispersal_engine::identical_redispersal_is_not_tombstoned
+      - dispersal_engine::redundancy_rate_counts_placed_parity_per_stripe
     notes: >-
+      Resynchronisation du 2026-12-16 : repassé in_progress. Les tests dispersion::* portent sur impl/node/src/dispersion.rs (DispersalTransaction), qu'aucun binaire n'appelle ; s3m-node passe par dispersal_engine.rs, dont aucun test ne vérifie encore « parent après k+2 confirmations de chaque enfant », la validation ascendante ni la purge différée des orphelins (SPEC_GAPS « Modules testés mais jamais appelés par les binaires »).
       Révision du 2026-12-05 ter : #copie-secours (dispersal_db::persist, daemon::persist_dispersal, arrêt dans s3m-node) — dispersal.json écrit au premier échec de sauvegarde, puis au plus toutes les 10 min, et à l'arrêt ; effacé à la première sauvegarde réussie ; au démarrage, la copie (plus récente) d'abord, puis la base, puis la reprise DHT.
       Révision du 2026-12-05 bis : #reprise-catalogue (daemon.rs resume_tick, recovery.rs resume_user / resume_snapshot, DispersalState.resume gardé avec l'état) — état de dispersion absent au démarrage, state.json présent et utilisateurs rattachés : stripes repris du catalogue seul (record_desc), groupes de l'arbre, blocs hors catalogue laissés en attente, liste noire et sauvegarde du Nœud relues ; utilisateurs en restauration pendant la reprise ; repli sur la redispersion sans catalogue ou au bout de 10 min ; puis première réconciliation avec chaque partenaire.
       Révision du 2026-12-05 : publications regroupées (dispersal.publish_interval_s, 600 s, 60 au moins au chargement de node.json) ; « pas encore dispersé » (BlockStatus) jusqu'à la présence dans un catalogue publié (UserDispersal.unpublished) ; état de dispersion dans store.sqlite (impl/node/src/dispersal_db.rs : une ligne par stripe, stripe d'index et nœud d'arbre, seules les lignes modifiées sont écrites ; dispersal.json migré puis renommé dispersal.json.migre).
@@ -801,8 +844,8 @@ entries:
       seulement après confirmation de la racine, journal rejouable de façon
       idempotente, purge différée des orphelins après délai de grâce
       (paramètre : la spec ne fixe pas sa valeur). Persistance du journal dans
-      node.MutationLog et transport vers les partenaires : protocole d'échange
-      (SPEC_GAPS).
+      node.MutationLog ; transport vers les partenaires : protocols.echange-blocs
+      (renvoi « SPEC_GAPS » remplacé le 2026-12-16).
       Orchestration par l'exécutable du Nœud livrée le 2026-11-20
       (dispersal_engine.rs : assemblage, placement XOR, arbre d'index,
       publication DHT, republication, purge) ; reconstruction complète depuis
@@ -900,14 +943,15 @@ entries:
       - index::index_node_is_sealed_per_node_salt
       - dispersal_engine::regroup_keeps_groups_stable_merges_and_appends
       - dispersal_engine::only_touched_index_nodes_are_reemitted_and_publication_is_batched
+      - dispersal::index_nodes_manifest_and_root_pointer_roundtrip
     notes: >-
       Révision du 2026-12-05 (impl/node/src/dispersal_engine.rs publish_tree / emit_tree, IndexTree, regroup) : réémission partielle (#copy-on-write) — feuilles = groupes persistants, fusion de voisines sous F/2, nœud réémis si l'empreinte de son contenu en clair change ou si l'entretien le juge fragile (IndexTree.force), partner_id stables jamais réattribués (table remise à zéro près de u16::MAX), arbre entier réémis à un changement de K_attach ; la restauration reprend les groupes publiés (recovery.rs).
       impl/protocol/src/index.rs (partie commune Nœud/Connecteur) : facteur de
       branchement mesuré sur les types générés (F = 68 et non 75 estimé ; 1
       TiO tient toujours en 3 niveaux, page mise à jour), forme de l'arbre à
       profondeur minimale, regroupement par niveaux, chiffrement de chaque
-      IndexNode sous K_dispersal_block(sel). Transport des blocs : voir
-      SPEC_GAPS (protocole d'échange).
+      IndexNode sous K_dispersal_block(sel). Transport des blocs :
+      protocols.echange-blocs (renvoi « SPEC_GAPS » remplacé le 2026-12-16).
   protocols.integrite-lecture:
     kind: narrative
     status: done
@@ -923,7 +967,8 @@ entries:
       parité ; copie du Nœud corrompue -> version reconstruite servie et
       incident journalisé pour le Nœud ; sinon bloc irrécupérable marqué
       corrompu localement. Accès aux blocs derrière le trait BlockSource
-      (transport : protocole d'échange, SPEC_GAPS).
+      (transport : protocols.echange-blocs, renvoi « SPEC_GAPS » remplacé le
+      2026-12-16).
   protocols.mesures-flux:
     kind: narrative
     status: done
@@ -951,6 +996,10 @@ entries:
       - usage::last_report_survives_a_restart_without_histories
       - emergency::partners_are_probed_while_the_host_is_away
       - usage::node_id_is_read_back_from_peer_id
+      - usage::clock_going_back_does_not_shift
+      - usage::sum_adds_slot_by_slot
+      - usage::series_survive_serde
+      - usage::attribution_is_scoped_to_the_task
     notes: >-
       Ajouté le 2026-12-10. Protocol (2026-12-11) : GetUsage / UsageReport
       codés, séries 288 × 5 min, débits 10 s, latence 1/8 (s3m_protocol::usage).
@@ -991,7 +1040,8 @@ entries:
       impl/node/src/migration.rs, reconstruction de chaque stripe depuis k
       fragments de parité, nouvelle parité, nouvelle sig_priv_dispersal
       dérivée du nouveau K_attach. Dispersion et publication : dispersion-
-      transactionnelle et dht-directory ; transport : SPEC_GAPS.
+      transactionnelle et dht-directory ; transport : protocols.echange-blocs
+      (renvoi « SPEC_GAPS » remplacé le 2026-12-16).
       Rouvert le 2026-12-09 (SPEC_GAPS), assemblé le 2026-12-09 : node
       (exchange.rs : lecture sous MigrationCredential, StartMigration,
       MigrationStatus, HandoffDispersal, CancelMigration, FreezeForMigration,
@@ -1074,8 +1124,8 @@ entries:
       s3m/sig/tombstone/v1, timestamp), anti-rejeu par timestamp
       strictement croissant, libération des seuls blocs effectivement
       hébergés, décrément équivalent des deux comptes PartnerAccount. Format
-      précisé dans la page. Transport de l'avis : protocole d'échange
-      (SPEC_GAPS).
+      précisé dans la page. Transport de l'avis : protocols.echange-blocs
+      (renvoi « SPEC_GAPS » remplacé le 2026-12-16).
   protocols.volatilite-reparation:
     kind: narrative
     status: done
@@ -1086,6 +1136,7 @@ entries:
       - volatility::regenerated_fragments_match_originals_and_go_to_new_distinct_partners
       - volatility::surplus_is_resolved_when_the_original_partner_returns
       - upkeep::fraud_absence_and_local_corruption_are_repaired_automatically
+      - upkeep::unplaced_fragments_are_completed_at_the_next_cycle
     notes: >-
       impl/node/src/volatility.rs : analyse de disponibilité des fragments de
       parité, réparation dès moins de k+2 fragments disponibles (seuil retenu,
@@ -1105,6 +1156,8 @@ entries:
       - write_queue::replay_is_strictly_ordered_and_stops_at_first_failure
       - write_queue::conflict_is_detected_and_resolved_last_writer_wins_keeping_loser
       - write_queue::merged_view_and_persistence_roundtrip
+      - drive::idle_device_follows_the_root_written_by_another_device
+      - drive::conflict_is_resolved_by_replaying_local_changes_on_the_new_root
     notes: >-
       impl/connector/src/write_queue.rs : budget Q_max, mise en file sans
       toucher fs_root_hash, update_entry refusé sans écriture préalable de son
@@ -1122,6 +1175,7 @@ entries:
       - blacklist::fraud_destroys_all_data_of_the_partner_and_blacklists_it
       - blacklist::blacklist_is_permanent_and_survives_manifest_roundtrip
       - upkeep::fraud_absence_and_local_corruption_are_repaired_automatically
+      - dispersal_engine::blacklist_entries_can_be_removed
     notes: >-
       impl/node/src/blacklist.rs : sur fraude PoS, effacement en bloc des
       conteneurs du partenaire (PhysicalStore::remove_owner, données des
@@ -1157,7 +1211,6 @@ entries:
       - incidents::user_rotation_keeps_old_blocks_readable_without_reencryption
       - incidents::node_rotation_publishes_a_pointer_signed_by_the_old_recovery_key
       - dht::migration_pointer_rules
-      - bootstrap::migration_pointer_is_only_proposed_never_followed
       - phrase_proof::four_right_words_prove_the_phrase_and_consume_the_question
       - phrase_proof::four_letters_suffice_and_case_is_ignored
       - phrase_proof::one_wrong_word_fails_without_saying_which_and_redraws
@@ -1165,7 +1218,10 @@ entries:
       - phrase_proof::form_gets_one_field_per_word_and_the_positions
       - phrase_proof::a_12_word_phrase_is_asked_among_its_12_words
       - daemon::the_2fa_qr_code_needs_four_words_of_the_node_phrase
+      - code_2fa::only_plausible_codes_are_tried
+      - phrase_proof::draw_gives_four_distinct_positions_in_range
     notes: >-
+      Resynchronisation du 2026-12-16 : node::incidents (sign_migration_pointer) et connector::incidents (rotate_user_identity) ne sont appelés par aucun binaire ; la rotation d'identité passe par connector daemon::rotate_identity (rotation::*) (SPEC_GAPS « Modules testés mais jamais appelés par les binaires »).
       connector : impl/connector/src/incidents.rs, rotation User (index
       suivant ou nouvelle mnémonique, nouvelle master_key, re-wrap plat de la
       chaîne, anciens blocs lisibles sans rechiffrement). node :
@@ -1180,7 +1236,7 @@ entries:
       Rouvert le 2026-12-09 (SPEC_GAPS) : autres appareils mis à jour sans ressaisir la phrase (RotationEnvelope, FetchRotation), message sans enveloppe.
   securite.integrite-autoreparation:
     kind: narrative
-    status: done
+    status: in_progress
     owner: claude-code
     tests:
       - integrity::reconstructed_block_is_queued_for_retransmission_to_the_node
@@ -1195,6 +1251,7 @@ entries:
       - disk_faults::a_deleted_volume_folder_does_not_prevent_startup
       - disk_faults::a_corrupted_block_raises_a_replace_the_disk_alert
     notes: >-
+      Resynchronisation du 2026-12-16 : repassé in_progress. self_repair::scrub et self_repair::apply_repair (testés par self_repair::*) ne sont appelés par aucun binaire ; s3m-node fait son scrubbing dans upkeep.rs (étape 4), couvert par upkeep::fraud_absence_and_local_corruption_are_repaired_automatically et maintenance::* (SPEC_GAPS « Modules testés mais jamais appelés par les binaires »).
       connector : IntegrityLog::pending_repairs, le bloc reconstruit après
       incohérence est mis en attente de retransmission au Nœud, même
       joignable. node : impl/node/src/self_repair.rs, remplacement de la copie
@@ -1215,6 +1272,7 @@ entries:
       - pos::pos_messages_are_never_throttled
       - upkeep::fraud_absence_and_local_corruption_are_repaired_automatically
       - upkeep::filler_challenges_alternate_between_partners
+      - upkeep::filler_fills_the_quota_is_checked_and_released_on_demand
     notes: >-
       impl/node/src/pos.rs : réponse SHA-256(fragment || nonce), référence
       recalculée en local par Reed-Solomon depuis les k blocs, verdicts Passed
@@ -1390,14 +1448,18 @@ entries:
       - exchange::connector_writes_reads_then_rescues_from_partner_when_node_is_down
       - exchange::delegation_reaches_the_new_node_which_reads_old_fragments
       - exchange::block_source_and_replay_sink_use_the_network
+      - exchange::receipts_bind_partner_hash_and_depositor
+      - exchange::release_and_list_blocks_roundtrip_and_are_bounded
+      - exchange::node_id_is_recovered_from_the_noise_peer_id
+      - drive::released_blocks_are_never_needed_by_the_new_root
     notes: >-
       Spec 2026-11-20. Partie commune dans impl/protocol (messages, preuves,
       autorisations de secours, couverture, débit) ; serveur et transport
       libp2p dans impl/node ; client, session, secours, délégation et
       branchements BlockSource/ReplaySink dans impl/connector. Le
       rafraîchissement des pointeurs de migration depuis la DHT
-      (refresh_successors) est à planifier par le binaire
-      (deploiement.packaging). 2026-11-21 : quota et occupation dans RootState ;
+      (refresh_successors) est appelé par s3m-node (daemon.rs, constaté le
+      2026-12-16). 2026-11-21 : quota et occupation dans RootState ;
       EmergencyPut / EmergencyGet / EmergencyRelease (protocols.espace-secours).
   network.BlockRequest:
     kind: schema
@@ -1490,6 +1552,9 @@ entries:
       - partnering::geolocation_skips_private_addresses_and_dates_are_civil
       - partnering::nodes_discover_score_and_partner_then_retire_weak_partners
       - auto_attach::unattached_connector_attaches_itself_with_the_node_policy_quota
+      - exchange::offer_quota_bounds_deposits_whatever_is_hosted_in_return
+      - exchange::quota_negotiation_takes_the_smaller_promise_never_below_own_usage
+      - exchange::subnets_are_slash_24_and_slash_48
     notes: >-
       Livré le 2026-11-20. protocol : messages Probe, ProposePartnership,
       Attach (exchange.rs). node : découverte DHT (entrée Node valide exigée),
@@ -1534,6 +1599,12 @@ entries:
       - twin::only_announcements_of_our_own_identity_count
       - twin::running_node_with_the_same_identity_is_detected_on_the_lan
       - daemon::fixing_the_identity_enables_upnp_and_keeps_mdns
+      - twin::foreign_entry_under_our_key_warns_after_two_readbacks
+      - find_node::an_identifier_a_peer_id_or_a_fingerprint_is_accepted
+      - find_node::a_fingerprint_is_matched_among_known_nodes_only
+      - find_node::entry_points_come_from_the_lan_and_the_other_identities
+      - lan::repeated_scans_leave_no_task_behind
+      - node_moved::changing_node_sets_the_old_configuration_aside_and_keeps_the_identity
     notes: >-
       Livré le 2026-11-30. protocol : ip_key (index par IP publique, lié au
       réseau). node : déclaration de fournisseur Kademlia pour l'adresse
@@ -1595,6 +1666,11 @@ entries:
       - entries::node_entry_is_accepted_with_proof_on_tagged_pub_node
       - daemon::only_configured_or_upnp_public_addresses_are_published
       - partnering::lan_addresses_are_never_announced_and_preferred_on_the_same_lan
+      - upnp::local_address_and_external_addresses_are_well_formed
+      - upnp::the_box_is_found_from_the_lan_interface
+      - upnp::box_errors_are_described_plainly
+      - upnp::list_the_box_port_mappings
+      - upnp::shared_ipv4_tries_the_same_rank_in_each_quarter
     notes: >-
       2026-11-30 : publication restreinte — adresse/port publics paramétrés,
       sinon box ouverte par UPnP, sinon aucune adresse directe ; relais
@@ -1627,9 +1703,13 @@ entries:
       - appairage::a_temporary_node_is_configured_remotely_with_its_pairing_code
       - appairage::a_configured_node_is_administered_with_the_totp_code_only
       - daemon::fixing_the_identity_enables_upnp_and_keeps_mdns
+      - appairage::the_remote_dashboard_keeps_the_world_map
     notes: >-
       2026-11-30 : configuration initiale sans UPnP, avec mDNS ; identité
-      fixée dans l'assistant -> upnp: true, mdns: false enregistrés.
+      fixée dans l'assistant -> upnp: true, mdns: false enregistrés [périmé :
+      mdns gardé à true depuis la révision du 2026-11-30, SPEC_GAPS
+      « network.decouverte-noeuds — Découverte de Nœuds ; mDNS des Nœuds
+      configurés rétabli » ; test daemon::fixing_the_identity_enables_upnp_and_keeps_mdns].
       Livré le 2026-11-20. core : code de récupération S3M1 (retiré le 2026-11-22 : phrase seule) (base32, contrôle
       SHA-256, rôle), étiquette KDF admin-totp. protocol : messages
       /s3m/admin/1, SPAKE2 et confirmations liées aux PeerId. node : identité
@@ -1685,6 +1765,7 @@ entries:
       - shares::shared_folder_is_readable_by_the_recipient_and_read_only
       - shares::pointer_is_republished_when_the_element_changes_or_monthly
       - fs_structure::a_directory_key_alone_reads_its_files
+      - shares::received_folder_name_survives_owner_rename
     notes: >-
       Étape 1 livrée le 2026-11-22 (lecture seule, Utilisateur S3m ou lien
       S3m) : core::share, protocol::share, Nœud (ShareCredential,
@@ -1710,6 +1791,7 @@ entries:
       - channel::user_messages_take_4_kib_of_quota_until_pruned_or_deleted
       - channel::first_announce_key_is_pinned_and_a_later_one_is_ignored
       - channel::alert_from_the_directory_is_accepted_once_and_republished_unchanged
+      - channel::daily_message_quota_slides_over_24_hours
     notes: "Livré le 2026-11-21 : protocol (message.rs, ReadMessages/PostMessage), Nœud (channel.rs, page Messages, clé d'annonce en 24 mots non conservée, alerte publiée et republiée dans l'annuaire), Connecteur (channel.rs, épinglage, lecture à chaque sondage, alerte relue dans l'annuaire, carte d'alerte et page Messages du Nœud). Le suivi automatique du pointeur de migration n'est pas branché dans S3m : quand il le sera, il consultera ChannelState::distrusts. Non testé en conditions réelles."
   protocols.historique-versions:
     kind: narrative
@@ -1737,6 +1819,7 @@ entries:
       - mass_change::only_an_approval_is_announced_to_the_origin_device
       - drive::pending_changes_are_reverted_and_new_files_are_kept
       - mass_change::the_version_history_stays_readable_while_the_node_is_away
+      - mass_change::a_malformed_suspect_root_is_rejected
     notes: >-
       node : historique des racines (exchange.rs, ListRoots / PurgeRoots,
       conservation history_days). connector : blocs remplacés gardés
@@ -1777,13 +1860,17 @@ entries:
     status: not_started
     owner: null
     tests: []
-    notes: ""
+    notes: >-
+      Resynchronisation du 2026-12-16 : type généré (impl/protocol/src/generated/s3m/dht/contact_record_generated.rs) mais jamais construit ni lu ; attend la publication des contacts (deploiement.contacts).
   deploiement.contacts:
     kind: narrative
-    status: not_started
-    owner: null
-    tests: []
-    notes: ""
+    status: in_progress
+    owner: claude-code
+    tests:
+      - contacts::contacts_are_added_edited_resolved_and_removed
+      - contacts::own_identifier_is_never_a_contact
+    notes: >-
+      Resynchronisation du 2026-12-16 : carnet local livré (impl/connector/src/contacts.rs, contacts.json par identité ; page Contacts, import/export, fusion d'un import, son propre identifiant refusé — commits c1c20c5, b8842d5, 4d77fba). Reste : publication dans l'entrée User (impl/protocol/src/entries.rs écrit contacts: None, « pas encore publiés »), fusion entre appareils, marques de suppression, limite de 200, complément à 4 Kio (#stockage, #fusion, #publication, #taille).
   deploiement.pseudos:
     kind: narrative
     status: done

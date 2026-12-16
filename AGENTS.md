@@ -18,16 +18,17 @@ stack technique est tranchée** (`impl/TECH_STACK.md`) :
 | Noyau (crypto, VDF, Reed-Solomon) | Rust, natif uniquement | `impl/core` |
 | Protocole partagé (schémas, enveloppes DHT, règles communes) | Rust, lie `impl/core` | `impl/protocol` |
 | Nœud (démon hébergeur) | Rust, lie `impl/core` + `impl/protocol` | `impl/node` |
-| Connecteur (client, lecteur monté) | Rust natif, lie `impl/core` + `impl/protocol` ; dashboard en TypeScript statique | `impl/connector` |
+| Connecteur (client, lecteur monté) | Rust natif, lie `impl/core` + `impl/protocol` ; dashboard en HTML/JavaScript statique, sans build | `impl/connector` |
 
 Voir `impl/TECH_STACK.md` pour la justification complète (spec V3 : plus de
 TypeScript/Bun côté moteur, plus de WASM, `chiavdf` seul vérificateur VDF).
 `impl/layers.yml` porte un champ `component` par id, directement
 exploitable pour assigner une tâche au bon sous-répertoire.
 
-**Décisions encore ouvertes**, mineures, à trancher au démarrage de la
-tâche concernée : crate WinFsp du lecteur monté, crate HTTP/WebSocket de
-l'API locale (`impl/TECH_STACK.md`).
+**Décisions ouvertes** : celles de la stack sont tranchées (WinFsp :
+`winfsp` ; API locale : `axum` ; dashboards HTML/JavaScript — voir
+`impl/TECH_STACK.md`). Les questions de spec encore ouvertes sont listées en
+tête de `impl/SPEC_GAPS.md`.
 
 **Orchestration** : depuis le 2026-11-19, une seule IA (Claude Code) tient
 le rôle d'orchestrateur et d'agent de travail ; les consignes destinées à
@@ -127,7 +128,7 @@ impl/
 │   └── Cargo.toml
 └── connector/                        # Rust natif, lie core + protocol — ids `component: connector`
     ├── src/
-    ├── dashboard/                     # TypeScript statique (interface uniquement)
+    ├── dashboard/                     # HTML/JavaScript statique (interface uniquement)
     └── Cargo.toml
 ```
 

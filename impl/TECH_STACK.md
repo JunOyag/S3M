@@ -20,7 +20,7 @@ sens performance).
 | **Protocole** (`impl/protocol`) | **Rust**, dépend de `impl/core` | Logique de protocole partagée par le Nœud et le Connecteur, sans I/O réseau : types FlatBuffers générés, enveloppes DHT signées, règles de vérification, TTL et lissage, tags `key_algorithm`, séquences (`EmergencyEntry`, `migration_pointer`) |
 | **Nœud** (`impl/node`) | **Rust**, lie `impl/core` et `impl/protocol` | Démon hébergeur : réseau, stockage physique, PoS, dashboard Nœud |
 | **Connecteur** (`impl/connector`) | **Rust**, lie `impl/core` et `impl/protocol` | Moteur client : DHT, système de fichiers, lecteur monté (WinFsp / FUSE), écriture différée, API locale |
-| Dashboards | **TypeScript**, fichiers statiques | Interface uniquement, servie par le binaire Nœud ou Connecteur ; aucun runtime JavaScript à l'exécution |
+| Dashboards | **HTML / JavaScript** statiques, sans étape de build | Interface uniquement, servie par le binaire Nœud ou Connecteur ; un même `app.js` et un même `index.html` pour les deux (`impl/*/dashboard/`) ; catalogue des langues généré par `impl/connector/dashboard/i18n/build.py`. Arbitrage du 2026-11-20 (SPEC_GAPS « deploiement.packaging / protocols.acces-applicatif — Assemblage des exécutables », point 2), qui remplace le TypeScript prévu au départ |
 
 ## Pourquoi un noyau et un crate protocole partagés
 
@@ -92,19 +92,25 @@ RFC 5869, RFC 4231, RFC 6234).
 
 ## Bibliothèques retenues
 
+Versions relevées le 2026-12-16 dans les `Cargo.toml` (contrainte) et les
+`Cargo.lock` de `impl/core`, `impl/protocol`, `impl/node` et
+`impl/connector` (version résolue).
+
 | Besoin | Crate |
 |---|---|
-| Ed25519 / X25519 | `ed25519-dalek`, `x25519-dalek` |
-| Suite symétrique — ChaCha20-Poly1305, HKDF-SHA256, SHA-256, HMAC ([`crypto.symmetric-suite`](../docs/03-crypto/symmetric-suite.md)) | `chacha20poly1305`, `hkdf`, `sha2`, `hmac` |
+| Ed25519 / X25519 | `ed25519-dalek` 2.2.0, `x25519-dalek` 2.0.1 |
+| Suite symétrique — ChaCha20-Poly1305, HKDF-SHA256, SHA-256, HMAC ([`crypto.symmetric-suite`](../docs/03-crypto/symmetric-suite.md)) | `chacha20poly1305` 0.10.1, `hkdf` 0.12.4, `sha2` 0.10.9, `hmac` 0.12.1 |
 | VDF Wesolowski | `chiavdf` 1.1.14 (feature `vdf` de `impl/core`) |
-| Reed-Solomon | `reed-solomon-erasure` |
+| Reed-Solomon | `reed-solomon-erasure` 6.0.0 |
 | Sérialisation | `flatbuffers` = 23.5.26, types générés par `flatc` 23.5.26 (paquet Debian `flatbuffers-compiler`, `impl/protocol/gen.sh`) — les deux versions doivent rester identiques |
-| Réseau / DHT | `rust-libp2p` (Kademlia), Nœud et Connecteur |
-| Stockage local (Nœud) | `rusqlite` (WAL) |
-| Alertes du Nœud ([`deploiement.packaging`](../docs/07-deploiement/packaging.md#alertes)) | courriel `lettre` (SMTP, rustls), webhook `ureq` |
+| Réseau / DHT | `libp2p` 0.54.1 (Kademlia, requête/réponse, QUIC, relais, DCUtR, mDNS), Nœud et Connecteur ; `tokio` 1.54.1 |
+| Stockage local (Nœud) | `rusqlite` 0.32.1 (SQLite embarqué, WAL) |
+| Alertes du Nœud ([`deploiement.packaging`](../docs/07-deploiement/packaging.md#alertes)) | courriel `lettre` 0.11.24 (SMTP, rustls), webhook `ureq` 2.12.1 |
 | Fichiers creux (Nœud) | `libc` (`fallocate`) |
-| Lecteur monté (Connecteur) | backend WinFsp (Windows) puis FUSE (`fuser`) derrière un trait commun — crate WinFsp **à trancher** au démarrage de la tâche |
-| API locale HTTP / WebSocket | **à trancher** au démarrage de la tâche (contraintes : liaison `127.0.0.1`, contrôle `Origin`/`Host`, voir [`deploiement.packaging`](../docs/07-deploiement/packaging.md#api-locale)) |
+| Application de barre des tâches (Connecteur, feature `tray`) | `tray-icon` 0.26.1, `tao` 0.37.3, `winreg`, `tauri-winrt-notification`, `embed-resource` |
+| Coffre des phrases (feature `vault` de `impl/protocol`) | `argon2` 0.5.3, `chacha20poly1305`, `keyring` 3.6.3, `zeroize` |
+| Lecteur monté (Connecteur) | `winfsp` =0.13.2 (feature `mount`) ; dossier synchronisé Cloud Files par `windows` 0.61 / 0.62 (feature `folder`) ; FUSE (`fuser`) pas encore commencé. Crate WinFsp tranchée à l'implémentation (ancienne mention « à trancher ») |
+| API locale HTTP / WebSocket | `axum` 0.7.9 (feature `ws`), Nœud et Connecteur ; tranché à l'implémentation (ancienne mention « à trancher ») ; contraintes : liaison `127.0.0.1`, contrôle `Origin`/`Host`, voir [`deploiement.packaging`](../docs/07-deploiement/packaging.md#api-locale) |
 
 ## Contraintes du binding `chiavdf`
 
@@ -121,8 +127,11 @@ Constatées à la lecture de la crate (`lib.rs`) et validées en CI :
   appel, sous peine de lecture hors limites sur une entrée hostile.
 - Le vérificateur recalcule `Δ` à partir de l'**identité marquée**
   (`key_algorithm ‖ clé`) ; il n'accepte jamais un `Δ` fourni.
-- Tests rapides sur fixtures `T = 100` versionnées avec leur provenance :
-  [`network.vdf-verifier-pure`](../docs/01-network-dht/vdf-verifier-pure.md).
+- Tests rapides sur fixtures `T = 1000` versionnées avec leur provenance
+  (`impl/core/tests/fixtures/vdf_identity_tag0_t1000.*`) :
+  [`network.vdf-verifier-pure`](../docs/01-network-dht/vdf-verifier-pure.md)
+  (SPEC_GAPS « network.vdf-verifier-pure — Fixture à `T = 100` », qui a
+  remplacé `T = 100` par `T = 1000`).
 
 ## Environnement de build et CI (`chiavdf`)
 
@@ -155,8 +164,8 @@ La crate compile du C++ par CMake et génère ses bindings avec `bindgen`
   à côté du binaire, runtime Visual C++ (`MSVCP140`, `VCRUNTIME140`,
   `VCRUNTIME140_1`). **La licence de MPIR est à faire valider avant toute
   distribution** — elle concerne désormais aussi le binaire Connecteur.
-- Plus de cible `wasm32` : la feature `wasm` de `impl/core` et le harnais
-  `wasm-bindgen-test` sont à retirer (tâche `network.vdf-verifier-pure`).
+- Plus de cible `wasm32` : la feature `wasm` de `impl/core` est retirée
+  (seules `default` et `vdf` restent, constaté le 2026-12-16).
 
 ## Exécutables et lecteur monté
 
@@ -193,3 +202,22 @@ La crate compile du C++ par CMake et génère ses bindings avec `bindgen`
   `data/vdf_proof.bin`, adresse `public_ip`/`public_port`) ; le Connecteur
   publie son entrée User si `dht_bootstrap` est renseigné (adresse « DHT »
   du dashboard Nœud) et y relit sa racine sur un nouvel appareil.
+
+## Outillage (relevé du 2026-12-16)
+
+- Toolchain : `rustc` / `cargo` 1.100.0, édition 2021 pour les quatre
+  crates ; chaque crate a son propre `Cargo.lock`, cible partagée
+  `impl/target`.
+- Features : `core` `vdf` ; `protocol` `vdf`, `vault` ; `node` `vdf` ;
+  `connector` `vdf`, `mount`, `folder`, `tray` (= `mount` + `folder` +
+  application `S3m.exe`).
+- Types FlatBuffers : `bash impl/protocol/gen.sh` (Docker, `flatc` 23.5.26).
+- Documentation : `mkdocs build --strict` dans l'environnement Python du
+  dépôt (`.venv`, `requirements.txt`) ; scripts `scripts/plan.py`,
+  `scripts/status.py`, `scripts/scaffold.py`.
+- Catalogue des langues des dashboards : `python
+  impl/connector/dashboard/i18n/build.py` (génère les deux `i18n.js` et
+  `impl/protocol/src/i18n_catalog.rs`), contrôles `coverage.py`,
+  `keys_coverage.py`, `node i18n/test.js`.
+- Banc de bout en bout : `tests/integration/` (Docker Compose, 16 Nœuds et
+  3 Connecteurs), voir `INTEGRATION_TEST_MANIFEST.md`.
