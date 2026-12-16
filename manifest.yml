@@ -80,6 +80,8 @@ pages:
     section: "§2.1, §3.9"
     refs: [network.vdf-identity, network.DhtEnvelope, network.VdfProof, network.NodeEntry, network.NodeSnapshotPointer, network.SignedMigrationPointer, network.MigrationPointerPayload, network.UserEntry, network.UserEntryPlaintext, network.AttachmentRecord, network.DispersalEntry, network.DispersalRootPointer, network.EmergencyEntry, dispersal.DispersalManifest, node.NodeManifest, crypto.k-attach, crypto.k-self, crypto.k-node-self, crypto.k-dispersal, crypto.symmetric-suite, protocols.espace-secours, securite.incidents-compromissions, agilite.tag-hybride, deploiement.formats-serialisation]
     verified_by:
+      - fuzz::random_directory_envelopes_never_panic
+      - partition::a_partitioned_directory_converges_once_reconnected
       - dht::signature_over_labelled_payload_matches_generated_vector
       - dht::blob_matches_generated_vector_and_is_bound_to_its_label
       - dht::lookup_keys_match_generated_vectors
@@ -107,6 +109,9 @@ pages:
       - entries::user_entry_is_accepted_and_opens_with_the_user_key_only
       - publish::node_entry_is_published_cached_proof_reused_and_republished_on_schedule
       - publish::user_entry_is_published_on_new_roots_and_restores_a_new_device
+      - entries::proof_cache_roundtrips
+      - dht_records::records_survive_a_restart_until_they_expire
+      - dht_client::known_peers_reach_the_directory_when_the_bootstrap_node_is_down
 
   - id: network.traversee-nat
     kind: narrative
@@ -116,11 +121,18 @@ pages:
     refs: [network.dht-directory, protocols.echange-blocs, network.bootstrap, network.NodeEntry, protocols.partenariat-automatique]
     verified_by:
       - nat::one_swarm_carries_dht_blocks_and_relayed_reachability
+      - relay::a_relay_is_found_without_configuration
+      - relay::circuits_cut_by_relay_limits_are_reopened
       - nat::announced_addresses_put_direct_tcp_first_then_quic_then_relays
       - nat::connector_reaches_a_node_behind_nat_through_its_relay
       - entries::node_entry_is_accepted_with_proof_on_tagged_pub_node
       - daemon::only_configured_or_upnp_public_addresses_are_published
       - partnering::lan_addresses_are_never_announced_and_preferred_on_the_same_lan
+      - upnp::local_address_and_external_addresses_are_well_formed
+      - upnp::the_box_is_found_from_the_lan_interface
+      - upnp::box_errors_are_described_plainly
+      - upnp::list_the_box_port_mappings
+      - upnp::shared_ipv4_tries_the_same_rank_in_each_quarter
 
   - id: network.reseaux
     kind: narrative
@@ -161,6 +173,12 @@ pages:
       - twin::only_announcements_of_our_own_identity_count
       - twin::running_node_with_the_same_identity_is_detected_on_the_lan
       - daemon::fixing_the_identity_enables_upnp_and_keeps_mdns
+      - twin::foreign_entry_under_our_key_warns_after_two_readbacks
+      - find_node::an_identifier_a_peer_id_or_a_fingerprint_is_accepted
+      - find_node::a_fingerprint_is_matched_among_known_nodes_only
+      - find_node::entry_points_come_from_the_lan_and_the_other_identities
+      - lan::repeated_scans_leave_no_task_behind
+      - node_moved::changing_node_sets_the_old_configuration_aside_and_keeps_the_identity
 
   - id: network.bootstrap
     kind: narrative
@@ -172,7 +190,7 @@ pages:
       - bootstrap::cold_path_resolves_current_node_from_seed_alone
       - bootstrap::fast_path_adopts_newer_dht_entry_otherwise_keeps_cache
       - bootstrap::unknown_user_without_cache_is_an_explicit_error
-      - bootstrap::migration_pointer_is_followed_one_hop_only
+      - bootstrap::migration_pointer_is_only_proposed_never_followed
       - bootstrap::local_cache_roundtrips_and_rejects_corruption
       - partition::local_entries_are_replaced_by_newer_ones_after_bootstrap
       - lan_setup::a_new_connector_finds_a_temporary_node_of_its_own_network_only
@@ -268,7 +286,9 @@ pages:
     section: "§3.11"
     fbs: "schemas/network/UserEntry.fbs#DeviceRecord"
     refs: [network.UserEntryPlaintext, securite.incidents-compromissions]
-    verified_by: [rotation::devices_are_named_merged_and_shown_in_node_messages]
+    verified_by:
+      - entries::device_lists_merge_by_latest_change
+      - rotation::devices_are_named_merged_and_shown_in_node_messages
 
   - id: network.UserEntryPlaintext
     kind: schema
@@ -442,8 +462,10 @@ pages:
     fbs: "schemas/node/NodeManifest.fbs#PartnerAccount"
     refs: []
     verified_by:
-      - upkeep::orphan_fragments_are_reconciled_and_full_partners_are_not_failures
       - schemas::every_generated_table_builds_and_verifies
+      - upkeep::orphan_fragments_are_reconciled_and_full_partners_are_not_failures
+      - daemon::storage_balance_follows_attach_and_manual_offer_settings
+      - exchange::failures_suspend_and_reset_trust_which_doubles_after_a_clean_period
 
   - id: node.NodeConfig
     kind: schema
@@ -769,9 +791,6 @@ pages:
     section: "§3.8"
     refs: [fs.DirectoryEntry, crypto.master-key-chain]
     verified_by:
-      - share_keys::element_key_and_derived_block_key_match_vectors
-      - share_keys::child_keys_are_wrapped_under_the_directory_key
-      - fs_structure::a_directory_key_alone_reads_its_files
       - k_block_vectors::k_block_matches_generated_vector
       - k_block_vectors::k_block_differs_per_block_index
       - k_block_vectors::k_block_differs_per_encryption_salt
@@ -780,6 +799,9 @@ pages:
       - k_block_vectors::block_frame_matches_generated_vector_and_is_65536_octets
       - k_block_vectors::block_rejects_oversized_plaintext_and_wrong_frame_size
       - k_block_vectors::block_tampering_is_rejected
+      - share_keys::element_key_and_derived_block_key_match_vectors
+      - share_keys::child_keys_are_wrapped_under_the_directory_key
+      - fs_structure::a_directory_key_alone_reads_its_files
 
   - id: crypto.k-node-self
     kind: narrative
@@ -803,6 +825,7 @@ pages:
       - k_self_vectors::k_self_derivation_is_deterministic
       - k_self_vectors::k_self_differs_per_priv_user
       - k_self_vectors::k_self_matches_generated_vector
+      - k_self_vectors::root_descriptor_opens_only_for_its_user_and_root
 
   - id: crypto.master-key-chain
     kind: narrative
@@ -869,13 +892,14 @@ pages:
     section: "§3.6"
     refs: [dispersal.IndexNode, dispersal.Stripe, dispersal.Partner, crypto.k-dispersal]
     verified_by:
-      - dispersal_engine::regroup_keeps_groups_stable_merges_and_appends
-      - dispersal_engine::only_touched_index_nodes_are_reemitted_and_publication_is_batched
       - index::branching_factor_is_measured_for_n16
       - index::one_tib_needs_three_indirection_levels
       - index::depth_grows_only_when_needed
       - index::grouping_covers_every_item_once_and_ends_in_one_root
       - index::index_node_is_sealed_per_node_salt
+      - dispersal_engine::regroup_keeps_groups_stable_merges_and_appends
+      - dispersal_engine::only_touched_index_nodes_are_reemitted_and_publication_is_batched
+      - dispersal::index_nodes_manifest_and_root_pointer_roundtrip
 
   - id: protocols.dispersion-transactionnelle
     kind: narrative
@@ -884,10 +908,8 @@ pages:
     section: "§3.7"
     refs: [dispersal.Stripe, dispersal.DispersalManifest, protocols.tombstones, protocols.index-adaptatif, deploiement.disaster-recovery, securite.integrite-autoreparation, securite.blacklist-fraude, node.PartnerAccount]
     verified_by:
-      - dispersal_db::backup_copy_is_written_on_failure_preferred_at_start_and_removed_on_success
-      - dispersal_engine::only_touched_index_nodes_are_reemitted_and_publication_is_batched
-      - dispersal_db::dispersal_state_round_trips_through_sqlite_with_removals
       - dispersion::parent_waits_for_k_plus_2_confirmations_on_every_child
+      - unsent::a_block_lost_before_dispersal_is_sent_again
       - dispersion::bottom_up_then_commit_only_after_root_confirmed
       - dispersion::journal_replay_is_idempotent
       - dispersion::orphans_are_purged_after_grace_period_only
@@ -895,6 +917,14 @@ pages:
       - dispersal_engine::node_disperses_publishes_and_data_survives_total_node_loss
       - dispersal::dispersal_entry_is_accepted_by_the_dht_and_opens_under_k_attach
       - dispersal::full_index_nodes_fit_in_one_block
+      - dispersal_engine::only_touched_index_nodes_are_reemitted_and_publication_is_batched
+      - dispersal_db::dispersal_state_round_trips_through_sqlite_with_removals
+      - dispersal_db::legacy_json_state_is_migrated_once
+      - dispersal_db::backup_copy_is_written_on_failure_preferred_at_start_and_removed_on_success
+      - dispersal::placement_orders_partners_by_xor_distance_and_ids_are_content_derived
+      - dispersal_engine::minimum_confirmations_can_be_lowered_for_local_tests_only_within_bounds
+      - dispersal_engine::identical_redispersal_is_not_tombstoned
+      - dispersal_engine::redundancy_rate_counts_placed_parity_per_stripe
 
   - id: protocols.migration-noeud
     kind: narrative
@@ -931,12 +961,19 @@ pages:
     section: "§3.3"
     refs: [protocols.echange-blocs, network.dht-directory, network.vdf-identity, securite.pos-challenges, securite.blacklist-fraude, protocols.volatilite-reparation, protocols.dispersion-transactionnelle, node.PartnerAccount, node.AttachedUser, crypto.k-attach, deploiement.packaging, protocols.suppression-dispersal, crypto.k-self]
     verified_by:
+      - inactivity::zero_means_eternal_and_the_minimum_is_180_days
+      - inactivity::auto_attached_users_follow_the_policy_and_manual_ones_are_eternal
+      - inactivity::a_stopped_node_gives_its_downtime_back
+      - inactivity::an_expired_user_is_deleted_with_its_blocks_and_fragments
       - partnering::score_combines_reliability_availability_and_speed
       - partnering::proposals_are_accepted_within_policy_and_verified_entries_only
       - partnering::users_attach_automatically_within_quota_budget_with_one_use_vdf_identities
       - partnering::geolocation_skips_private_addresses_and_dates_are_civil
       - partnering::nodes_discover_score_and_partner_then_retire_weak_partners
       - auto_attach::unattached_connector_attaches_itself_with_the_node_policy_quota
+      - exchange::offer_quota_bounds_deposits_whatever_is_hosted_in_return
+      - exchange::quota_negotiation_takes_the_smaller_promise_never_below_own_usage
+      - exchange::subnets_are_slash_24_and_slash_48
 
   - id: protocols.echange-blocs
     kind: narrative
@@ -947,10 +984,11 @@ pages:
     verified_by:
       - exchange::confirmed_commit_survives_a_crash_through_the_commit_log
       - service_lock::a_held_lock_neither_freezes_the_network_nor_goes_unreported
-      - exchange::release_and_list_blocks_roundtrip_and_are_bounded
+      - fuzz::random_and_mutated_messages_never_panic
       - release::released_blocks_refund_quota_and_are_erased_after_the_grace_period
-      - drive::released_blocks_are_never_needed_by_the_new_root
-      - explorer::explorer_creates_uploads_reads_moves_and_deletes
+      - release::released_blocks_outlive_the_history_unless_it_is_purged
+      - fuzz_requests::random_requests_never_panic_the_node
+      - exchange::a_new_device_recovers_the_root_salt_from_the_node
       - exchange::connector_proof_is_bound_to_both_peers_and_k_attach
       - exchange::rescue_session_proof_is_bound_to_the_connection
       - exchange::delegation_lets_only_the_delegate_node_read_within_the_grant_lifetime
@@ -966,6 +1004,10 @@ pages:
       - exchange::connector_writes_reads_then_rescues_from_partner_when_node_is_down
       - exchange::delegation_reaches_the_new_node_which_reads_old_fragments
       - exchange::block_source_and_replay_sink_use_the_network
+      - exchange::receipts_bind_partner_hash_and_depositor
+      - exchange::release_and_list_blocks_roundtrip_and_are_bounded
+      - exchange::node_id_is_recovered_from_the_noise_peer_id
+      - drive::released_blocks_are_never_needed_by_the_new_root
 
   - id: protocols.acces-applicatif
     kind: narrative
@@ -974,17 +1016,24 @@ pages:
     section: "§3.12"
     refs: [fs.DirectoryEntry, protocols.write-queue, protocols.espace-secours, protocols.echange-blocs]
     verified_by:
-      - folder_sync::local_file_is_stored_block_by_block
-      - folder_sync::refresh_plan_never_touches_unsaved_local_changes
-      - access_choice::web_access_needs_neither_drive_nor_folder
-      - folder_sync::changes_are_read_after_two_quiet_seconds
-      - cloud_folder::folder_shows_placeholders_hydrates_and_records_local_changes
       - access::paths_resolve_through_directories
       - access::reading_one_file_fetches_only_the_blocks_on_its_path
       - access::missing_node_block_is_served_by_the_rescue_path
       - drive::files_and_directories_survive_sync_and_are_read_back_from_the_node
       - drive::rename_delete_and_nested_edits_are_copy_on_write
       - drive::concurrent_root_change_is_a_conflict_and_keeps_local_changes
+      - folder_sync::local_file_is_stored_block_by_block
+      - folder_sync::refresh_plan_never_touches_unsaved_local_changes
+      - access_choice::web_access_needs_neither_drive_nor_folder
+      - folder_sync::changes_are_read_after_two_quiet_seconds
+      - cloud_folder::folder_shows_placeholders_hydrates_and_records_local_changes
+      - cloud_folder::a_folder_deleted_elsewhere_leaves_the_disk_and_comes_back_when_undone
+      - drive::a_whole_folder_is_removed_at_once_and_counts_as_a_new_revision
+      - access_choice::access_choice_is_validated_and_the_form_fits_the_platform
+      - access_choice::default_folder_is_never_a_missing_path
+      - access_choice::start_form_takes_everything_typed_in_one_click
+      - daemon::drive_letter_is_normalised_and_system_disk_refused
+      - node_down::requests_to_a_stopped_node_fail_fast_after_the_first_failure
 
   - id: protocols.integrite-lecture
     kind: narrative
@@ -1010,6 +1059,8 @@ pages:
       - write_queue::replay_is_strictly_ordered_and_stops_at_first_failure
       - write_queue::conflict_is_detected_and_resolved_last_writer_wins_keeping_loser
       - write_queue::merged_view_and_persistence_roundtrip
+      - drive::idle_device_follows_the_root_written_by_another_device
+      - drive::conflict_is_resolved_by_replaying_local_changes_on_the_new_root
 
   - id: protocols.quota-sync
     kind: narrative
@@ -1045,6 +1096,9 @@ pages:
       - emergency::deposits_need_a_bound_vdf_identity_and_respect_the_reserve
       - emergency::release_replay_is_refused_and_forgotten_deposits_are_purged
       - emergency::reserve_is_sized_from_the_rate_of_the_total_volume_and_rebuilt_from_storage
+      - drive::a_change_made_during_the_emergency_deposit_is_not_lost
+      - drive::a_deposited_file_is_freed_and_only_its_encrypted_blocks_stay
+      - drive::a_freed_file_can_be_edited_and_a_damaged_deposit_frees_nothing
       - emergency::deposit_fetch_and_release_against_a_real_partner
       - drive::emergency_tree_is_built_offline_and_committed_unchanged_on_return
       - drive::a_later_change_supersedes_the_emergency_tree
@@ -1063,6 +1117,8 @@ pages:
       - share::share_grant_reads_only_the_owner_blocks_until_revoked
       - shares::shared_folder_is_readable_by_the_recipient_and_read_only
       - shares::pointer_is_republished_when_the_element_changes_or_monthly
+      - fs_structure::a_directory_key_alone_reads_its_files
+      - shares::received_folder_name_survives_owner_rename
 
   - id: protocols.canal-noeud
     kind: narrative
@@ -1084,6 +1140,7 @@ pages:
       - channel::user_messages_take_4_kib_of_quota_until_pruned_or_deleted
       - channel::first_announce_key_is_pinned_and_a_later_one_is_ignored
       - channel::alert_from_the_directory_is_accepted_once_and_republished_unchanged
+      - channel::daily_message_quota_slides_over_24_hours
 
   - id: protocols.mesures-flux
     kind: narrative
@@ -1112,7 +1169,12 @@ pages:
       - usage::host_link_partner_latency_and_rescue_deposits
       - usage::prune_drops_idle_rescue_nodes_and_left_hosts
       - usage::last_report_survives_a_restart_without_histories
+      - emergency::partners_are_probed_while_the_host_is_away
       - usage::node_id_is_read_back_from_peer_id
+      - usage::clock_going_back_does_not_shift
+      - usage::sum_adds_slot_by_slot
+      - usage::series_survive_serde
+      - usage::attribution_is_scoped_to_the_task
   - id: protocols.historique-versions
     kind: narrative
     path: 04-protocols/historique-versions.md
@@ -1121,6 +1183,9 @@ pages:
     refs: [protocols.echange-blocs, crypto.k-self, protocols.write-queue, protocols.acces-applicatif, protocols.canal-noeud, network.DeviceRecord, network.UserEntryPlaintext]
     verified_by:
       - history::a_past_version_is_browsed_restored_then_purged
+      - rollback::the_whole_space_goes_back_and_a_node_rollback_is_refused
+      - exchange::attached_connector_reads_writes_and_commits_with_conflict_detection
+      - exchange::every_request_and_response_roundtrips
       - mass_change::a_mass_change_is_held_by_the_other_devices_restored_then_approved
       - mass_change::a_remote_mass_change_freezes_the_space_and_names_the_origin_device
       - mass_change::a_restore_goes_through_the_freeze_which_stays_until_lifted
@@ -1129,6 +1194,16 @@ pages:
       - mass_change::the_freeze_and_the_committing_device_survive_a_restart
       - mass_change::freeze_messages_roundtrip
       - mass_change::threshold_defaults_floors_and_merges_by_date
+      - mass_change::a_deleted_folder_counts_with_its_content_and_a_moved_one_does_not
+      - mass_change::small_batches_add_up_to_a_mass_change
+      - mass_change::batches_add_up_within_the_window
+      - mass_change::a_mass_change_is_held_while_the_node_is_away
+      - mass_change::a_mass_deletion_is_held_within_seconds_without_waiting_for_the_sync
+      - mass_change::a_held_change_is_not_sent_when_the_lock_is_only_lifted_and_can_be_undone
+      - mass_change::only_an_approval_is_announced_to_the_origin_device
+      - drive::pending_changes_are_reverted_and_new_files_are_kept
+      - mass_change::the_version_history_stays_readable_while_the_node_is_away
+      - mass_change::a_malformed_suspect_root_is_rejected
   - id: protocols.ecriture-differee
     kind: narrative
     path: 04-protocols/ecriture-differee.md
@@ -1184,6 +1259,7 @@ pages:
       - volatility::regenerated_fragments_match_originals_and_go_to_new_distinct_partners
       - volatility::surplus_is_resolved_when_the_original_partner_returns
       - upkeep::fraud_absence_and_local_corruption_are_repaired_automatically
+      - upkeep::unplaced_fragments_are_completed_at_the_next_cycle
 
   - id: protocols.tombstones
     kind: narrative
@@ -1220,8 +1296,7 @@ pages:
     section: "§4.4 (ajout post-V2)"
     refs: [deploiement.packaging, protocols.dispersion-transactionnelle]
     verified_by:
-      - dispersal_db::quick_check_reports_a_corrupt_database
-      - dispersal_db::flagged_database_is_set_aside_at_the_next_start
+      - disk_faults::a_lost_or_corrupted_database_is_rebuilt_from_the_containers
       - tests::layout_limits_and_bitmap_mapping_are_exact
       - tests::allocator_checks_containers_by_sequence_before_slot_index
       - tests::writes_fixed_sparse_container_and_persists_location
@@ -1233,6 +1308,8 @@ pages:
       - tests::validates_input_size_and_location_bitmap_on_restore
       - tests::compaction_snapshots_state_and_owner_purge_cleans_all_volumes
       - tests::allocates_slots_in_container_sequence_order
+      - dispersal_db::quick_check_reports_a_corrupt_database
+      - dispersal_db::flagged_database_is_set_aside_at_the_next_start
     refs:
       - overview.architecture
       - node.VolumeConfig
@@ -1262,6 +1339,8 @@ pages:
       - pos::timeout_follows_measured_mean_latency
       - pos::pos_messages_are_never_throttled
       - upkeep::fraud_absence_and_local_corruption_are_repaired_automatically
+      - upkeep::filler_challenges_alternate_between_partners
+      - upkeep::filler_fills_the_quota_is_checked_and_released_on_demand
 
   - id: securite.rotation-attachement
     kind: narrative
@@ -1283,10 +1362,27 @@ pages:
     section: "§5.2"
     refs: [crypto.master-key-chain, protocols.migration-noeud, protocols.espace-secours, crypto.identity-derivation, protocols.canal-noeud]
     verified_by:
+      - rotation::a_compromised_phrase_is_replaced_without_losing_files
+      - rotation::without_2fa_the_rotation_is_deferred_then_applied
+      - exchange::a_new_device_is_announced_to_the_user
+      - exchange::each_device_reports_its_last_connection
+      - exchange::users_get_a_quarter_and_partners_three_quarters_of_the_volumes
+      - exchange::probe_tells_whether_new_users_are_accepted
+      - exchange::a_scheduled_purge_is_unique_and_a_2fa_code_purges_at_once
+      - upkeep::retired_partners_can_be_rehabilitated
+      - upkeep::orphan_fragments_are_reconciled_and_full_partners_are_not_failures
+      - rotation::a_restarted_connector_is_the_same_device_for_its_node
+      - rotation::devices_are_named_merged_and_shown_in_node_messages
+      - entries::device_lists_merge_by_latest_change
+      - bootstrap::migration_pointer_is_only_proposed_never_followed
+      - recovery::node_restored_from_seed_alone_recovers_users_partners_and_every_block
+      - exchange::twofa_guards_identity_rotation_and_deferred_operations_can_be_cancelled
+      - history::a_past_version_is_browsed_restored_then_purged
+      - exchange::rotation_moves_the_account_and_revokes_the_old_identity
+      - disk_faults::blocks_change_owner_on_identity_rotation
       - incidents::user_rotation_keeps_old_blocks_readable_without_reencryption
       - incidents::node_rotation_publishes_a_pointer_signed_by_the_old_recovery_key
       - dht::migration_pointer_rules
-      - bootstrap::migration_pointer_is_followed_one_hop_only
       - phrase_proof::four_right_words_prove_the_phrase_and_consume_the_question
       - phrase_proof::four_letters_suffice_and_case_is_ignored
       - phrase_proof::one_wrong_word_fails_without_saying_which_and_redraws
@@ -1294,6 +1390,8 @@ pages:
       - phrase_proof::form_gets_one_field_per_word_and_the_positions
       - phrase_proof::a_12_word_phrase_is_asked_among_its_12_words
       - daemon::the_2fa_qr_code_needs_four_words_of_the_node_phrase
+      - code_2fa::only_plausible_codes_are_tried
+      - phrase_proof::draw_gives_four_distinct_positions_in_range
 
   - id: securite.blacklist-fraude
     kind: narrative
@@ -1305,6 +1403,7 @@ pages:
       - blacklist::fraud_destroys_all_data_of_the_partner_and_blacklists_it
       - blacklist::blacklist_is_permanent_and_survives_manifest_roundtrip
       - upkeep::fraud_absence_and_local_corruption_are_repaired_automatically
+      - dispersal_engine::blacklist_entries_can_be_removed
 
   - id: securite.integrite-autoreparation
     kind: narrative
@@ -1317,6 +1416,13 @@ pages:
       - self_repair::repair_replaces_corrupted_copy_only_with_a_block_matching_its_hash
       - self_repair::scrubbing_detects_corruption_and_flags_failing_volumes
       - upkeep::fraud_absence_and_local_corruption_are_repaired_automatically
+      - maintenance::a_deleted_volume_is_rebuilt_from_the_network
+      - maintenance::a_partner_in_maintenance_is_not_penalised
+      - exchange::a_partner_maintenance_is_tolerated_once_a_week_for_a_day
+      - maintenance::a_burst_of_corrupted_blocks_triggers_a_full_repair
+      - disk_faults::an_unplugged_disk_is_reported_without_forgetting_its_blocks
+      - disk_faults::a_deleted_volume_folder_does_not_prevent_startup
+      - disk_faults::a_corrupted_block_raises_a_replace_the_disk_alert
 
   - id: securite.audit-dispersion
     kind: narrative
@@ -1358,15 +1464,16 @@ pages:
     section: "§7.1"
     refs: [crypto.k-self, crypto.k-node-self, crypto.master-key-chain, protocols.stockage-physique, crypto.identity-derivation]
     verified_by:
-      - restore::node_restores_snapshot_pointer_and_user_keys_from_seed_alone
       - bootstrap::cold_path_resolves_current_node_from_seed_alone
-      - incidents::user_rotation_keeps_old_blocks_readable_without_reencryption
       - migration::new_node_rebuilds_from_parity_and_signs_with_its_own_key
       - publish::user_entry_is_published_on_new_roots_and_restores_a_new_device
       - recovery::node_restored_from_seed_alone_recovers_users_partners_and_every_block
       - snapshot::snapshot_spans_the_k_blocks_and_needs_the_node_key_and_salt
       - snapshot::pointer_travels_encrypted_in_the_node_entry
       - k_node_self_vectors::snapshot_keys_are_separated_by_salt_index_and_from_k_node_self
+      - snapshot::manifest_roundtrips_users_partners_allowance_and_blacklist
+      - recovery::restore_state_freezes_until_the_snapshot_is_handled
+      - files_missing::a_root_unknown_to_the_node_is_not_committed
 
   - id: deploiement.formats-serialisation
     kind: narrative
@@ -1385,6 +1492,66 @@ pages:
     title: "Packaging & Interface (Dashboards)"
     section: "§7.3"
     refs: [protocols.write-queue, protocols.espace-secours, securite.blacklist-fraude, protocols.acces-applicatif, protocols.mesures-flux]
+    verified_by:
+      - clock_guard::a_jump_of_more_than_a_day_is_detected
+      - identities::an_identity_can_be_unmounted_and_mounted_again
+      - vault::a_passphrase_vault_locks_unlocks_rewrites_and_returns_to_plain
+      - admin::a_locked_node_only_accepts_its_passphrase_with_limited_tries
+      - alerts::an_alert_is_sent_when_it_appears_and_again_if_it_comes_back
+      - alerts::the_webhook_receives_the_alert_as_json
+      - alerts::a_bad_smtp_configuration_is_reported
+      - clock_guard::a_frozen_clock_deletes_nothing_until_confirmed
+      - local_api::binding_must_be_loopback_ipv4
+      - local_api::token_is_handed_over_in_the_url_fragment
+      - local_api::http_requests_require_bearer_token_host_and_matching_origin
+      - local_api::websocket_checks_handshake_then_first_message_token
+      - daemon::node_starts_serves_a_guarded_dashboard_and_persists_its_state
+      - daemon::critical_actions_need_the_node_2fa_or_wait_72_hours
+      - daemon::saved_state_roundtrips_users_partners_and_addresses
+      - daemon::connector_watches_its_node_keeps_a_rescue_grant_and_serves_its_dashboard
+      - lan::local_node_is_found_by_mdns_and_confirmed_by_probe
+      - assets::every_page_serves_the_scripts_of_its_index_including_the_translation
+      - block_cache::reads_keep_only_raw_encrypted_blocks_and_decrypt_just_the_range
+      - block_cache::the_cache_is_bounded_and_never_evicts_kept_or_directory_blocks
+      - block_cache::a_new_cache_path_takes_the_protected_blocks_and_leaves_other_files_alone
+      - block_cache::the_old_decrypted_cache_is_wiped_and_directory_blocks_are_taken_over
+      - local_storage::old_configurations_are_deleted_unless_they_hold_unsent_changes
+      - identities::the_origin_identity_is_moved_into_identites_1
+      - sync_flood::importing_many_files_never_deadlocks_the_connector
+      - drive::presealed_content_is_reused_and_superseded_content_released
+      - daemon::partners_stay_online_in_the_dashboard_during_a_cycle
+      - contacts::own_identifier_is_never_a_contact
+      - console_lang::console_texts_are_english_by_default_and_follow_the_lang_option
+      - app_lang::app_language_comes_from_the_option_then_the_file_then_the_first_launch_dialog
+      - app_lang::dashboard_default_is_the_wizard_choice_else_the_app_language
+      - free_dispersed::a_file_is_freed_only_when_every_block_has_two_copies
+      - free_dispersed::a_received_file_is_freed_while_its_encrypted_copy_stays_here
+      - console_lang::node_console_is_english_by_default_and_follows_the_lang_option
+      - console_lang::node_dashboard_defaults_to_english
+      - i18n::known_texts_become_english_keys_with_their_parameters
+      - i18n::keyed_texts_render_back_to_french
+      - i18n::units_dated_events_and_map_kinds
+      - i18n::journal_is_english
+      - i18n::texts_are_rendered_in_the_chosen_language_english_by_default
+      - i18n::lang_option_is_taken_from_the_arguments
+      - local_fs::browse_lists_folders_creates_one_and_reports_space
+      - vault::the_system_store_keeps_the_phrase
+      - daemon::mnemonic_is_validated_and_generated_phrases_are_usable
+      - daemon::settings_apply_edits_file
+      - daemon::listen_setting_is_single_and_old_files_still_load
+      - dashboard_keep::token_and_port_are_kept_across_restarts
+      - rir::country_is_found_from_registry_ranges
+      - rir::map_falls_back_to_the_country_without_dbip
+      - daemon::user_identity_comes_from_the_recovery_phrase
+      - daemon::stale_folders_spares_folders_in_use
+      - daemon::a_new_identity_explains_its_setup_steps
+      - dashboard_shared::node_and_connector_dashboards_are_identical
+      - explorer::explorer_creates_uploads_reads_moves_and_deletes
+      - identities::identities_are_listed_added_and_set_aside
+      - identities::archived_identities_are_restored_or_purged
+      - identities::icon_follows_the_worst_identity
+      - identities::each_identity_gets_its_own_synced_folder
+      - journal::old_log_lines_are_purged_and_the_retention_is_configurable
 
 
   - id: deploiement.pseudos
@@ -1406,7 +1573,9 @@ pages:
     title: "Contacts Synchronisés"
     section: "§3.11"
     refs: [network.UserEntryPlaintext, network.ContactRecord, network.dht-directory, crypto.k-self, deploiement.pseudos, deploiement.packaging, protocols.partage]
-    verified_by: []
+    verified_by:
+      - contacts::contacts_are_added_edited_resolved_and_removed
+      - contacts::own_identifier_is_never_a_contact
   - id: deploiement.appairage-admin
     kind: narrative
     path: 07-deploiement/appairage-admin.md
@@ -1425,6 +1594,7 @@ pages:
       - appairage::a_temporary_node_is_configured_remotely_with_its_pairing_code
       - appairage::a_configured_node_is_administered_with_the_totp_code_only
       - daemon::fixing_the_identity_enables_upnp_and_keeps_mdns
+      - appairage::the_remote_dashboard_keeps_the_world_map
 
   # ------------------------------------------------------------ agilité crypto
   - id: agilite.kem-vs-nike
