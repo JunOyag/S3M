@@ -1087,7 +1087,8 @@ tests `restore::` et `incidents::` de `deploiement.disaster-recovery`.
 ## Banc de bout en bout — Campagne du 2026-12-09 verte avec des correctifs non intégrés
 
 **Constat** (2026-12-16) : la campagne `tests/integration` du 2026-12-09
-(`resultats/20261209-223543`, 84 cas sur 84 PASS) a été menée avec
+(`resultats/20261209-223543`, 88 cas sur 88 PASS ; le « 84/84 » du
+commit `1b6a93f` porte sur les 13 scénarios d'avant `rotation_attachement`) a été menée avec
 `tests/integration/correctifs-proposes.patch` (message du commit `1b6a93f` :
 « 84/84 verts avec correctifs-proposes.patch »). Ce correctif n'est pas dans
 `main` : `git apply --check` l'accepte encore pour `connector/src/audit.rs`,
