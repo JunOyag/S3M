@@ -23,6 +23,9 @@ Encore ouvertes :
 
 1. **`network.reseaux` — PeerId du Nœud d'amorçage testnet** : `PeerId`
    mainnet encore à fournir (fourni plus tard par l'utilisateur, 2026-12-16).
+2. **`protocols.migration-noeud` — Changement de Nœud sans aucune donnée
+   récupérable** : comment et quand conclure, et que dire à l'Utilisateur
+   (2026-12-16).
 
 Format d'entrée :
 
@@ -1170,3 +1173,55 @@ l'utilisateur, branche `fix/montage-lecteur-erreurs` fusionnée dans `main` le 2
 (texte du catalogue avec marche à suivre ; code hexadécimal pour un code
 inconnu ; jamais le message système). `cargo test --features tray` :
 165 réussis, 0 échec.
+
+## protocols.migration-noeud — Changement de Nœud sans aucune donnée récupérable
+
+**Constat** (2026-12-16, scénario `tests/integration/scenarios/migration_lost_old_node.py`,
+exécutions `resultats/20261216-223805`, `-225638`, `-231447` ; banc Docker,
+un seul hôte) : fichiers écrits et dispersés, puis l'ancien Nœud et les 14
+partenaires qui gardaient la parité sont détruits ; « Changer de Nœud » vers
+un Nœud existant (`node-host-2`, qui ne gardait qu'un fragment par stripe,
+moins que k). Observé :
+
+1. Nouveau Nœud : l'ancien Nœud ne répond pas, la reconstruction depuis le
+   catalogue échoue (aucun partenaire), mais l'état passe à `Complete`
+   « 0 block(s), 0 from the old node, 0 rebuilt, 0 missing »
+   (`node/src/migration.rs`, `Incoming::progress` : les blocs attendus ne
+   viennent que de l'ancien Nœud et du catalogue, tous deux muets). La
+   reconstruction est relancée à chaque passe (≈ 1 min), sans fin.
+2. Connecteur : passe à la bascule (`Switching`), puis reste 15 min sur
+   « arborescence illisible sur cet appareil : vérification reportée »
+   (`switch_to_new_node` ne peut parcourir la version courante : ses blocs
+   ne sont plus nulle part), même cache de l'appareil non vidé. La page
+   affiche « Bascule vers … : vérification de chaque fichier ». 2 exécutions
+   sur 2.
+3. Annulation acceptée, mais la page ne se libère pas (10 min) :
+   l'annulation chez l'ancien Nœud et le renouvellement de la clé
+   d'attachement attendent un Nœud détruit (`cancel_requested`,
+   `rotation_due`) ; « Effacer » répond « migration pas encore terminée »,
+   donc aucun nouvel essai n'est possible. L'erreur affichée contient le
+   texte réseau brut de libp2p (« Failed to negotiate transport
+   protocol(s) … No route to host »).
+
+Lecture du code (non exécutée) : si l'entrée `DispersalManifest` a disparu
+de l'annuaire, le Connecteur ne peut pas confier le catalogue et réessaie à
+chaque tour ; la migration reste « en transfert ».
+
+**Question** :
+- Quand conclure qu'il n'y a rien à reprendre (ancien Nœud injoignable et
+  reconstruction impossible : après combien de passes ou de temps) ?
+  Le nouveau Nœud doit-il rendre `Failed` plutôt que `Complete` à 0 bloc ?
+- Que fait alors le Connecteur : échec annoncé et identité gardée sur
+  l'ancien Nœud (détruit), ou bascule sur le nouveau Nœud avec un espace
+  vide après confirmation explicite de l'Utilisateur (perte acceptée) ?
+- Une annulation peut-elle se conclure sans l'accord d'un ancien Nœud
+  durablement injoignable (et la rotation de la clé d'attachement, qui en
+  dépend aussi) ?
+- Message à l'Utilisateur : textes du catalogue, jamais l'erreur réseau
+  brute.
+
+**Impact si non résolu** : un Utilisateur dont le Nœud et tous les
+partenaires ont disparu reste bloqué sans fin, sans message clair, et ne
+peut ni rejoindre un autre Nœud par cette page ni retenter.
+
+**Résolution** :
