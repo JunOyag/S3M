@@ -342,9 +342,10 @@ blocs, par exemple « 320 Mio (5 120 blocs) ».
   publics.
 - **Connecteur** : **binaire Rust natif**, indépendant du Nœud (peut
   tourner sur une machine distincte). Le moteur (cryptographie, système de
-  fichiers, DHT) est entièrement en Rust. **TypeScript ne concerne que
-  l'interface** : le dashboard est un ensemble de fichiers statiques servis
-  par le binaire ; aucun runtime JavaScript n'est requis à l'exécution. Le
+  fichiers, DHT) est entièrement en Rust. **HTML et JavaScript ne
+  concernent que l'interface**, sans étape de build (arbitrage du
+  2026-11-20, `impl/SPEC_GAPS.md` « Assemblage des exécutables ») : le
+  dashboard est un ensemble de fichiers statiques servis par le binaire ; aucun runtime JavaScript n'est requis à l'exécution. Le
   lecteur monté ([`protocols.acces-applicatif`](../04-protocols/acces-applicatif.md))
   nécessite WinFsp ou FUSE ; sans eux, le [mode dossier](../04-protocols/acces-applicatif.md#mode-dossier)
   ne demande rien à installer. Sous Windows, l'assistant propose le mode
