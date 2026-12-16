@@ -37,6 +37,7 @@ pub mod partner_watch;
 pub mod publish;
 pub mod remote;
 pub mod rescue;
+pub mod mount_errors;
 pub mod setup;
 pub mod share_ops;
 pub mod shares;

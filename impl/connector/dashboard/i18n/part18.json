@@ -48,5 +48,6 @@
 ["history.read_at", "liste relevée", "list read", "목록 확인"],
 ["history.row_offline", "Lisible au retour de votre Nœud", "Readable when your Node is back", "노드가 돌아오면 읽을 수 있음"],
 ["label.reading_in_progress", "lecture en cours…", "reading…", "읽는 중…"],
-["label.computing_one_minute", "calcul en cours (≈ 1 min)", "computing (≈ 1 min)", "계산 중 (약 1분)"]
+["label.computing_one_minute", "calcul en cours (≈ 1 min)", "computing (≈ 1 min)", "계산 중 (약 1분)"],
+["label.winfsp_missing_drive_cannot_be_mounted", "WinFsp n'est pas installé sur cet ordinateur : sans lui, le lecteur ne peut pas être monté. Son installation demande une fois un compte administrateur (winget install WinFsp.WinFsp, ou https://winfsp.dev), puis relancez S3m.", "WinFsp is not installed on this computer: without it, the drive cannot be mounted. Installing it requires an administrator account once (winget install WinFsp.WinFsp, or https://winfsp.dev), then restart S3m.", "이 컴퓨터에 WinFsp가 설치되어 있지 않습니다. WinFsp 없이는 드라이브를 마운트할 수 없습니다. 설치에는 한 번 관리자 계정이 필요합니다(winget install WinFsp.WinFsp 또는 https://winfsp.dev). 그런 다음 S3m을 다시 시작하세요."]
 ]

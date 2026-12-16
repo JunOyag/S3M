@@ -59,8 +59,10 @@ async fn the_whole_space_goes_back_and_a_node_rollback_is_refused() {
         api_port: 0,
         q_max_bytes: DEFAULT_Q_MAX_BYTES,
         watch_interval_s: 3600,
-        mount_point: Some("Z:".into()),
-        access: Some("lecteur".into()),
+        // Accès web : espace ouvert sans lecteur monté (un vrai montage
+        // entrerait en collision entre tests parallèles, 0xD0000035).
+        mount_point: None,
+        access: Some("web".into()),
         folder: None,
         dht_bootstrap: vec![],
         auto_attach: true,

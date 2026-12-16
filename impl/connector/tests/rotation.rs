@@ -27,7 +27,7 @@ fn write_config(dir: &Path, addr: &str, salt: &str) -> std::path::PathBuf {
             "seed_file": "user.seed", "identity_index": 0, "data_dir": "data",
             "node": { "addr": addr, "node_id": hex::encode(pk(&NODE)), "salt": salt },
             "api_port": 0, "q_max_bytes": DEFAULT_Q_MAX_BYTES, "watch_interval_s": 3600,
-            "mount_point": "Z:", "access": "lecteur", "dht_bootstrap": [],
+            "access": "web", "dht_bootstrap": [],
             "auto_attach": true, "emergency_write": false, "n_secours": 4,
             "free_after_days": 0, "keep_offline": []
         }))
