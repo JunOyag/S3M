@@ -361,6 +361,46 @@ Non couvert par le banc : lecteur WinFsp et dossier synchronisé,
 application de barre des tâches, navigateur, NAT réel et relais, saut
 d'horloge, longue durée et gros volumes (`INTEGRATION_TEST_MANIFEST.md`).
 
+### Campagne rejouée le 2026-12-16 (`main` + correctif intégré)
+
+Correctif intégré sur la branche `fix/correctifs-campagne-e2e` (`0de706e`,
+`b090768`, banc `e77052a`), **non fusionnée dans `main`**. Images construites
+depuis cette branche (`s3m-e2e:correctifs`) ; `main` seul : image
+`s3m-e2e:main`. Preuve locale seulement (`tests/integration/resultats/`).
+
+| Exécution | Code | Périmètre | Résultat |
+|---|---|---|---|
+| `20261216-164749` | `main` + correctif | campagne complète | 11 scénarios sur 14 : ROT-01 FAIL (« explorer_read → 400 introuvable »), FIC-00 ERREUR (banc), IND-01 FAIL (banc) |
+| `20261216-180808` | `main` + correctif, banc `fichiers.py` corrigé | `compte`, `fichiers`, IND | `compte` 10/10, `fichiers` 10/10, IND 1/5 |
+| `20261216-182634` | `main` seul | IND | 4/5 : **IND-04 FAIL** (« modifications envoyées au Nœud », délai 300 s) |
+| `20261216-184036` | `main` + correctif sans la lecture parallèle de `rescue.rs` (diagnostic) | IND | 1/5 : même échec d'IND-01 qu'avec le correctif complet |
+| `20261216-184449` | `main` + correctif, banc IND corrigé | IND | 5/5 |
+| `20261216-184900` | `main` + correctif, banc corrigé (`e77052a`) | campagne complète | **13 scénarios sur 14** ; ABS-03 FAIL (« lecture possible par les partenaires restants », délai 400 s) |
+| `20261216-201756`, `20261216-202658` | idem, plus une attente « catalogue réparé republié » en fin d'ABS-02 (retirée ensuite) | `partner_offline_timeout` | 4/4 deux fois ; l'attente était déjà satisfaite (0 s) |
+
+Défauts trouvés, tous du banc et non du produit :
+
+- **FIC-00** : clés « total (octets) » et « utilisé (octets) » renommées en
+  « … (octets, blocs) » par `53d5fe9` (2026-12-11) ; banc mis à jour.
+- **IND-01** : le témoin `/b.txt` pouvait rester en copie locale non
+  dispersée, donc lisible tout de suite ; le test n'attendait plus que le
+  Connecteur ait sondé les partenaires, et `/a.bin` était refusé. Témoin
+  remplacé par `/a.bin`. Comportement du produit, aussi sur `main` : juste
+  après la perte du Nœud, un fichier absent de l'appareil est refusé
+  jusqu'au premier sondage des partenaires (quelques secondes).
+
+Non résolus :
+
+- **ROT-01** : un échec (« introuvable ») sur `164749`, puis `compte` 10/10
+  sur `180808` ; déjà intermittent avant (10/11). Cause non établie.
+- **ABS-03** : intermittent avant le correctif (6/8) comme après (1 échec,
+  puis 2 réussites). Hypothèse examinée et non confirmée : catalogue réparé
+  pas encore republié au gel du Nœud. Cause non établie.
+
+Conclusion : le correctif est nécessaire (IND-04 échoue sans lui) ; avec
+lui et le banc à jour, 13 scénarios sur 14 en une campagne, le 14ᵉ étant
+intermittent. Aucun de ces essais ne vaut pour un réseau réel.
+
 ### Tests unitaires et d'intégration au 2026-12-16 (`cargo test`, Windows)
 
 | Crate | Features | Réussis | Échoués | Ignorés |
@@ -380,6 +420,12 @@ d'horloge, longue durée et gros volumes (`INTEGRATION_TEST_MANIFEST.md`).
 `rotation::devices_are_named_merged_and_shown_in_node_messages` — texte
 système Windows « Nom d'objet déjà existant. (0xD0000035) » en transit
 (SPEC_GAPS « deploiement.packaging — Texte système Windows en transit »).
+
+Cause établie le même jour : montages réels et parallèles de `Z:` par les
+tests (0xD0000035 = `STATUS_OBJECT_NAME_COLLISION`). Après les correctifs de
+la branche `fix/montage-lecteur-erreurs` (non fusionnée) : `impl/connector`
+163 réussis sans feature, 165 réussis et 0 échec avec `tray` ;
+`impl/protocol` 114 réussis.
 
 ## 10. Parcours débutant (mode simple)
 
