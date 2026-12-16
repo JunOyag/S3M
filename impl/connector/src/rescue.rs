@@ -8,6 +8,7 @@
 //! secours. Lecture seule ; l'index est gardé quelques minutes, les blocs
 //! des derniers stripes reconstruits aussi.
 
+use futures::StreamExt;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, Weak};
@@ -90,6 +91,9 @@ fn desc_addr(p: &PartnerDesc) -> Option<Multiaddr> {
     m.push(Protocol::P2p(peer_of(&p.node_id)?));
     Some(m)
 }
+
+/// Fragments demandés en même temps pour un stripe.
+const PARALLEL_FETCH: usize = 6;
 
 impl Rescue {
     /// Échec récent : lecture de secours suspendue.
@@ -321,29 +325,46 @@ impl Rescue {
         if keeper.grant.is_none() {
             return Err("pas d'autorisation de secours (jamais obtenue du Nœud)".into());
         }
+        // Plusieurs demandes à la fois : un partenaire absent ne retarde pas
+        // les autres (la lecture entière a un délai, `RESCUE_TIMEOUT`).
+        let keeper_ref = &*keeper;
+        let mut wanted = Vec::new();
         for b in s.blocks.iter().filter(|b| b.index as usize >= k) {
-            if have >= k {
-                break;
-            }
             let Some(p) = table.iter().find(|p| p.partner_id == b.partner_id) else {
                 continue;
             };
-            let Some(addr) = self.addr(sh, p).await else {
-                continue;
-            };
-            let fetched = tokio::time::timeout(
-                std::time::Duration::from_secs(10),
-                keeper.fetch_fragment(sh.session.client(), addr, &b.hash),
-            )
-            .await;
-            if let Ok(Ok(d)) = fetched {
-                if hash_sha256(&d) == b.hash && (b.index as usize) < shards.len() {
-                    shards[b.index as usize] = Some(d);
-                    have += 1;
+            wanted.push(async move {
+                let addr = self.addr(sh, p).await?;
+                let fetched = tokio::time::timeout(
+                    std::time::Duration::from_secs(10),
+                    keeper_ref.fetch_fragment(sh.session.client(), addr, &b.hash),
+                )
+                .await;
+                match fetched {
+                    Ok(Ok(d)) if hash_sha256(&d) == b.hash => Some((b.index as usize, d)),
+                    Ok(Ok(_)) => None,
+                    _ => {
+                        // Adresse peut-être périmée : relue au prochain essai.
+                        self.addrs.lock().unwrap().remove(&p.node_id);
+                        None
+                    }
                 }
-            } else {
-                // Adresse peut-être périmée : relue au prochain essai.
-                self.addrs.lock().unwrap().remove(&p.node_id);
+            });
+        }
+        if have >= k {
+            wanted.clear();
+        }
+        {
+            let mut got = std::pin::pin!(futures::stream::iter(wanted).buffer_unordered(PARALLEL_FETCH));
+            while let Some(r) = got.next().await {
+                if let Some((i, d)) = r.filter(|(i, _)| *i < k * (1 + COEF)) {
+                    if shards[i].replace(d).is_none() {
+                        have += 1;
+                    }
+                }
+                if have >= k {
+                    break;
+                }
             }
         }
         drop(keeper);

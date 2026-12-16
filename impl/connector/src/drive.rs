@@ -34,6 +34,11 @@ const NO_ROOT: BlockHash = [0; 32];
 
 /// Accès aux blocs et à la racine chez le Nœud.
 pub trait BlockIo: Send + Sync {
+    /// Bloc absent ou altéré chez le Nœud : reconstruit depuis la parité des
+    /// partenaires (`protocols.integrite-lecture`).
+    fn reconstruct(&self, _: &BlockHash) -> Option<Vec<u8>> {
+        None
+    }
     fn get(&self, hash: &BlockHash) -> Option<Vec<u8>>;
     fn put(&self, hash: &BlockHash, frame: Vec<u8>) -> Result<(), String>;
     /// `Ok(None)` : validée ; `Ok(Some(courante))` : conflit.
@@ -68,8 +73,15 @@ impl BlockSource for Source<'_> {
         }
         Some(b)
     }
-    fn reconstruct(&self, _: &BlockHash) -> Option<Vec<u8>> {
-        None
+    fn reconstruct(&self, hash: &BlockHash) -> Option<Vec<u8>> {
+        let b = self.0.reconstruct(hash)?;
+        if s3m_core::symmetric_suite::hash_sha256(&b) != *hash {
+            return None;
+        }
+        if let Some((cache, kind)) = self.1 {
+            cache.put(hash, &b, kind);
+        }
+        Some(b)
     }
 }
 
