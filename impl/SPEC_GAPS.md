@@ -9,16 +9,19 @@ improvisation silencieuse.
 
 Liste tenue à jour à chaque arbitrage ; le détail est dans l'entrée citée.
 
-1. **Modules testés mais jamais appelés par les binaires** (2026-12-16) :
-   faut-il brancher, réécrire les tests sur le chemin réel, ou supprimer ?
-2. **Campagne de bout en bout du 2026-12-09 : correctifs non intégrés**
-   (2026-12-16) : intégrer `tests/integration/correctifs-proposes.patch` ?
-3. **Texte système Windows en transit avec la feature `tray`**
-   (2026-12-16) : quatre tests du Connecteur échouent.
-4. **`network.reseaux` — PeerId du Nœud d'amorçage testnet** : `PeerId`
-   mainnet encore à fournir (résolution partielle).
-5. **`network.reseaux` — Protocoles libp2p standard sur QUIC** : fenêtre
-   avant Identify, ou filtrage en amont ?
+Arbitrés le 2026-12-16, travail à faire (tâches de code distinctes) :
+**Modules testés mais jamais appelés par les binaires** (à implémenter et
+tester) ; **Campagne de bout en bout du 2026-12-09 : correctifs non
+intégrés** (à intégrer, puis campagne rejouée) ; **Texte système Windows en
+transit** (à investiguer).
+
+Encore ouvertes :
+
+1. **`network.reseaux` — PeerId du Nœud d'amorçage testnet** : `PeerId`
+   mainnet encore à fournir (fourni plus tard par l'utilisateur, 2026-12-16).
+2. **`network.reseaux` — Protocoles libp2p standard sur QUIC** : fenêtre
+   avant Identify, ou filtrage en amont ? (explication demandée par
+   l'utilisateur le 2026-12-16)
 
 Format d'entrée :
 
@@ -820,6 +823,8 @@ adresse `bootstrap` dans la configuration.
 `12D3KooWCtudj9sVgBHZg3hgxh3qvAnEKojWLurU87ELeMBANL4Q` (Nœud relancé sur
 testnet), inscrit dans `boot_testnet.rs`. Mainnet : `PeerId` encore à fournir
 (l'ancien `12D3KooWR7WE…` date d'avant le marquage des réseaux).
+**Mise à jour** (utilisateur, 2026-12-16) : le `PeerId` mainnet sera fourni
+plus tard.
 
 ## network.reseaux — Protocoles libp2p standard sur QUIC
 
@@ -1082,7 +1087,12 @@ de migration signé par l'ancienne clé de récupération
 en `in_progress` (arbitrage de l'utilisateur, 2026-12-16), et retire les
 tests `restore::` et `incidents::` de `deploiement.disaster-recovery`.
 
-**Résolution** :
+**Résolution** (utilisateur, 2026-12-16) : « à implémenter et tester » —
+les comportements de ces modules doivent être réellement assurés par les
+binaires et testés sur ce chemin (invariants de dispersion dans
+`dispersal_engine.rs`, réparation et scrubbing, restauration, émission du
+pointeur de migration signé), une tâche de code par id. Statuts inchangés
+(`in_progress`) jusque-là.
 
 ## Banc de bout en bout — Campagne du 2026-12-09 verte avec des correctifs non intégrés
 
@@ -1105,7 +1115,9 @@ la campagne sur `main` ?
 **Impact si non résolu** : les résultats verts de la campagne ne valent que
 pour `main` + correctif ; `impl/CAHIER_DE_TESTS.md` les présente ainsi.
 
-**Résolution** :
+**Résolution** (utilisateur, 2026-12-16) : intégrer le correctif dans `main`
+(tâche de code distincte), puis rejouer la campagne sur `main` et consigner
+le résultat dans `impl/CAHIER_DE_TESTS.md`.
 
 ## deploiement.packaging — Texte système Windows en transit (feature `tray`)
 
@@ -1127,4 +1139,6 @@ code d'erreur ?), et la collision de nom est-elle un défaut du Connecteur ?
 **Impact si non résolu** : contournable ; texte non traduit affiché à
 l'Utilisateur, tests `tray` rouges.
 
-**Résolution** :
+**Résolution** (utilisateur, 2026-12-16) : à investiguer (cause de la
+collision de nom, puis traduction des erreurs système) avant toute
+décision.
