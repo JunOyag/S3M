@@ -17,6 +17,7 @@ use winfsp::host::{FileSystemHost, FineGuard, VolumeParams};
 use winfsp::{FspError, U16CStr};
 
 use crate::drive::{Drive, DriveError, Meta};
+use crate::mount_errors;
 
 const STATUS_END_OF_FILE: i32 = 0xC000_0011_u32 as i32;
 /// Fichier hors ligne (Nœud injoignable, contenu absent de l'appareil).
@@ -463,15 +464,9 @@ pub fn mount(fs: DriveFs, mount_point: &str) -> Result<FileSystemHost<DriveFs>, 
     }
     let _init = winfsp::winfsp_init().map_err(|e| {
         if installed {
-            format!(
-                "WinFsp est installé mais inutilisable ({e}) : redémarrez l'ordinateur, \
-                 sinon réinstallez WinFsp avec un compte administrateur"
-            )
+            mount_errors::winfsp_unusable(fsp_code(&e))
         } else {
-            "WinFsp n'est pas installé sur cet ordinateur : sans lui, le lecteur ne peut \
-             pas être monté. Son installation demande une fois un compte administrateur \
-             (winget install WinFsp.WinFsp, ou https://winfsp.dev), puis relancez S3m."
-                .to_string()
+            mount_errors::WINFSP_MISSING.to_string()
         }
     })?;
     let mut params = VolumeParams::new();
@@ -486,9 +481,24 @@ pub fn mount(fs: DriveFs, mount_point: &str) -> Result<FileSystemHost<DriveFs>, 
         .sectors_per_allocation_unit(1)
         .max_component_length(255)
         .file_info_timeout(1000);
-    let mut host =
-        FileSystemHost::<DriveFs, FineGuard>::new(params, fs).map_err(|e| e.to_string())?;
-    host.mount(mount_point).map_err(|e| e.to_string())?;
-    host.start().map_err(|e| e.to_string())?;
+    // Jamais le message système (langue de Windows) : texte du catalogue
+    // et code (`mount_errors`).
+    let mut host = FileSystemHost::<DriveFs, FineGuard>::new(params, fs)
+        .map_err(|e| mount_errors::mount_failed(e.code().0 as u32, mount_point))?;
+    host.mount(mount_point)
+        .map_err(|e| mount_errors::mount_failed(e.code().0 as u32, mount_point))?;
+    host.start()
+        .map_err(|e| mount_errors::mount_failed(e.code().0 as u32, mount_point))?;
     Ok(host)
+}
+
+/// Code Windows d'une erreur WinFsp.
+fn fsp_code(e: &FspError) -> u32 {
+    match e {
+        FspError::HRESULT(c) | FspError::NTSTATUS(c) => *c as u32,
+        // `HRESULT_FROM_WIN32`.
+        FspError::WIN32(c) => 0x8007_0000 | (c & 0xFFFF),
+        // E/S Rust, ou variante ajoutée par la crate : code inconnu.
+        _ => 0,
+    }
 }
