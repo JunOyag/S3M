@@ -11,11 +11,13 @@ Liste tenue à jour à chaque arbitrage ; le détail est dans l'entrée citée.
 
 Arbitrés le 2026-12-16, travail à faire (tâches de code distinctes) :
 **Modules testés mais jamais appelés par les binaires** (à implémenter et
-tester) ; **Campagne de bout en bout du 2026-12-09 : correctifs non
-intégrés** (intégré et rejoué, branche non fusionnée ; ABS-03 intermittent) ;
-**Texte système Windows en transit** (cause trouvée, corrigé sur une branche
-non fusionnée) ; **`network.reseaux` — Protocoles libp2p standard
-sur QUIC** (règle actuelle gardée, test à écrire).
+tester) ; **`network.reseaux` — Protocoles libp2p standard sur QUIC** (règle
+actuelle gardée, test à écrire).
+
+Arbitrés le 2026-12-16 et faits (fusionnés dans `main` le même jour) :
+**Campagne de bout en bout du 2026-12-09 : correctifs non intégrés**
+(`b9b8957` ; campagne rejouée, ABS-03 et ROT-01 intermittents) ; **Texte
+système Windows en transit** (`9073710`).
 
 Encore ouvertes :
 
@@ -1126,7 +1128,7 @@ le résultat dans `impl/CAHIER_DE_TESTS.md`.
 
 **Suite** (2026-12-16) : correctif intégré sur la branche
 `fix/correctifs-campagne-e2e` (commits `0de706e` Connecteur, `b090768`
-Nœud, `e77052a` banc), non fusionnée dans `main`. Campagne rejouée sur
+Nœud, `e77052a` banc), fusionnée dans `main` le 2026-12-16 (`b9b8957`). Campagne rejouée sur
 `main` + ce correctif : 13 scénarios sur 14 PASS, détail et défauts du banc
 corrigés dans `impl/CAHIER_DE_TESTS.md` (section « Campagne rejouée le
 2026-12-16 »). Sans le correctif, IND-04 échoue (« modifications envoyées
@@ -1163,7 +1165,7 @@ binaire montaient réellement `Z:` en parallèle, d'où
 `STATUS_OBJECT_NAME_COLLISION` (0xD0000035) ; avec `--test-threads=1` ils
 passent. Défaut du produit associé : l'erreur de montage était le message
 système de Windows, rangé tel quel dans l'état. Correctifs approuvés par
-l'utilisateur, sur la branche `fix/montage-lecteur-erreurs` (non fusionnée) :
+l'utilisateur, branche `fix/montage-lecteur-erreurs` fusionnée dans `main` le 2026-12-16 (`9073710`) :
 `7aca04a` (tests en accès web, rien de monté), `ed136a7` et `ad9440a`
 (texte du catalogue avec marche à suivre ; code hexadécimal pour un code
 inconnu ; jamais le message système). `cargo test --features tray` :
