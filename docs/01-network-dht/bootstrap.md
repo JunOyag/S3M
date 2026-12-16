@@ -15,8 +15,9 @@ Nœuds d'amorçage fournie par sa configuration**, complétée par la liste
 de confiance du réseau inscrite dans le code
 ([`network.reseaux`](reseaux.md#amorcage), ajout du 2026-11-30). La traversée de NAT
 (Rendezvous / STUN / TURN) est une fonctionnalité séparée
-([`network.traversee-nat`](traversee-nat.md), ajoutée le 2026-11-20), à spécifier plus
-tard (arbitrage du 2026-11-19, `impl/SPEC_GAPS.md`).
+([`network.traversee-nat`](traversee-nat.md), ajoutée le 2026-11-20). L'arbitrage du
+2026-11-19 (`impl/SPEC_GAPS.md`) la renvoyait à plus tard ; elle est
+spécifiée depuis dans sa propre page (mise à jour du 2026-12-16).
 
 ## Découverte sur le réseau local {: #reseau-local }
 
