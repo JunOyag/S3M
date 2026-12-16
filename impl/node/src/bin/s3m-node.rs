@@ -84,6 +84,7 @@ fn init(dir: &Path, identity: bool) -> Result<(), Box<dyn std::error::Error>> {
         // Identité neuve : la phrase reste dans node.seed (Nœud d'essai).
         let phrase = s3m_node::daemon::generate_mnemonic()?;
         std::fs::write(dir.join("node.seed"), phrase)?;
+        s3m_protocol::vault::restrict(&dir.join("node.seed"));
         std::fs::write(
             s3m_node::daemon::new_identity_marker(&dir.join("node.seed")),
             b"",
@@ -193,7 +194,7 @@ async fn run(path: &Path) -> Result<(), Box<dyn std::error::Error>> {
             // Le tableau de bord reste ouvert pour expliquer l'arrêt.
             eprintln!("{}", tr(&format!("erreur : {e}")));
             eprintln!("{}", tr(&format!("Tableau de bord : {url} (Ctrl+C pour quitter)")));
-            let _ = tokio::signal::ctrl_c().await;
+            stop_signal().await;
             return Err(e.into());
         }
     };
@@ -202,7 +203,7 @@ async fn run(path: &Path) -> Result<(), Box<dyn std::error::Error>> {
         println!("{}", tr(&format!("Échange de blocs : {a}")));
     }
     let restart = tokio::select! {
-        _ = tokio::signal::ctrl_c() => false,
+        _ = stop_signal() => false,
         _ = shared.restart.notified() => true,
     };
     if restart {
@@ -227,6 +228,22 @@ async fn run(path: &Path) -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
+/// Demande d'arrêt : Ctrl+C, ou SIGTERM (`docker stop`, systemd).
+async fn stop_signal() {
+    #[cfg(unix)]
+    {
+        use tokio::signal::unix::{signal, SignalKind};
+        if let Ok(mut term) = signal(SignalKind::terminate()) {
+            tokio::select! {
+                _ = tokio::signal::ctrl_c() => {}
+                _ = term.recv() => {}
+            }
+            return;
+        }
+    }
+    let _ = tokio::signal::ctrl_c().await;
+}
+
 /// Relance l'exécutable avec la même configuration (sorties héritées) ;
 /// `node.pid` à côté de la configuration (Nœuds d'essai) suit le nouveau
 /// processus.
@@ -237,6 +254,31 @@ fn relaunch(config: &Path) -> Result<(), Box<dyn std::error::Error>> {
             .then(|| s3m_protocol::vault::read(&c.seed_file).ok())
             .flatten()
     });
+    #[cfg(unix)]
+    {
+        use std::io::Write;
+        use std::os::unix::process::CommandExt;
+        let stdin = match &words {
+            Some(w) => {
+                let (read, mut write) = std::os::unix::net::UnixStream::pair()?;
+                writeln!(write, "{}", w.trim())?;
+                std::process::Stdio::from(std::os::fd::OwnedFd::from(read))
+            }
+            None => std::process::Stdio::null(),
+        };
+        // Même PID : un conteneur ou systemd ne voit pas d'arrêt. Ne rend la
+        // main qu'en cas d'échec.
+        Err(std::process::Command::new(std::env::current_exe()?)
+            .arg(config)
+            .arg("--net")
+            .arg(s3m_protocol::network::current().name())
+            .env(RESTARTED_ENV, "1")
+            .stdin(stdin)
+            .exec()
+            .into())
+    }
+    #[cfg(not(unix))]
+    {
     let mut child = std::process::Command::new(std::env::current_exe()?)
         .arg(config)
         .arg("--net")
@@ -257,6 +299,7 @@ fn relaunch(config: &Path) -> Result<(), Box<dyn std::error::Error>> {
         }
     }
     Ok(())
+    }
 }
 
 /// Vide la liste noire d'un Nœud arrêté (un Nœud en marche réécrirait son
