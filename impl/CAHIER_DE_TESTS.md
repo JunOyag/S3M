@@ -18,8 +18,9 @@ et faire apparaître les améliorations importantes ou critiques à cadrer.
   2026-12-16) : ✅ `fichier::test` = test unitaire ou d'intégration
   (`cargo test`) · `E2E ✅ CAS-NN` = essai de bout en bout automatisé
   (`tests/integration/`, Docker, un seul hôte), campagne du 2026-12-09
-  menée **avec `correctifs-proposes.patch`, non intégré à `main`** (voir
-  « Campagne de bout en bout de décembre ») · « réel » = essai sur réseau
+  menée **avec `correctifs-proposes.patch`**, intégré à `main` le
+  2026-12-16 (`b9b8957`) puis campagne rejouée (voir « Campagne de bout en
+  bout de décembre ») · « réel » = essai sur réseau
   réel (plusieurs machines ; 🟡 réel = pas encore fait).
 - **Constat** à consigner pour chaque essai : date, version, topologie,
   durée, résultat (conforme / non conforme), journaux des Nœuds et de S3m,
@@ -256,7 +257,9 @@ les 13 scénarios d'avant `rotation_attachement`).
 verts avec correctifs-proposes.patch »), **non intégré à `main`** au
 2026-12-16 (SPEC_GAPS « Banc de bout en bout — Campagne du 2026-12-09 verte
 avec des correctifs non intégrés »). Ces résultats ne valent donc pas pour
-`main` seul ; ils ne valent pas non plus pour un réseau réel.
+`main` seul ; ils ne valent pas non plus pour un réseau réel. Correctif
+intégré à `main` le 2026-12-16 (`b9b8957`) : voir « Campagne rejouée le
+2026-12-16 ».
 
 Les identifiants du banc (`ADM-0x`, `PAR-0x`…) sont ceux de
 `tests/integration/scenarios/`, distincts des identifiants homonymes de ce
@@ -364,7 +367,7 @@ d'horloge, longue durée et gros volumes (`INTEGRATION_TEST_MANIFEST.md`).
 ### Campagne rejouée le 2026-12-16 (`main` + correctif intégré)
 
 Correctif intégré sur la branche `fix/correctifs-campagne-e2e` (`0de706e`,
-`b090768`, banc `e77052a`), **non fusionnée dans `main`**. Images construites
+`b090768`, banc `e77052a`), fusionnée dans `main` le 2026-12-16 (`b9b8957`). Images construites
 depuis cette branche (`s3m-e2e:correctifs`) ; `main` seul : image
 `s3m-e2e:main`. Preuve locale seulement (`tests/integration/resultats/`).
 
@@ -423,7 +426,7 @@ système Windows « Nom d'objet déjà existant. (0xD0000035) » en transit
 
 Cause établie le même jour : montages réels et parallèles de `Z:` par les
 tests (0xD0000035 = `STATUS_OBJECT_NAME_COLLISION`). Après les correctifs de
-la branche `fix/montage-lecteur-erreurs` (non fusionnée) : `impl/connector`
+la branche `fix/montage-lecteur-erreurs` (fusionnée, `9073710`) : `impl/connector`
 163 réussis sans feature, 165 réussis et 0 échec avec `tray` ;
 `impl/protocol` 114 réussis.
 
