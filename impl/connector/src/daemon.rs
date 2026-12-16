@@ -569,6 +569,7 @@ fn device_key(dir: &Path) -> Result<[u8; 32], DaemonError> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
             let k = random32()?;
             std::fs::write(&p, k)?;
+            s3m_protocol::vault::restrict(&p);
             Ok(k)
         }
         Err(e) => Err(e.into()),
@@ -627,19 +628,22 @@ impl BlockIo for NodeIo {
         }
         match self.wait(self.session.get_block(hash)) {
             Ok(b) => Some(b),
-            // Lecture de secours seulement si le Nœud ne répond pas.
-            Err(ExchangeError::Network(_)) => {
-                let r = self.rescue.as_ref()?;
-                // Échec récent : pas d'attente bloc après bloc.
-                if r.is_down() {
-                    return None;
-                }
-                let got = self.wait(async { tokio::time::timeout(RESCUE_TIMEOUT, r.get(hash)).await.ok().flatten() });
-                *r.down.lock().unwrap() = got.is_none().then(std::time::Instant::now);
-                got
-            }
+            // Nœud injoignable : lecture de secours, sans nouvelle tentative.
+            Err(ExchangeError::Network(_)) => self.reconstruct(hash),
+            // Bloc absent : `fetch_verified` appelle `reconstruct`.
             Err(_) => None,
         }
+    }
+
+    fn reconstruct(&self, hash: &BlockHash) -> Option<Vec<u8>> {
+        let r = self.rescue.as_ref()?;
+        // Échec récent : pas d'attente bloc après bloc.
+        if r.is_down() {
+            return None;
+        }
+        let got = self.wait(async { tokio::time::timeout(RESCUE_TIMEOUT, r.get(hash)).await.ok().flatten() });
+        *r.down.lock().unwrap() = got.is_none().then(std::time::Instant::now);
+        got
     }
 
     fn put(&self, hash: &BlockHash, frame: Vec<u8>) -> Result<(), String> {
@@ -2456,11 +2460,12 @@ fn spawn_user_entry(sh: Arc<Shared>, priv_user: [u8; 32], pub_node: [u8; 32], sa
                 }
             }
             if let Some(d) = &sh.drive {
-                let adopted = d.lock().unwrap().adopt_root(Root {
+                let root = Root {
                     fs_root_hash: plain.fs_root_hash,
                     encryption_salt: plain.encryption_salt,
                     key_version: plain.key_version,
-                });
+                };
+                let adopted = with_drive(d, move |g| g.adopt_root(root)).await;
                 if adopted.unwrap_or(false) {
                     sh.user_entry.lock().unwrap().restored_from_dht = true;
                 }
@@ -2478,7 +2483,10 @@ fn spawn_user_entry(sh: Arc<Shared>, priv_user: [u8; 32], pub_node: [u8; 32], sa
         let since = attached_at(&sh.config.data_dir, (sh.clock)());
         let mut round = 0u64;
         loop {
-            let root = sh.drive.as_ref().map(|d| d.lock().unwrap().root());
+            let root = match &sh.drive {
+                Some(d) => Some(with_drive(d, |g| g.root()).await),
+                None => None,
+            };
             let (fs_root_hash, encryption_salt, key_version) = match root {
                 Some(r) => (r.fs_root_hash, r.encryption_salt, r.key_version),
                 None => ([0; 32], [0; 16], KEY_VERSION),
@@ -5364,7 +5372,12 @@ pub async fn start(
                     Some(d) => with_drive(d, |g| g.pending() > 0).await,
                     None => false,
                 };
-                let retry = pending && sh.drive_status.lock().unwrap().last_sync_error.is_some();
+                // Rien de synchronisé depuis le démarrage : modifications restées
+                // en attente avant l'arrêt, plus aucune échéance ne les porte.
+                let retry = pending && {
+                    let st = sh.drive_status.lock().unwrap();
+                    st.last_sync_error.is_some() || st.last_sync.is_none()
+                };
                 if due || retry {
                     let s2 = sh.clone();
                     let _ = tokio::task::spawn_blocking(move || sync_drive(&s2)).await;

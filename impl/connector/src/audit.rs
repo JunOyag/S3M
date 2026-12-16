@@ -513,12 +513,12 @@ fn coverage_sets(sh: &Shared, t: u64) -> Result<Sets, String> {
 
 /// Bloc de données : cache local, sinon le Nœud (hash vérifié).
 async fn data_block(sh: &Shared, hash: &BlockHash) -> Option<Vec<u8>> {
-    if let Some(b) = sh
-        .drive
-        .as_ref()
-        .and_then(|d| d.lock().unwrap().block_cache().get(hash))
-        .filter(|b| hash_sha256(b) == *hash)
-    {
+    let h = *hash;
+    let cached = match &sh.drive {
+        Some(d) => crate::daemon::with_drive(d, move |g| g.block_cache().get(&h)).await,
+        None => None,
+    };
+    if let Some(b) = cached.filter(|b| hash_sha256(b) == *hash) {
         return Some(b);
     }
     let b = tokio::time::timeout(

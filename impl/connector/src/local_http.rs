@@ -118,11 +118,21 @@ async fn asset(State(st): State<AppState>, h: HeaderMap, path: Option<Path<Strin
     }
 }
 
+/// État calculé sur un fil bloquant : il attend l'espace local, qu'une
+/// synchronisation garde en attendant le réseau (voir `daemon::with_drive`).
+async fn status_value(st: &AppState) -> Result<Value, tokio::task::JoinError> {
+    let f = st.status.clone();
+    tokio::task::spawn_blocking(move || keyed_value(f())).await
+}
+
 async fn status(State(st): State<AppState>, h: HeaderMap) -> Response {
     if let Err(r) = check(&st, &h) {
         return r;
     }
-    Json(keyed_value((st.status)())).into_response()
+    match status_value(&st).await {
+        Ok(v) => Json(v).into_response(),
+        Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response(),
+    }
 }
 
 async fn action(
@@ -159,7 +169,10 @@ async fn ws(State(st): State<AppState>, h: HeaderMap, upgrade: WebSocketUpgrade)
             return;
         }
         loop {
-            let msg = Message::Text(keyed_value((st.status)()).to_string());
+            let Ok(v) = status_value(&st).await else {
+                return;
+            };
+            let msg = Message::Text(v.to_string());
             if socket.send(msg).await.is_err() {
                 return;
             }
