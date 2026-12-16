@@ -12,8 +12,9 @@ Liste tenue à jour à chaque arbitrage ; le détail est dans l'entrée citée.
 Arbitrés le 2026-12-16, travail à faire (tâches de code distinctes) :
 **Modules testés mais jamais appelés par les binaires** (à implémenter et
 tester) ; **Campagne de bout en bout du 2026-12-09 : correctifs non
-intégrés** (à intégrer, puis campagne rejouée) ; **Texte système Windows en
-transit** (à investiguer) ; **`network.reseaux` — Protocoles libp2p standard
+intégrés** (intégré et rejoué, branche non fusionnée ; ABS-03 intermittent) ;
+**Texte système Windows en transit** (cause trouvée, corrigé sur une branche
+non fusionnée) ; **`network.reseaux` — Protocoles libp2p standard
 sur QUIC** (règle actuelle gardée, test à écrire).
 
 Encore ouvertes :
@@ -1123,6 +1124,15 @@ pour `main` + correctif ; `impl/CAHIER_DE_TESTS.md` les présente ainsi.
 (tâche de code distincte), puis rejouer la campagne sur `main` et consigner
 le résultat dans `impl/CAHIER_DE_TESTS.md`.
 
+**Suite** (2026-12-16) : correctif intégré sur la branche
+`fix/correctifs-campagne-e2e` (commits `0de706e` Connecteur, `b090768`
+Nœud, `e77052a` banc), non fusionnée dans `main`. Campagne rejouée sur
+`main` + ce correctif : 13 scénarios sur 14 PASS, détail et défauts du banc
+corrigés dans `impl/CAHIER_DE_TESTS.md` (section « Campagne rejouée le
+2026-12-16 »). Sans le correctif, IND-04 échoue (« modifications envoyées
+au Nœud ») : le correctif est nécessaire. Reste ouvert : ABS-03
+intermittent, cause non établie.
+
 ## deploiement.packaging — Texte système Windows en transit (feature `tray`)
 
 **Constat** (2026-12-16) : `cargo test --features tray` dans
@@ -1146,3 +1156,15 @@ l'Utilisateur, tests `tray` rouges.
 **Résolution** (utilisateur, 2026-12-16) : à investiguer (cause de la
 collision de nom, puis traduction des erreurs système) avant toute
 décision.
+
+**Suite** (2026-12-16) : cause établie. Les tests ouvraient l'espace en
+accès « lecteur » sur `Z:` ; avec `tray` (WinFsp), plusieurs tests du même
+binaire montaient réellement `Z:` en parallèle, d'où
+`STATUS_OBJECT_NAME_COLLISION` (0xD0000035) ; avec `--test-threads=1` ils
+passent. Défaut du produit associé : l'erreur de montage était le message
+système de Windows, rangé tel quel dans l'état. Correctifs approuvés par
+l'utilisateur, sur la branche `fix/montage-lecteur-erreurs` (non fusionnée) :
+`7aca04a` (tests en accès web, rien de monté), `ed136a7` et `ad9440a`
+(texte du catalogue avec marche à suivre ; code hexadécimal pour un code
+inconnu ; jamais le message système). `cargo test --features tray` :
+165 réussis, 0 échec.
