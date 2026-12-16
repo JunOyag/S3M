@@ -123,8 +123,11 @@ chiffrés ([cache local](../07-deploiement/packaging.md#cache-local)),
 [`protocols.ecriture-differee`](ecriture-differee.md),
 [`protocols.write-queue`](write-queue.md) et
 [`protocols.espace-secours`](espace-secours.md). Une identité en mode web
-n'occupe ni lettre de lecteur ni dossier synchronisé. Rien n'est écrit en
-clair sur le disque, hors fichiers téléchargés par l'utilisateur.
+n'occupe ni lettre de lecteur ni dossier synchronisé. Le cache ne garde
+que des blocs chiffrés ; restent en clair sur le disque les modifications
+pas encore envoyées (copie de travail,
+[`protocols.ecriture-differee`](ecriture-differee.md)) et les fichiers
+téléchargés par l'utilisateur (correction du 2026-12-16).
 
 Le mode est un réglage local de l'appareil : le pseudo publié de
 l'identité n'est pas modifié. L'affichage du mode (suffixe « (accès web

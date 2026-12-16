@@ -1212,13 +1212,18 @@ Ajout du 2026-11-27, Nœud et Connecteur :
   fichiers) : chaque fichier est libéré dès qu'il existe en
   [deux copies](#deux-copies), que l'option correspondante soit cochée ou
   non, sauf les éléments gardés hors connexion (révision du 2026-12-14 :
-  auparavant, seulement quand plus rien n'attendait d'être dispersé). Seuls
-  des blocs chiffrés restent sur l'appareil quand S3m ne tourne pas. Révision du 2026-12-10 : l'option n'a d'effet qu'en accès
+  auparavant, seulement quand plus rien n'attendait d'être dispersé). Quand
+  S3m ne tourne pas, ne restent lisibles sur l'appareil que les éléments
+  gardés hors connexion et les modifications pas encore envoyées ; le reste
+  n'est plus que des blocs chiffrés. Révision du 2026-12-10 : l'option n'a d'effet qu'en accès
   « Dossier synchronisé », décochée par défaut quand cet accès est choisi.
   En accès « Périphérique » ou « Web », elle est cochée, grisée et
   désactivée, avec une infobulle : seul un dossier synchronisé garde des
   données écrites physiquement sur le disque local (accès et dépôts plus
-  rapides).
+  rapides) ; ailleurs, le cache ne garde que des blocs chiffrés et seules
+  les modifications pas encore envoyées (copie de travail,
+  [`protocols.ecriture-differee`](../04-protocols/ecriture-differee.md))
+  restent lisibles (correction du 2026-12-16).
   - **À la fermeture de S3m** (ajout du 2026-12-11) : « Quitter S3m »
     libère d'abord le contenu local des identités qui ont l'option,
     comme « Libérer l'espace » sur tout le dossier : les fichiers déjà
