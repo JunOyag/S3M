@@ -278,12 +278,21 @@ pub async fn restore_snapshot(
             // retrouve ses fichiers ; le Connecteur qui en a une plus
             // récente l'impose toujours (adoption).
             let root: [u8; 32] = u.root.as_slice().try_into().unwrap_or([0; 32]);
-            s.users.entry(u.user_id).or_insert_with(|| UserAccount {
+            // Repris à sa reconnexion juste avant cette lecture : son compte a le
+            // quota par défaut, la sauvegarde rétablit le sien.
+            let provisional = s.adopt_next_root.contains(&u.user_id);
+            let a = s.users.entry(u.user_id).or_insert_with(|| UserAccount {
                 salt: u.salt.clone(),
                 quota_bytes: u.quota_bytes,
                 used_bytes: 0,
                 root,
             });
+            if provisional {
+                a.quota_bytes = u.quota_bytes;
+                if a.root == [0; 32] {
+                    a.root = root;
+                }
+            }
             if !u.root_seal.is_empty() {
                 s.root_seals.insert(u.user_id, u.root_seal.clone());
             }
