@@ -34,32 +34,25 @@ lesquels une session Claude Code se trompe le plus souvent.
    tests des invariants explicites + `impl/status.yml` à `done` + `verified_by` renseigné +
    `mkdocs build --strict` toujours vert). Ne jamais marquer `done` sans ces 5 conditions.
 
-## État actuel (2026-11-20)
+## État actuel (2026-12-16)
 
 - **Orchestration** : Claude Code est la seule IA du projet, orchestrateur compris.
 - **Spec V3 intégrée** (entrée « Spec V3 » de `impl/SPEC_GAPS.md`).
-- **Phases 0 à 6 implémentées** (logique testée) ; voir `impl/status.yml` pour le détail.
-  Reste `in_progress` : `deploiement.packaging` (exécutables, dashboards et image Docker
-  livrés, dispersion, contrôles, publication DHT Node/User et snapshot du Nœud
-  (restauration depuis la seed), partenariats et rattachements automatiques, carte du
-  réseau, traversée de NAT, application de barre des tâches S3m.exe, écriture d'urgence
-  et espace de secours livrés ; dashboards complets). Lecteur Windows (WinFsp) livré ; FUSE viendra ensuite.
-- **Échange de blocs** : spécifié et livré (`protocols.echange-blocs`, 2026-11-20) —
-  libp2p requête/réponse `/s3m/blocks/1`, à côté de la DHT (Kademlia). Reste à
-  l'assembler dans les binaires (`deploiement.packaging`).
-- **Canal Nœud ↔ Utilisateurs** livré (`protocols.canal-noeud`, 2026-11-21) : messages,
-  clé d'annonce hors seed épinglée par le Connecteur, alerte de compromission
-  copiée dans l'annuaire (`AlertEntry`).
-- **Pseudos et empreintes** livrés (`deploiement.pseudos`, 2026-11-21), étape 1 de l'usage
-  de plusieurs identités dans le Connecteur (étapes suivantes : un lecteur par identité,
-  verrouillage, lecteur unique optionnel).
+- **Avancement par id** : `impl/status.yml` (source unique ; ne pas le recopier ici).
+  Questions de spec encore ouvertes : liste en tête de `impl/SPEC_GAPS.md`.
+  Couverture et campagnes d'essais : `impl/CAHIER_DE_TESTS.md`.
 - **Phase 7 (post-quantique) reportée** : optionnelle pour un MVP et contraire à la V3
   (seul le tag 0 est accepté).
 - L'essai V1 de `network.dht-directory` reste archivé sur `archive/dht-directory-v1`.
 - Builds : `cargo test` en local (Windows) ; lecteur : `--features mount` (WinFsp + LLVM) ;
-  VDF natif Windows : `--features vdf` (MSVC + CMake + LLVM, DLL MPIR dans le PATH) ;
-  exécutables : `powershell -ExecutionPolicy Bypass -File .\impl\package-windows.ps1` ; tests `--features vdf` via
-  `bash impl/docker-test.sh` ; types FlatBuffers via `bash impl/protocol/gen.sh`.
+  dossier synchronisé : `--features folder` ; application `S3m.exe` : `--features tray` ;
+  VDF natif Windows : `--features vdf` (MSVC + CMake + LLVM, DLL MPIR dans le PATH, par
+  exemple `impl/dist/windows`) ; exécutables : `powershell -ExecutionPolicy Bypass -File
+  .\impl\package-windows.ps1` ; tests `--features vdf` via `bash impl/docker-test.sh` ;
+  types FlatBuffers via `bash impl/protocol/gen.sh` ; essais de bout en bout :
+  `tests/integration/` (`INTEGRATION_TEST_MANIFEST.md`).
+- Documentation : utiliser l'environnement `.venv` du dépôt (`python3` système absent sous
+  Windows), par exemple `.venv/Scripts/python.exe -m mkdocs build --strict`.
 
 ## Commandes utiles
 
