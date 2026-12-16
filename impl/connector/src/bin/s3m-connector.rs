@@ -24,6 +24,7 @@ fn init(dir: &Path) -> Result<(), Box<dyn std::error::Error>> {
     }
     let mnemonic = generate_mnemonic()?;
     std::fs::write(&seed, mnemonic.clone() + "\n")?;
+    s3m_protocol::vault::restrict(&seed);
     let (_, pub_user) = user_keys(&mnemonic, 0)?;
     let salt = hex::encode(&random32()?[..16]);
     let config = Config {
@@ -118,12 +119,28 @@ async fn run(path: &Path, net: s3m_protocol::network::Network) -> Result<(), Box
             }
         };
         tokio::select! {
-            _ = tokio::signal::ctrl_c() => return Ok(()),
+            _ = stop_signal() => return Ok(()),
             _ = restart => {}
         }
         println!("{}", s3m_protocol::i18n::tr("Redémarrage de l'identité avec sa configuration mise à jour."));
         stop(shared).await;
     }
+}
+
+/// Demande d'arrêt : Ctrl+C, ou SIGTERM (`docker stop`, systemd).
+async fn stop_signal() {
+    #[cfg(unix)]
+    {
+        use tokio::signal::unix::{signal, SignalKind};
+        if let Ok(mut term) = signal(SignalKind::terminate()) {
+            tokio::select! {
+                _ = tokio::signal::ctrl_c() => {}
+                _ = term.recv() => {}
+            }
+            return;
+        }
+    }
+    let _ = tokio::signal::ctrl_c().await;
 }
 
 #[tokio::main]
