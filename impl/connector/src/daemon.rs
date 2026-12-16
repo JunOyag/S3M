@@ -6105,7 +6105,7 @@ fn free_space_rule(sh: &Shared, v: &Value, _strict: bool) -> Result<Value, Strin
 }
 
 /// Infobulle de « Toujours libérer l'espace » hors dossier synchronisé.
-pub const ALWAYS_FREE_FOLDER_ONLY: &str = "Seul un dossier synchronisé garde des données écrites physiquement sur le disque local (accès et dépôts plus rapides) : en accès Périphérique ou Web, rien de lisible n'est gardé sur cet appareil.";
+pub const ALWAYS_FREE_FOLDER_ONLY: &str = "Seul un dossier synchronisé garde des données écrites physiquement sur le disque local (accès et dépôts plus rapides). En accès Périphérique ou Web, le cache ne garde que des blocs chiffrés : seules les modifications pas encore envoyées restent lisibles sur cet appareil.";
 
 /// « Toujours libérer l'espace » : chaque fichier est libéré dès qu'il
 /// existe en deux copies ([`two_copies`], ou dépôt de secours) — rien à voler
