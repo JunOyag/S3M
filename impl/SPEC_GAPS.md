@@ -5,6 +5,21 @@ agent qui rencontre un cas non couvert par `docs/` ajoute une entrée ici et
 attend l'arbitrage de l'orchestrateur — il ne comble jamais le vide par une
 improvisation silencieuse.
 
+## Questions encore ouvertes (relevé du 2026-12-16)
+
+Liste tenue à jour à chaque arbitrage ; le détail est dans l'entrée citée.
+
+1. **Modules testés mais jamais appelés par les binaires** (2026-12-16) :
+   faut-il brancher, réécrire les tests sur le chemin réel, ou supprimer ?
+2. **Campagne de bout en bout du 2026-12-09 : correctifs non intégrés**
+   (2026-12-16) : intégrer `tests/integration/correctifs-proposes.patch` ?
+3. **Texte système Windows en transit avec la feature `tray`**
+   (2026-12-16) : quatre tests du Connecteur échouent.
+4. **`network.reseaux` — PeerId du Nœud d'amorçage testnet** : `PeerId`
+   mainnet encore à fournir (résolution partielle).
+5. **`network.reseaux` — Protocoles libp2p standard sur QUIC** : fenêtre
+   avant Identify, ou filtrage en amont ?
+
 Format d'entrée :
 
 ```markdown
@@ -743,6 +758,11 @@ Spécifié dans `network.traversee-nat` § Annonce des adresses,
 `network.bootstrap` § Découverte sur le réseau local et § Amorçage d'un
 Nœud, `deploiement.appairage-admin` § Identité temporaire.
 
+**Remplacé par** (points 1 et 2, mDNS seulement) « network.decouverte-noeuds —
+Découverte de Nœuds ; mDNS des Nœuds configurés rétabli » (utilisateur,
+2026-11-30) : l'annonce mDNS d'un Nœud configuré est rétablie et activée par
+défaut ; la détection de jumeau par mDNS aussi. Renvoi ajouté le 2026-12-16.
+
 ## network.bootstrap (connector) — Point d'entrée d'un Connecteur neuf
 
 **Constat** (2026-11-30) : conséquence du point 2 ci-dessus. L'assistant de
@@ -1029,3 +1049,81 @@ Une troisième règle, proposée puis validée (lire le sel dans l'entrée User
 à la restauration), a été retirée en implémentant : les attachements de
 l'entrée User sont chiffrés sous `K_self`, illisibles pour le Nœud ; les
 règles 1 et 2 suffisent.
+
+---
+
+## Plusieurs ids — Modules testés mais jamais appelés par les binaires
+
+**Constat** (2026-12-16, resynchronisation de la documentation) : dans le
+graphe des appels depuis `s3m-node`, `s3m-connector` et `S3m`, cinq modules
+testés ne sont atteints que par des tests :
+
+| Module | Fonctions | Id | Chemin réellement suivi par le binaire |
+|---|---|---|---|
+| `impl/node/src/dispersion.rs` | `DispersalTransaction` (seuil k+2 par enfant, validation ascendante, journal, purge des orphelins) | `protocols.dispersion-transactionnelle` | `dispersal_engine.rs` |
+| `impl/node/src/self_repair.rs` | `scrub`, `apply_repair` | `securite.integrite-autoreparation` | `upkeep.rs` (étape 4, scrubbing) |
+| `impl/node/src/restore.rs` | `snapshot_pointer`, `attached_user_keys` | `deploiement.disaster-recovery` | `recovery.rs`, `snapshot_engine.rs` |
+| `impl/node/src/incidents.rs` | `node_identity`, `sign_migration_pointer` | `securite.incidents-compromissions` | aucun équivalent trouvé pour la signature du pointeur de migration |
+| `impl/connector/src/incidents.rs` | `rotate_user_identity` | `securite.incidents-compromissions` | `daemon::rotate_identity` |
+
+Les invariants de `protocols.dispersion-transactionnelle` cités par la page
+(« le parent attend k+2 confirmations de chaque enfant », validation après
+confirmation de la racine, purge différée) ne sont testés que sur
+`DispersalTransaction` : leur respect par `dispersal_engine.rs` est non
+vérifié.
+
+**Question** : pour chaque module, brancher le binaire dessus, déplacer les
+tests d'invariants vers le chemin réel, ou supprimer le module ? Le pointeur
+de migration signé par l'ancienne clé de récupération
+(`securite.incidents-compromissions`) est-il émis quelque part ?
+
+**Impact si non résolu** : contournable ; `impl/status.yml` repasse
+`protocols.dispersion-transactionnelle` et `securite.integrite-autoreparation`
+en `in_progress` (arbitrage de l'utilisateur, 2026-12-16), et retire les
+tests `restore::` et `incidents::` de `deploiement.disaster-recovery`.
+
+**Résolution** :
+
+## Banc de bout en bout — Campagne du 2026-12-09 verte avec des correctifs non intégrés
+
+**Constat** (2026-12-16) : la campagne `tests/integration` du 2026-12-09
+(`resultats/20261209-223543`, 84 cas sur 84 PASS) a été menée avec
+`tests/integration/correctifs-proposes.patch` (message du commit `1b6a93f` :
+« 84/84 verts avec correctifs-proposes.patch »). Ce correctif n'est pas dans
+`main` : `git apply --check` l'accepte encore pour `connector/src/audit.rs`,
+`drive.rs`, `local_http.rs`, `rescue.rs` et `node/src/recovery.rs` ; les
+autres fichiers ont divergé. Exemple : l'arrêt sur SIGTERM (`docker stop`,
+cas DOC-01) n'existe pas dans les binaires de `main`, qui n'attendent que
+Ctrl+C. La composition exacte de l'image de la campagne n'est pas
+enregistrée (non vérifié) ; les résultats sont dans un dossier ignoré par
+git.
+
+**Question** : intégrer le correctif (tâche de code distincte), puis rejouer
+la campagne sur `main` ?
+
+**Impact si non résolu** : les résultats verts de la campagne ne valent que
+pour `main` + correctif ; `impl/CAHIER_DE_TESTS.md` les présente ainsi.
+
+**Résolution** :
+
+## deploiement.packaging — Texte système Windows en transit (feature `tray`)
+
+**Constat** (2026-12-16) : `cargo test --features tray` dans
+`impl/connector` : 158 réussis, 4 échoués
+(`mass_change::a_held_change_is_not_sent_when_the_lock_is_only_lifted_and_can_be_undone`,
+`mass_change::a_mass_change_is_held_by_the_other_devices_restored_then_approved`,
+`mass_change::the_version_history_stays_readable_while_the_node_is_away`,
+`rotation::devices_are_named_merged_and_shown_in_node_messages`). Cause
+commune : `assert_no_french` trouve « Nom d'objet déjà existant.
+(0xD0000035) », message d'erreur de Windows envoyé tel quel au tableau de
+bord, contraire à la règle « aucun texte français en transit ». Sans
+feature, les mêmes tests passent. Origine (dossier laissé par une exécution
+précédente, ou défaut du produit) : non vérifiée.
+
+**Question** : comment traduire les erreurs système (clé générique avec le
+code d'erreur ?), et la collision de nom est-elle un défaut du Connecteur ?
+
+**Impact si non résolu** : contournable ; texte non traduit affiché à
+l'Utilisateur, tests `tray` rouges.
+
+**Résolution** :
