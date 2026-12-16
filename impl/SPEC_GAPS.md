@@ -5,6 +5,23 @@ agent qui rencontre un cas non couvert par `docs/` ajoute une entrée ici et
 attend l'arbitrage de l'orchestrateur — il ne comble jamais le vide par une
 improvisation silencieuse.
 
+## Questions encore ouvertes (relevé du 2026-12-16)
+
+Liste tenue à jour à chaque arbitrage ; le détail est dans l'entrée citée.
+
+Arbitrés le 2026-12-16, travail à faire (tâches de code distinctes) :
+**Modules testés mais jamais appelés par les binaires** (à implémenter et
+tester) ; **Campagne de bout en bout du 2026-12-09 : correctifs non
+intégrés** (intégré et rejoué, branche non fusionnée ; ABS-03 intermittent) ;
+**Texte système Windows en transit** (cause trouvée, corrigé sur une branche
+non fusionnée) ; **`network.reseaux` — Protocoles libp2p standard
+sur QUIC** (règle actuelle gardée, test à écrire).
+
+Encore ouvertes :
+
+1. **`network.reseaux` — PeerId du Nœud d'amorçage testnet** : `PeerId`
+   mainnet encore à fournir (fourni plus tard par l'utilisateur, 2026-12-16).
+
 Format d'entrée :
 
 ```markdown
@@ -743,6 +760,11 @@ Spécifié dans `network.traversee-nat` § Annonce des adresses,
 `network.bootstrap` § Découverte sur le réseau local et § Amorçage d'un
 Nœud, `deploiement.appairage-admin` § Identité temporaire.
 
+**Remplacé par** (points 1 et 2, mDNS seulement) « network.decouverte-noeuds —
+Découverte de Nœuds ; mDNS des Nœuds configurés rétabli » (utilisateur,
+2026-11-30) : l'annonce mDNS d'un Nœud configuré est rétablie et activée par
+défaut ; la détection de jumeau par mDNS aussi. Renvoi ajouté le 2026-12-16.
+
 ## network.bootstrap (connector) — Point d'entrée d'un Connecteur neuf
 
 **Constat** (2026-11-30) : conséquence du point 2 ci-dessus. L'assistant de
@@ -800,6 +822,8 @@ adresse `bootstrap` dans la configuration.
 `12D3KooWCtudj9sVgBHZg3hgxh3qvAnEKojWLurU87ELeMBANL4Q` (Nœud relancé sur
 testnet), inscrit dans `boot_testnet.rs`. Mainnet : `PeerId` encore à fournir
 (l'ancien `12D3KooWR7WE…` date d'avant le marquage des réseaux).
+**Mise à jour** (utilisateur, 2026-12-16) : le `PeerId` mainnet sera fourni
+plus tard.
 
 ## network.reseaux — Protocoles libp2p standard sur QUIC
 
@@ -814,6 +838,12 @@ non identifiés) ? À trancher à l'implémentation de la partie node.
 
 **Impact si non résolu** : contournable — fenêtre courte, aucune donnée S3m
 échangée (protocoles S3m préfixés).
+
+**Résolution** (utilisateur, 2026-12-16) : la fenêtre avant Identify suffit
+(fermeture à `IDENTIFY_DEADLINE` = 10 s, `impl/node/src/net.rs`). À faire :
+un test qui vérifie qu'aucun service relais ni AutoNAT n'est rendu à un pair
+avant son Identify (non vérifié au 2026-12-16). Filtrage en amont seulement
+si un abus est constaté.
 
 ## network.decouverte-noeuds — Découverte de Nœuds ; mDNS des Nœuds configurés rétabli
 
@@ -1029,3 +1059,112 @@ Une troisième règle, proposée puis validée (lire le sel dans l'entrée User
 à la restauration), a été retirée en implémentant : les attachements de
 l'entrée User sont chiffrés sous `K_self`, illisibles pour le Nœud ; les
 règles 1 et 2 suffisent.
+
+---
+
+## Plusieurs ids — Modules testés mais jamais appelés par les binaires
+
+**Constat** (2026-12-16, resynchronisation de la documentation) : dans le
+graphe des appels depuis `s3m-node`, `s3m-connector` et `S3m`, cinq modules
+testés ne sont atteints que par des tests :
+
+| Module | Fonctions | Id | Chemin réellement suivi par le binaire |
+|---|---|---|---|
+| `impl/node/src/dispersion.rs` | `DispersalTransaction` (seuil k+2 par enfant, validation ascendante, journal, purge des orphelins) | `protocols.dispersion-transactionnelle` | `dispersal_engine.rs` |
+| `impl/node/src/self_repair.rs` | `scrub`, `apply_repair` | `securite.integrite-autoreparation` | `upkeep.rs` (étape 4, scrubbing) |
+| `impl/node/src/restore.rs` | `snapshot_pointer`, `attached_user_keys` | `deploiement.disaster-recovery` | `recovery.rs`, `snapshot_engine.rs` |
+| `impl/node/src/incidents.rs` | `node_identity`, `sign_migration_pointer` | `securite.incidents-compromissions` | aucun équivalent trouvé pour la signature du pointeur de migration |
+| `impl/connector/src/incidents.rs` | `rotate_user_identity` | `securite.incidents-compromissions` | `daemon::rotate_identity` |
+
+Les invariants de `protocols.dispersion-transactionnelle` cités par la page
+(« le parent attend k+2 confirmations de chaque enfant », validation après
+confirmation de la racine, purge différée) ne sont testés que sur
+`DispersalTransaction` : leur respect par `dispersal_engine.rs` est non
+vérifié.
+
+**Question** : pour chaque module, brancher le binaire dessus, déplacer les
+tests d'invariants vers le chemin réel, ou supprimer le module ? Le pointeur
+de migration signé par l'ancienne clé de récupération
+(`securite.incidents-compromissions`) est-il émis quelque part ?
+
+**Impact si non résolu** : contournable ; `impl/status.yml` repasse
+`protocols.dispersion-transactionnelle` et `securite.integrite-autoreparation`
+en `in_progress` (arbitrage de l'utilisateur, 2026-12-16), et retire les
+tests `restore::` et `incidents::` de `deploiement.disaster-recovery`.
+
+**Résolution** (utilisateur, 2026-12-16) : « à implémenter et tester » —
+les comportements de ces modules doivent être réellement assurés par les
+binaires et testés sur ce chemin (invariants de dispersion dans
+`dispersal_engine.rs`, réparation et scrubbing, restauration, émission du
+pointeur de migration signé), une tâche de code par id. Statuts inchangés
+(`in_progress`) jusque-là.
+
+## Banc de bout en bout — Campagne du 2026-12-09 verte avec des correctifs non intégrés
+
+**Constat** (2026-12-16) : la campagne `tests/integration` du 2026-12-09
+(`resultats/20261209-223543`, 88 cas sur 88 PASS ; le « 84/84 » du
+commit `1b6a93f` porte sur les 13 scénarios d'avant `rotation_attachement`) a été menée avec
+`tests/integration/correctifs-proposes.patch` (message du commit `1b6a93f` :
+« 84/84 verts avec correctifs-proposes.patch »). Ce correctif n'est pas dans
+`main` : `git apply --check` l'accepte encore pour `connector/src/audit.rs`,
+`drive.rs`, `local_http.rs`, `rescue.rs` et `node/src/recovery.rs` ; les
+autres fichiers ont divergé. Exemple : l'arrêt sur SIGTERM (`docker stop`,
+cas DOC-01) n'existe pas dans les binaires de `main`, qui n'attendent que
+Ctrl+C. La composition exacte de l'image de la campagne n'est pas
+enregistrée (non vérifié) ; les résultats sont dans un dossier ignoré par
+git.
+
+**Question** : intégrer le correctif (tâche de code distincte), puis rejouer
+la campagne sur `main` ?
+
+**Impact si non résolu** : les résultats verts de la campagne ne valent que
+pour `main` + correctif ; `impl/CAHIER_DE_TESTS.md` les présente ainsi.
+
+**Résolution** (utilisateur, 2026-12-16) : intégrer le correctif dans `main`
+(tâche de code distincte), puis rejouer la campagne sur `main` et consigner
+le résultat dans `impl/CAHIER_DE_TESTS.md`.
+
+**Suite** (2026-12-16) : correctif intégré sur la branche
+`fix/correctifs-campagne-e2e` (commits `0de706e` Connecteur, `b090768`
+Nœud, `e77052a` banc), non fusionnée dans `main`. Campagne rejouée sur
+`main` + ce correctif : 13 scénarios sur 14 PASS, détail et défauts du banc
+corrigés dans `impl/CAHIER_DE_TESTS.md` (section « Campagne rejouée le
+2026-12-16 »). Sans le correctif, IND-04 échoue (« modifications envoyées
+au Nœud ») : le correctif est nécessaire. Reste ouvert : ABS-03
+intermittent, cause non établie.
+
+## deploiement.packaging — Texte système Windows en transit (feature `tray`)
+
+**Constat** (2026-12-16) : `cargo test --features tray` dans
+`impl/connector` : 158 réussis, 4 échoués
+(`mass_change::a_held_change_is_not_sent_when_the_lock_is_only_lifted_and_can_be_undone`,
+`mass_change::a_mass_change_is_held_by_the_other_devices_restored_then_approved`,
+`mass_change::the_version_history_stays_readable_while_the_node_is_away`,
+`rotation::devices_are_named_merged_and_shown_in_node_messages`). Cause
+commune : `assert_no_french` trouve « Nom d'objet déjà existant.
+(0xD0000035) », message d'erreur de Windows envoyé tel quel au tableau de
+bord, contraire à la règle « aucun texte français en transit ». Sans
+feature, les mêmes tests passent. Origine (dossier laissé par une exécution
+précédente, ou défaut du produit) : non vérifiée.
+
+**Question** : comment traduire les erreurs système (clé générique avec le
+code d'erreur ?), et la collision de nom est-elle un défaut du Connecteur ?
+
+**Impact si non résolu** : contournable ; texte non traduit affiché à
+l'Utilisateur, tests `tray` rouges.
+
+**Résolution** (utilisateur, 2026-12-16) : à investiguer (cause de la
+collision de nom, puis traduction des erreurs système) avant toute
+décision.
+
+**Suite** (2026-12-16) : cause établie. Les tests ouvraient l'espace en
+accès « lecteur » sur `Z:` ; avec `tray` (WinFsp), plusieurs tests du même
+binaire montaient réellement `Z:` en parallèle, d'où
+`STATUS_OBJECT_NAME_COLLISION` (0xD0000035) ; avec `--test-threads=1` ils
+passent. Défaut du produit associé : l'erreur de montage était le message
+système de Windows, rangé tel quel dans l'état. Correctifs approuvés par
+l'utilisateur, sur la branche `fix/montage-lecteur-erreurs` (non fusionnée) :
+`7aca04a` (tests en accès web, rien de monté), `ed136a7` et `ad9440a`
+(texte du catalogue avec marche à suivre ; code hexadécimal pour un code
+inconnu ; jamais le message système). `cargo test --features tray` :
+165 réussis, 0 échec.
