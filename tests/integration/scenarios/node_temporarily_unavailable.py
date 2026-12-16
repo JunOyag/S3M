@@ -22,12 +22,14 @@ def run(w, case):
         w.host.pause()
         poll("Connecteur : Nœud vu injoignable", lambda: w.c1.reachable() is False, 180)
         # Témoin de rapidité : le premier refus éventuel est noté, puis on attend
-        # que le Connecteur ait sondé les partenaires.
+        # que le Connecteur ait sondé les partenaires. Témoin : /a.bin, jamais
+        # entièrement sur l'appareil (les derniers blocs de /b.txt peuvent y
+        # être encore, en copie locale non dispersée).
         try:
-            w.c1.get("/b.txt")
+            w.c1.get("/a.bin")
         except ApiError as e:
             log(f"      ! premier essai refusé alors que les partenaires répondent : {str(e)[:120]}")
-        poll("lecture possible par les partenaires", lambda: w.c1.get("/b.txt") == files["/b.txt"], 180, 5)
+        poll("lecture possible par les partenaires", lambda: w.c1.get("/a.bin") == files["/a.bin"], 180, 5)
         read_back(w.c1, files, "Nœud gelé")
         n = w.c1.status()["nœud rattaché"].get("lectures de secours (blocs reconstruits)")
         check(n, f"lectures de secours comptées : {n}")
