@@ -19,7 +19,9 @@ def run(w, case):
         c.provision(w.host, identity="alice")
         c.ready()
         s = c.space()
-        check(s["total (octets)"] == 256 << 20, f"quota annoncé par le Nœud : {s['total (octets)']} octets (256 Mio)")
+        # Depuis 53d5fe9 (2026-12-11) : paire (octets, blocs de 64 Kio).
+        total = s["total (octets, blocs)"][0]
+        check(total == 256 << 20, f"quota annoncé par le Nœud : {total} octets (256 Mio)")
 
     def synced():
         poll("modifications envoyées au Nœud", lambda: c.status()["lecteur"].get("modifications en attente") in (0, False, None), 120)
@@ -92,24 +94,24 @@ def run(w, case):
 
     @case("FIC-09", "Occupation facturée conforme à la taille des fichiers (aucun bloc orphelin)", needs=["FIC-01"])
     def _():
-        before = c.space()["utilisé (octets)"] // BLOCK
+        before = c.space()["utilisé (octets, blocs)"][0] // BLOCK
         for i in range(3):
             files[f"/plein-{i}.bin"] = os.urandom(3 << 20)
             c.put(f"/plein-{i}.bin", files[f"/plein-{i}.bin"])
         synced()
         c.act("sync_now")
-        poll("occupation relue", lambda: c.space()["utilisé (octets)"] // BLOCK > before, 60)
-        grown = c.space()["utilisé (octets)"] // BLOCK - before
+        poll("occupation relue", lambda: c.space()["utilisé (octets, blocs)"][0] // BLOCK > before, 60)
+        grown = c.space()["utilisé (octets, blocs)"][0] // BLOCK - before
         # 9 Mio = 144 blocs, plus un bloc entamé par fichier et les réécritures du dossier.
         check(grown <= 144 + 3 + 12, f"9 Mio écrits : {grown} blocs décomptés du quota (au plus 159 attendus)")
 
     @case("FIC-06", "Quota : dépassement refusé, espace rendu utilisable après suppression", needs=["FIC-02"])
     def _():
-        used = c.space()["utilisé (octets)"]
+        used = c.space()["utilisé (octets, blocs)"][0]
         check(used > 0, f"occupation annoncée : {used} octets")
         w.host.act("set_quota", user_id=c.user_id, quota_bytes=used + (2 << 20))
         c.act("sync_now")
-        poll("nouveau quota vu par le Connecteur", lambda: c.space()["total (octets)"] == used + (2 << 20), 120)
+        poll("nouveau quota vu par le Connecteur", lambda: c.space()["total (octets, blocs)"][0] == used + (2 << 20), 120)
         try:
             c.put("/trop-gros.bin", os.urandom(8 << 20))
         except Exception as e:
