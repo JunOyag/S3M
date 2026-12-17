@@ -258,6 +258,49 @@ fn new_node_tracks_the_migration_until_the_switch_or_its_cancellation() {
     assert!(s.migrations.incoming.is_empty());
 }
 
+/// `protocols.migration-noeud#rien-de-recuperable` : ancien Nœud injoignable
+/// et reconstruction impossible sans aucun bloc obtenu : échec avec sa
+/// raison, jamais « terminé » à 0 bloc ; l'instant du premier échec est
+/// gardé tant que l'échec dure, et la migration repart si un partenaire
+/// revient. Des blocs déjà obtenus laissent la bascule vérifier le reste.
+#[test]
+fn nothing_recoverable_is_a_failure_with_its_reason_never_an_empty_completion() {
+    use s3m_node::migration::Incoming;
+    use s3m_protocol::migration::Failure;
+    let mut m = Incoming {
+        expires_at: NOW + pm::GRANT_MAX_S,
+        passes: 1,
+        old_unreachable: true,
+        rebuild_done: true,
+        rebuild_failed: true,
+        ..Default::default()
+    };
+    m.note_failure(NOW);
+    let p = m.progress(NOW);
+    assert_eq!((p.state, p.failure, p.failing_since, p.total), (State::Failed, Failure::NothingRecoverable, NOW, 0));
+    // Échec qui dure : premier instant gardé.
+    m.passes += 1;
+    m.note_failure(NOW + 60);
+    assert_eq!(m.progress(NOW + 60).failing_since, NOW);
+    // Un partenaire revient, rien à reconstruire (Utilisateur sans fichier) :
+    // terminé, échec oublié.
+    m.rebuild_failed = false;
+    m.note_failure(NOW + 120);
+    let p = m.progress(NOW + 120);
+    assert_eq!((p.state, p.failure, p.failing_since), (State::Complete, Failure::None, 0));
+    // Blocs déjà reçus de l'ancien Nœud avant sa disparition : pas « rien de
+    // récupérable », la bascule vérifie ce qui manque.
+    m.rebuild_failed = true;
+    m.from_old_node = 10;
+    m.note_failure(NOW + 180);
+    assert_eq!(m.progress(NOW + 180).failure, Failure::None);
+    // Blocs précis introuvables partout : échec, raison « blocs manquants ».
+    m.missing = 3;
+    m.note_failure(NOW + 240);
+    let p = m.progress(NOW + 240);
+    assert_eq!((p.state, p.failure, p.failing_since), (State::Failed, Failure::BlocksMissing, NOW + 240));
+}
+
 type Clock = Arc<dyn Fn() -> u64 + Send + Sync>;
 
 async fn dht(seed: [u8; 32], bootstrap: Vec<libp2p::Multiaddr>, clock: &Clock) -> DhtNode {
