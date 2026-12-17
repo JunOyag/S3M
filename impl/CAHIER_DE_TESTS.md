@@ -430,6 +430,22 @@ la branche `fix/montage-lecteur-erreurs` (fusionnée, `9073710`) : `impl/connect
 163 réussis sans feature, 165 réussis et 0 échec avec `tray` ;
 `impl/protocol` 114 réussis.
 
+### Changement de Nœud sans donnée récupérable (2026-12-17)
+
+Branche `feat/migration-rien-connector` (SPEC_GAPS « `protocols.migration-noeud`
+— Changement de Nœud sans aucune donnée récupérable »). Images construites
+depuis cette branche ; preuve locale seulement (`tests/integration/resultats/`).
+
+| Exécution | Scénario | Résultat |
+|---|---|---|
+| `20261217-160602` | `migration_lost_old_node` | 4/5 : MPD-04 ERREUR du banc (chemin de la phrase) ; corrigé |
+| `20261217-164129` | `migration_lost_old_node` | **5/5** : annulation et « Fermer » immédiats ; `NothingRecoverable` annoncé, jamais « terminé » ; choix après 1917 s ; 1 fichier entier repris, 1 perdu et absent |
+| `20261217-171735` | `voluntary_node_migration` | **4/4** (non-régression) |
+
+Tests unitaires (Windows) : `impl/protocol` 114, `impl/node` 191 (+2
+ignorés), `impl/connector` 166, `impl/connector` `tray` 168 ; clippy sans
+avertissement. Campagne complète non rejouée.
+
 ## 10. Parcours débutant (mode simple)
 
 À mener avec une personne qui découvre S3m, sans aide, en mode simple ;
