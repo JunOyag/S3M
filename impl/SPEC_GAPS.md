@@ -19,13 +19,14 @@ Arbitrés le 2026-12-16 et faits (fusionnés dans `main` le même jour) :
 (`b9b8957` ; campagne rejouée, ABS-03 et ROT-01 intermittents) ; **Texte
 système Windows en transit** (`9073710`).
 
+Arbitré le 2026-12-17, travail à faire : **`protocols.migration-noeud` —
+Changement de Nœud sans aucune donnée récupérable** (spec, puis Nœud et
+Connecteur).
+
 Encore ouvertes :
 
 1. **`network.reseaux` — PeerId du Nœud d'amorçage testnet** : `PeerId`
    mainnet encore à fournir (fourni plus tard par l'utilisateur, 2026-12-16).
-2. **`protocols.migration-noeud` — Changement de Nœud sans aucune donnée
-   récupérable** : comment et quand conclure, et que dire à l'Utilisateur
-   (2026-12-16).
 
 Format d'entrée :
 
@@ -1224,4 +1225,30 @@ chaque tour ; la migration reste « en transfert ».
 partenaires ont disparu reste bloqué sans fin, sans message clair, et ne
 peut ni rejoindre un autre Nœud par cette page ni retenter.
 
-**Résolution** :
+**Résolution** (utilisateur, 2026-12-17) :
+1. Ancien Nœud injoignable : reconstruction depuis la parité chez ses
+   partenaires. Liste des partenaires lue dans l'annuaire, sinon dans la
+   dernière référence au catalogue gardée sur l'appareil par le Connecteur
+   (pointeur de racine, partenaires et adresses), pour qu'une entrée perdue
+   par l'annuaire n'empêche pas la tentative.
+2. Ancien Nœud et reconstruction en échec pendant 30 min : le nouveau Nœud
+   rend un échec (jamais `Complete` à 0 bloc), avec sa raison (rien de
+   récupérable, ou blocs manquants). Le Connecteur propose « Attendre leur
+   retour » (tentatives poursuivies) ou « Repartir avec un espace vide » :
+   bascule sur le nouveau Nœud après confirmation forte (saisie d'un mot)
+   que les fichiers sont perdus ; les fichiers encore entiers sur l'appareil
+   (gardés hors connexion, copies non envoyées) sont repris dans le nouvel
+   espace, leur nombre et celui des perdus annoncés avant confirmation.
+   Même choix en cas de perte partielle, avec la liste des fichiers perdus.
+3. Annulation, libération de l'ancienne copie et renouvellement de la clé
+   d'attachement : effet immédiat sur l'appareil ; l'avis à l'ancien Nœud
+   est réessayé en tâche de fond sans jamais bloquer la page ni un nouvel
+   essai. Abandonnés si l'ancien Nœud est déclaré perdu (confirmation du
+   point 2) ; sinon au plus tard à l'expiration de l'avis de départ
+   (`NOTICE_KEEP_S`, 6 mois).
+4. Textes du catalogue des langues seulement ; l'erreur réseau brute va au
+   journal.
+
+Travail : spec `protocols.migration-noeud` (cadrage `new-feature`), puis
+implémentation Nœud et Connecteur en tâches séparées ; preuve de bout en
+bout : `tests/integration/scenarios/migration_lost_old_node.py`.
