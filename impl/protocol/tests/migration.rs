@@ -2,7 +2,7 @@
 //! autorisation et avis de migration, codage des requêtes et réponses.
 
 use s3m_protocol::exchange::*;
-use s3m_protocol::migration::{self, Notice, Progress, State};
+use s3m_protocol::migration::{self, Failure, Notice, Progress, State};
 
 fn pk(s: &[u8; 32]) -> Id {
     ed25519_dalek::SigningKey::from_bytes(s).verifying_key().to_bytes()
@@ -64,6 +64,17 @@ fn migration_requests_and_responses_roundtrip() {
             rebuilt: 300,
             missing: 2,
             needs_handoff: true,
+            ..Default::default()
+        });
+        assert_eq!(decode_response(&encode_response(&r)).unwrap(), r);
+    }
+    // Raison d'un échec et instant du premier échec : transportés tels quels.
+    for failure in [Failure::None, Failure::NothingRecoverable, Failure::BlocksMissing] {
+        let r = Response::MigrationProgress(Progress {
+            state: State::Failed,
+            failure,
+            failing_since: 1_797_460_000,
+            ..Default::default()
         });
         assert_eq!(decode_response(&encode_response(&r)).unwrap(), r);
     }
