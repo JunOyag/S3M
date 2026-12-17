@@ -46,5 +46,13 @@
 ["saltrot.moving", "migration de Nœud en cours : renouvelez la clé d'attachement après la bascule ou l'annulation", "Node move in progress: renew the attachment key after the switch or the cancellation", "노드 이전 진행 중: 전환 또는 취소 후에 연결 키를 갱신하세요"],
 ["saltrot.node_msg", "Clé d'attachement renouvelée : vos appareils se mettent à jour seuls.", "Attachment key renewed: your devices update themselves.", "연결 키가 갱신되었습니다: 기기가 스스로 업데이트됩니다."],
 ["saltrot.error", "clé d'attachement renouvelée", "attachment key renewed", "연결 키가 갱신됨"],
-["move.cancelled_rotation_auto", "Migration annulée : vos fichiers restent sur votre Nœud actuel. La clé d'attachement sera renouvelée automatiquement dès que possible, pour que le Nœud abandonné ne puisse plus suivre votre catalogue de dispersion.", "Move cancelled: your files stay on your current Node. The attachment key will be renewed automatically as soon as possible, so that the abandoned Node can no longer follow your dispersal catalogue.", "이전이 취소되었습니다: 파일은 현재 노드에 남아 있습니다. 버려진 노드가 분산 카탈로그를 더 이상 따라갈 수 없도록 연결 키가 가능한 한 빨리 자동으로 갱신됩니다."]
+["move.cancelled_rotation_auto", "Migration annulée : vos fichiers restent sur votre Nœud actuel. La clé d'attachement sera renouvelée automatiquement dès que possible, pour que le Nœud abandonné ne puisse plus suivre votre catalogue de dispersion.", "Move cancelled: your files stay on your current Node. The attachment key will be renewed automatically as soon as possible, so that the abandoned Node can no longer follow your dispersal catalogue.", "이전이 취소되었습니다: 파일은 현재 노드에 남아 있습니다. 버려진 노드가 분산 카탈로그를 더 이상 따라갈 수 없도록 연결 키가 가능한 한 빨리 자동으로 갱신됩니다."],
+["move.wait", "Attendre leur retour", "Wait for their return", "복귀 기다리기"],
+["move.fresh", "Repartir avec un espace vide", "Start over with an empty space", "빈 공간으로 다시 시작"],
+["move.wait_ok", "Les tentatives continuent ; le choix reste proposé.", "Attempts continue; the choice remains offered.", "시도는 계속되며, 선택은 계속 제공됩니다."],
+["move.fresh_started", "Bascule vers un espace vide lancée : les fichiers entiers sur cet appareil y sont repris.", "Switch to an empty space started: the files that are whole on this device are carried over.", "빈 공간으로 전환을 시작했습니다: 이 기기에 온전히 있는 파일을 옮겨 옵니다."],
+["move.choice_not_yet", "choix proposé seulement après 30 minutes d'échec continu", "choice offered only after 30 minutes of continuous failure", "30분 동안 계속 실패한 뒤에만 선택이 제공됩니다"],
+["move.step_waiting", "étape en attente : nouvel essai automatique (détail dans le journal)", "step pending: automatic retry (details in the log)", "단계 대기 중: 자동으로 다시 시도합니다(자세한 내용은 기록 참조)"],
+["move.salvage_failed", "reprise des fichiers de l'appareil impossible : nouvel essai automatique", "could not carry over the device's files: automatic retry", "기기의 파일을 옮겨 올 수 없음: 자동으로 다시 시도합니다"],
+["drive.local_only", "lecture sur l'appareil seulement", "reading on the device only", "기기에서만 읽기"]
 ]

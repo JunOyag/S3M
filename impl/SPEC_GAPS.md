@@ -19,9 +19,9 @@ Arbitrés le 2026-12-16 et faits (fusionnés dans `main` le même jour) :
 (`b9b8957` ; campagne rejouée, ABS-03 et ROT-01 intermittents) ; **Texte
 système Windows en transit** (`9073710`).
 
-Arbitré le 2026-12-17, travail à faire : **`protocols.migration-noeud` —
-Changement de Nœud sans aucune donnée récupérable** (spec, puis Nœud et
-Connecteur).
+Arbitré et fait le 2026-12-17 : **`protocols.migration-noeud` —
+Changement de Nœud sans aucune donnée récupérable** (spec, Nœud et
+Connecteur ; scénario de bout en bout 5/5).
 
 Encore ouvertes :
 
@@ -1252,3 +1252,20 @@ peut ni rejoindre un autre Nœud par cette page ni retenter.
 Travail : spec `protocols.migration-noeud` (cadrage `new-feature`), puis
 implémentation Nœud et Connecteur en tâches séparées ; preuve de bout en
 bout : `tests/integration/scenarios/migration_lost_old_node.py`.
+
+**Suite** (2026-12-17) : fait. Spec `2b96184` ; protocol `5d5dbe3`,
+`ded5245` ; node `0f93e88` (échec avec raison) et `081f5dc` (compte gardé
+si l'Utilisateur revient après une annulation, avant l'effacement par le
+démon : sans cela, un nouvel essai vers le même Nœud pouvait voir son
+compte effacé) ; connector `1009bf4`. Trois niveaux de preuve :
+tests unitaires (`impl/status.yml`, `protocols.migration-noeud`) ;
+bout en bout `migration_lost_old_node` 5/5 (`resultats/20261217-164129`,
+preuve locale : choix proposé après 1917 s, `/b.txt` relu sur l'appareil
+repris, `/a.bin` annoncé perdu et absent, « Fermer » accepté tout de suite
+après l'annulation) et non-régression `voluntary_node_migration` 4/4
+(`20261217-171735`) ; aucun essai sur réseau réel. Non vérifié de bout en
+bout : la validation de la nouvelle racine chez le nouveau Nœud après la
+bascule vide (lecture faite par le Connecteur, pouvant venir de sa copie
+locale ; validation couverte par le test unitaire
+`drive::only_files_whole_on_the_device_are_salvaged_and_form_the_new_root`) ;
+dossier synchronisé (fichiers hydratés du disque non comptés comme entiers).

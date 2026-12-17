@@ -246,6 +246,11 @@ fn new_node_tracks_the_migration_until_the_switch_or_its_cancellation() {
     assert!(s.store.get(Space::UserBlock, &h).is_some(), "effacé par le démon");
     // Une migration annulée n'épuise pas le rattachement automatique.
     assert!(s.migrations.cancelled.contains(&hex::encode(pk(&USER))));
+    // Nouvel essai avant l'effacement par le démon : le compte et les blocs
+    // reçus sont gardés, jamais effacés sous lui.
+    let attach = Body::Attach { salt: NEW_SALT.to_vec(), sig_pub_user: vec![0; 32], vdf_y: vec![], vdf_pi: vec![], signature: vec![] };
+    assert!(matches!(call(&mut s, &NEW, &NEW_SALT, attach, NOW + 6), Response::Attached { .. }));
+    assert!(s.migrations.forget.is_empty(), "compte gardé pour le nouvel essai");
 
     // Bascule : la validation de la racine close la migration entrante.
     let mut s = NodeService::new(NEW);

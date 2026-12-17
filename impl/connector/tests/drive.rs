@@ -659,3 +659,59 @@ fn presealed_content_is_reused_and_superseded_content_released() {
     }
     assert_eq!(other.read("/remplace.bin", 0, 100).unwrap(), b"nouveau");
 }
+
+/// Bascule vide (`protocols.migration-noeud#rien-de-recuperable`) : seuls les
+/// fichiers entiers sur l'appareil sont repris, sans rien demander au Nœud ;
+/// ils forment une nouvelle racine, jamais vide, chez le nouveau Nœud.
+#[test]
+fn only_files_whole_on_the_device_are_salvaged_and_form_the_new_root() {
+    let node = Arc::new(MemNode::default());
+    let ws = workspace("salvage");
+    let mut d = drive(&node, &ws);
+    d.create("/docs", true).unwrap();
+    d.create("/docs/a.txt", false).unwrap();
+    d.write("/docs/a.txt", 0, b"lu sur l'appareil").unwrap();
+    let big: Vec<u8> = (0..150_000u32).map(|i| (i % 249) as u8).collect();
+    d.create("/big.bin", false).unwrap();
+    d.write("/big.bin", 0, &big).unwrap();
+    d.create("/arch", true).unwrap();
+    d.create("/arch/old.txt", false).unwrap();
+    d.write("/arch/old.txt", 0, b"jamais relu").unwrap();
+    d.sync().unwrap();
+    // Appareil rouvert, cache vidé : seuls « / », « /docs » et a.txt relus.
+    drop(d);
+    std::fs::remove_dir_all(ws.join("cache")).unwrap();
+    let mut d = drive(&node, &ws);
+    assert_eq!(names(&mut d, "/"), vec!["arch", "big.bin", "docs"]);
+    assert_eq!(d.read("/docs/a.txt", 0, 100).unwrap(), b"lu sur l'appareil");
+    // Modification en attente : entière sur l'appareil.
+    d.create("/docs/new.txt", false).unwrap();
+    d.write("/docs/new.txt", 0, b"pas encore envoye").unwrap();
+
+    // Le Nœud détient tout, mais il n'est pas interrogé.
+    let s = d.salvage(None).unwrap();
+    let mut files = s.files.clone();
+    files.sort();
+    assert_eq!(files, vec!["/docs/a.txt", "/docs/new.txt"]);
+    assert_eq!(s.lost, vec!["/arch/", "/big.bin"]);
+    assert_eq!(s.dirs, vec!["/arch", "/docs"]);
+
+    let dest = workspace("salvage-copy");
+    assert_eq!(d.salvage(Some(&dest)).unwrap(), s);
+    let fresh = Arc::new(MemNode::default());
+    let ws2 = workspace("salvage-new");
+    let mut d2 = drive(&fresh, &ws2);
+    assert_eq!(d2.import_salvage(&dest).unwrap(), 2);
+    assert_eq!(d2.read("/docs/a.txt", 0, 100).unwrap(), b"lu sur l'appareil");
+    assert_eq!(d2.read("/docs/new.txt", 0, 100).unwrap(), b"pas encore envoye");
+    assert!(d2.stat("/big.bin").unwrap().is_none());
+    assert!(d2.stat("/.s3m").unwrap().unwrap().is_dir, "racine jamais vide");
+    d2.sync().unwrap();
+    assert_eq!(*fresh.root.lock().unwrap(), d2.root_hash());
+    // Index relu deux fois (démarrage interrompu) : rien en double.
+    assert_eq!(d2.import_salvage(&dest).unwrap(), 2);
+    assert_eq!(names(&mut d2, "/docs"), vec!["a.txt", "new.txt"]);
+    for w in [ws, dest, ws2] {
+        let _ = std::fs::remove_dir_all(w);
+    }
+}
