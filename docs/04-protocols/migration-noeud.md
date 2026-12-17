@@ -49,7 +49,8 @@ par son hash avant d'être gardé.
 3. **Transfert** : [direct](#transfert-direct), et
    [reconstruction](#reconstruction) pour ce qui manque. Le Connecteur suit
    l'avancement par `MigrationStatus` (`MigrationProgress` : blocs listés,
-   reçus de l'ancien Nœud, reconstruits, introuvables).
+   reçus de l'ancien Nœud, reconstruits, introuvables ; raison d'un échec,
+   [ci-dessous](#rien-de-recuperable)).
 4. **Écritures pendant le transfert** : elles continuent vers l'ancien
    Nœud, sur tous les appareils. Le nouveau Nœud relit la liste des blocs
    de l'ancien (`ListBlocks`) à chaque passe et récupère les nouveaux.
@@ -84,7 +85,12 @@ seulement**, transmet au nouveau Nœud ce qu'il faut pour reconstruire :
    elle-même, obtenant le pointeur de racine du catalogue de dispersion
    (`dispersal_root_hash`, `dispersal_root_partners`, `dispersal_root_salt`),
    puis calcule `K_dispersal_content`
-   ([`crypto.k-dispersal`](../03-crypto/k-dispersal.md)). Il les transmet
+   ([`crypto.k-dispersal`](../03-crypto/k-dispersal.md)). Entrée absente
+   de l'annuaire (expirée, ou gardée seulement par des Nœuds disparus) : il
+   prend la **dernière référence au catalogue gardée sur l'appareil**
+   (pointeur de racine, partenaires et leurs adresses), qu'il met à jour à
+   chaque lecture du catalogue ; elle ne contient rien que l'appareil ne
+   puisse déjà déduire de sa phrase de récupération. Il les transmet
    par `HandoffDispersal`, et son autorisation de secours déléguée par
    `Delegate` ([`protocols.echange-blocs`](echange-blocs.md#delegation)),
    renouvelée comme l'autorisation de migration — **jamais** l'ancien
@@ -98,6 +104,44 @@ seulement**, transmet au nouveau Nœud ce qu'il faut pour reconstruire :
 `K_dispersal_content` donne au nouveau Nœud la structure du catalogue
 (stripes, hashes des fragments, partenaires), jamais le contenu des
 fichiers.
+
+## Rien de récupérable {: #rien-de-recuperable }
+
+Arbitrage du 2026-12-17 (`impl/SPEC_GAPS.md`, entrée
+« `protocols.migration-noeud` — Changement de Nœud sans aucune donnée
+récupérable »). Cas visé : l'ancien Nœud et assez de ses partenaires ont
+disparu pour que des blocs, voire tous, ne puissent être ni lus ni
+reconstruits.
+
+1. **Échec annoncé, jamais « terminé » à 0 bloc** : quand l'ancien Nœud
+   est injoignable et que la reconstruction n'a rien donné, le nouveau
+   Nœud rend `Failed` avec la raison `NothingRecoverable` ; s'il manque une
+   partie des blocs, `Failed` avec `BlocksMissing`. Il note l'instant du
+   premier échec consécutif (`failing_since`) et **continue ses passes** :
+   un partenaire ou l'ancien Nœud qui revient fait repartir le transfert.
+   Sans catalogue à confier (ni dans l'annuaire, ni sur l'appareil), le
+   Connecteur compte lui-même, le nouveau Nœud n'ayant rien à tenter.
+2. **Choix après 30 minutes d'échec continu** : la page « Changer de
+   Nœud » propose :
+   - **Attendre leur retour** : les tentatives continuent, sans limite de
+     durée ; le choix reste proposé ;
+   - **Repartir avec un espace vide** sur le nouveau Nœud : la page annonce
+     d'abord combien de fichiers sont encore entiers sur l'appareil (chemin
+     et tout le contenu lisibles localement : modifications en attente,
+     fichiers gardés hors connexion, cache) et combien sont perdus, avec
+     leur liste en cas de perte partielle ; l'Utilisateur confirme par
+     4 mots de sa phrase de récupération, comme pour les autres actions
+     sensibles. L'historique des versions est perdu.
+3. **Bascule vide** : le Connecteur valide chez le nouveau Nœud une
+   nouvelle racine qui ne contient que les fichiers repris de l'appareil,
+   puis termine comme une [bascule](#bascule) ordinaire (entrée User
+   publiée, autres appareils rattachés par elle). L'ancien Nœud est dès
+   lors **déclaré perdu** : ni gel, ni libération, ni
+   [rotation du sel d'attachement](../05-securite/rotation-attachement.md)
+   ne lui sont plus demandés. S'il réapparaît, il garde une copie chiffrée,
+   illisible pour lui, jusqu'à ce que sa règle d'inactivité l'efface.
+4. **Textes** : ceux du catalogue des langues seulement ; une erreur réseau
+   ou système va au journal, jamais à la page.
 
 ## Bascule {: #bascule }
 
@@ -136,7 +180,10 @@ fichiers.
    l'Utilisateur (avis de suppression à ses partenaires,
    [`protocols.tombstones`](tombstones.md)) et ne garde que l'avis,
    6 mois. Ancien Nœud injoignable à ce moment : le Connecteur garde la
-   libération en attente et l'envoie quand il réapparaît.
+   libération en attente et l'envoie quand il réapparaît, en tâche de fond,
+   sans jamais bloquer la page ; il y renonce si l'ancien Nœud est déclaré
+   perdu ([ci-dessus](#rien-de-recuperable)), sinon à l'expiration de
+   l'avis (6 mois).
 
 **Autres appareils de l'identité** : une écriture refusée avec `Migrated`
 présente l'avis ; l'appareil vérifie sa signature (sa propre identité),
@@ -152,7 +199,10 @@ validation ([`protocols.dispersion-transactionnelle`](dispersion-transactionnell
 Possible jusqu'à la bascule (étape 4), depuis la page « Changer de Nœud ».
 Le Connecteur envoie `CancelMigration` aux deux Nœuds : le nouveau abandonne
 le transfert, libère les blocs reçus et le compte ; l'ancien révoque
-l'autorisation et lève le gel. L'identité reste sur l'ancien Nœud, sans
+l'autorisation et lève le gel. L'annulation prend effet tout de suite sur
+l'appareil : l'avis à un Nœud injoignable, comme la rotation du sel
+d'attachement qui peut suivre, est réessayé en tâche de fond sans jamais
+bloquer la page ni un nouvel essai. L'identité reste sur l'ancien Nœud, sans
 interruption ; il pourra plus tard se rattacher de nouveau au Nœud
 abandonné, avec la même identité. Ce que garde le Nœud abandonné, que la page explique avant
 de confirmer :

@@ -1018,7 +1018,7 @@ entries:
       « Flux et espace » en mode expert (flux.html du Nœud).
   protocols.migration-noeud:
     kind: narrative
-    status: done
+    status: in_progress
     owner: claude-code
     tests:
       - migration::connector_hands_off_root_and_content_key_but_never_k_attach
@@ -1033,6 +1033,12 @@ entries:
       - node_move::cancellation_explains_what_the_abandoned_node_keeps
       - node_move::every_step_is_explained_in_every_language
     notes: >-
+      Rouvert le 2026-12-17 : section « Rien de récupérable » (SPEC_GAPS
+      « Changement de Nœud sans aucune donnée récupérable ») à implémenter
+      (protocol : MigrationFailure et failing_since ; node : Failed avec
+      raison ; connector : référence au catalogue gardée sur l'appareil,
+      choix Attendre / espace vide, avis non bloquants) ; preuve E2E
+      tests/integration/scenarios/migration_lost_old_node.py.
       connector : impl/connector/src/migration.rs, prepare_handoff re-dérive
       l'ancien K_attach, déchiffre l'ancienne entrée DispersalManifest et ne
       transmet que racine, partenaires de la racine, sel de la racine et
@@ -1473,13 +1479,15 @@ entries:
       dans protocol::exchange.
   network.BlockResponse:
     kind: schema
-    status: done
+    status: in_progress
     owner: claude-code
     tests:
       - exchange::every_request_and_response_roundtrips
       - exchange::oversize_foreign_and_unknown_version_messages_are_rejected
     notes: >-
-      Types générés (impl/protocol/src/generated/s3m/exchange), codage
+      2026-12-17 : MigrationProgress.failure (MigrationFailure) et
+      failing_since ajoutés au .fbs, types à régénérer (gen.sh) et codage à
+      compléter. Types générés (impl/protocol/src/generated/s3m/exchange), codage
       dans protocol::exchange.
   securite.rotation-attachement:
     kind: narrative
