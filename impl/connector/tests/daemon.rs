@@ -410,7 +410,7 @@ async fn a_new_identity_explains_its_setup_steps() {
         for a in p["actions"].as_array().unwrap() {
             // Selon le mode d'accès (dossier synchronisé, fichiers configurés).
             // Et selon l'étape d'une migration, ou la présence de messages.
-            let conditional = ["mark_all_read", "set_auto_free", "release_old_versions", "start_node_move", "cancel_node_move", "dismiss_node_move"];
+            let conditional = ["mark_all_read", "set_auto_free", "release_old_versions", "start_node_move", "cancel_node_move", "dismiss_node_move", "wait_node_move", "fresh_node_move"];
             let n = a.as_str().unwrap();
             assert!(names.contains(&n) || conditional.contains(&n), "action {a} absente");
         }

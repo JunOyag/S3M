@@ -92,6 +92,54 @@ fn desc_addr(p: &PartnerDesc) -> Option<Multiaddr> {
     Some(m)
 }
 
+/// Dernière entrée `DispersalManifest` lue (enveloppe chiffrée, telle que
+/// publiée) : reprise si l'annuaire l'a perdue
+/// (`protocols.migration-noeud#reconstruction`).
+const CATALOG_REF_FILE: &str = "catalogue-dispersion.json";
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct CatalogRef {
+    /// Clé DHT de l'entrée (hex) : attachement auquel elle appartient.
+    key: String,
+    /// Enveloppe chiffrée sous `K_attach` (hex).
+    envelope: String,
+}
+
+/// Garde l'enveloppe de l'entrée `key` sur l'appareil.
+pub fn keep_catalog_ref(dir: &std::path::Path, key: &[u8], envelope: &[u8]) {
+    let r = CatalogRef { key: hex::encode(key), envelope: hex::encode(envelope) };
+    let tmp = dir.join(format!("{CATALOG_REF_FILE}.tmp"));
+    if std::fs::write(&tmp, serde_json::to_vec(&r).expect("sérialisable")).is_ok() {
+        let _ = std::fs::rename(tmp, dir.join(CATALOG_REF_FILE));
+    }
+}
+
+/// Enveloppe gardée pour l'entrée `key` (attachement courant seulement).
+pub fn kept_catalog_ref(dir: &std::path::Path, key: &[u8]) -> Option<Vec<u8>> {
+    let r: CatalogRef = serde_json::from_slice(&std::fs::read(dir.join(CATALOG_REF_FILE)).ok()?).ok()?;
+    (r.key == hex::encode(key)).then(|| hex::decode(&r.envelope).ok()).flatten()
+}
+
+/// Entrée `DispersalManifest` de l'attachement `k_attach` : lue dans
+/// l'annuaire et gardée sur l'appareil ; l'annuaire ne l'a plus (ou n'est
+/// pas joint) : la dernière gardée.
+pub async fn dispersal_entry(sh: &Shared, k_attach: &[u8; 32]) -> Result<Vec<u8>, String> {
+    let key = dispersal_dht_key(k_attach);
+    let dir = &sh.config.data_dir;
+    let found = match sh.dht.get() {
+        Some(dht) => dht.get(key.to_vec()).await.map_err(|e| e.to_string()),
+        None => Err("annuaire (DHT) pas encore joint".to_string()),
+    };
+    match found {
+        Ok(Some(env)) => {
+            keep_catalog_ref(dir, &key, &env);
+            Ok(env)
+        }
+        Ok(None) => kept_catalog_ref(dir, &key).ok_or_else(|| "aucun catalogue de dispersion publié par le Nœud".to_string()),
+        Err(e) => kept_catalog_ref(dir, &key).ok_or(e),
+    }
+}
+
 /// Fragments demandés en même temps pour un stripe.
 const PARALLEL_FETCH: usize = 6;
 
@@ -219,14 +267,9 @@ impl Rescue {
         &self,
         sh: &Shared,
     ) -> Result<([u8; 32], s3m_protocol::dispersal::ManifestDesc), String> {
-        let dht = sh.dht.get().ok_or("annuaire (DHT) pas encore joint")?;
         let k_attach = sh.session.k_attach();
         let kdc = derive_k_dispersal_content(&k_attach).map_err(|e| e.to_string())?;
-        let env = dht
-            .get(dispersal_dht_key(&k_attach).to_vec())
-            .await
-            .map_err(|e| e.to_string())?
-            .ok_or("aucun catalogue de dispersion publié par le Nœud")?;
+        let env = dispersal_entry(sh, &k_attach).await?;
         let pointer = open_dispersal_entry(&k_attach, &env).map_err(|e| e.to_string())?;
         let root = self
             .data(sh, &pointer.root_stripe, &pointer.partners)

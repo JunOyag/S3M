@@ -1018,7 +1018,7 @@ entries:
       « Flux et espace » en mode expert (flux.html du Nœud).
   protocols.migration-noeud:
     kind: narrative
-    status: in_progress
+    status: done
     owner: claude-code
     tests:
       - migration::connector_hands_off_root_and_content_key_but_never_k_attach
@@ -1032,13 +1032,24 @@ entries:
       - node_move::job_survives_a_restart_and_measures_rate_and_remaining_time
       - node_move::cancellation_explains_what_the_abandoned_node_keeps
       - node_move::every_step_is_explained_in_every_language
+      - node_move::the_choice_is_due_only_after_thirty_minutes_of_continuous_failure
+      - node_move::pending_notices_are_deferred_never_blocking
+      - migration::nothing_recoverable_is_a_failure_with_its_reason_never_an_empty_completion
+      - drive::only_files_whole_on_the_device_are_salvaged_and_form_the_new_root
     notes: >-
       Rouvert le 2026-12-17 : section « Rien de récupérable » (SPEC_GAPS
-      « Changement de Nœud sans aucune donnée récupérable ») à implémenter
-      (protocol : MigrationFailure et failing_since ; node : Failed avec
-      raison ; connector : référence au catalogue gardée sur l'appareil,
-      choix Attendre / espace vide, avis non bloquants) ; preuve E2E
-      tests/integration/scenarios/migration_lost_old_node.py.
+      « Changement de Nœud sans aucune donnée récupérable »), faite le
+      2026-12-17 : protocol (MigrationFailure, failing_since,
+      GIVE_UP_AFTER_S) ; node (Failed avec raison, jamais Complete à
+      0 bloc ; compte gardé si l'Utilisateur revient après une annulation) ;
+      connector (référence au catalogue gardée sur l'appareil,
+      rescue::dispersal_entry ; choix « Attendre » / « Repartir avec un
+      espace vide » après 30 min, confirmé par 4 mots ; inventaire et reprise
+      sur l'appareil seulement, Drive::salvage / import_salvage ; ancien Nœud
+      déclaré perdu ; avis reportés dans migration-suites.json, jamais
+      bloquants ; erreurs brutes au journal). Preuve E2E :
+      tests/integration/scenarios/migration_lost_old_node.py, 5/5 le
+      2026-12-17 (resultats/20261217-164129, preuve locale).
       connector : impl/connector/src/migration.rs, prepare_handoff re-dérive
       l'ancien K_attach, déchiffre l'ancienne entrée DispersalManifest et ne
       transmet que racine, partenaires de la racine, sel de la racine et

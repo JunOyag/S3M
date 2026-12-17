@@ -278,6 +278,47 @@ impl BlockIo for Collector {
     }
 }
 
+/// Blocs gardés sur cet appareil seulement (copies pas encore dispersées) :
+/// jamais le Nœud ni la parité (`protocols.migration-noeud#rien-de-recuperable`).
+struct LocalOnly(Arc<dyn BlockIo>);
+
+impl BlockIo for LocalOnly {
+    fn get(&self, hash: &BlockHash) -> Option<Vec<u8>> {
+        if self.0.holds(hash) {
+            self.0.get(hash)
+        } else {
+            None
+        }
+    }
+    fn put(&self, _: &BlockHash, _: Vec<u8>) -> Result<(), String> {
+        Err("lecture sur l'appareil seulement".into())
+    }
+    fn commit(&self, _: &BlockHash, _: &BlockHash) -> Result<Option<BlockHash>, String> {
+        Err("lecture sur l'appareil seulement".into())
+    }
+    fn holds(&self, hash: &BlockHash) -> bool {
+        self.0.holds(hash)
+    }
+}
+
+/// Fichiers de la version courante entiers sur cet appareil : chemin et
+/// tout le contenu lisibles sans le Nœud ni la parité
+/// (`protocols.migration-noeud#rien-de-recuperable`).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Salvage {
+    /// Répertoires à recréer, parents d'abord.
+    pub dirs: Vec<String>,
+    /// Fichiers entiers ; copiés, le `i`-ième sous le nom `{i:08}`.
+    pub files: Vec<String>,
+    /// Fichiers perdus ; un répertoire illisible finit par « / ».
+    pub lost: Vec<String>,
+}
+
+/// Fichier d'index d'une reprise, dans son dossier.
+pub const SALVAGE_INDEX: &str = "index.json";
+/// Taille des lectures et écritures d'une reprise.
+const SALVAGE_CHUNK: usize = 1 << 20;
+
 /// Zone d'urgence de l'appareil d'abord (hash vérifié), puis le Nœud.
 struct Vault {
     dir: PathBuf,
@@ -930,6 +971,122 @@ impl Drive {
     /// Racine courante complète (hash, sel, version).
     pub fn root(&self) -> Root {
         self.root.clone()
+    }
+
+    /// Inventaire de ce qui est entier sur cet appareil ; avec `dest`, les
+    /// fichiers entiers y sont copiés avec leur index ([`SALVAGE_INDEX`]).
+    /// Rien n'est demandé au Nœud ni à la parité. Les partages reçus et le
+    /// trousseau de l'identité (`/.s3m`) ne sont pas repris.
+    pub fn salvage(&mut self, dest: Option<&std::path::Path>) -> Result<Salvage, DriveError> {
+        if let Some(d) = dest {
+            let _ = std::fs::remove_dir_all(d);
+            std::fs::create_dir_all(d)?;
+        }
+        let local: Arc<dyn BlockIo> = Arc::new(LocalOnly(self.io.clone()));
+        let io = std::mem::replace(&mut self.io, local);
+        let r = self.salvage_walk(dest);
+        self.io = io;
+        let s = r?;
+        if let Some(d) = dest {
+            std::fs::write(d.join(SALVAGE_INDEX), serde_json::to_vec(&s).map_err(std::io::Error::other)?)?;
+        }
+        Ok(s)
+    }
+
+    fn salvage_walk(&mut self, dest: Option<&std::path::Path>) -> Result<Salvage, DriveError> {
+        let mut out = Salvage::default();
+        let mut todo = vec!["/".to_string()];
+        while let Some(d) = todo.pop() {
+            let Ok(list) = self.list(&d) else {
+                out.lost.push(format!("{}/", d.trim_end_matches('/')));
+                continue;
+            };
+            for (n, m) in list {
+                let full = format!("{}/{n}", d.trim_end_matches('/'));
+                if full == SHARED_DIR || full == crate::keychain::TREE_DIR {
+                    continue;
+                }
+                if m.is_dir {
+                    out.dirs.push(full.clone());
+                    todo.push(full);
+                    continue;
+                }
+                let whole = self.is_local(&full) && self.salvage_copy(&full, m.size, dest, out.files.len()).is_ok();
+                if whole {
+                    out.files.push(full);
+                } else {
+                    out.lost.push(full);
+                }
+            }
+        }
+        out.dirs.sort();
+        out.lost.sort();
+        Ok(out)
+    }
+
+    /// Lit tout `path` (sur l'appareil seulement) ; avec `dest`, le copie
+    /// sous le nom `{index:08}`.
+    fn salvage_copy(&mut self, path: &str, size: u64, dest: Option<&std::path::Path>, index: usize) -> Result<(), DriveError> {
+        let mut f = match dest {
+            Some(d) => Some(std::fs::File::create(d.join(format!("{index:08}")))?),
+            None => None,
+        };
+        let mut at = 0u64;
+        while at < size {
+            let b = self.read(path, at, SALVAGE_CHUNK)?;
+            if b.is_empty() {
+                return Err(DriveError::NotFound);
+            }
+            if let Some(f) = f.as_mut() {
+                f.write_all(&b)?;
+            }
+            at += b.len() as u64;
+        }
+        Ok(())
+    }
+
+    /// Recrée dans l'espace (vide) les répertoires et fichiers d'une reprise
+    /// ([`Drive::salvage`]), plus le répertoire du trousseau : la nouvelle
+    /// racine n'est jamais vide, sa validation clôt la migration chez le
+    /// nouveau Nœud. Rend le nombre de fichiers recréés.
+    pub fn import_salvage(&mut self, dir: &std::path::Path) -> Result<usize, DriveError> {
+        let s: Salvage = serde_json::from_slice(&std::fs::read(dir.join(SALVAGE_INDEX))?).map_err(std::io::Error::other)?;
+        let mut dirs = s.dirs.clone();
+        dirs.push(crate::keychain::TREE_DIR.to_string());
+        for f in &s.files {
+            let mut p = parent(f).to_string();
+            while p != "/" {
+                dirs.push(p.clone());
+                p = parent(&p).to_string();
+            }
+        }
+        dirs.sort_by_key(|d| d.matches('/').count());
+        dirs.dedup();
+        for d in &dirs {
+            match self.create(d, true) {
+                Ok(()) | Err(DriveError::Exists) => {}
+                Err(e) => return Err(e),
+            }
+        }
+        for (i, f) in s.files.iter().enumerate() {
+            match self.create(f, false) {
+                Ok(()) | Err(DriveError::Exists) => {}
+                Err(e) => return Err(e),
+            }
+            let mut src = std::fs::File::open(dir.join(format!("{i:08}")))?;
+            let mut at = 0u64;
+            let mut buf = vec![0u8; SALVAGE_CHUNK];
+            loop {
+                let n = src.read(&mut buf)?;
+                if n == 0 {
+                    break;
+                }
+                self.write(f, at, &buf[..n])?;
+                at += n as u64;
+            }
+            self.set_size(f, at)?;
+        }
+        Ok(s.files.len())
     }
 
     /// Nouvel appareil : adopte la racine relue dans l'entrée DHT User si le
