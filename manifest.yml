@@ -398,6 +398,7 @@ pages:
     verified_by:
       - exchange::every_request_and_response_roundtrips
       - exchange::oversize_foreign_and_unknown_version_messages_are_rejected
+      - migration::migration_requests_and_responses_roundtrip
 
   - id: network.RescueGrant
     kind: schema
