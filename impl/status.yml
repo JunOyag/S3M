@@ -1479,16 +1479,18 @@ entries:
       dans protocol::exchange.
   network.BlockResponse:
     kind: schema
-    status: in_progress
+    status: done
     owner: claude-code
     tests:
       - exchange::every_request_and_response_roundtrips
       - exchange::oversize_foreign_and_unknown_version_messages_are_rejected
+      - migration::migration_requests_and_responses_roundtrip
     notes: >-
       2026-12-17 : MigrationProgress.failure (MigrationFailure) et
-      failing_since ajoutés au .fbs, types à régénérer (gen.sh) et codage à
-      compléter. Types générés (impl/protocol/src/generated/s3m/exchange), codage
-      dans protocol::exchange.
+      failing_since ajoutés au .fbs, régénérés et codés (5d5dbe3 ;
+      protocol::migration::Failure, GIVE_UP_AFTER_S). Types générés
+      (impl/protocol/src/generated/s3m/exchange), codage dans
+      protocol::exchange.
   securite.rotation-attachement:
     kind: narrative
     status: done
