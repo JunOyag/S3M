@@ -1263,7 +1263,7 @@ fn full_status(sh: &Shared) -> Value {
           "actions": ["mark_all_read"] },
         { "id": "changer-noeud", "titre": "Changer de Nœud", "groupe": "Mon Nœud",
           "sections": ["migration", "nœuds de destination"],
-          "actions": ["start_node_move", "cancel_node_move", "dismiss_node_move"] },
+          "actions": ["start_node_move", "cancel_node_move", "dismiss_node_move", "wait_node_move", "fresh_node_move"] },
         { "id": "urgence", "titre": "Écriture d'urgence", "groupe": "Mon Nœud",
           "sections": ["écriture d'urgence"], "actions": [] },
         { "id": "flux", "titre": "Flux et espace", "groupe": "Mon Nœud", "cadre": "flux.html?source=connector", "sections": [], "actions": [] },
@@ -1387,7 +1387,7 @@ fn simple_pages(sh: &Shared, v: &mut Value, new_phrase: bool, setup: bool) {
         "sections": messages, "actions": ["mark_all_read"] }));
     pages.extend([
         json!({ "id": "changer-noeud", "titre": "Changer de Nœud", "groupe": "Mon Nœud", "sections": ["migration", "nœuds de destination"],
-                "actions": ["start_node_move", "cancel_node_move", "dismiss_node_move"] }),
+                "actions": ["start_node_move", "cancel_node_move", "dismiss_node_move", "wait_node_move", "fresh_node_move"] }),
         json!({ "id": "compte", "titre": "Mon compte", "groupe": "Mon compte",
                 "sections": ["opérations de sécurité en attente", "2FA à réactiver", "utilisateur", "mes appareils", "sécurité renforcée (2FA)", "clé d'attachement"],
                 "actions": ["rotate_identity"], "titre des actions": "Identité compromise" }),
@@ -3855,7 +3855,7 @@ fn security_status(sh: &Shared, v: &mut Value) {
         }
         (p, st.locked_minutes((sh.clock)()))
     };
-    s3m_protocol::phrase_proof::add_to_forms(v, &["prepare_2fa"], &positions, words, locked);
+    s3m_protocol::phrase_proof::add_to_forms(v, &["prepare_2fa", "fresh_node_move"], &positions, words, locked);
 }
 
 const PROOF_FILE: &str = "preuve-phrase.json";
@@ -3874,6 +3874,18 @@ fn save_proof(dir: &std::path::Path, st: &s3m_protocol::phrase_proof::State) {
     }
 }
 
+/// Vérifie les mots de la phrase demandés par la grille
+/// (`securite.incidents-compromissions#preuve-phrase`).
+fn verify_phrase_proof(sh: &Shared, v: &Value) -> Result<(), String> {
+    let r = {
+        let mut st = sh.phrase_proof.lock().unwrap();
+        let r = st.verify(&sh.mnemonic, &|p| s3m_protocol::phrase_proof::answer_of(v, p), (sh.clock)());
+        save_proof(&sh.config.data_dir, &st);
+        r
+    };
+    r.map_err(|e| e.to_string())
+}
+
 /// Codes 2FA bloqués par le Nœud (`securite.incidents-compromissions#2fa`).
 const TWOFA_LOCKED: &str = "trop de codes 2FA faux : les codes de l'application sont refusés pendant 15 min ; un code de secours reste accepté";
 
@@ -3888,13 +3900,7 @@ pub fn security_action(sh: &Shared, name: &str, v: &Value) -> Result<Value, Stri
     };
     match name {
         "prepare_2fa" => {
-            let r = {
-                let mut st = sh.phrase_proof.lock().unwrap();
-                let r = st.verify(&sh.mnemonic, &|p| s3m_protocol::phrase_proof::answer_of(v, p), (sh.clock)());
-                save_proof(&sh.config.data_dir, &st);
-                r
-            };
-            r.map_err(|e| e.to_string())?;
+            verify_phrase_proof(sh, v)?;
             let mut secret = vec![0u8; 20];
             getrandom::getrandom(&mut secret).map_err(|e| e.to_string())?;
             let alphabet = b"ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
@@ -5121,6 +5127,7 @@ pub async fn start(
         .as_ref()
         .and_then(|g| open_grant(g, clock()).ok())
         .map(|g| g.expires_at);
+    let fresh = fresh_start_prepare(&config);
     let rescue = Arc::new(crate::rescue::Rescue::default());
     let unsent = Arc::new(crate::unsent::Unsent::new(
         config.data_dir.join("unsent"),
@@ -5151,6 +5158,17 @@ pub async fn start(
                 d.set_retention(HISTORY_DEFAULT_S);
                 if let Some(k) = all_keys.clone() {
                     d.set_keys(k, version);
+                }
+                // Bascule vide : fichiers repris de l'appareil recréés dans
+                // l'espace vide (`protocols.migration-noeud#rien-de-recuperable`).
+                if let Some(dir) = &fresh {
+                    match d.import_salvage(dir) {
+                        Ok(n) => {
+                            let _ = std::fs::remove_dir_all(dir);
+                            eprintln!("{}", s3m_protocol::i18n::tr(&format!("espace vide sur le nouveau Nœud : {n} fichier(s) repris de cet appareil")));
+                        }
+                        Err(e) => eprintln!("{}", s3m_protocol::i18n::tr(&format!("reprise des fichiers de l'appareil : {e}"))),
+                    }
                 }
                 d
             })
@@ -5315,6 +5333,8 @@ pub async fn start(
                 "cancel_node_move" => cancel_node_move(&sh),
                 "renew_attachment_key" => renew_attachment_key(&sh),
                 "dismiss_node_move" => dismiss_node_move(&sh),
+                "wait_node_move" => Ok(json!({ "ok": true, "message": "Les tentatives continuent ; le choix reste proposé." })),
+                "fresh_node_move" => fresh_node_move(&sh, &v),
                 "change_node" => {
                     if v.get("je confirme").and_then(|x| x.as_bool()) != Some(true) {
                         return Err("cochez « je confirme » pour changer de Nœud".into());
@@ -6970,7 +6990,8 @@ fn write_node_config(sh: &Shared, node_id: &str, addr: &str, salt: &[u8]) -> Res
 fn start_node_move(sh: &Shared, v: &Value) -> Result<Value, String> {
     use crate::migration::Job;
     let dir = &sh.config.data_dir;
-    if Job::load(dir).is_some_and(|j| j.active() || j.conclude_pending) {
+    let previous = Job::load(dir);
+    if previous.as_ref().is_some_and(|j| j.active()) {
         return Err("une migration est déjà en cours".into());
     }
     let id = v.get("identifiant du Nœud").and_then(|x| x.as_str()).unwrap_or("").trim().to_lowercase();
@@ -6998,6 +7019,10 @@ fn start_node_move(sh: &Shared, v: &Value) -> Result<Value, String> {
         started_at: (sh.clock)(),
         ..Default::default()
     };
+    // Avis encore dus par la migration précédente : en tâche de fond.
+    if let Some(p) = previous {
+        Job::defer(dir, p).map_err(|e| e.to_string())?;
+    }
     job.save(dir).map_err(|e| e.to_string())?;
     sh.wake.notify_one();
     Ok(json!({ "ok": true, "message": "Migration lancée : vos fichiers restent utilisables pendant le transfert." }))
@@ -7019,23 +7044,47 @@ fn cancel_node_move(sh: &Shared) -> Result<Value, String> {
     Ok(json!({ "ok": true, "message": "Migration annulée : vos fichiers restent sur votre Nœud actuel." }))
 }
 
+/// « Fermer » : une migration finie quitte la page ; ses avis encore dus
+/// (annulation, libération, rotation) continuent en tâche de fond
+/// (`protocols.migration-noeud#annulation`).
 fn dismiss_node_move(sh: &Shared) -> Result<Value, String> {
     use crate::migration::Job;
     let dir = &sh.config.data_dir;
     if let Some(j) = Job::load(dir) {
-        if j.active() || j.conclude_pending || j.cancel_requested || j.cancel_new_pending || j.rotation_due {
+        if j.active() {
             return Err("migration pas encore terminée".into());
         }
+        Job::defer(dir, j).map_err(|e| e.to_string())?;
     }
     Job::remove(dir);
     Ok(json!({ "ok": true }))
+}
+
+/// « Repartir avec un espace vide » : proposé après 30 minutes d'échec
+/// continu, confirmé par 4 mots de la phrase
+/// (`protocols.migration-noeud#rien-de-recuperable`).
+fn fresh_node_move(sh: &Shared, v: &Value) -> Result<Value, String> {
+    use crate::migration::Job;
+    let dir = &sh.config.data_dir;
+    let mut job = Job::load(dir).ok_or("aucune migration en cours")?;
+    if !job.active() {
+        return Err("la migration n'est plus en cours".into());
+    }
+    if !job.choice_offered {
+        return Err("choix proposé seulement après 30 minutes d'échec continu".into());
+    }
+    verify_phrase_proof(sh, v)?;
+    job.fresh_requested = true;
+    job.save(dir).map_err(|e| e.to_string())?;
+    sh.wake.notify_one();
+    Ok(json!({ "ok": true, "message": "Bascule vers un espace vide lancée : les fichiers entiers sur cet appareil y sont repris." }))
 }
 
 /// Page « Changer de Nœud » : sections et actions selon l'étape.
 fn node_move_page(sh: &Shared, v: &mut Value) {
     use crate::migration::Job;
     let job = Job::load(&sh.config.data_dir);
-    let busy = job.as_ref().is_some_and(|j| j.active() || j.conclude_pending);
+    let busy = job.as_ref().is_some_and(|j| j.active());
     v["migration"] = node_move_status(sh);
     let found = sh.proposed.lock().unwrap().clone();
     let rows: Vec<Value> = found
@@ -7060,10 +7109,16 @@ fn node_move_page(sh: &Shared, v: &mut Value) {
     v["nœuds de destination"] = if rows.is_empty() { json!("aucun Nœud proposé pour l'instant : saisissez l'identifiant du Nœud choisi") } else { Value::Array(rows) };
     let a = v.get_mut("actions").and_then(|a| a.as_array_mut()).expect("actions");
     match &job {
-        Some(j) if j.active() => a.push(json!({ "nom": "cancel_node_move", "libellé": "Annuler la migration", "style": "danger", "champs": [],
-            "confirmer": format!("Annuler la migration ? {}", j.cancel_explanation()) })),
-        Some(j) if !j.conclude_pending => a.push(json!({ "nom": "dismiss_node_move", "libellé": "Fermer", "style": "secondary", "champs": [] })),
-        Some(_) => {}
+        Some(j) if j.active() => {
+            if j.choice_offered && !j.fresh_requested {
+                a.push(json!({ "nom": "wait_node_move", "libellé": "Attendre leur retour", "style": "secondary", "champs": [] }));
+                a.push(json!({ "nom": "fresh_node_move", "libellé": "Repartir avec un espace vide", "style": "danger", "champs": [],
+                    "confirmer": format!("Repartir avec un espace vide ? {} fichier(s) entier(s) sur cet appareil seront repris, {} perdu(s), ainsi que l'historique des versions. Votre ancien Nœud sera déclaré perdu.", j.salvage_kept, j.salvage_lost.len()) }));
+            }
+            a.push(json!({ "nom": "cancel_node_move", "libellé": "Annuler la migration", "style": "danger", "champs": [],
+                "confirmer": format!("Annuler la migration ? {}", j.cancel_explanation()) }));
+        }
+        Some(_) => a.push(json!({ "nom": "dismiss_node_move", "libellé": "Fermer", "style": "secondary", "champs": [] })),
         None => a.push(json!({ "nom": "start_node_move", "titre": "Autre Nœud", "libellé": "Changer pour ce Nœud",
             "champs": ["identifiant du Nœud", "adresse"],
             "aide": { "identifiant du Nœud": "Identifiant du Nœud choisi (64 caractères), donné par son opérateur", "adresse": "Facultatif : adresse d'échange de blocs du Nœud ; sinon lue dans l'annuaire" },
@@ -7090,8 +7145,18 @@ fn node_move_status(sh: &Shared) -> Value {
         v["débit (blocs par minute)"] = json!((per_min * 10.0).round() / 10.0);
         v["durée restante estimée (s)"] = json!(eta);
     }
+    if j.choice_offered {
+        v["fichiers entiers sur cet appareil"] = json!(j.salvage_kept);
+        v["fichiers perdus"] = json!(j.salvage_lost.len());
+        if j.salvage_kept > 0 && !j.salvage_lost.is_empty() {
+            v["liste des fichiers perdus"] = json!(j.salvage_lost);
+        }
+    }
+    // Textes du catalogue seulement : le détail d'une erreur réseau ou
+    // système est au journal (`protocols.migration-noeud#rien-de-recuperable`).
     if let Some(e) = &j.error {
-        v["dernière erreur"] = json!(e);
+        let known = s3m_protocol::i18n::keyify_str(e).is_some_and(|k| !k.contains('|'));
+        v["dernière erreur"] = json!(if known { e.as_str() } else { "étape en attente : nouvel essai automatique (détail dans le journal)" });
     }
     if j.active() {
         v["annulation"] = json!(j.cancel_explanation());
@@ -7125,25 +7190,58 @@ pub async fn node_move_tick(sh: &Arc<Shared>) {
         follow_migration_notice(sh, &n);
     }
     let dir = sh.config.data_dir.clone();
-    let Some(mut job) = Job::load(&dir) else { return };
     let now = (sh.clock)();
+    deferred_node_moves(sh, now).await;
+    let Some(mut job) = Job::load(&dir) else { return };
     let before = job.clone();
-    match node_move_step(sh, &mut job, now).await {
-        Ok(()) => {}
-        Err(e) => job.error = Some(e),
+    if let Err(e) = node_move_step(sh, &mut job, now).await {
+        if job.error.as_ref() != Some(&e) {
+            eprintln!("{}", s3m_protocol::i18n::tr(&format!("déplacement vers un autre Nœud : {e}")));
+        }
+        job.error = Some(e);
     }
-    if job != before {
+    // Bascule faite ailleurs pendant ce tour : la tâche n'est pas réécrite.
+    if job != before && Job::load(&dir).is_some_and(|j| j.migration_id == job.migration_id) {
         let _ = job.save(&dir);
     }
-    if !job.active() && !job.conclude_pending && !job.cancel_requested && !job.cancel_new_pending && !job.rotation_due && now >= job.finished_at + crate::migration::SHOW_DONE_S {
+    if !job.active() && !job.obligations() && now >= job.finished_at + crate::migration::SHOW_DONE_S {
         Job::remove(&dir);
     }
+}
+
+/// Avis encore dus par des migrations retirées de la page (annulation,
+/// libération, rotation) : réessayés à chaque tour, sans rien bloquer ;
+/// abandonnés à l'expiration de l'avis (6 mois) ou si l'ancien Nœud est
+/// déclaré perdu (`protocols.migration-noeud#bascule`).
+async fn deferred_node_moves(sh: &Arc<Shared>, now: u64) {
+    use crate::migration::Job;
+    let dir = &sh.config.data_dir;
+    let jobs = Job::deferred(dir);
+    if jobs.is_empty() {
+        return;
+    }
+    let mut keep = Vec::new();
+    for mut j in jobs {
+        let _ = node_move_step(sh, &mut j, now).await;
+        if j.obligations() {
+            keep.push(j);
+        }
+    }
+    let _ = Job::save_deferred(dir, &keep);
 }
 
 async fn node_move_step(sh: &Arc<Shared>, job: &mut crate::migration::Job, now: u64) -> Result<(), String> {
     use crate::migration::Phase;
     use s3m_protocol::migration::{self as pm, State};
     let mid: [u8; 16] = unhex_n(&job.migration_id)?;
+    // Ancien Nœud déclaré perdu, ou avis expiré : plus rien ne lui est
+    // demandé ; rotation d'un attachement qui n'est plus le courant : sans objet.
+    if job.lost || (!job.active() && now >= job.finished_at + pm::NOTICE_KEEP_S) {
+        job.drop_obligations();
+    }
+    if job.rotation_due && !job.old_node_id.eq_ignore_ascii_case(&sh.config.node.node_id) {
+        job.rotation_due = false;
+    }
     if job.cancel_requested || job.cancel_new_pending {
         // Les deux Nœuds, chacun jusqu'à son accusé de réception : le nouveau
         // abandonne et libère le compte, l'ancien révoque et dégèle.
@@ -7193,9 +7291,7 @@ async fn node_move_step(sh: &Arc<Shared>, job: &mut crate::migration::Job, now: 
             job.error = None;
             return Ok(());
         }
-        let e = errors.join(" ; ");
-        eprintln!("{}", s3m_protocol::i18n::tr(&format!("déplacement vers un autre Nœud : {e}")));
-        return Err(e);
+        return Err(errors.join(" ; "));
     }
     // Catalogue confié au Nœud abandonné (annulation, ou bascule refusée) :
     // clé d'attachement renouvelée, réessayée à chaque tour
@@ -7208,6 +7304,10 @@ async fn node_move_step(sh: &Arc<Shared>, job: &mut crate::migration::Job, now: 
     if job.phase == Phase::Done {
         if job.conclude_pending {
             conclude_old_node(sh, job, &mid).await?;
+        }
+        // Bascule vide interrompue avant la nouvelle configuration : reprise.
+        if job.lost && !job.new_node_id.eq_ignore_ascii_case(&sh.config.node.node_id) {
+            become_new_node(sh, job)?;
         }
         return Ok(());
     }
@@ -7227,6 +7327,14 @@ async fn node_move_step(sh: &Arc<Shared>, job: &mut crate::migration::Job, now: 
     }
     let new = move_session(sh, job)?;
     if !job.attached {
+        // Annulation précédente vers ce même Nœud pas encore reçue : elle
+        // passe d'abord, pour ne jamais libérer le compte de ce nouvel essai.
+        let earlier = crate::migration::Job::deferred(&sh.config.data_dir)
+            .iter()
+            .any(|d| d.cancel_new_pending && d.attached && d.new_node_id == job.new_node_id);
+        if earlier {
+            return Ok(());
+        }
         attach_new_node(sh, &new, &new_id, job).await?;
         return Ok(()); // session refaite au tour suivant si le sel a changé
     }
@@ -7247,21 +7355,111 @@ async fn node_move_step(sh: &Arc<Shared>, job: &mut crate::migration::Job, now: 
     job.note_progress(&p, now);
     job.error = None;
     if p.needs_handoff && !job.handoff_sent {
-        send_handoff(sh, &new, &new_id, now).await?;
-        job.handoff_sent = true;
+        match send_handoff(sh, &new, &new_id, now).await {
+            Ok(()) => {
+                job.handoff_sent = true;
+                job.no_catalog_since = 0;
+            }
+            // Rien à confier au nouveau Nœud : l'appareil compte lui-même.
+            Err(e) if e == NO_CATALOG => {
+                if job.no_catalog_since == 0 {
+                    job.no_catalog_since = now;
+                }
+            }
+            Err(e) => return Err(e),
+        }
+    } else {
+        job.no_catalog_since = 0;
+    }
+    // Échec continu depuis 30 min : choix proposé, avec l'inventaire de
+    // l'appareil (`protocols.migration-noeud#rien-de-recuperable`).
+    job.choice_offered = job.phase == Phase::Transferring && job.choice_due(now);
+    if job.choice_offered {
+        if let Some(d) = sh.drive.clone() {
+            if let Ok(s) = with_drive(&d, |g| g.salvage(None)).await {
+                job.salvage_kept = s.files.len() as u64;
+                job.salvage_lost = s.lost;
+            }
+        }
+    } else {
+        job.salvage_kept = 0;
+        job.salvage_lost.clear();
+    }
+    if job.fresh_requested && job.phase == Phase::Transferring {
+        if p.state != State::Complete {
+            return fresh_switch(sh, job, now).await;
+        }
+        job.fresh_requested = false; // transfert complet entre-temps : bascule ordinaire
     }
     match job.phase {
-        Phase::Transferring if matches!(p.state, State::Complete | State::Failed) => {
+        Phase::Transferring if p.state == State::Complete => {
             // Version des autres appareils reprise avant le gel.
             follow_remote_root(sh).await;
             freeze_old_node(sh, job, &new_id, &mid, now).await?;
             job.phase = Phase::Switching;
             job.frozen_at = now;
         }
+        // Blocs introuvables, peut-être hors de la version courante : elle
+        // est vérifiée sans geler ; complète, la bascule ordinaire suit.
+        Phase::Transferring if p.state == State::Failed && p.failure == pm::Failure::BlocksMissing => {
+            if missing_on_new(sh, &new).await.is_ok_and(|(root, m)| m.is_empty() && root.fs_root_hash != [0u8; 32]) {
+                follow_remote_root(sh).await;
+                freeze_old_node(sh, job, &new_id, &mid, now).await?;
+                job.phase = Phase::Switching;
+                job.frozen_at = now;
+            }
+        }
         Phase::Switching => switch_to_new_node(sh, &new, job, now).await?,
         _ => {}
     }
     Ok(())
+}
+
+/// Bascule vide (`protocols.migration-noeud#rien-de-recuperable`) : les
+/// fichiers entiers sur l'appareil sont mis de côté, l'ancien Nœud est
+/// déclaré perdu et l'identité redémarre sur le nouveau Nœud, où ils forment
+/// la nouvelle racine ([`fresh_start_prepare`]).
+async fn fresh_switch(sh: &Arc<Shared>, job: &mut crate::migration::Job, now: u64) -> Result<(), String> {
+    let d = sh.drive.clone().ok_or("espace local indisponible")?;
+    let dest = sh.config.data_dir.join(crate::migration::SALVAGE_DIR);
+    let s = with_drive(&d, move |g| g.salvage(Some(&dest))).await.map_err(|e| {
+        eprintln!("{}", s3m_protocol::i18n::tr(&format!("reprise des fichiers de l'appareil : {e}")));
+        "reprise des fichiers de l'appareil impossible : nouvel essai automatique".to_string()
+    })?;
+    job.phase = crate::migration::Phase::Done;
+    job.lost = true;
+    job.salvaged = s.files.len() as u64;
+    job.fresh_requested = false;
+    job.choice_offered = false;
+    job.drop_obligations();
+    job.finished_at = now;
+    job.error = None;
+    job.save(&sh.config.data_dir).map_err(|e| e.to_string())?;
+    become_new_node(sh, job)
+}
+
+/// Rattachement de l'identité au nouveau Nœud de la tâche ; elle redémarre.
+fn become_new_node(sh: &Shared, job: &crate::migration::Job) -> Result<(), String> {
+    write_node_config(sh, &job.new_node_id, &job.new_addr, &unhex_n::<16>(&job.new_salt)?)?;
+    eprintln!("{}", s3m_protocol::i18n::tr("changement de Nœud terminé : l'identité redémarre sur son nouveau Nœud"));
+    sh.restart_identity.store(true, std::sync::atomic::Ordering::SeqCst);
+    Ok(())
+}
+
+/// Au démarrage, avant l'ouverture de l'espace : bascule vide faite, l'espace
+/// de l'ancien Nœud et ses copies pas encore dispersées sont écartés. Rend
+/// le dossier des fichiers repris, à recréer dans l'espace vide.
+fn fresh_start_prepare(config: &Config) -> Option<std::path::PathBuf> {
+    let dir = &config.data_dir;
+    let salvage = dir.join(crate::migration::SALVAGE_DIR);
+    let due = salvage.join(crate::drive::SALVAGE_INDEX).exists()
+        && crate::migration::Job::load(dir).is_some_and(|j| j.lost && j.new_node_id.eq_ignore_ascii_case(&config.node.node_id));
+    if !due {
+        return None;
+    }
+    let _ = std::fs::remove_dir_all(dir.join("workspace"));
+    let _ = std::fs::remove_dir_all(dir.join("unsent"));
+    Some(salvage)
 }
 
 /// Rattachement au nouveau Nœud (preuve VDF de l'identité, déjà calculée).
@@ -7284,17 +7482,16 @@ async fn attach_new_node(sh: &Shared, new: &NodeSession, new_id: &[u8; 32], job:
     Ok(())
 }
 
+/// Ni l'annuaire ni l'appareil n'ont de catalogue à confier au nouveau Nœud.
+const NO_CATALOG: &str = "aucun catalogue de dispersion publié par votre Nœud actuel";
+
 /// Catalogue de l'ancien attachement et délégation de secours confiés au
 /// nouveau Nœud (`protocols.migration-noeud#reconstruction`) : jamais
 /// l'ancien `K_attach` ni `sig_priv_dispersal`.
 async fn send_handoff(sh: &Shared, new: &NodeSession, new_id: &[u8; 32], now: u64) -> Result<(), String> {
-    let dht = sh.dht.get().ok_or("annuaire indisponible : reconstruction impossible")?;
     let k_attach = sh.session.k_attach();
-    let env = dht
-        .get(s3m_protocol::dht::dispersal_dht_key(&k_attach).to_vec())
-        .await
-        .map_err(|e| e.to_string())?
-        .ok_or("aucun catalogue de dispersion publié par votre Nœud actuel")?;
+    // Annuaire, sinon la dernière référence gardée sur l'appareil.
+    let env = crate::rescue::dispersal_entry(sh, &k_attach).await.map_err(|_| NO_CATALOG.to_string())?;
     let pointer = s3m_protocol::dispersal::open_dispersal_entry(&k_attach, &env).map_err(|e| e.to_string())?;
     let kdc = s3m_core::k_dispersal::derive_k_dispersal_content(&k_attach).map_err(|e| e.to_string())?;
     let d = sh
@@ -7338,30 +7535,7 @@ async fn freeze_old_node(sh: &Shared, job: &crate::migration::Job, new_id: &[u8;
 /// de cet appareil, validation, puis rattachement de l'identité.
 async fn switch_to_new_node(sh: &Arc<Shared>, new: &NodeSession, job: &mut crate::migration::Job, now: u64) -> Result<(), String> {
     use crate::migration::{Phase, FINAL_PASS_S};
-    let d = sh.drive.clone().ok_or("espace local indisponible")?;
-    let (root, reach) = with_drive(&d, |g| (g.root(), g.reachable())).await;
-    let reach = reach.ok_or("arborescence illisible sur cet appareil : vérification reportée")?;
-    let list: Vec<BlockHash> = reach.into_iter().collect();
-    let mut missing = Vec::new();
-    for chunk in list.chunks(s3m_protocol::exchange::MAX_RELEASE_BLOCKS) {
-        let st = new.block_status(chunk).await.map_err(|e| format!("vérification : {e}"))?;
-        missing.extend(chunk.iter().zip(st).filter(|(_, (present, _))| !present).map(|(h, _)| *h));
-    }
-    // Copies locales des blocs pas encore dispersés
-    // (`protocols.dispersion-transactionnelle#copie-locale`) : renvoyées.
-    if let Some(u) = sh.unsent.clone() {
-        let mut still = Vec::new();
-        for h in missing {
-            let sent = match u.read(&h) {
-                Some(frame) => new.put_block(frame).await.is_ok_and(|x| x == h.to_vec()),
-                None => false,
-            };
-            if !sent {
-                still.push(h);
-            }
-        }
-        missing = still;
-    }
+    let (root, missing) = missing_on_new(sh, new).await?;
     if !missing.is_empty() {
         if now < job.frozen_at + FINAL_PASS_S {
             return Ok(()); // dernière passe du nouveau Nœud en cours
@@ -7392,6 +7566,35 @@ async fn switch_to_new_node(sh: &Arc<Shared>, new: &NodeSession, job: &mut crate
     eprintln!("{}", s3m_protocol::i18n::tr("changement de Nœud terminé : l'identité redémarre sur son nouveau Nœud"));
     sh.restart_identity.store(true, std::sync::atomic::Ordering::SeqCst);
     Ok(())
+}
+
+/// Blocs de la version courante de cet appareil absents du nouveau Nœud,
+/// après renvoi des copies locales pas encore dispersées
+/// (`protocols.dispersion-transactionnelle#copie-locale`).
+async fn missing_on_new(sh: &Shared, new: &NodeSession) -> Result<(Root, Vec<BlockHash>), String> {
+    let d = sh.drive.clone().ok_or("espace local indisponible")?;
+    let (root, reach) = with_drive(&d, |g| (g.root(), g.reachable())).await;
+    let reach = reach.ok_or("arborescence illisible sur cet appareil : vérification reportée")?;
+    let list: Vec<BlockHash> = reach.into_iter().collect();
+    let mut missing = Vec::new();
+    for chunk in list.chunks(s3m_protocol::exchange::MAX_RELEASE_BLOCKS) {
+        let st = new.block_status(chunk).await.map_err(|e| format!("vérification : {e}"))?;
+        missing.extend(chunk.iter().zip(st).filter(|(_, (present, _))| !present).map(|(h, _)| *h));
+    }
+    if let Some(u) = sh.unsent.clone() {
+        let mut still = Vec::new();
+        for h in missing {
+            let sent = match u.read(&h) {
+                Some(frame) => new.put_block(frame).await.is_ok_and(|x| x == h.to_vec()),
+                None => false,
+            };
+            if !sent {
+                still.push(h);
+            }
+        }
+        missing = still;
+    }
+    Ok((root, missing))
 }
 
 /// Après la bascule : gel (s'il n'a pas pu être fait) puis libération chez
@@ -7435,7 +7638,7 @@ pub(crate) fn start_salt_rotation(sh: &Shared, reason: crate::salt_rotation::Rea
     if emergency_deposit(sh) {
         return Err(DEPOSIT_REFUSAL.into());
     }
-    if crate::migration::Job::load(dir).is_some_and(|j| j.active() || j.conclude_pending) {
+    if crate::migration::Job::load(dir).is_some_and(|j| j.active()) {
         return Err("migration de Nœud en cours : renouvelez la clé d'attachement après la bascule ou l'annulation".into());
     }
     let now = (sh.clock)();

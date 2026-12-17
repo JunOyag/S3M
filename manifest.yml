@@ -398,6 +398,7 @@ pages:
     verified_by:
       - exchange::every_request_and_response_roundtrips
       - exchange::oversize_foreign_and_unknown_version_messages_are_rejected
+      - migration::migration_requests_and_responses_roundtrip
 
   - id: network.RescueGrant
     kind: schema
@@ -944,6 +945,10 @@ pages:
       - node_move::job_survives_a_restart_and_measures_rate_and_remaining_time
       - node_move::cancellation_explains_what_the_abandoned_node_keeps
       - node_move::every_step_is_explained_in_every_language
+      - node_move::the_choice_is_due_only_after_thirty_minutes_of_continuous_failure
+      - node_move::pending_notices_are_deferred_never_blocking
+      - migration::nothing_recoverable_is_a_failure_with_its_reason_never_an_empty_completion
+      - drive::only_files_whole_on_the_device_are_salvaged_and_form_the_new_root
 
   - id: protocols.suppression-dispersal
     kind: narrative

@@ -1464,6 +1464,7 @@ impl NodeService {
                 if self.users.contains_key(&pub_user) {
                     // Déjà rattaché : réponse idempotente si l'identifiant est bon.
                     if self.user(cred, from, local).is_ok() {
+                        self.migrations.keep_on_return(&pub_user);
                         return Ok(Response::Attached {
                             quota_bytes: self.users[&pub_user].quota_bytes,
                             salt: Vec::new(),
@@ -1478,6 +1479,7 @@ impl NodeService {
                     if salt.len() != 16 || !verify_connector_proof(&k, from, local, proof) {
                         return Err(Refusal::Unauthorized);
                     }
+                    self.migrations.keep_on_return(&pub_user);
                     let acc = &self.users[&pub_user];
                     return Ok(Response::Attached {
                         quota_bytes: acc.quota_bytes,

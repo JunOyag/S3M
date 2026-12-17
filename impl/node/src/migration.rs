@@ -191,6 +191,17 @@ impl MigrationBook {
         self.frozen.get(&hex::encode(u)).and_then(|n| hex::decode(n).ok())
     }
 
+    /// Utilisateur revenu (rattachement réussi) après l'annulation de sa
+    /// migration, avant que le démon n'ait effacé son compte : le compte et
+    /// les blocs reçus sont gardés pour ce nouvel essai, jamais effacés sous
+    /// lui (`protocols.migration-noeud#annulation`).
+    pub fn keep_on_return(&mut self, u: &Id) {
+        let key = hex::encode(u);
+        if self.cancelled.contains(&key) {
+            self.forget.retain(|k| *k != key);
+        }
+    }
+
     /// Oublie les avis et révocations échus.
     pub fn prune(&mut self, now: u64) {
         self.departed.retain(|_, d| now < d.at.saturating_add(pm::NOTICE_KEEP_S));

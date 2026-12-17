@@ -104,6 +104,12 @@ use serde::{Deserialize, Serialize};
 
 /// Fichier de la tâche, dans le dossier des données de l'identité.
 pub const JOB_FILE: &str = "migration.json";
+/// Migrations retirées de la page dont des avis restent dus
+/// (`protocols.migration-noeud#annulation`).
+pub const DEFERRED_FILE: &str = "migration-suites.json";
+/// Fichiers entiers de l'appareil mis de côté pour une bascule vide
+/// (`protocols.migration-noeud#rien-de-recuperable`).
+pub const SALVAGE_DIR: &str = "reprise";
 /// Une tâche terminée, annulée ou échouée reste affichée ce délai.
 pub const SHOW_DONE_S: u64 = 7 * 86_400;
 /// Après le gel, délai laissé au nouveau Nœud pour sa dernière passe avant
@@ -172,6 +178,27 @@ pub struct Job {
     /// Annulation pas encore reçue par le nouveau Nœud (renvoyée jusqu'à son
     /// accusé de réception, pour qu'il libère le compte et les blocs).
     pub cancel_new_pending: bool,
+    /// Raison du dernier échec annoncé par le nouveau Nœud
+    /// (`protocols.migration-noeud#rien-de-recuperable`).
+    pub failure: s3m_protocol::migration::Failure,
+    /// Début de cet échec continu, selon le nouveau Nœud (0 : aucun).
+    pub failing_since: u64,
+    /// Aucun catalogue à confier au nouveau Nœud (ni dans l'annuaire, ni sur
+    /// l'appareil) depuis cet instant (0 : aucun) : l'appareil compte.
+    pub no_catalog_since: u64,
+    /// Choix « Attendre » / « Repartir avec un espace vide » proposé.
+    pub choice_offered: bool,
+    /// Inventaire de l'appareil quand le choix est proposé : fichiers
+    /// entiers, et fichiers perdus (un répertoire illisible finit par « / »).
+    pub salvage_kept: u64,
+    pub salvage_lost: Vec<String>,
+    /// « Repartir avec un espace vide » confirmé : bascule vide au tour suivant.
+    pub fresh_requested: bool,
+    /// Bascule vide faite : l'ancien Nœud est déclaré perdu, plus rien ne
+    /// lui est demandé (ni gel, ni libération, ni rotation).
+    pub lost: bool,
+    /// Fichiers repris de l'appareil à la bascule vide.
+    pub salvaged: u64,
 }
 
 impl Job {
@@ -189,9 +216,71 @@ impl Job {
         let _ = std::fs::remove_file(dir.join(JOB_FILE));
     }
 
+    /// Avis encore dus à un Nœud (annulation, libération) ou rotation du
+    /// sel d'attachement à faire.
+    pub fn obligations(&self) -> bool {
+        self.cancel_requested || self.cancel_new_pending || self.rotation_due || self.conclude_pending
+    }
+
+    /// Plus rien n'est dû (ancien Nœud déclaré perdu, avis expiré).
+    pub fn drop_obligations(&mut self) {
+        self.cancel_requested = false;
+        self.cancel_new_pending = false;
+        self.rotation_due = false;
+        self.conclude_pending = false;
+    }
+
+    /// Migrations retirées de la page dont des avis restent dus.
+    pub fn deferred(dir: &std::path::Path) -> Vec<Job> {
+        std::fs::read(dir.join(DEFERRED_FILE))
+            .ok()
+            .and_then(|b| serde_json::from_slice(&b).ok())
+            .unwrap_or_default()
+    }
+
+    pub fn save_deferred(dir: &std::path::Path, jobs: &[Job]) -> std::io::Result<()> {
+        if jobs.is_empty() {
+            return match std::fs::remove_file(dir.join(DEFERRED_FILE)) {
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
+                _ => Ok(()),
+            };
+        }
+        let tmp = dir.join(format!("{DEFERRED_FILE}.tmp"));
+        std::fs::write(&tmp, serde_json::to_vec_pretty(jobs).expect("sérialisable"))?;
+        std::fs::rename(tmp, dir.join(DEFERRED_FILE))
+    }
+
+    /// Retire `job` de la page ; ses avis encore dus continuent en tâche de
+    /// fond (`protocols.migration-noeud#annulation`).
+    pub fn defer(dir: &std::path::Path, job: Job) -> std::io::Result<()> {
+        if !job.obligations() {
+            return Ok(());
+        }
+        let mut all = Self::deferred(dir);
+        all.retain(|j| j.migration_id != job.migration_id);
+        all.push(job);
+        Self::save_deferred(dir, &all)
+    }
+
     /// Migration en cours (ni terminée, ni annulée, ni échouée).
     pub fn active(&self) -> bool {
         matches!(self.phase, Phase::Transferring | Phase::Switching)
+    }
+
+    /// Début de l'échec continu : annoncé par le nouveau Nœud, ou aucun
+    /// catalogue à lui confier (`protocols.migration-noeud#rien-de-recuperable`).
+    pub fn failing(&self) -> Option<u64> {
+        use s3m_protocol::migration::Failure;
+        let node = (self.failure != Failure::None && self.failing_since > 0).then_some(self.failing_since);
+        let device = (self.no_catalog_since > 0).then_some(self.no_catalog_since);
+        node.into_iter().chain(device).min()
+    }
+
+    /// Le choix « Attendre » / « Repartir avec un espace vide » est dû :
+    /// transfert en échec continu depuis 30 minutes.
+    pub fn choice_due(&self, now: u64) -> bool {
+        self.phase == Phase::Transferring
+            && self.failing().is_some_and(|t| now >= t + s3m_protocol::migration::GIVE_UP_AFTER_S)
     }
 
     /// Blocs déjà chez le nouveau Nœud.
@@ -207,6 +296,8 @@ impl Job {
         self.rebuilt = p.rebuilt;
         self.missing = p.missing;
         self.needs_handoff = p.needs_handoff;
+        self.failure = p.failure;
+        self.failing_since = p.failing_since;
         if self.first_sample.is_none() && self.received() > 0 {
             self.first_sample = Some((now, self.received()));
         }
@@ -239,6 +330,18 @@ impl Job {
             Phase::Transferring if self.state == "WaitingGrant" => format!(
                 "Migration vers {to} en pause : l'autorisation de transfert a expiré (appareil éteint plus de 24 h). Elle reprend d'elle-même maintenant que l'appareil est allumé."
             ),
+            Phase::Transferring if self.choice_offered => format!(
+                "Migration vers {to} bloquée depuis plus de 30 minutes : {} fichier(s) encore entier(s) sur cet appareil, {} perdu(s). Attendez le retour de l'ancien Nœud ou de ses partenaires (les tentatives continuent), ou repartez avec un espace vide sur {to} : seuls les fichiers entiers sur cet appareil y seront repris, et l'historique des versions sera perdu.",
+                self.salvage_kept,
+                self.salvage_lost.len()
+            ),
+            Phase::Transferring if self.failing().is_some() && self.failure == s3m_protocol::migration::Failure::BlocksMissing => format!(
+                "Migration vers {to} : {} bloc(s) introuvable(s) pour l'instant chez l'ancien Nœud comme dans la parité. Les tentatives continuent ; un choix vous sera proposé après 30 minutes.",
+                self.missing
+            ),
+            Phase::Transferring if self.failing().is_some() => format!(
+                "Migration vers {to} : rien n'a pu être récupéré pour l'instant (ancien Nœud et ses partenaires injoignables). Les tentatives continuent ; un choix vous sera proposé après 30 minutes."
+            ),
             Phase::Transferring if self.needs_handoff && !self.handoff_sent => format!(
                 "Votre Nœud actuel ne fournit pas tous vos fichiers (injoignable ?) : la clé d'accès au catalogue de dispersion va être confiée à {to}, qui reconstruira vos fichiers depuis la parité chez les partenaires. Il n'en lira jamais le contenu."
             ),
@@ -247,6 +350,10 @@ impl Job {
                 "Migration vers {to} : transfert de vos fichiers. Ils restent utilisables pendant ce temps ; si cet appareil reste éteint plus de 24 h, la migration se met en pause puis reprend."
             ),
             Phase::Switching => format!("Bascule vers {to} : dernières modifications transférées, vérification de chaque fichier."),
+            Phase::Done if self.lost => format!(
+                "Vous êtes maintenant sur {to}, avec {} fichier(s) repris de cet appareil. L'ancien Nœud est déclaré perdu : rien ne lui sera plus demandé.",
+                self.salvaged
+            ),
             Phase::Done if self.conclude_pending => format!(
                 "Vous êtes maintenant sur {to}. Libération de l'ancienne copie en attente (ancien Nœud injoignable) : elle partira dès son retour."
             ),
