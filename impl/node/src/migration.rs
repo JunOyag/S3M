@@ -57,7 +57,7 @@ use libp2p::multiaddr::Protocol;
 use libp2p::{identity, Multiaddr, PeerId};
 use s3m_core::symmetric_suite::hash_sha256;
 use s3m_protocol::exchange::{Body, Credential, Id, Refusal, Request, Response};
-use s3m_protocol::migration::{self as pm, Progress, State};
+use s3m_protocol::migration::{self as pm, Failure, Progress, State};
 
 use crate::chunk_store::Space;
 use crate::exchange::NodeService;
@@ -98,20 +98,57 @@ pub struct Incoming {
     /// Une reconstruction a été menée depuis la transmission.
     pub rebuild_done: bool,
     pub last_error: Option<String>,
+    /// Dernière reconstruction impossible (catalogue ou partenaires
+    /// injoignables, délégation absente).
+    #[serde(default)]
+    pub rebuild_failed: bool,
+    /// Instant du premier échec consécutif ; 0 : aucun
+    /// (`protocols.migration-noeud#rien-de-recuperable`).
+    #[serde(default)]
+    pub failing_since: u64,
 }
 
 impl Incoming {
+    /// Raison d'échec de la dernière passe : rien obtenu alors que l'ancien
+    /// Nœud ne répond pas et que la reconstruction est impossible, ou des
+    /// blocs précis introuvables partout. Une passe incomplète mais qui a
+    /// obtenu des blocs laisse la bascule vérifier ce qui manque.
+    pub fn failure(&self) -> Failure {
+        if self.passes > 0
+            && self.old_unreachable
+            && self.rebuild_failed
+            && self.from_old_node + self.rebuilt == 0
+        {
+            Failure::NothingRecoverable
+        } else if self.missing > 0 && self.rebuild_done {
+            Failure::BlocksMissing
+        } else {
+            Failure::None
+        }
+    }
+
+    /// Après une passe : instant du premier échec continu gardé, remis à
+    /// zéro dès que la migration repart.
+    pub fn note_failure(&mut self, now: u64) {
+        self.failing_since = match self.failure() {
+            Failure::None => 0,
+            _ if self.failing_since == 0 => now,
+            _ => self.failing_since,
+        };
+    }
+
     /// `MigrationProgress` à l'instant `now`.
     pub fn progress(&self, now: u64) -> Progress {
         let needs_handoff = (self.old_unreachable || self.missing > 0) && self.handoff_pointer.is_empty();
+        let failure = self.failure();
         let state = if now >= self.expires_at {
             State::WaitingGrant
         } else if self.rebuilding {
             State::Rebuilding
+        } else if failure != Failure::None {
+            State::Failed
         } else if self.passes > 0 && self.missing == 0 && (!self.old_unreachable || self.rebuild_done) {
             State::Complete
-        } else if self.missing > 0 && self.rebuild_done {
-            State::Failed
         } else {
             State::Transferring
         };
@@ -122,6 +159,8 @@ impl Incoming {
             rebuilt: self.rebuilt,
             missing: self.missing,
             needs_handoff,
+            failure,
+            failing_since: if failure == Failure::None { 0 } else { self.failing_since },
         }
     }
 }
@@ -282,7 +321,9 @@ pub async fn tick(
         cur.old_unreachable = r.old_unreachable;
         cur.rebuilding = false;
         cur.rebuild_done |= r.rebuild_done;
+        cur.rebuild_failed = r.rebuild_failed;
         cur.last_error = r.last_error.clone();
+        cur.note_failure(now);
         let after = cur.progress(now).state;
         if before != after {
             notes.push(format!(
@@ -363,6 +404,7 @@ async fn pass(
                     Ok((hashes, n)) => {
                         m.rebuilt += n as u64;
                         m.rebuild_done = true;
+                        m.rebuild_failed = false;
                         for h in hashes {
                             if !wanted.contains(&h) {
                                 wanted.push(h);
@@ -371,13 +413,22 @@ async fn pass(
                     }
                     Err(e) => {
                         m.rebuild_done = true;
+                        m.rebuild_failed = true;
                         m.last_error = Some(e);
                     }
                 }
             }
-            (_, _, None) => m.last_error = Some("délégation de secours absente : reconstruction impossible".into()),
-            _ => m.last_error = Some("transmission du catalogue illisible".into()),
+            (_, _, None) => {
+                m.rebuild_failed = true;
+                m.last_error = Some("délégation de secours absente : reconstruction impossible".into());
+            }
+            _ => {
+                m.rebuild_failed = true;
+                m.last_error = Some("transmission du catalogue illisible".into());
+            }
         }
+    } else if !m.old_unreachable {
+        m.rebuild_failed = false;
     }
     m.total = wanted.len() as u64;
     m.missing = wanted.iter().filter(|h| !have(h)).count() as u64;
