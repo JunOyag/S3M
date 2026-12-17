@@ -177,7 +177,14 @@ enum MigrationState : ubyte {
   Rebuilding = 1,      // blocs reconstruits depuis la parité
   WaitingGrant = 2,    // autorisation expirée : en pause jusqu'au renouvellement
   Complete = 3,        // tous les blocs listés sont là
-  Failed = 4           // blocs introuvables partout (missing > 0)
+  Failed = 4           // blocs introuvables partout (missing > 0), ou rien de
+                       // récupérable (raison : MigrationProgress.failure)
+}
+// Raison d'un échec (ajout du 2026-12-17, protocols.migration-noeud#rien-de-recuperable).
+enum MigrationFailure : ubyte {
+  NoFailure = 0,
+  NothingRecoverable = 1, // ancien Nœud injoignable et reconstruction sans résultat
+  BlocksMissing = 2       // une partie des blocs introuvable partout
 }
 table MigrationProgress {
   state: MigrationState;
@@ -186,6 +193,9 @@ table MigrationProgress {
   rebuilt: uint64;
   missing: uint64;
   needs_handoff: bool;        // ancien Nœud injoignable : HandoffDispersal attendu
+  // Ajouts du 2026-12-17 (protocols.migration-noeud#rien-de-recuperable) :
+  failure: MigrationFailure = NoFailure; // raison quand state = Failed
+  failing_since: uint64;      // instant Unix du premier échec consécutif ; 0 : aucun
 }
 
 // UsageReport (ajout du 2026-12-10, protocols.mesures-flux) : mesures de
