@@ -1759,6 +1759,12 @@ pub fn encode_response(r: &Response) -> Vec<u8> {
                     rebuilt: p.rebuilt,
                     missing: p.missing,
                     needs_handoff: p.needs_handoff,
+                    failure: match p.failure {
+                        crate::migration::Failure::None => fb::MigrationFailure::NoFailure,
+                        crate::migration::Failure::NothingRecoverable => fb::MigrationFailure::NothingRecoverable,
+                        crate::migration::Failure::BlocksMissing => fb::MigrationFailure::BlocksMissing,
+                    },
+                    failing_since: p.failing_since,
                 },
             );
             (fb::ResponseBody::MigrationProgress, o.as_union_value())
@@ -2093,6 +2099,13 @@ pub fn decode_response(buf: &[u8]) -> Result<Response, Refusal> {
                 rebuilt: x.rebuilt(),
                 missing: x.missing(),
                 needs_handoff: x.needs_handoff(),
+                failure: match x.failure() {
+                    fb::MigrationFailure::NothingRecoverable => crate::migration::Failure::NothingRecoverable,
+                    fb::MigrationFailure::BlocksMissing => crate::migration::Failure::BlocksMissing,
+                    // Valeur inconnue (version plus récente) : pas de raison.
+                    _ => crate::migration::Failure::None,
+                },
+                failing_since: x.failing_since(),
             })
         }
         fb::ResponseBody::UsageReport => {

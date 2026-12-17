@@ -31,6 +31,8 @@ impl<'a> MigrationProgress<'a> {
   pub const VT_REBUILT: flatbuffers::VOffsetT = 10;
   pub const VT_MISSING: flatbuffers::VOffsetT = 12;
   pub const VT_NEEDS_HANDOFF: flatbuffers::VOffsetT = 14;
+  pub const VT_FAILURE: flatbuffers::VOffsetT = 16;
+  pub const VT_FAILING_SINCE: flatbuffers::VOffsetT = 18;
 
   #[inline]
   pub unsafe fn init_from_table(table: flatbuffers::Table<'a>) -> Self {
@@ -42,10 +44,12 @@ impl<'a> MigrationProgress<'a> {
     args: &'args MigrationProgressArgs
   ) -> flatbuffers::WIPOffset<MigrationProgress<'bldr>> {
     let mut builder = MigrationProgressBuilder::new(_fbb);
+    builder.add_failing_since(args.failing_since);
     builder.add_missing(args.missing);
     builder.add_rebuilt(args.rebuilt);
     builder.add_from_old_node(args.from_old_node);
     builder.add_total(args.total);
+    builder.add_failure(args.failure);
     builder.add_needs_handoff(args.needs_handoff);
     builder.add_state(args.state);
     builder.finish()
@@ -94,6 +98,20 @@ impl<'a> MigrationProgress<'a> {
     // which contains a valid value in this slot
     unsafe { self._tab.get::<bool>(MigrationProgress::VT_NEEDS_HANDOFF, Some(false)).unwrap()}
   }
+  #[inline]
+  pub fn failure(&self) -> MigrationFailure {
+    // Safety:
+    // Created from valid Table for this object
+    // which contains a valid value in this slot
+    unsafe { self._tab.get::<MigrationFailure>(MigrationProgress::VT_FAILURE, Some(MigrationFailure::NoFailure)).unwrap()}
+  }
+  #[inline]
+  pub fn failing_since(&self) -> u64 {
+    // Safety:
+    // Created from valid Table for this object
+    // which contains a valid value in this slot
+    unsafe { self._tab.get::<u64>(MigrationProgress::VT_FAILING_SINCE, Some(0)).unwrap()}
+  }
 }
 
 impl flatbuffers::Verifiable for MigrationProgress<'_> {
@@ -109,6 +127,8 @@ impl flatbuffers::Verifiable for MigrationProgress<'_> {
      .visit_field::<u64>("rebuilt", Self::VT_REBUILT, false)?
      .visit_field::<u64>("missing", Self::VT_MISSING, false)?
      .visit_field::<bool>("needs_handoff", Self::VT_NEEDS_HANDOFF, false)?
+     .visit_field::<MigrationFailure>("failure", Self::VT_FAILURE, false)?
+     .visit_field::<u64>("failing_since", Self::VT_FAILING_SINCE, false)?
      .finish();
     Ok(())
   }
@@ -120,6 +140,8 @@ pub struct MigrationProgressArgs {
     pub rebuilt: u64,
     pub missing: u64,
     pub needs_handoff: bool,
+    pub failure: MigrationFailure,
+    pub failing_since: u64,
 }
 impl<'a> Default for MigrationProgressArgs {
   #[inline]
@@ -131,6 +153,8 @@ impl<'a> Default for MigrationProgressArgs {
       rebuilt: 0,
       missing: 0,
       needs_handoff: false,
+      failure: MigrationFailure::NoFailure,
+      failing_since: 0,
     }
   }
 }
@@ -165,6 +189,14 @@ impl<'a: 'b, 'b> MigrationProgressBuilder<'a, 'b> {
     self.fbb_.push_slot::<bool>(MigrationProgress::VT_NEEDS_HANDOFF, needs_handoff, false);
   }
   #[inline]
+  pub fn add_failure(&mut self, failure: MigrationFailure) {
+    self.fbb_.push_slot::<MigrationFailure>(MigrationProgress::VT_FAILURE, failure, MigrationFailure::NoFailure);
+  }
+  #[inline]
+  pub fn add_failing_since(&mut self, failing_since: u64) {
+    self.fbb_.push_slot::<u64>(MigrationProgress::VT_FAILING_SINCE, failing_since, 0);
+  }
+  #[inline]
   pub fn new(_fbb: &'b mut flatbuffers::FlatBufferBuilder<'a>) -> MigrationProgressBuilder<'a, 'b> {
     let start = _fbb.start_table();
     MigrationProgressBuilder {
@@ -188,6 +220,8 @@ impl core::fmt::Debug for MigrationProgress<'_> {
       ds.field("rebuilt", &self.rebuilt());
       ds.field("missing", &self.missing());
       ds.field("needs_handoff", &self.needs_handoff());
+      ds.field("failure", &self.failure());
+      ds.field("failing_since", &self.failing_since());
       ds.finish()
   }
 }

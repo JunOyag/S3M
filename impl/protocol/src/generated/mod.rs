@@ -161,6 +161,8 @@ pub mod s3m {
     pub use self::messages_generated::*;
     mod migration_credential_generated;
     pub use self::migration_credential_generated::*;
+    mod migration_failure_generated;
+    pub use self::migration_failure_generated::*;
     mod migration_grant_generated;
     pub use self::migration_grant_generated::*;
     mod migration_notice_generated;
