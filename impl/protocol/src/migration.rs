@@ -220,6 +220,22 @@ pub enum State {
     Failed,
 }
 
+/// Raison d'un échec (`MigrationFailure`,
+/// `protocols.migration-noeud#rien-de-recuperable`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
+pub enum Failure {
+    #[default]
+    None,
+    /// Ancien Nœud injoignable et reconstruction sans résultat.
+    NothingRecoverable,
+    /// Une partie des blocs introuvable partout.
+    BlocksMissing,
+}
+
+/// Échec continu au-delà duquel le Connecteur propose « Attendre » ou
+/// « Repartir avec un espace vide » (30 min).
+pub const GIVE_UP_AFTER_S: u64 = 1_800;
+
 /// `MigrationProgress`.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Progress {
@@ -229,4 +245,8 @@ pub struct Progress {
     pub rebuilt: u64,
     pub missing: u64,
     pub needs_handoff: bool,
+    /// Raison quand `state` = `Failed`.
+    pub failure: Failure,
+    /// Instant Unix du premier échec consécutif ; 0 : aucun.
+    pub failing_since: u64,
 }
