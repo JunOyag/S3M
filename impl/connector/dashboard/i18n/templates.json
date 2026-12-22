@@ -433,5 +433,17 @@
 ["move.nothing_yet", "Migration vers {to} : rien n'a pu être récupéré pour l'instant (ancien Nœud et ses partenaires injoignables). Les tentatives continuent ; un choix vous sera proposé après 30 minutes.", "Move to {to}: nothing could be recovered so far (old Node and its partners unreachable). Attempts continue; you will be offered a choice after 30 minutes.", "{to}(으)로 이전: 지금까지 아무것도 복구하지 못했습니다(이전 노드와 그 파트너에 연결할 수 없음). 시도는 계속되며, 30분 뒤에 선택이 제공됩니다."],
 ["move.done_fresh", "Vous êtes maintenant sur {to}, avec {n} fichier(s) repris de cet appareil. L'ancien Nœud est déclaré perdu : rien ne lui sera plus demandé.", "You are now on {to}, with {n} file(s) carried over from this device. The old Node is declared lost: nothing more will be asked of it.", "이제 {to}에 있으며, 이 기기에서 파일 {n}개를 옮겨 왔습니다. 이전 노드는 분실된 것으로 처리되어 더 이상 아무것도 요청하지 않습니다."],
 ["move.salvage_error", "reprise des fichiers de l'appareil : {0}", "carrying over the device's files: {0}", "기기의 파일 옮겨 오기: {0}"],
-["move.fresh_imported", "espace vide sur le nouveau Nœud : {n} fichier(s) repris de cet appareil", "empty space on the new Node: {n} file(s) carried over from this device", "새 노드의 빈 공간: 이 기기에서 파일 {n}개를 옮겨 옴"]
+["move.fresh_imported", "espace vide sur le nouveau Nœud : {n} fichier(s) repris de cet appareil", "empty space on the new Node: {n} file(s) carried over from this device", "새 노드의 빈 공간: 이 기기에서 파일 {n}개를 옮겨 옴"],
+["schedule.wait.partners", "Pas assez de partenaires : {usable} utilisable(s), {needed} nécessaire(s)", "Not enough partners: {usable} usable, {needed} needed", "파트너 부족: 사용 가능 {usable}, 필요 {needed}"],
+["schedule.ui.running", "Tour en cours depuis {d}", "Round running for {d}", "라운드 진행 시간 {d}"],
+["schedule.ui.next", "Prochain tour dans {d} au plus tôt", "Next round in {d} at the earliest", "다음 라운드까지 최소 {d}"],
+["schedule.ui.last_turn", "Dernier tour terminé : {at}, durée {d}", "Last completed round: {at}, took {d}", "마지막 완료 라운드: {at}, 소요 {d}"],
+["schedule.ui.progress", "{job} : {n} sur {total}", "{job}: {n} of {total}", "{job}: {total} 중 {n}"],
+["schedule.ui.stopped_range", "Nœud arrêté du {from} au {to}", "Node stopped from {from} to {to}", "노드 중지: {from} ~ {to}"],
+["schedule.ui.idle_pass", "{at}, sans travail", "{at}, nothing to do", "{at}, 할 일 없음"],
+["schedule.ui.idle_count", "{n} passage(s) sans travail sur la période", "{n} run(s) with nothing to do in the period", "기간 중 할 일 없던 실행 {n}회"],
+["schedule.ui.group", "{n} passage(s) dont {bad} avec anomalie", "{n} run(s), {bad} with an anomaly", "실행 {n}회, 이상 {bad}회"],
+["schedule.ui.counts", "{ok} réussi(s), {bad} en échec", "{ok} succeeded, {bad} failed", "성공 {ok}, 실패 {bad}"],
+["schedule.ui.backlog", "{n} en attente de traitement", "{n} waiting to be processed", "처리 대기 {n}"],
+["schedule.ui.earliest", "{at} au plus tôt", "{at} at the earliest", "빠르면 {at}"]
 ]
