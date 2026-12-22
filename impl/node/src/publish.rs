@@ -8,6 +8,7 @@
 //! Le `NodeSnapshotPointer` (snapshot du NodeManifest, `snapshot_engine`)
 //! est chiffré sous `K_node_self` ; tout nouveau pointeur republie l'entrée.
 
+use crate::schedule::{Job, Wait, Why};
 use std::path::Path;
 
 use s3m_core::vdf::{generate_identity_proof, VdfProof};
@@ -149,9 +150,11 @@ pub async fn publish_entry(
         let s = state.lock().unwrap();
         (s.announce, s.name.clone())
     };
+    crate::schedule::wait(Job::NodeEntry, Wait::NotDue);
     if !due {
         return;
     }
+    let span = crate::schedule::enter(Job::NodeEntry, now, Why::Due);
     let mut nonce = [0u8; 12];
     getrandom::getrandom(&mut nonce).expect("CSPRNG du système");
     let env = node_entry_envelope(
@@ -177,6 +180,7 @@ pub async fn publish_entry(
             .map(|_| env)
             .map_err(|e| e.to_string()),
     };
+    span.ok(u32::from(result.is_ok()));
     let mut s = state.lock().unwrap();
     match result {
         Ok(env) => {
@@ -190,6 +194,9 @@ pub async fn publish_entry(
             s.published_name = name;
             s.last_error = None;
         }
-        Err(e) => s.last_error = Some(e),
+        Err(e) => {
+            span.error(&e);
+            s.last_error = Some(e);
+        }
     }
 }

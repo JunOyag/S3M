@@ -617,3 +617,33 @@ async fn partners_stay_online_in_the_dashboard_during_a_cycle() {
     drop(cycle);
     assert!(status(&sh, now)["dispersion"].get("cycle en cours depuis").is_none(), "fin du cycle : plus signalé");
 }
+
+/// Planification (`deploiement.packaging#planification`) : l'écran répond et
+/// montre l'étape en cours pendant qu'un tour garde l'état de dispersion.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_schedule_answers_during_a_turn() {
+    use s3m_node::schedule::{enter, scope, Job, Why};
+    let dir = temp_dir("schedule");
+    let (sh, _url) = start(config(&dir)).await.unwrap();
+    let now = 2_000_000_000;
+    let full = act(&sh, "planification", serde_json::json!({ "span": 3600 })).unwrap();
+    assert_eq!(full["jobs"].as_array().unwrap().len(), Job::ALL.len());
+    assert!(full["turn"]["next_at"].is_u64(), "premier tour annoncé dès le démarrage");
+    let held = sh.dispersal.lock().await;
+    sh.schedule.begin_turn(now);
+    scope(sh.schedule.clone(), async {
+        let _span = enter(Job::Challenges, now, Why::Work);
+        let t0 = std::time::Instant::now();
+        let v = act(&sh, "planification", serde_json::json!({ "live": true })).unwrap();
+        assert!(t0.elapsed() < std::time::Duration::from_secs(1));
+        assert_eq!(v["turn"]["step"], "checks");
+        assert_eq!(v["turn"]["job"], "challenges");
+        assert!(v["jobs"][0].get("runs").is_none(), "en direct : sans l'historique");
+        s3m_protocol::i18n::assert_no_french(&v);
+    })
+    .await;
+    drop(held);
+    assert!(act(&sh, "planification", serde_json::json!({ "span": 5 })).is_err());
+    assert!(act(&sh, "planification", serde_json::json!({})).is_err());
+    assert!(sh.config.data_dir.join(s3m_node::schedule::FILE).exists());
+}

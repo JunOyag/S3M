@@ -35,6 +35,7 @@ pub mod restore;
 pub mod root_log;
 pub mod space_guard;
 pub mod salt_rotation;
+pub mod schedule;
 pub mod rir;
 pub mod self_repair;
 pub mod service_lock;

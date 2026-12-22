@@ -35,6 +35,7 @@ use crate::chunk_store::Space;
 use crate::dispersal_engine::{place, DispersalState, EngineConfig, Fabric, Retired, StripeRec};
 use crate::exchange::{NodeService, PartnerState};
 use crate::tombstones::{apply_acknowledged, TombstoneNotice};
+use crate::schedule::{self, Job, Wait, Why};
 use crate::pos::{challenge_response, judge, LatencyTracker, Verdict};
 use crate::volatility::{analyze, Holder};
 
@@ -398,11 +399,13 @@ async fn reconcile(
     let (priv_node, partners) = {
         let s = service.lock().unwrap();
         if !s.restoring.is_empty() || (state.snapshot.stripe.is_none() && up.first_pass.is_empty()) {
+            schedule::wait(Job::Reconcile, if s.restoring.is_empty() { Wait::Nothing } else { Wait::Restoring });
             return;
         }
         (s.priv_node(), s.partners.keys().copied().collect::<Vec<Id>>())
     };
     let reachable: HashSet<Id> = fabric.partners().iter().map(|p| p.node_id).collect();
+    schedule::wait(Job::Reconcile, if partners.is_empty() { Wait::Nothing } else { Wait::NotDue });
     let known = known_fragments(state, up);
     let empty = HashSet::new();
     for p in partners.into_iter().filter(|p| reachable.contains(p)) {
@@ -417,6 +420,8 @@ async fn reconcile(
         if !due {
             continue;
         }
+        let span = schedule::enter(Job::Reconcile, now, Why::Due);
+        span.peer(&p);
         // Liste complète, par pages.
         let mut held: Vec<String> = Vec::new();
         let mut after: Vec<u8> = Vec::new();
@@ -439,8 +444,10 @@ async fn reconcile(
             }
         };
         if !complete {
+            span.failed(1);
             continue;
         }
+        span.ok(1);
         up.reconciled.insert(key.clone(), now);
         let mine = known.get(&key).unwrap_or(&empty);
         // Première passe : fragments référencés que P ne garde pas (déplacés
@@ -707,9 +714,13 @@ pub async fn run_upkeep(
     let mut frauds: BTreeSet<Id> = BTreeSet::new();
     // Fragments introuvables : `(utilisateur, stripe, indice)`.
     let mut lost: HashSet<(String, usize, u16)> = HashSet::new();
-    if !targets.is_empty() {
+    if targets.is_empty() {
+        schedule::wait(Job::Challenges, Wait::Nothing);
+    } else {
         let n = ucfg.challenges_per_cycle.min(targets.len());
+        let span = schedule::enter(Job::Challenges, now, Why::Work);
         for j in 0..n {
+            schedule::progress(Job::Challenges, j as u32 + 1, n as u32);
             let (user, si, index, hash, partner) = &targets[(up.cursor + j) % targets.len()];
             let pid = id(partner);
             // Première réconciliation pas encore faite : la référence est peut-être
@@ -740,6 +751,7 @@ pub async fn run_upkeep(
                     nonce: nonce.to_vec(),
                 },
             };
+            span.peer(&pid);
             let t0 = Instant::now();
             let answer = tokio::time::timeout(
                 Duration::from_millis(lat.timeout_ms()),
@@ -818,10 +830,21 @@ pub async fn run_upkeep(
             }
         }
         up.cursor = (up.cursor + n) % targets.len();
+        span.ok(report.passed as u32);
+        span.failed((report.timeouts + report.lost + frauds.len()) as u32);
     }
 
     // 1 bis. Remplissage : libération, dépôt, contrôle.
-    fillers(service, fabric, &mut up, &mut state.last_tombstone, &mut frauds, ucfg, &mut report, now).await;
+    {
+        let span = (!up.fillers.is_empty()).then(|| schedule::enter(Job::Challenges, now, Why::Work));
+        let bad = |r: &UpkeepReport, f: &BTreeSet<Id>| r.timeouts + r.lost + f.len();
+        let before = (report.passed, bad(&report, &frauds));
+        fillers(service, fabric, &mut up, &mut state.last_tombstone, &mut frauds, ucfg, &mut report, now).await;
+        if let Some(s) = span {
+            s.ok((report.passed - before.0) as u32);
+            s.failed((bad(&report, &frauds) - before.1) as u32);
+        }
+    }
     reconcile(service, fabric, state, &mut up, cfg, now).await;
 
     // 2. Fraude : rupture et réparation immédiate.
@@ -834,7 +857,11 @@ pub async fn run_upkeep(
         && service.lock().unwrap().clock_freeze.is_none();
     if analysis_due {
         up.last_analysis = now;
+        drop(schedule::enter(Job::Volatility, now, Why::Due));
     }
+    let frozen = now >= up.last_analysis + ucfg.analysis_period_s;
+    schedule::wait(Job::Volatility, if frozen { Wait::Clock } else { Wait::NotDue });
+    schedule::wait(Job::Repair, Wait::Nothing);
     // Rattrapage : partenaires qui ne portent encore rien d'un stripe
     // incomplet ; arrêté au premier stripe qui ne progresse pas (partenaires
     // pleins), repris au cycle suivant.
@@ -873,6 +900,7 @@ pub async fn run_upkeep(
                 .collect();
             // 3. Volatilité : réparation dès que moins de k+2 sont disponibles.
             if analysis_due {
+                let span = schedule::enter(Job::Volatility, now, Why::Due);
                 let holders: Vec<Holder> = rec
                     .parity
                     .iter()
@@ -884,6 +912,7 @@ pub async fn run_upkeep(
                     .collect();
                 let plan = analyze(&holders, cfg.k, now, ucfg.available_window_s);
                 indices.extend(plan.repair.iter().map(|i| *i as u16));
+                span.ok(1);
                 // Fragments jamais placés (dispersion partielle).
             }
             // Fragments jamais placés (dispersion partielle) : à chaque cycle,
@@ -911,9 +940,11 @@ pub async fn run_upkeep(
             if indices.is_empty() {
                 continue;
             }
+            let span = schedule::enter(Job::Repair, now, Why::Work);
             let Some(parity) =
                 local_data(service, &uid, &d.stripes[si]).and_then(|x| parity_of(&x, cfg.coef))
             else {
+                span.error("local copy unreadable");
                 up.log(
                     now,
                     format!(
@@ -929,6 +960,15 @@ pub async fn run_upkeep(
                 replace_fragments(service, fabric, cfg, &up, &mut rec, &parity, &indices, &mut d.retired, now),
             )
             .await;
+            span.ok(n as u32);
+            if n < indices.len() {
+                // Tous les porteurs voulus n'existent pas : attente, pas échec.
+                if partners.len() < cfg.k * cfg.coef || catching_up {
+                    schedule::lacking(partners.len(), cfg.k * cfg.coef);
+                } else {
+                    span.failed((indices.len() - n) as u32);
+                }
+            }
             if n > 0 {
                 report.repaired += n;
                 changed = true;
@@ -990,8 +1030,16 @@ pub async fn run_upkeep(
         state.users.insert(user.clone(), d);
     }
 
+    let short = state.users.values().flat_map(|d| &d.stripes).filter(|s| s.parity.len() < cfg.k * cfg.coef).count();
+    if short > 0 {
+        schedule::wait(Job::Repair, Wait::Partners { usable: partners.len() as u32, needed: (cfg.k * cfg.coef) as u32 });
+    }
+    schedule::backlog(Job::Repair, short);
+
     // 4. Scrubbing de la copie locale.
+    schedule::wait(Job::Scrub, Wait::NotDue);
     if now >= up.last_scrub + ucfg.scrub_period_s || up.maintenance.is_some() {
+        let span = schedule::enter(Job::Scrub, now, Why::Due);
         up.last_scrub = now;
         let mut failed = 0usize;
         for user in &users {
@@ -1014,17 +1062,20 @@ pub async fn run_upkeep(
                         }
                         got.is_some_and(|(o, b)| o == uid && hx(&hash_sha256(&b)) == *h)
                     };
+                    span.ok(u32::from(ok));
                     if ok {
                         continue;
                     }
                     if heal_local(service, fabric, cfg, &uid, rec, pos).await {
                         report.local_repaired += 1;
+                        span.ok(1);
                         up.log(
                             now,
                             format!("local block {}... rebuilt from parity", &h[..12]),
                         );
                     } else {
                         failed += 1;
+                        span.failed(1);
                         up.log(
                             now,
                             format!("local block {}... corrupted, rebuild impossible", &h[..12]),
@@ -1035,7 +1086,14 @@ pub async fn run_upkeep(
         }
         end_pass(service, &mut up, report.local_repaired, failed, now);
     }
-    report.relocated = relocate_exposed(service, state, fabric, cfg, &mut up, now).await;
+    {
+        let exposed = state.users.values().any(|d| !d.exposed.is_empty());
+        let span = exposed.then(|| schedule::enter(Job::Repair, now, Why::Work));
+        report.relocated = relocate_exposed(service, state, fabric, cfg, &mut up, now).await;
+        if let Some(s) = span {
+            s.ok(report.relocated as u32);
+        }
+    }
     state.upkeep = up;
     report
 }

@@ -900,7 +900,7 @@ citées ; l'écran affiche les valeurs de la configuration en cours) :
 | Dispersion | Placement des blocs, publication du catalogue | [`protocols.dispersion-transactionnelle`](../04-protocols/dispersion-transactionnelle.md#orchestration) |
 | Sauvegarde du Nœud | Snapshot | [`deploiement.disaster-recovery`](disaster-recovery.md) |
 | Fin de tour | Nœuds successeurs, partenaires silencieux, espace de secours | [`protocols.echange-blocs`](../04-protocols/echange-blocs.md), [`protocols.espace-secours`](../04-protocols/espace-secours.md#integration-physique-au-retour-du-noeud) |
-| *Hors du tour* | Entrée d'annuaire, volumes, migrations entrantes, mesures | [`network.dht-directory`](../01-network-dht/dht-directory.md), [`protocols.migration-noeud`](../04-protocols/migration-noeud.md) |
+| *Hors du tour* | Entrée d'annuaire, volumes, migrations entrantes, mesures, contrôle quotidien de la base du stockage | [`network.dht-directory`](../01-network-dht/dht-directory.md), [`protocols.migration-noeud`](../04-protocols/migration-noeud.md), [`protocols.stockage-physique`](../04-protocols/stockage-physique.md#surveillance-base) |
 
 **En direct** (haut de l'écran) :
 
@@ -925,7 +925,7 @@ sur 1 h, 6 h, 24 h ou 7 jours.
 - Au clic : début, durée, résultat chiffré, partenaires concernés, erreur et
   raison du passage.
 - « Anomalies seulement » ne garde que les passages partiels ou en échec et
-  les traitements en retard (échéance dépassée de plus de deux tours).
+  les traitements en retard (échéance dépassée depuis deux tours ; hors du tour, de plus de 2 min).
 - Le Nœud arrêté est une zone grisée, jamais une absence d'échec.
 - Un tableau sous la frise reprend, par traitement : dernier passage, durée,
   résultat, prochaine échéance, raison de l'attente. Il donne les mêmes

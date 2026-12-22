@@ -28,7 +28,9 @@ pub const SESSION_IDLE: Duration = Duration::from_secs(30 * 60);
 /// Échecs tolérés avant blocage.
 pub const MAX_FAILURES: u32 = 5;
 /// Actions réservées au dashboard local.
-pub const LOCAL_ONLY: &[&str] = &["show_totp", "regenerate_totp", "vault_plain"];
+pub const LOCAL_ONLY: &[&str] = &["show_totp", "regenerate_totp", "vault_plain", "planification"];
+/// Écrans servis seulement par le tableau de bord local.
+const LOCAL_PAGES: &[&str] = &["planification"];
 
 /// HOTP (RFC 4226) sur HMAC-SHA1, `digits` chiffres.
 pub fn hotp(secret: &[u8], counter: u64, digits: u32) -> u32 {
@@ -320,6 +322,9 @@ impl Auth {
                             if let Some(o) = v.as_object_mut() {
                                 o.remove("carte");
                             }
+                        }
+                        if let Some(p) = v.get_mut("pages").and_then(serde_json::Value::as_array_mut) {
+                            p.retain(|p| !p["id"].as_str().is_some_and(|i| LOCAL_PAGES.contains(&i)));
                         }
                         AdminResponse::Result(v)
                     }
