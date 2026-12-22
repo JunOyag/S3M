@@ -1496,7 +1496,7 @@ pages:
     path: 07-deploiement/packaging.md
     title: "Packaging & Interface (Dashboards)"
     section: "§7.3"
-    refs: [protocols.write-queue, protocols.espace-secours, securite.blacklist-fraude, protocols.acces-applicatif, protocols.mesures-flux]
+    refs: [protocols.write-queue, protocols.espace-secours, securite.blacklist-fraude, protocols.acces-applicatif, protocols.mesures-flux, protocols.partenariat-automatique, protocols.dispersion-transactionnelle, protocols.volatilite-reparation, securite.pos-challenges, securite.integrite-autoreparation]
     verified_by:
       - clock_guard::a_jump_of_more_than_a_day_is_detected
       - identities::an_identity_can_be_unmounted_and_mounted_again

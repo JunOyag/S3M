@@ -14,6 +14,10 @@ Arbitrés le 2026-12-16, travail à faire (tâches de code distinctes) :
 tester) ; **`network.reseaux` — Protocoles libp2p standard sur QUIC** (règle
 actuelle gardée, test à écrire).
 
+Arbitré le 2026-12-22, travail à faire : **`protocols.echange-blocs` — Purge
+des partenaires silencieux jamais atteinte si le Nœud redémarre chaque jour**
+(spec faite, code du Nœud à écrire).
+
 Arbitrés le 2026-12-16 et faits (fusionnés dans `main` le même jour) :
 **Campagne de bout en bout du 2026-12-09 : correctifs non intégrés**
 (`b9b8957` ; campagne rejouée, ABS-03 et ROT-01 intermittents) ; **Texte
@@ -1269,3 +1273,29 @@ bascule vide (lecture faite par le Connecteur, pouvant venir de sa copie
 locale ; validation couverte par le test unitaire
 `drive::only_files_whole_on_the_device_are_salvaged_and_form_the_new_root`) ;
 dossier synchronisé (fichiers hydratés du disque non comptés comme entiers).
+
+---
+
+## protocols.echange-blocs — Purge des partenaires silencieux jamais atteinte si le Nœud redémarre chaque jour
+
+**Constat** (2026-12-22, lecture du code, pas reproduit) : la boucle du Nœud
+(`impl/node/src/daemon.rs`) lance `purge_silent_partners` tous les 2 880
+tours, comptés depuis le démarrage. Un tour dure au moins 30 s : il faut plus
+de 24 h de marche sans arrêt. Un Nœud arrêté chaque jour (poste personnel) ne
+libère donc jamais les fragments des partenaires silencieux depuis plus de
+6 mois. La page impose de les garder « au moins » 6 mois : aucune règle n'est
+violée, aucune donnée n'est perdue.
+
+**Question** : garder la date de la dernière purge dans l'état du Nœud
+(proposition : due 24 h après la précédente, même après un redémarrage), ou
+purger à chaque démarrage ?
+
+**Impact si non résolu** : contournable ; de l'espace reste occupé sur les
+Nœuds souvent redémarrés. L'écran Planification
+(`deploiement.packaging#planification`) montrera ce traitement comme jamais
+passé.
+
+**Résolution** (validée par l'utilisateur, 2026-12-22) : date du dernier passage
+gardée dans l'état du Nœud, passage dû 24 h après, même après un redémarrage.
+Page `protocols.echange-blocs` complétée (« Conservation des fragments d'un
+Nœud silencieux ») ; code du Nœud à faire.

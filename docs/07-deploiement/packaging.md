@@ -214,7 +214,8 @@ dans le navigateur. En mode simple, seules les sections citées par chaque
 jamais en mode expert.
 
 **Nœud** (révision du 2026-12-14) : le mode simple est le mode expert moins
-quelques écrans (marqués `expert`) : Protection, Connexion, Journal et Diagnostic. Les écrans
+quelques écrans (marqués `expert`) : Protection, Connexion, Planification
+(ajout du 2026-12-22), Journal et Diagnostic. Les écrans
 communs ont le même contenu et le même ordre dans les deux modes. Sur
 l'accueil, une carte qui mène à un écran masqué l'est aussi.
 
@@ -874,6 +875,85 @@ depuis le 2026-12-14). Sur le Connecteur (Mon Nœud), il n'existe qu'en
     appareil, regroupée par Utilisateur (Pseudo / Empreinte, adresse IP /
     pays, latence, débit actuel, volumes montant et descendant sur 24 h).
 
+### Planification : écran {: #planification }
+
+Ajout du 2026-12-22. L'écran « Planification » (Nœud, Système, **mode expert
+seulement**) montre les traitements que le Nœud lance de lui-même. Il sert à
+**diagnostiquer** (qu'est-ce qui a échoué, pourquoi ce traitement
+attend-il ?) et à **comprendre ou montrer** le fonctionnement du Nœud. Il est
+en lecture seule : il ne lance rien et ne change aucun rythme.
+
+**Tour** : la plupart des traitements passent l'un après l'autre dans une même
+boucle, qui attend 30 s entre la fin d'un tour et le début du suivant. À
+chaque tour, chaque traitement vérifie s'il est dû. Une échéance est donc
+toujours une estimation **au plus tôt**, affichée comme telle.
+
+**Traitements montrés** (les règles et les durées restent dans les pages
+citées ; l'écran affiche les valeurs de la configuration en cours) :
+
+| Étape du tour | Lignes de l'historique | Règles |
+|---|---|---|
+| Restauration | Restauration, reprise du catalogue | [`protocols.dispersion-transactionnelle`](../04-protocols/dispersion-transactionnelle.md#reprise-catalogue) |
+| Partenaires | Recherche, sondes, propositions et retraits | [`protocols.partenariat-automatique`](../04-protocols/partenariat-automatique.md) |
+| Contrôles | Challenges, réconciliation, analyse de volatilité, réparation, vérification de la copie locale | [`securite.pos-challenges`](../05-securite/pos-challenges.md), [`protocols.volatilite-reparation`](../04-protocols/volatilite-reparation.md), [`securite.integrite-autoreparation`](../05-securite/integrite-autoreparation.md) |
+| Entretien | Opérations différées, suppressions arrivées à échéance | [2FA du Nœud](#2fa-noeud), [`protocols.partenariat-automatique`](../04-protocols/partenariat-automatique.md#inactivite) |
+| Dispersion | Placement des blocs, publication du catalogue | [`protocols.dispersion-transactionnelle`](../04-protocols/dispersion-transactionnelle.md#orchestration) |
+| Sauvegarde du Nœud | Snapshot | [`deploiement.disaster-recovery`](disaster-recovery.md) |
+| Fin de tour | Nœuds successeurs, partenaires silencieux, espace de secours | [`protocols.echange-blocs`](../04-protocols/echange-blocs.md), [`protocols.espace-secours`](../04-protocols/espace-secours.md#integration-physique-au-retour-du-noeud) |
+| *Hors du tour* | Entrée d'annuaire, volumes, migrations entrantes, mesures | [`network.dht-directory`](../01-network-dht/dht-directory.md), [`protocols.migration-noeud`](../04-protocols/migration-noeud.md) |
+
+**En direct** (haut de l'écran) :
+
+- les étapes du tour dans leur ordre d'exécution : faite, en cours, à venir ou
+  sautée. L'étape en cours porte une phrase simple sur son rôle et, si elle
+  est mesurable, son avancement (« 9 challenges sur 16 ») ;
+- entre deux tours, le temps restant avant le prochain et le dernier tour
+  terminé, avec la durée de chaque étape : un tour trop bref pour être vu
+  reste lisible ;
+- les traitements hors du tour, avec leur prochain passage ;
+- un clic sur une étape mène à ses lignes de l'historique.
+
+**Historique** (sous « En direct ») : une frise, une ligne par traitement,
+sur 1 h, 6 h, 24 h ou 7 jours.
+
+- À gauche de « maintenant », les passages : fait, partiel ou en échec,
+  distingués par la forme autant que par la couleur. À droite, la prochaine
+  échéance au plus tôt. Un traitement sans échéance (placement, réparation)
+  affiche ce qui attend et pourquoi.
+- Un passage sans travail est compté, pas dessiné. Les traitements de chaque
+  tour (challenges, sondes) sont regroupés par intervalle.
+- Au clic : début, durée, résultat chiffré, partenaires concernés, erreur et
+  raison du passage.
+- « Anomalies seulement » ne garde que les passages partiels ou en échec et
+  les traitements en retard (échéance dépassée de plus de deux tours).
+- Le Nœud arrêté est une zone grisée, jamais une absence d'échec.
+- Un tableau sous la frise reprend, par traitement : dernier passage, durée,
+  résultat, prochaine échéance, raison de l'attente. Il donne les mêmes
+  informations sans la frise (clavier, lecteur d'écran).
+
+**Raison de l'attente**, toujours affichée, l'une de : pas encore dû ; rien à
+faire ; regroupement en cours ; pas assez de partenaires (nombre utilisable
+et nombre requis) ; [horloge douteuse](#horloge) ; restauration en cours ;
+désactivé dans la configuration ; tour précédent encore en cours.
+
+**Relevé** : chaque traitement est relevé là où il s'exécute (début, durée,
+résultat, raison), jamais déduit du [Journal](#journal).
+
+- Conservation : 24 h en détail, puis 7 jours en résumé par heure (passages,
+  échecs, durée totale et maximale), dans un fichier local du Nœud d'au plus
+  10 Mio. Au-delà, les plus anciens passages détaillés sont résumés plus tôt.
+- Le relevé survit à un redémarrage. Il est écrit une fois par tour au plus ;
+  un arrêt brutal peut perdre le dernier tour.
+- Fichier illisible ou disque plein : l'historique est perdu ou incomplet,
+  l'écran le dit, et **les traitements continuent**.
+- Les durées suivent le temps réellement écoulé, pas l'heure système. Tant que
+  l'horloge est douteuse, le relevé n'est pas purgé selon l'âge ; la limite de
+  taille reste appliquée.
+- Le relevé contient des identifiants abrégés de Nœuds et d'Utilisateurs, des
+  nombres et des erreurs ; ni clé, ni nom de fichier, ni contenu. Il ne quitte
+  pas le Nœud : il est servi par l'[API locale](#api-locale) seulement, hors
+  de l'administration à distance.
+
 ## API locale {: #api-locale }
 
 Chaque dashboard dialogue avec son moteur par une **API locale** (HTTP et
@@ -964,7 +1044,7 @@ regroupé).
   | Utilisateurs | Utilisateurs, Messages | les mêmes |
   | Stockage | Disques, Espace de secours, Protection | Disques, Espace de secours |
   | Réseau | Partenaires, Flux et espace, Carte du monde, Géolocalisation, Connexion | tous sauf Connexion |
-  | Système | Administration à distance, Alertes, Journal, Diagnostic | Administration à distance, Alertes |
+  | Système | Administration à distance, Alertes, [Planification](#planification), Journal, Diagnostic | Administration à distance, Alertes |
 
   | Connecteur | Onglets (mode expert) | Mode simple |
   |---|---|---|

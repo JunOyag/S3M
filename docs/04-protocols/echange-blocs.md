@@ -273,6 +273,12 @@ secours, afin que la migration reste possible pendant toute cette fenêtre.
 Au-delà, les données ne sont plus garanties (limite résiduelle de
 [`protocols.migration-noeud`](migration-noeud.md#limite-residuelle)).
 
+Le Nœud libère les fragments arrivés au-delà de cette durée une fois toutes
+les 24 h (ajout du 2026-12-22). La date du dernier passage est gardée dans son
+état : le passage reste dû après un redémarrage, même si le Nœud ne tourne
+jamais 24 h d'affilée. Horloge douteuse : aucun passage
+([garde-fou](../07-deploiement/packaging.md#horloge)).
+
 ## Réponses et erreurs
 
 ```
