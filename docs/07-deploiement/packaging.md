@@ -940,7 +940,7 @@ désactivé dans la configuration ; tour précédent encore en cours.
 résultat, raison), jamais déduit du [Journal](#journal).
 
 - Conservation : 24 h en détail, puis 7 jours en résumé par heure (passages,
-  échecs, durée totale et maximale), dans un fichier local du Nœud d'au plus
+  partiels, échecs, durée totale et maximale), dans un fichier local du Nœud d'au plus
   10 Mio. Au-delà, les plus anciens passages détaillés sont résumés plus tôt.
 - Le relevé survit à un redémarrage. Il est écrit une fois par tour au plus ;
   un arrêt brutal peut perdre le dernier tour.
