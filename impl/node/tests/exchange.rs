@@ -861,3 +861,25 @@ fn usage_report_is_the_users_share_only() {
     let bad = s.handle(b"intrus", None, b"n", user_req(&NODE, Body::GetUsage { subject: UsageSubject::Current, latency_ms: 0 }, b"autre", b"n"), NOW + 30);
     assert_eq!(bad, Response::Failure(Refusal::Unauthorized));
 }
+
+/// Passage quotidien, gardé dans l'état : un Nœud souvent redémarré purge aussi
+/// (`protocols.echange-blocs`, conservation des fragments d'un Nœud silencieux).
+#[test]
+fn silent_partners_purge_is_due_once_a_day() {
+    let (mut p, _) = partner_hosting_node_fragment();
+    let t = NOW + 15_552_000;
+    assert_eq!(p.purge_silent_if_due(t), Some(1), "jamais passé : dû tout de suite");
+    assert_eq!(p.last_silent_purge, t);
+    assert_eq!(p.purge_silent_if_due(t + 86_399), None);
+    assert_eq!(p.purge_silent_if_due(t + 86_400), Some(0));
+    // Heure reculée : dû, sans attendre de rattraper l'ancienne date.
+    assert!(p.purge_silent_if_due(t - 86_400).is_some());
+}
+
+#[test]
+fn a_doubtful_clock_does_not_consume_the_silent_purge() {
+    let (mut p, _) = partner_hosting_node_fragment();
+    p.clock_freeze = Some(s3m_node::clock_guard::Freeze { at: NOW, jump_s: 1, reason: "test".into() });
+    assert_eq!(p.purge_silent_if_due(NOW + 15_552_000), None);
+    assert_eq!(p.last_silent_purge, 0);
+}
