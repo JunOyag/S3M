@@ -7,6 +7,7 @@
 //! disque.
 
 use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Instant;
 
@@ -307,6 +308,7 @@ impl Recorder {
                 i.missed.remove(&j);
             }
         }
+        acc.idle.retain(|j, _| !acc.runs.contains_key(j));
         for (j, n) in std::mem::take(&mut i.outside_idle) {
             acc.idle.insert(j, n);
         }
@@ -428,7 +430,7 @@ impl Recorder {
                 }
             }
         } else {
-            *c.acc.idle.entry(job).or_default() += 1;
+            c.acc.idle.insert(job, 1);
         }
     }
 }
@@ -523,4 +525,211 @@ fn redact(e: &str) -> String {
     }
     flush(&mut hex, &mut out);
     out.chars().take(MAX_ERROR).collect()
+}
+
+// ------------------------------------------------------------- historique
+
+/// Passages gardés en détail.
+pub const DETAIL_S: u64 = 86_400;
+/// Résumés par heure et arrêts gardés.
+pub const SUMMARY_S: u64 = 7 * 86_400;
+/// Taille maximale du fichier.
+pub const MAX_BYTES: u64 = 10 * 1024 * 1024;
+pub const FILE: &str = "schedule.jsonl";
+const COMPACT_EVERY_S: u64 = 3_600;
+
+/// Passages d'un traitement pendant une heure (`at` : son début).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Hour {
+    pub at: u64,
+    pub job: Job,
+    pub runs: u32,
+    pub failed: u32,
+    pub idle: u32,
+    pub busy_ms: u64,
+    pub max_ms: u64,
+}
+
+/// Une ligne du fichier.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Line {
+    Turn(Turn),
+    Hour(Hour),
+    /// Nœud arrêté.
+    Stop { from: u64, to: u64 },
+}
+
+impl Line {
+    /// Fin de ce que la ligne décrit.
+    fn end(&self) -> u64 {
+        match self {
+            Line::Turn(t) => t.at + t.busy_ms / 1_000,
+            Line::Hour(h) => h.at + 3_600,
+            Line::Stop { to, .. } => *to,
+        }
+    }
+}
+
+/// Historique des traitements : en mémoire et sur disque. Aucune erreur ne
+/// remonte : elle met `degraded`, que l'écran signale.
+pub struct History {
+    path: PathBuf,
+    pub lines: Vec<Line>,
+    pub degraded: bool,
+    bytes: u64,
+    compacted_at: u64,
+}
+
+fn encode(l: &Line) -> String {
+    let mut s = serde_json::to_string(l).unwrap_or_default();
+    s.push('\n');
+    s
+}
+
+impl History {
+    /// Relit l'historique ; `clock_ok` : voir [`Self::compact`].
+    pub fn open(path: &Path, now: u64, clock_ok: bool) -> Self {
+        let mut h = Self { path: path.into(), lines: Vec::new(), degraded: false, bytes: 0, compacted_at: now };
+        match std::fs::read(path) {
+            Ok(raw) => {
+                for l in raw.split(|b| *b == b'\n').filter(|l| !l.is_empty()) {
+                    match serde_json::from_slice(l) {
+                        Ok(l) => h.lines.push(l),
+                        Err(_) => h.degraded = true,
+                    }
+                }
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(_) => h.degraded = true,
+        }
+        if let Some(from) = h.lines.last().map(Line::end).filter(|f| *f < now) {
+            h.lines.push(Line::Stop { from, to: now });
+        }
+        h.compact(now, clock_ok);
+        h
+    }
+
+    /// Ajoute un tour, en une écriture.
+    pub fn append(&mut self, t: Turn) {
+        let l = Line::Turn(t);
+        let text = encode(&l);
+        self.lines.push(l);
+        self.bytes += text.len() as u64;
+        if self.bytes > MAX_BYTES {
+            self.shrink();
+            self.rewrite();
+            return;
+        }
+        use std::io::Write;
+        let written = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&self.path)
+            .and_then(|mut f| f.write_all(text.as_bytes()));
+        self.degraded |= written.is_err();
+    }
+
+    /// [`Self::compact`] une fois par heure.
+    pub fn compact_if_due(&mut self, now: u64, clock_ok: bool) {
+        if now < self.compacted_at || now - self.compacted_at >= COMPACT_EVERY_S {
+            self.compact(now, clock_ok);
+        }
+    }
+
+    /// Résume les détails de plus de 24 h, oublie ce qui a plus de 7 jours, et
+    /// réécrit le fichier. Horloge douteuse (`clock_ok` faux) : rien selon
+    /// l'âge, taille seule.
+    pub fn compact(&mut self, now: u64, clock_ok: bool) {
+        self.compacted_at = now;
+        if clock_ok {
+            self.fold(|t, _| now.saturating_sub(t.at) > DETAIL_S);
+            self.lines.retain(|l| matches!(l, Line::Turn(_)) || now.saturating_sub(l.end()) <= SUMMARY_S);
+        }
+        self.bytes = self.lines.iter().map(|l| encode(l).len() as u64).sum();
+        if self.bytes > MAX_BYTES {
+            self.shrink();
+        }
+        self.rewrite();
+    }
+
+    /// Résume la moitié la plus ancienne des tours jusqu'à tenir ; puis oublie
+    /// les plus anciens résumés.
+    fn shrink(&mut self) {
+        while self.bytes > MAX_BYTES {
+            let turns = self.lines.iter().filter(|l| matches!(l, Line::Turn(_))).count();
+            if turns > 0 {
+                let half = turns.div_ceil(2);
+                self.fold(|_, i| i < half);
+            } else {
+                let half = self.lines.len().div_ceil(2);
+                self.lines.drain(..half);
+            }
+            self.bytes = self.lines.iter().map(|l| encode(l).len() as u64).sum();
+        }
+    }
+
+    /// Remplace les tours choisis (tour, rang) par des résumés, en tête.
+    fn fold(&mut self, old: impl Fn(&Turn, usize) -> bool) {
+        let mut sums: BTreeMap<(u64, Job), Hour> = BTreeMap::new();
+        let mut rest = Vec::with_capacity(self.lines.len());
+        let mut rank = 0;
+        for l in std::mem::take(&mut self.lines) {
+            match l {
+                Line::Turn(t) => {
+                    let gone = old(&t, rank);
+                    rank += 1;
+                    if !gone {
+                        rest.push(Line::Turn(t));
+                        continue;
+                    }
+                    for r in &t.runs {
+                        let h = hour(&mut sums, r.at, r.job);
+                        h.runs += 1;
+                        h.failed += u32::from(r.outcome() != Outcome::Done);
+                        h.busy_ms += r.busy_ms;
+                        h.max_ms = h.max_ms.max(r.busy_ms);
+                    }
+                    for (j, n) in &t.idle {
+                        hour(&mut sums, t.at, *j).idle += n;
+                    }
+                }
+                Line::Hour(x) => {
+                    let h = hour(&mut sums, x.at, x.job);
+                    h.runs += x.runs;
+                    h.failed += x.failed;
+                    h.idle += x.idle;
+                    h.busy_ms += x.busy_ms;
+                    h.max_ms = h.max_ms.max(x.max_ms);
+                }
+                l => rest.push(l),
+            }
+        }
+        self.lines = sums.into_values().map(Line::Hour).chain(rest).collect();
+    }
+
+    fn rewrite(&mut self) {
+        let text: String = self.lines.iter().map(encode).collect();
+        let tmp = self.path.with_extension("jsonl.tmp");
+        let done = std::fs::write(&tmp, text).and_then(|()| std::fs::rename(&tmp, &self.path));
+        if done.is_err() {
+            let _ = std::fs::remove_file(&tmp);
+            self.degraded = true;
+        }
+    }
+
+    pub fn stops(&self) -> Vec<(u64, u64)> {
+        self.lines
+            .iter()
+            .filter_map(|l| match l {
+                Line::Stop { from, to } => Some((*from, *to)),
+                _ => None,
+            })
+            .collect()
+    }
+}
+
+fn hour(sums: &mut BTreeMap<(u64, Job), Hour>, at: u64, job: Job) -> &mut Hour {
+    let at = at - at % 3_600;
+    sums.entry((at, job)).or_insert(Hour { at, job, runs: 0, failed: 0, idle: 0, busy_ms: 0, max_ms: 0 })
 }

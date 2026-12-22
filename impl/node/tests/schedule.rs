@@ -148,3 +148,137 @@ async fn the_running_step_and_its_progress_are_visible() {
     assert!(!l.running);
     assert_eq!(l.next_at, Some(NOW + 60));
 }
+
+#[tokio::test]
+async fn work_for_one_user_hides_the_idle_pass_for_another() {
+    let r = Recorder::new();
+    let t = turn(&r, NOW, async {
+        drop(enter(Job::Placement, NOW, Why::Work));
+        enter(Job::Placement, NOW, Why::Work).ok(1);
+        drop(enter(Job::Publish, NOW, Why::Work));
+        drop(enter(Job::Publish, NOW, Why::Work));
+    })
+    .await;
+    assert_eq!(t.runs.len(), 1);
+    assert_eq!(t.idle, vec![(Job::Publish, 1)]);
+}
+
+// ------------------------------------------------------------- historique
+
+fn dir(name: &str) -> std::path::PathBuf {
+    let d = std::env::temp_dir().join(format!("s3m-schedule-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    std::fs::create_dir_all(&d).unwrap();
+    d
+}
+
+fn a_turn(at: u64, ok: u32, failed: u32, ms: u64) -> Turn {
+    Turn {
+        at,
+        busy_ms: 0,
+        steps: vec![],
+        runs: vec![Run { ok, failed, busy_ms: ms, ..Run::new(Job::Challenges, at, Why::Work) }],
+        idle: vec![(Job::Scrub, 1)],
+    }
+}
+
+fn turns(h: &History) -> Vec<u64> {
+    h.lines.iter().filter_map(|l| match l { Line::Turn(t) => Some(t.at), _ => None }).collect()
+}
+
+fn hours(h: &History, job: Job) -> Vec<Hour> {
+    h.lines.iter().filter_map(|l| match l { Line::Hour(x) if x.job == job => Some(x.clone()), _ => None }).collect()
+}
+
+#[test]
+fn history_survives_a_restart_and_shows_the_stop() {
+    let f = dir("restart").join("schedule.jsonl");
+    let mut h = History::open(&f, NOW - 60, true);
+    assert!(h.stops().is_empty(), "premier lancement : aucun arrêt");
+    h.append(a_turn(NOW, 16, 0, 5));
+    drop(h);
+    let h = History::open(&f, NOW + 600, true);
+    assert_eq!(turns(&h), vec![NOW]);
+    assert_eq!(h.stops(), vec![(NOW, NOW + 600)]);
+    assert!(!h.degraded);
+}
+
+#[test]
+fn details_become_hours_after_a_day_and_vanish_after_a_week() {
+    let f = dir("age").join("schedule.jsonl");
+    let base = NOW - NOW % 3_600;
+    let mut h = History::open(&f, base, true);
+    h.append(a_turn(base, 15, 1, 40));
+    h.append(a_turn(base + 30, 16, 0, 90));
+    h.compact(base + 25 * 3_600, true);
+    assert!(turns(&h).is_empty());
+    let c = &hours(&h, Job::Challenges)[0];
+    assert_eq!((c.at, c.runs, c.failed, c.busy_ms, c.max_ms), (base, 2, 1, 130, 90));
+    assert_eq!(hours(&h, Job::Scrub)[0].idle, 2);
+    h.compact(base + 8 * 86_400, true);
+    assert!(h.lines.is_empty());
+    assert_eq!(std::fs::metadata(&f).unwrap().len(), 0);
+}
+
+#[test]
+fn the_file_never_exceeds_ten_mebibytes() {
+    for clock_ok in [true, false] {
+        let f = dir(&format!("size-{clock_ok}")).join("schedule.jsonl");
+        let mut h = History::open(&f, NOW, clock_ok);
+        let mut t = a_turn(NOW, 1, 1, 1);
+        t.runs[0].error = Some("x".repeat(200));
+        t.runs = vec![t.runs[0].clone(); 2_000];
+        for i in 0..40 {
+            t.at = NOW + i * 30;
+            h.append(t.clone());
+            assert!(std::fs::metadata(&f).unwrap().len() <= MAX_BYTES);
+        }
+        assert!(turns(&h).contains(&(NOW + 39 * 30)), "le plus récent reste détaillé");
+        assert_eq!(hours(&h, Job::Challenges).iter().map(|x| x.runs as usize).sum::<usize>() + turns(&h).len() * 2_000, 80_000);
+    }
+}
+
+#[test]
+fn a_doubtful_clock_drops_nothing_by_age() {
+    let f = dir("clock").join("schedule.jsonl");
+    let mut h = History::open(&f, NOW, true);
+    h.append(a_turn(NOW, 16, 0, 5));
+    h.compact(NOW + 365 * 86_400, false);
+    assert_eq!(turns(&h), vec![NOW]);
+}
+
+#[test]
+fn a_clock_set_back_keeps_runs_in_written_order() {
+    let f = dir("back").join("schedule.jsonl");
+    let mut h = History::open(&f, NOW, true);
+    h.append(a_turn(NOW, 16, 0, 5));
+    h.append(a_turn(NOW - 7_200, 16, 0, 5));
+    h.compact(NOW - 7_200, true);
+    assert_eq!(turns(&h), vec![NOW, NOW - 7_200]);
+    let h = History::open(&f, NOW - 7_000, true);
+    assert_eq!(turns(&h), vec![NOW, NOW - 7_200]);
+}
+
+#[test]
+fn a_damaged_line_is_skipped_and_reported() {
+    let f = dir("damaged").join("schedule.jsonl");
+    let mut h = History::open(&f, NOW, true);
+    h.append(a_turn(NOW, 16, 0, 5));
+    h.append(a_turn(NOW + 30, 16, 0, 5));
+    let text = std::fs::read(&f).unwrap();
+    let mut bad = b"\xff{pas du json\n".to_vec();
+    bad.extend(text);
+    std::fs::write(&f, bad).unwrap();
+    let h = History::open(&f, NOW + 60, true);
+    assert_eq!(turns(&h), vec![NOW, NOW + 30]);
+    assert!(h.degraded);
+}
+
+#[test]
+fn an_unwritable_file_never_fails() {
+    let d = dir("unwritable");
+    let mut h = History::open(&d, NOW, true);
+    h.append(a_turn(NOW, 16, 0, 5));
+    assert!(h.degraded);
+    assert_eq!(turns(&h), vec![NOW], "gardé en mémoire");
+}
