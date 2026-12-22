@@ -74,6 +74,8 @@ pub const MAINTENANCE_PERIOD_S: u64 = 7 * 86_400;
 /// Purge des fragments des partenaires silencieux
 /// (`protocols.echange-blocs`, conservation) : une fois par jour.
 pub const SILENT_PURGE_PERIOD_S: u64 = 86_400;
+/// Contrôle de la base du stockage : une fois par jour.
+pub const STORE_CHECK_PERIOD_S: u64 = 86_400;
 /// Sans réponse « en maintenance » depuis ce délai, l'épisode est clos (s).
 const MAINTENANCE_GAP_S: u64 = 3_600;
 
@@ -301,6 +303,8 @@ pub struct NodeService {
     /// Dernière purge des partenaires silencieux (0 : jamais), gardée dans
     /// l'état pour rester due après un redémarrage.
     pub last_silent_purge: u64,
+    /// Dernier contrôle quotidien de la base (0 : jamais), gardé de même.
+    pub last_store_check: u64,
     /// Durée d'inactivité fixée par l'opérateur pour un Utilisateur (jours,
     /// 0 : éternel) ; absente : celle de la politique.
     pub inactivity_days: HashMap<Id, u64>,
@@ -434,6 +438,7 @@ impl NodeService {
             locate: None,
             clock_freeze: None,
             last_silent_purge: 0,
+            last_store_check: 0,
             inactivity_days: Default::default(),
             attach_policy: AttachPolicy::default(),
             partner_policy: PartnerPolicy::default(),
@@ -2167,6 +2172,18 @@ impl NodeService {
             purged += 1;
         }
         purged
+    }
+
+    /// Contrôle de la base dû (`protocols.stockage-physique#surveillance-base`) ?
+    /// Vrai une fois par [`STORE_CHECK_PERIOD_S`] ; le premier, 24 h après
+    /// l'installation.
+    pub fn store_check_if_due(&mut self, now: u64) -> bool {
+        let last = self.last_store_check;
+        if last != 0 && last <= now && now - last < STORE_CHECK_PERIOD_S {
+            return false;
+        }
+        self.last_store_check = now;
+        last != 0
     }
 
     /// [`Self::purge_silent_partners`] une fois toutes les

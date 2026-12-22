@@ -287,7 +287,6 @@ pub struct SaveHealth {
     /// Corruption constatée par le contrôle quotidien : plus aucune
     /// écriture dans la base, copie de secours seulement.
     pub corrupt: Option<(u64, String)>,
-    pub last_check: u64,
 }
 
 impl SaveHealth {

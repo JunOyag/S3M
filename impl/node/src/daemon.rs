@@ -474,6 +474,9 @@ pub struct SavedState {
     /// Dernière purge des partenaires silencieux.
     #[serde(default)]
     pub last_silent_purge: u64,
+    /// Dernier contrôle quotidien de la base du stockage.
+    #[serde(default)]
+    pub last_store_check: u64,
     /// Migrations sortantes et entrantes (`protocols.migration-noeud`).
     #[serde(default)]
     pub migrations: crate::migration::MigrationBook,
@@ -552,6 +555,7 @@ impl SavedState {
             revoked_users: sorted(s.revoked_users.iter().map(|i| hx(i))),
             clock_freeze: s.clock_freeze.clone(),
             last_silent_purge: s.last_silent_purge,
+            last_store_check: s.last_store_check,
             users,
             partners,
             previous_node_ids: s.previous_node_ids.iter().map(|i| hx(i)).collect(),
@@ -727,6 +731,7 @@ impl SavedState {
         }
         s.clock_freeze = self.clock_freeze.clone();
         s.last_silent_purge = self.last_silent_purge;
+        s.last_store_check = self.last_store_check;
         s.migrations = self.migrations.clone();
         s.salts = self.salts.clone();
         for u in &self.used_attach_identities {
@@ -2349,13 +2354,9 @@ pub fn persist_dispersal(sh: &Shared, d: &mut DispersalState, now: u64, force: b
 
 /// Contrôle quotidien de la base (`protocols.stockage-physique#surveillance-base`).
 async fn store_check_tick(sh: &Arc<Shared>, d: &mut DispersalState, now: u64) {
-    {
-        let h = sh.save_health.lock().unwrap();
-        if h.corrupt.is_some() || now < h.last_check + 86_400 {
-            return;
-        }
+    if sh.save_health.lock().unwrap().corrupt.is_some() || !sh.service.lock().unwrap().store_check_if_due(now) {
+        return;
     }
-    sh.save_health.lock().unwrap().last_check = now;
     let dir = sh.config.data_dir.clone();
     let res = tokio::task::spawn_blocking(move || crate::dispersal_db::quick_check(&dir))
         .await
@@ -3841,7 +3842,7 @@ pub async fn start_with(
         last_redundancy: Mutex::new(None),
         last_upkeep: Mutex::new(None),
         alert_cfg: Mutex::new(config.alerts.clone()),
-        save_health: Mutex::new(crate::dispersal_db::SaveHealth { last_check: system_clock()(), ..Default::default() }),
+        save_health: Mutex::new(Default::default()),
         store_auto_restart: std::sync::atomic::AtomicBool::new(config.store_check.auto_restart),
         alerts_sent: Mutex::new(Default::default()),
         node_entry: Arc::new(Mutex::new(NodeEntryState::default())),

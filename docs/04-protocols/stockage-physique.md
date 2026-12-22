@@ -210,7 +210,9 @@ reste alors exact en mémoire seulement.
   précise si la copie de secours a pu être écrite. Elle disparaît à la
   première sauvegarde réussie.
 - **Contrôle quotidien** : une fois par jour, `PRAGMA quick_check` sur une
-  connexion en lecture seule. En cas d'échec, le Nœud écrit aussitôt la
+  connexion en lecture seule. La date du dernier contrôle est gardée dans
+  l'état du Nœud (ajout du 2026-12-22) : il reste dû après un redémarrage,
+  même si le Nœud ne tourne jamais 24 h d'affilée. En cas d'échec, le Nœud écrit aussitôt la
   copie de secours de l'état de dispersion, puis lève l'alerte « base du
   stockage corrompue ». Au redémarrage, la base est mise de côté et
   l'index reconstruit ([ci-dessus](#reconstruction-index)). Réglage
