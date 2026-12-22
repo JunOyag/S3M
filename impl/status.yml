@@ -333,6 +333,10 @@ entries:
       - identities::each_identity_gets_its_own_synced_folder
       - journal::old_log_lines_are_purged_and_the_retention_is_configurable
     notes: >-
+      2026-12-22 : écran « Planification » du Nœud (#planification) spécifié,
+      code à faire (Nœud, puis catalogue des langues) ; conception :
+      impl/conception/2026-12-22-planification.md.
+
       2026-12-11 : option « Libérer l'espace uniquement après dispersion
       totale » livrée (Connecteur, mode expert, décochée par défaut ; toute
       libération : fichier gardé tant que ses blocs ne sont pas tous
