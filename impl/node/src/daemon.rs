@@ -824,6 +824,16 @@ pub const ASSETS: &[Asset] = &[
         include_bytes!("../dashboard/flux.js"),
     ),
     (
+        "planification.html",
+        "text/html; charset=utf-8",
+        include_bytes!("../dashboard/planification.html"),
+    ),
+    (
+        "planification.js",
+        "text/javascript; charset=utf-8",
+        include_bytes!("../dashboard/planification.js"),
+    ),
+    (
         "map.html",
         "text/html; charset=utf-8",
         include_bytes!("../dashboard/map.html"),
@@ -1084,6 +1094,7 @@ pub fn status(sh: &Shared, now: u64) -> Value {
         { "id": "distance", "titre": "Administration à distance", "groupe": "Système",
           "sections": ["2FA du nœud", "opérations critiques en attente", "administration à distance", "phrase secrète du Nœud"], "actions": [] },
         { "id": "alertes", "titre": "Alertes", "groupe": "Système", "sections": ["alertes"], "actions": [] },
+        { "id": "planification", "titre": "Planification", "groupe": "Système", "expert": true, "cadre": "planification.html", "sections": [], "actions": [] },
         { "id": "journal", "titre": "Journal", "groupe": "Système", "expert": true, "sections": ["journal"], "actions": [] },
         { "id": "diagnostic", "titre": "Diagnostic", "groupe": "Système", "expert": true, "autres": true,
           "sections": ["configuration", "migration"], "actions": [] }
@@ -4370,7 +4381,7 @@ fn schedule_due(sh: &Shared, d: &DispersalState, tick: u64, now: u64) {
     };
     for (j, at) in schedule::due_table(d, &inputs) {
         // Boucles hors du tour : elles posent leur échéance.
-        if j.step() != Step::Outside || j == Job::StoreCheck {
+        if j.paced() {
             sh.schedule.set_due(j, at);
         }
     }

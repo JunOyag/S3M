@@ -213,7 +213,7 @@ fn details_become_hours_after_a_day_and_vanish_after_a_week() {
     h.compact(base + 25 * 3_600, true);
     assert!(turns(&h).is_empty());
     let c = &hours(&h, Job::Challenges)[0];
-    assert_eq!((c.at, c.runs, c.failed, c.busy_ms, c.max_ms), (base, 2, 1, 130, 90));
+    assert_eq!((c.at, c.runs, c.partial + c.failed, c.busy_ms, c.max_ms), (base, 2, 1, 130, 90));
     assert_eq!(hours(&h, Job::Scrub)[0].idle, 2);
     h.compact(base + 8 * 86_400, true);
     assert!(h.lines.is_empty());
@@ -550,7 +550,8 @@ fn the_view_groups_frequent_jobs_and_details_the_others() {
     assert!(c["runs"].as_array().unwrap().is_empty());
     let b = c["buckets"].as_array().unwrap();
     assert_eq!(b.len(), 1, "hors période : absent");
-    assert_eq!((b[0][1].as_u64(), b[0][2].as_u64(), b[0][3].as_u64()), (Some(0), Some(1), Some(40)));
+    // [début, réussis, partiels, en échec, durée] : 1 échec sur 16 est partiel.
+    assert_eq!(b[0], serde_json::json!([b[0][0], 0, 1, 0, 40]));
     let p = job(&v, "placement");
     assert_eq!(p["runs"][0]["outcome"], "done");
     assert_eq!(p["last"]["ok"], 2);
@@ -560,6 +561,8 @@ fn the_view_groups_frequent_jobs_and_details_the_others() {
     let v = view(&r, &h, 604_800, NOW + 25 * 3_600);
     assert!(job(&v, "placement")["runs"].as_array().unwrap().is_empty());
     assert_eq!(job(&v, "placement")["buckets"].as_array().unwrap().len(), 1);
+    let c: Vec<_> = job(&v, "challenges")["buckets"].as_array().unwrap().iter().map(|b| (b[2].clone(), b[3].clone())).collect();
+    assert!(c.iter().any(|x| x.0 == 1) && c.iter().all(|x| x.1 == 0), "partiel gardé dans le résumé : {c:?}");
 }
 
 /// Les codes traversent l'API tels quels (`s3m_protocol::i18n::keyify` ne les
@@ -584,4 +587,44 @@ fn codes_are_not_mistaken_for_french_labels() {
     let before = all.clone();
     s3m_protocol::i18n::keyify(&mut all);
     assert_eq!(all, before);
+}
+
+/// Chaque code servi, et chaque texte cité par l'écran, a son libellé.
+#[test]
+fn every_schedule_code_has_a_label() {
+    let catalog = include_str!("../dashboard/i18n.js");
+    let screen = include_str!("../dashboard/planification.js");
+    let code = |v: serde_json::Value| v.as_str().unwrap().to_string();
+    let mut keys = vec!["label.schedule".to_string()];
+    keys.extend(Job::ALL.iter().map(|j| format!("schedule.job.{}", code(serde_json::json!(j)))));
+    for s in Step::TURN.iter().chain([&Step::Outside]) {
+        keys.push(format!("schedule.step.{}", code(serde_json::json!(s))));
+    }
+    keys.extend(Step::TURN.iter().map(|s| format!("schedule.help.{}", code(serde_json::json!(s)))));
+    for w in ["not_due", "nothing", "grouping", "partners", "clock", "restoring", "disabled", "turn_running"] {
+        keys.push(format!("schedule.wait.{w}"));
+    }
+    keys.extend([Outcome::Done, Outcome::Partial, Outcome::Failed].map(|o| format!("schedule.outcome.{}", code(serde_json::json!(o)))));
+    keys.extend([Why::Due, Why::Work, Why::Startup].map(|w| format!("schedule.why.{}", code(serde_json::json!(w)))));
+    let cited: Vec<_> = screen.split("U(\"").skip(1).map(|s| s.split('"').next().unwrap()).collect();
+    assert!(cited.len() > 20, "textes de l'écran relevés");
+    keys.extend(cited.iter().map(|k| format!("schedule.ui.{k}")));
+    for k in keys {
+        assert!(catalog.contains(&format!("\"{k}\"")), "libellé absent : {k}");
+    }
+}
+
+/// Le contrôle de la base s'exécute en début de tour : dû dès le démarrage, il
+/// attend le premier tour sans être en retard.
+#[tokio::test]
+async fn the_store_check_follows_the_turns() {
+    let r = Recorder::new();
+    r.set_due(Job::StoreCheck, Some(0));
+    r.set_next(NOW + 20);
+    let v = view_live(&r, NOW);
+    let j = v["jobs"].as_array().unwrap().iter().find(|j| j["job"] == "store_check").unwrap();
+    assert_eq!((&j["late"], &j["next"]), (&serde_json::json!(false), &serde_json::json!(NOW + 20)));
+    turn(&r, NOW + 20, async {}).await;
+    turn(&r, NOW + 50, async {}).await;
+    assert!(r.late(Job::StoreCheck, NOW + 60));
 }

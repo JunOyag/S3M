@@ -108,6 +108,12 @@ impl Job {
         Job::StoreCheck,
     ];
 
+    /// Lancé par la boucle du tour, même relevé hors de ses étapes (contrôle de
+    /// la base, en début de tour) ?
+    pub fn paced(self) -> bool {
+        self.step() != Step::Outside || self == Job::StoreCheck
+    }
+
     pub fn step(self) -> Step {
         match self {
             Job::RestoreNode | Job::ResumeCatalog => Step::Restore,
@@ -382,10 +388,10 @@ impl Recorder {
         self.lock().backlog.get(&job).copied().unwrap_or(0)
     }
 
-    /// Échéance dépassée depuis deux tours (hors du tour : 120 s) ?
+    /// Échéance dépassée depuis deux tours (boucles hors du tour : 120 s) ?
     pub fn late(&self, job: Job, now: u64) -> bool {
         let i = self.lock();
-        if job.step() == Step::Outside {
+        if !job.paced() {
             return i.due.get(&job).is_some_and(|t| now > t + LATE_OUTSIDE_S);
         }
         i.missed.get(&job).is_some_and(|n| *n >= 2)
@@ -626,6 +632,7 @@ pub struct Hour {
     pub at: u64,
     pub job: Job,
     pub runs: u32,
+    pub partial: u32,
     pub failed: u32,
     pub idle: u32,
     pub busy_ms: u64,
@@ -768,7 +775,8 @@ impl History {
                     for r in &t.runs {
                         let h = hour(&mut sums, r.at, r.job);
                         h.runs += 1;
-                        h.failed += u32::from(r.outcome() != Outcome::Done);
+                        h.partial += u32::from(r.outcome() == Outcome::Partial);
+                        h.failed += u32::from(r.outcome() == Outcome::Failed);
                         h.busy_ms += r.busy_ms;
                         h.max_ms = h.max_ms.max(r.busy_ms);
                     }
@@ -779,6 +787,7 @@ impl History {
                 Line::Hour(x) => {
                     let h = hour(&mut sums, x.at, x.job);
                     h.runs += x.runs;
+                    h.partial += x.partial;
                     h.failed += x.failed;
                     h.idle += x.idle;
                     h.busy_ms += x.busy_ms;
@@ -813,7 +822,7 @@ impl History {
 
 fn hour(sums: &mut BTreeMap<(u64, Job), Hour>, at: u64, job: Job) -> &mut Hour {
     let at = at - at % 3_600;
-    sums.entry((at, job)).or_insert(Hour { at, job, runs: 0, failed: 0, idle: 0, busy_ms: 0, max_ms: 0 })
+    sums.entry((at, job)).or_insert(Hour { at, job, runs: 0, partial: 0, failed: 0, idle: 0, busy_ms: 0, max_ms: 0 })
 }
 
 // ------------------------------------------------------------- échéances
@@ -912,7 +921,7 @@ pub fn view_live(r: &Recorder, now: u64) -> Value {
         .iter()
         .map(|j| {
             let due = r.due(*j);
-            let floor = if j.step() == Step::Outside { now } else { earliest };
+            let floor = if j.paced() { earliest } else { now };
             let overdue = due.is_some_and(|t| t <= now);
             let open = live.job == Some(*j);
             let wait = match r.wait_of(*j) {
@@ -948,7 +957,8 @@ pub fn view(r: &Recorder, h: &History, span: u64, now: u64) -> Value {
     struct Row {
         last: Option<Value>,
         runs: Vec<Value>,
-        buckets: BTreeMap<u64, (u32, u32, u64)>,
+        /// Réussis, partiels, en échec, durée totale.
+        buckets: BTreeMap<u64, (u32, u32, u32, u64)>,
         idle: u64,
     }
     let from = now.saturating_sub(span);
@@ -968,8 +978,12 @@ pub fn view(r: &Recorder, h: &History, span: u64, now: u64) -> Value {
                     }
                     if x.job.grouped() || span > DETAIL_S {
                         let b = row.buckets.entry(x.at - x.at % width).or_default();
-                        *(if outcome == Outcome::Done { &mut b.0 } else { &mut b.1 }) += 1;
-                        b.2 += x.busy_ms;
+                        *(match outcome {
+                            Outcome::Done => &mut b.0,
+                            Outcome::Partial => &mut b.1,
+                            Outcome::Failed => &mut b.2,
+                        }) += 1;
+                        b.3 += x.busy_ms;
                     } else {
                         row.runs.push(v);
                     }
@@ -991,9 +1005,10 @@ pub fn view(r: &Recorder, h: &History, span: u64, now: u64) -> Value {
                 row.idle += u64::from(x.idle);
                 if x.runs > 0 {
                     let b = row.buckets.entry(x.at - x.at % width).or_default();
-                    b.0 += x.runs - x.failed.min(x.runs);
-                    b.1 += x.failed;
-                    b.2 += x.busy_ms;
+                    b.0 += x.runs.saturating_sub(x.partial + x.failed);
+                    b.1 += x.partial;
+                    b.2 += x.failed;
+                    b.3 += x.busy_ms;
                 }
             }
             Line::Stop { .. } => {}
@@ -1005,7 +1020,7 @@ pub fn view(r: &Recorder, h: &History, span: u64, now: u64) -> Value {
             let row = rows.remove(j).unwrap_or_default();
             o["last"] = json!(row.last);
             o["runs"] = json!(row.runs);
-            o["buckets"] = row.buckets.iter().map(|(at, b)| json!([at, b.0, b.1, b.2])).collect();
+            o["buckets"] = row.buckets.iter().map(|(at, b)| json!([at, b.0, b.1, b.2, b.3])).collect();
             o["idle"] = json!(row.idle);
         }
     }

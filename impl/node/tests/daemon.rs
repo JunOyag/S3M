@@ -207,7 +207,7 @@ async fn node_starts_serves_a_guarded_dashboard_and_persists_its_state() {
     let simple = body["pages simples"].as_array().unwrap();
     let pages = body["pages"].as_array().unwrap();
     let hidden: Vec<&str> = pages.iter().filter(|p| !simple.contains(p)).map(|p| p["id"].as_str().unwrap()).collect();
-    assert_eq!(hidden, ["stockage", "reseau", "journal", "diagnostic"]);
+    assert_eq!(hidden, ["stockage", "reseau", "planification", "journal", "diagnostic"]);
     assert_eq!(simple.len() + hidden.len(), pages.len());
     let tabs = |g: &str| -> Vec<&str> { pages.iter().filter(|p| p["groupe"] == g).map(|p| p["titre"].as_str().unwrap()).collect() };
     assert_eq!(tabs("Stockage"), ["Disques", "Espace de secours", "Protection"]);
@@ -646,4 +646,23 @@ async fn the_schedule_answers_during_a_turn() {
     assert!(act(&sh, "planification", serde_json::json!({ "span": 5 })).is_err());
     assert!(act(&sh, "planification", serde_json::json!({})).is_err());
     assert!(sh.config.data_dir.join(s3m_node::schedule::FILE).exists());
+}
+
+/// `deploiement.packaging#planification` : écran du mode expert seulement,
+/// servi avec son script.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_schedule_page_is_expert_only() {
+    let dir = temp_dir("schedule-page");
+    let (sh, _url) = start(config(&dir)).await.unwrap();
+    let st = s3m_node::daemon::status(&sh, 2_000_000_000);
+    s3m_protocol::i18n::assert_no_french(&st);
+    let pages = st["pages"].as_array().unwrap();
+    let i = pages.iter().position(|p| p["id"] == "planification").expect("écran");
+    assert_eq!(pages[i]["cadre"], "planification.html");
+    assert_eq!(pages[i]["groupe"], pages[i + 1]["groupe"]);
+    assert_eq!(pages[i + 1]["id"], "journal");
+    assert!(!st["pages simples"].as_array().unwrap().iter().any(|p| p["id"] == "planification"));
+    for f in ["planification.html", "planification.js"] {
+        assert!(s3m_node::daemon::ASSETS.iter().any(|a| a.0 == f), "{f}");
+    }
 }

@@ -925,7 +925,7 @@ sur 1 h, 6 h, 24 h ou 7 jours.
 - Au clic : début, durée, résultat chiffré, partenaires concernés, erreur et
   raison du passage.
 - « Anomalies seulement » ne garde que les passages partiels ou en échec et
-  les traitements en retard (échéance dépassée depuis deux tours ; hors du tour, de plus de 2 min).
+  les traitements en retard (échéance dépassée depuis deux tours ; hors du tour, de plus de 2 min, sauf le contrôle de la base, lancé en début de tour).
 - Le Nœud arrêté est une zone grisée, jamais une absence d'échec.
 - Un tableau sous la frise reprend, par traitement : dernier passage, durée,
   résultat, prochaine échéance, raison de l'attente. Il donne les mêmes
