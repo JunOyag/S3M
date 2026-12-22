@@ -471,6 +471,9 @@ pub struct SavedState {
     /// Gel des suppressions après un saut d'horloge.
     #[serde(default)]
     pub clock_freeze: Option<crate::clock_guard::Freeze>,
+    /// Dernière purge des partenaires silencieux.
+    #[serde(default)]
+    pub last_silent_purge: u64,
     /// Migrations sortantes et entrantes (`protocols.migration-noeud`).
     #[serde(default)]
     pub migrations: crate::migration::MigrationBook,
@@ -548,6 +551,7 @@ impl SavedState {
             saved_at: system_clock()(),
             revoked_users: sorted(s.revoked_users.iter().map(|i| hx(i))),
             clock_freeze: s.clock_freeze.clone(),
+            last_silent_purge: s.last_silent_purge,
             users,
             partners,
             previous_node_ids: s.previous_node_ids.iter().map(|i| hx(i)).collect(),
@@ -722,6 +726,7 @@ impl SavedState {
             s.revoked_users.insert(unhex32(u)?);
         }
         s.clock_freeze = self.clock_freeze.clone();
+        s.last_silent_purge = self.last_silent_purge;
         s.migrations = self.migrations.clone();
         s.salts = self.salts.clone();
         for u in &self.used_attach_identities {
@@ -4198,10 +4203,7 @@ pub async fn start_with(
             if tick.is_multiple_of(120) {
                 let _ = refresh_successors(&sh.service, &fabric.dht).await;
             }
-            if tick.is_multiple_of(2880) {
-                let now = clock();
-                sh.service.lock().unwrap().purge_silent_partners(now);
-            }
+            sh.service.lock().unwrap().purge_silent_if_due(clock());
             // Espace de secours, au premier tour (sauf restauration à faire)
             // puis toutes les 5 minutes : purge des dépôts oubliés,
             // intégration des blocs déposés pendant une absence

@@ -71,6 +71,9 @@ pub struct PartnerState {
 pub const MAINTENANCE_MAX_S: u64 = 86_400;
 /// Une maintenance au plus par cette période (s).
 pub const MAINTENANCE_PERIOD_S: u64 = 7 * 86_400;
+/// Purge des fragments des partenaires silencieux
+/// (`protocols.echange-blocs`, conservation) : une fois par jour.
+pub const SILENT_PURGE_PERIOD_S: u64 = 86_400;
 /// Sans réponse « en maintenance » depuis ce délai, l'épisode est clos (s).
 const MAINTENANCE_GAP_S: u64 = 3_600;
 
@@ -295,6 +298,9 @@ pub struct NodeService {
     /// Saut d'horloge : suppressions liées au temps gelées
     /// (`deploiement.packaging#horloge`).
     pub clock_freeze: Option<crate::clock_guard::Freeze>,
+    /// Dernière purge des partenaires silencieux (0 : jamais), gardée dans
+    /// l'état pour rester due après un redémarrage.
+    pub last_silent_purge: u64,
     /// Durée d'inactivité fixée par l'opérateur pour un Utilisateur (jours,
     /// 0 : éternel) ; absente : celle de la politique.
     pub inactivity_days: HashMap<Id, u64>,
@@ -427,6 +433,7 @@ impl NodeService {
             device_seen: Default::default(),
             locate: None,
             clock_freeze: None,
+            last_silent_purge: 0,
             inactivity_days: Default::default(),
             attach_policy: AttachPolicy::default(),
             partner_policy: PartnerPolicy::default(),
@@ -2160,6 +2167,17 @@ impl NodeService {
             purged += 1;
         }
         purged
+    }
+
+    /// [`Self::purge_silent_partners`] une fois toutes les
+    /// [`SILENT_PURGE_PERIOD_S`]. `None` : pas dû, ou horloge douteuse.
+    pub fn purge_silent_if_due(&mut self, now: u64) -> Option<usize> {
+        let last = self.last_silent_purge;
+        if self.clock_freeze.is_some() || (last <= now && now - last < SILENT_PURGE_PERIOD_S) {
+            return None;
+        }
+        self.last_silent_purge = now;
+        Some(self.purge_silent_partners(now))
     }
 }
 

@@ -987,6 +987,8 @@ pages:
     section: "§3.7, §3.12"
     refs: [network.dht-directory, network.BlockRequest, network.BlockResponse, network.RescueGrant, crypto.k-attach, crypto.symmetric-suite, securite.pos-challenges, protocols.tombstones, protocols.dispersion-transactionnelle, protocols.migration-noeud, securite.incidents-compromissions, network.MigrationGrant]
     verified_by:
+      - exchange::silent_partners_purge_is_due_once_a_day
+      - exchange::a_doubtful_clock_does_not_consume_the_silent_purge
       - exchange::confirmed_commit_survives_a_crash_through_the_commit_log
       - service_lock::a_held_lock_neither_freezes_the_network_nor_goes_unreported
       - fuzz::random_and_mutated_messages_never_panic

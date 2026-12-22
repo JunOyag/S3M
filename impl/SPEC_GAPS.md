@@ -14,9 +14,8 @@ Arbitrés le 2026-12-16, travail à faire (tâches de code distinctes) :
 tester) ; **`network.reseaux` — Protocoles libp2p standard sur QUIC** (règle
 actuelle gardée, test à écrire).
 
-Arbitré le 2026-12-22, travail à faire : **`protocols.echange-blocs` — Purge
-des partenaires silencieux jamais atteinte si le Nœud redémarre chaque jour**
-(spec faite, code du Nœud à écrire).
+Arbitré et fait le 2026-12-22 : **`protocols.echange-blocs` — Purge des
+partenaires silencieux jamais atteinte si le Nœud redémarre chaque jour**.
 
 Arbitrés le 2026-12-16 et faits (fusionnés dans `main` le même jour) :
 **Campagne de bout en bout du 2026-12-09 : correctifs non intégrés**
@@ -1298,4 +1297,4 @@ passé.
 **Résolution** (validée par l'utilisateur, 2026-12-22) : date du dernier passage
 gardée dans l'état du Nœud, passage dû 24 h après, même après un redémarrage.
 Page `protocols.echange-blocs` complétée (« Conservation des fragments d'un
-Nœud silencieux ») ; code du Nœud à faire.
+Nœud silencieux ») ; code du Nœud : `NodeService::purge_silent_if_due`.

@@ -143,11 +143,13 @@ fn saved_state_roundtrips_users_partners_and_addresses() {
         },
     );
     s.previous_node_ids = vec![[9; 32]];
+    s.last_silent_purge = 42;
     let addrs = [([6; 32], "/ip4/1.2.3.4/tcp/4002".to_string())].into();
     let saved = SavedState::capture(&s, &addrs);
     let mut back = NodeService::new([1; 32]);
     assert_eq!(saved.restore(&mut back).unwrap(), addrs);
     assert_eq!(SavedState::capture(&back, &addrs), saved);
+    assert_eq!(back.last_silent_purge, 42);
 }
 
 /// Démarrage réel : stockage disque, API protégée, état restauré au
