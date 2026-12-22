@@ -1098,6 +1098,7 @@ entries:
     status: done
     owner: codex
     tests:
+      - dispersal_db::the_daily_check_stays_due_across_restarts
       - disk_faults::a_lost_or_corrupted_database_is_rebuilt_from_the_containers
       - tests::layout_limits_and_bitmap_mapping_are_exact
       - tests::allocator_checks_containers_by_sequence_before_slot_index

@@ -15,7 +15,9 @@ tester) ; **`network.reseaux` — Protocoles libp2p standard sur QUIC** (règle
 actuelle gardée, test à écrire).
 
 Arbitré et fait le 2026-12-22 : **`protocols.echange-blocs` — Purge des
-partenaires silencieux jamais atteinte si le Nœud redémarre chaque jour**.
+partenaires silencieux jamais atteinte si le Nœud redémarre chaque jour** ;
+**`protocols.stockage-physique` — Contrôle quotidien de la base jamais atteint
+si le Nœud redémarre chaque jour**.
 
 Arbitrés le 2026-12-16 et faits (fusionnés dans `main` le même jour) :
 **Campagne de bout en bout du 2026-12-09 : correctifs non intégrés**
@@ -1298,3 +1300,21 @@ passé.
 gardée dans l'état du Nœud, passage dû 24 h après, même après un redémarrage.
 Page `protocols.echange-blocs` complétée (« Conservation des fragments d'un
 Nœud silencieux ») ; code du Nœud : `NodeService::purge_silent_if_due`.
+
+---
+
+## protocols.stockage-physique — Contrôle quotidien de la base jamais atteint si le Nœud redémarre chaque jour
+
+**Constat** (2026-12-22, lecture du code) : le délai de 24 h avant le contrôle
+de la base (`quick_check`) repartait à chaque démarrage. Un Nœud arrêté chaque
+jour ne contrôlait donc jamais sa base, alors que la page demande un contrôle
+« une fois par jour ».
+
+**Question** : garder la date du dernier contrôle dans l'état du Nœud ?
+
+**Impact si non résolu** : une base corrompue n'est découverte qu'à l'usage, sur
+les Nœuds souvent redémarrés.
+
+**Résolution** (validée par l'utilisateur, 2026-12-22) : oui ; premier contrôle
+24 h après l'installation, puis tous les jours
+(`NodeService::store_check_if_due`). Page complétée (« Contrôle quotidien »).

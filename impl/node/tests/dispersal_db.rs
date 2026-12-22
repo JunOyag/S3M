@@ -143,3 +143,21 @@ fn flagged_database_is_set_aside_at_the_next_start() {
     assert!(dir.join("store.sqlite.illisible-2").exists());
     assert!(!s3m_node::dispersal_db::corrupt_marker(&dir).exists());
 }
+
+/// Contrôle quotidien : date gardée dans l'état du Nœud, donc dû aussi sur un
+/// Nœud qui ne tourne jamais 24 h d'affilée
+/// (`protocols.stockage-physique#surveillance-base`).
+#[test]
+fn the_daily_check_stays_due_across_restarts() {
+    let now = 2_000_000_000;
+    let mut s = s3m_node::exchange::NodeService::new([1; 32]);
+    assert!(!s.store_check_if_due(now), "installation neuve : premier contrôle dans 24 h");
+    assert_eq!(s.last_store_check, now);
+    let mut after = s3m_node::exchange::NodeService::new([1; 32]);
+    after.last_store_check = s.last_store_check;
+    assert!(!after.store_check_if_due(now + 86_399));
+    assert!(after.store_check_if_due(now + 86_400));
+    assert_eq!(after.last_store_check, now + 86_400);
+    // Heure reculée : dû, sans attendre l'ancienne date.
+    assert!(after.store_check_if_due(now));
+}
