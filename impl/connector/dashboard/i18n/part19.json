@@ -45,6 +45,7 @@
 ["schedule.wait.restoring", "Restauration en cours : traitement suspendu", "Restore in progress: task on hold", "복원 중: 작업 보류"],
 ["schedule.wait.disabled", "Désactivé dans la configuration", "Disabled in the configuration", "구성에서 비활성화됨"],
 ["schedule.wait.turn_running", "Attend son étape dans le tour en cours", "Waiting for its step in the current round", "현재 라운드에서 차례 대기 중"],
+["schedule.wait.retry", "Nouvel essai au prochain tour : des partenaires n'ont pas pris le bloc (pleins ou injoignables)", "New attempt next round: some partners did not take the block (full or unreachable)", "다음 라운드에 재시도: 일부 파트너가 블록을 받지 않음(가득 참 또는 연결 불가)"],
 ["schedule.outcome.done", "Passage réussi", "Successful run", "실행 성공"],
 ["schedule.outcome.partial", "Passage partiel", "Partial run", "부분 성공"],
 ["schedule.outcome.failed", "Passage en échec", "Failed run", "실행 실패"],
@@ -74,13 +75,10 @@
 ["schedule.ui.col_result", "Résultat du passage", "Run result", "실행 결과"],
 ["schedule.ui.col_next", "Prochaine échéance", "Next due time", "다음 예정"],
 ["schedule.ui.col_wait", "Raison de l'attente", "Reason for waiting", "대기 이유"],
+["schedule.ui.began", "Début du passage", "Run start", "실행 시작"],
 ["schedule.ui.col_why", "Raison du passage", "Reason for the run", "실행 이유"],
 ["schedule.ui.col_peers", "Nœuds concernés", "Nodes involved", "관련 노드"],
 ["schedule.ui.col_error", "Erreur relevée", "Recorded error", "기록된 오류"],
 ["schedule.ui.pick", "Cliquez un passage de la frise pour en voir le détail.", "Click a run on the timeline to see its details.", "타임라인에서 실행을 클릭하면 상세 정보가 표시됩니다."],
-["schedule.ui.unreachable", "Le Nœud ne répond pas : dernier état connu.", "The Node is not answering: last known state.", "노드가 응답하지 않습니다. 마지막으로 알려진 상태입니다."],
-["schedule.ui.span_3600", "1 h affichée", "1 h shown", "1시간 표시"],
-["schedule.ui.span_21600", "6 h affichées", "6 h shown", "6시간 표시"],
-["schedule.ui.span_86400", "24 h affichées", "24 h shown", "24시간 표시"],
-["schedule.ui.span_604800", "7 jours affichés", "7 days shown", "7일 표시"]
+["schedule.ui.unreachable", "Le Nœud ne répond pas : dernier état connu.", "The Node is not answering: last known state.", "노드가 응답하지 않습니다. 마지막으로 알려진 상태입니다."]
 ]

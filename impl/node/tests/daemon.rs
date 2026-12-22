@@ -207,7 +207,7 @@ async fn node_starts_serves_a_guarded_dashboard_and_persists_its_state() {
     let simple = body["pages simples"].as_array().unwrap();
     let pages = body["pages"].as_array().unwrap();
     let hidden: Vec<&str> = pages.iter().filter(|p| !simple.contains(p)).map(|p| p["id"].as_str().unwrap()).collect();
-    assert_eq!(hidden, ["stockage", "reseau", "journal", "diagnostic"]);
+    assert_eq!(hidden, ["stockage", "reseau", "planification", "journal", "diagnostic"]);
     assert_eq!(simple.len() + hidden.len(), pages.len());
     let tabs = |g: &str| -> Vec<&str> { pages.iter().filter(|p| p["groupe"] == g).map(|p| p["titre"].as_str().unwrap()).collect() };
     assert_eq!(tabs("Stockage"), ["Disques", "Espace de secours", "Protection"]);
@@ -646,4 +646,54 @@ async fn the_schedule_answers_during_a_turn() {
     assert!(act(&sh, "planification", serde_json::json!({ "span": 5 })).is_err());
     assert!(act(&sh, "planification", serde_json::json!({})).is_err());
     assert!(sh.config.data_dir.join(s3m_node::schedule::FILE).exists());
+}
+
+/// `deploiement.packaging#planification` : écran du mode expert seulement,
+/// servi avec son script.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_schedule_page_is_expert_only() {
+    let dir = temp_dir("schedule-page");
+    let (sh, _url) = start(config(&dir)).await.unwrap();
+    let st = s3m_node::daemon::status(&sh, 2_000_000_000);
+    s3m_protocol::i18n::assert_no_french(&st);
+    let pages = st["pages"].as_array().unwrap();
+    let i = pages.iter().position(|p| p["id"] == "planification").expect("écran");
+    assert_eq!(pages[i]["cadre"], "planification.html");
+    assert_eq!(pages[i]["groupe"], pages[i + 1]["groupe"]);
+    assert_eq!(pages[i + 1]["id"], "journal");
+    assert!(!st["pages simples"].as_array().unwrap().iter().any(|p| p["id"] == "planification"));
+    for f in ["planification.html", "planification.js"] {
+        assert!(s3m_node::daemon::ASSETS.iter().any(|a| a.0 == f), "{f}");
+    }
+}
+
+/// Une opération différée refusée est un échec, pas un passage réussi.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_failed_delayed_operation_is_reported() {
+    let dir = temp_dir("delayed-failed");
+    let (sh, _url) = start(config(&dir)).await.unwrap();
+    let op = serde_json::json!({ "id": 1, "name": "inconnue", "label": "test", "values": {}, "created_at": 1, "due_at": 2 });
+    sh.node2fa.lock().unwrap().pending.push(serde_json::from_value(op).unwrap());
+    let r = run_due_node_ops(&sh, 10);
+    assert_eq!((r.ok, r.failed), (0, 1));
+    assert!(r.error.is_some());
+}
+
+/// Un partenaire en retrait n'est plus réconcilié : il ne crée aucun retard.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_withdrawn_partner_makes_no_reconcile_due() {
+    use s3m_node::schedule::Job;
+    let dir = temp_dir("withdrawn");
+    let (sh, _url) = start(config(&dir)).await.unwrap();
+    let p = [7u8; 32];
+    sh.service.lock().unwrap().partners.insert(p, Default::default());
+    sh.addrs.lock().unwrap().insert(p, Default::default());
+    let mut d = sh.dispersal.lock().await;
+    d.snapshot.stripe = Some(Default::default());
+    d.upkeep.reconciled.insert(hex::encode(p), 1);
+    schedule_due(&sh, &d, 1, 2_000_000_000);
+    assert!(sh.schedule.due(Job::Reconcile).is_some());
+    sh.excluded.lock().unwrap().insert(p);
+    schedule_due(&sh, &d, 1, 2_000_000_000);
+    assert_eq!(sh.schedule.due(Job::Reconcile), None);
 }

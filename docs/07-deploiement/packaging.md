@@ -925,7 +925,7 @@ sur 1 h, 6 h, 24 h ou 7 jours.
 - Au clic : début, durée, résultat chiffré, partenaires concernés, erreur et
   raison du passage.
 - « Anomalies seulement » ne garde que les passages partiels ou en échec et
-  les traitements en retard (échéance dépassée depuis deux tours ; hors du tour, de plus de 2 min).
+  les traitements en retard (échéance dépassée depuis deux tours ; hors du tour, de plus de 2 min, sauf le contrôle de la base, lancé en début de tour).
 - Le Nœud arrêté est une zone grisée, jamais une absence d'échec.
 - Un tableau sous la frise reprend, par traitement : dernier passage, durée,
   résultat, prochaine échéance, raison de l'attente. Il donne les mêmes
@@ -933,14 +933,15 @@ sur 1 h, 6 h, 24 h ou 7 jours.
 
 **Raison de l'attente**, toujours affichée, l'une de : pas encore dû ; rien à
 faire ; regroupement en cours ; pas assez de partenaires (nombre utilisable
-et nombre requis) ; [horloge douteuse](#horloge) ; restauration en cours ;
+et nombre requis) ; nouvel essai au prochain tour (assez de partenaires, mais
+certains pleins ou injoignables) ; [horloge douteuse](#horloge) ; restauration en cours ;
 désactivé dans la configuration ; tour précédent encore en cours.
 
 **Relevé** : chaque traitement est relevé là où il s'exécute (début, durée,
 résultat, raison), jamais déduit du [Journal](#journal).
 
 - Conservation : 24 h en détail, puis 7 jours en résumé par heure (passages,
-  échecs, durée totale et maximale), dans un fichier local du Nœud d'au plus
+  partiels, échecs, durée totale et maximale), dans un fichier local du Nœud d'au plus
   10 Mio. Au-delà, les plus anciens passages détaillés sont résumés plus tôt.
 - Le relevé survit à un redémarrage. Il est écrit une fois par tour au plus ;
   un arrêt brutal peut perdre le dernier tour.

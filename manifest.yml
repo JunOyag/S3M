@@ -1501,6 +1501,43 @@ pages:
     section: "§7.3"
     refs: [protocols.write-queue, protocols.espace-secours, securite.blacklist-fraude, protocols.acces-applicatif, protocols.mesures-flux, protocols.partenariat-automatique, protocols.dispersion-transactionnelle, protocols.volatilite-reparation, securite.pos-challenges, securite.integrite-autoreparation]
     verified_by:
+      - schedule::a_suspended_job_is_not_late
+      - schedule::a_running_outside_job_is_not_late
+      - schedule::an_idle_pass_keeps_the_last_result
+      - schedule::an_incomplete_stripe_with_enough_partners_is_retried
+      - schedule::a_restore_reports_its_current_error
+      - daemon::a_failed_delayed_operation_is_reported
+      - daemon::a_withdrawn_partner_makes_no_reconcile_due
+      - schedule::one_run_per_job_and_turn_adds_up_its_spans
+      - schedule::a_pass_without_work_is_counted_not_recorded
+      - schedule::an_early_return_closes_the_step
+      - schedule::outcome_is_partial_only_with_both
+      - schedule::late_after_two_turns_only
+      - schedule::identifiers_are_shortened_and_bounded
+      - schedule::outside_a_scope_nothing_happens
+      - schedule::the_running_step_and_its_progress_are_visible
+      - schedule::work_for_one_user_hides_the_idle_pass_for_another
+      - schedule::history_survives_a_restart_and_shows_the_stop
+      - schedule::details_become_hours_after_a_day_and_vanish_after_a_week
+      - schedule::the_file_never_exceeds_ten_mebibytes
+      - schedule::a_doubtful_clock_drops_nothing_by_age
+      - schedule::a_clock_set_back_keeps_runs_in_written_order
+      - schedule::a_damaged_line_is_skipped_and_reported
+      - schedule::an_unwritable_file_never_fails
+      - schedule::challenges_report_passed_and_unanswered
+      - schedule::placement_without_partners_waits_and_does_not_fail
+      - schedule::a_partial_batch_is_grouping
+      - schedule::a_doubtful_clock_is_the_reason_given
+      - schedule::disabled_partnering_says_so
+      - schedule::due_dates_come_from_the_state_and_never_before_the_next_turn
+      - schedule::a_new_node_lists_every_job_as_never_run
+      - schedule::the_view_groups_frequent_jobs_and_details_the_others
+      - schedule::codes_are_not_mistaken_for_french_labels
+      - schedule::every_schedule_code_has_a_label
+      - schedule::the_store_check_follows_the_turns
+      - daemon::the_schedule_answers_during_a_turn
+      - daemon::the_schedule_page_is_expert_only
+      - admin::the_schedule_is_refused_remotely
       - clock_guard::a_jump_of_more_than_a_day_is_detected
       - identities::an_identity_can_be_unmounted_and_mounted_again
       - vault::a_passphrase_vault_locks_unlocks_rewrites_and_returns_to_plain

@@ -386,7 +386,10 @@ async fn new_node_gets_every_block_directly_or_rebuilds_it_from_parity() {
     let net = Net { server: &new_server, dht: &new_dht, cfg: &cfg, addrs: &found };
     let r = call(&mut new.lock().unwrap(), &NEW, &NEW_SALT, Body::StartMigration { grant: grant(), old_node_addrs: vec![old_addr] }, NOW);
     assert!(matches!(r, Response::MigrationProgress(_)), "{r:?}");
-    s3m_node::migration::tick(&new, &net, NOW + 1).await;
+    let (_, t) = s3m_node::migration::tick(&new, &net, NOW + 1).await;
+    assert_eq!((t.ok, t.failed, t.error), (1, 0, None));
+    let (_, t) = s3m_node::migration::tick(&new, &net, NOW + 1).await;
+    assert_eq!((t.ok, t.failed), (0, 0), "rien de neuf : passage sans travail");
     let p = progress(&new, NOW + 1);
     assert_eq!((p.state, p.total, p.from_old_node, p.rebuilt, p.missing), (State::Complete, 3, 3, 0, 0), "{p:?}");
     {
@@ -409,7 +412,8 @@ async fn new_node_gets_every_block_directly_or_rebuilds_it_from_parity() {
     let net = Net { server: &second_server, dht: &new_dht, cfg: &cfg, addrs: &found };
     let lost = "/ip4/127.0.0.1/tcp/1".to_string();
     call(&mut second.lock().unwrap(), &NEW, &NEW_SALT, Body::StartMigration { grant: grant(), old_node_addrs: vec![lost] }, NOW);
-    s3m_node::migration::tick(&second, &net, NOW + 1).await;
+    let (_, t) = s3m_node::migration::tick(&second, &net, NOW + 1).await;
+    assert!(t.failed == 1 && t.error.is_some(), "ancien Nœud injoignable : un échec");
     let p = progress(&second, NOW + 1);
     assert!(p.needs_handoff && p.state == State::Transferring, "{p:?}");
     // Le Connecteur transmet le catalogue et sa délégation de secours.

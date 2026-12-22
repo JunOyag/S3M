@@ -108,6 +108,12 @@ impl Job {
         Job::StoreCheck,
     ];
 
+    /// Lancé par la boucle du tour, même relevé hors de ses étapes (contrôle de
+    /// la base, en début de tour) ?
+    pub fn paced(self) -> bool {
+        self.step() != Step::Outside || self == Job::StoreCheck
+    }
+
     pub fn step(self) -> Step {
         match self {
             Job::RestoreNode | Job::ResumeCatalog => Step::Restore,
@@ -145,6 +151,8 @@ pub enum Wait {
     Restoring,
     Disabled,
     TurnRunning,
+    /// Assez de partenaires, mais certains n'ont pas pris le fragment.
+    Retry,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -265,6 +273,8 @@ struct Inner {
     progress: Option<(Job, u32, u32)>,
     outside: Vec<Run>,
     outside_idle: BTreeMap<Job, u32>,
+    /// Traitements hors du tour en cours d'exécution.
+    outside_open: BTreeSet<Job>,
     due: BTreeMap<Job, u64>,
     wait: BTreeMap<Job, Wait>,
     /// Traitements arrêtés faute de partenaires pendant ce tour : cette
@@ -316,7 +326,9 @@ impl Recorder {
         };
         let due: Vec<(Job, u64)> = i.due.iter().map(|(j, t)| (*j, *t)).collect();
         for (j, t) in due {
-            if t <= at && !acc.runs.contains_key(&j) && !acc.idle.contains_key(&j) {
+            // Suspendu : la raison affichée dit pourquoi, ce n'est pas un retard.
+            let held = matches!(i.wait.get(&j), Some(Wait::Restoring | Wait::Clock));
+            if t <= at && !held && !acc.runs.contains_key(&j) && !acc.idle.contains_key(&j) {
                 *i.missed.entry(j).or_default() += 1;
             } else {
                 i.missed.remove(&j);
@@ -382,11 +394,11 @@ impl Recorder {
         self.lock().backlog.get(&job).copied().unwrap_or(0)
     }
 
-    /// Échéance dépassée depuis deux tours (hors du tour : 120 s) ?
+    /// Échéance dépassée depuis deux tours (boucles hors du tour : 120 s) ?
     pub fn late(&self, job: Job, now: u64) -> bool {
         let i = self.lock();
-        if job.step() == Step::Outside {
-            return i.due.get(&job).is_some_and(|t| now > t + LATE_OUTSIDE_S);
+        if !job.paced() {
+            return !i.outside_open.contains(&job) && i.due.get(&job).is_some_and(|t| now > t + LATE_OUTSIDE_S);
         }
         i.missed.get(&job).is_some_and(|n| *n >= 2)
     }
@@ -434,6 +446,7 @@ impl Recorder {
             i.wait.remove(&job);
         }
         if job.step() == Step::Outside {
+            i.outside_open.insert(job);
             return;
         }
         if let Some(c) = &mut i.turn {
@@ -461,6 +474,7 @@ impl Recorder {
         let mut i = self.lock();
         let job = run.job;
         if job.step() == Step::Outside {
+            i.outside_open.remove(&job);
             if run.worked() {
                 // Un passage par tour, comme les autres : un volume qui se
                 // vide passe toutes les 2 s.
@@ -542,7 +556,31 @@ pub fn progress(job: Job, done: u32, total: u32) {
     with(|r| r.lock().progress = Some((job, done, total)));
 }
 
+/// Bilan d'un traitement qui en regroupe plusieurs.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Tally {
+    pub ok: u32,
+    pub failed: u32,
+    /// Première erreur.
+    pub error: Option<String>,
+}
+
+impl Tally {
+    pub fn fail(&mut self, e: impl Into<String>) {
+        self.failed += 1;
+        self.error.get_or_insert_with(|| e.into());
+    }
+}
+
 impl Span {
+    pub fn tally(&self, t: &Tally) {
+        self.ok(t.ok);
+        self.failed(t.failed);
+        if let Some(e) = &t.error {
+            self.error(e);
+        }
+    }
+
     fn edit(&self, f: impl FnOnce(&mut Run)) {
         f(&mut self.run.lock().unwrap_or_else(|e| e.into_inner()));
     }
@@ -626,6 +664,7 @@ pub struct Hour {
     pub at: u64,
     pub job: Job,
     pub runs: u32,
+    pub partial: u32,
     pub failed: u32,
     pub idle: u32,
     pub busy_ms: u64,
@@ -768,7 +807,8 @@ impl History {
                     for r in &t.runs {
                         let h = hour(&mut sums, r.at, r.job);
                         h.runs += 1;
-                        h.failed += u32::from(r.outcome() != Outcome::Done);
+                        h.partial += u32::from(r.outcome() == Outcome::Partial);
+                        h.failed += u32::from(r.outcome() == Outcome::Failed);
                         h.busy_ms += r.busy_ms;
                         h.max_ms = h.max_ms.max(r.busy_ms);
                     }
@@ -779,6 +819,7 @@ impl History {
                 Line::Hour(x) => {
                     let h = hour(&mut sums, x.at, x.job);
                     h.runs += x.runs;
+                    h.partial += x.partial;
                     h.failed += x.failed;
                     h.idle += x.idle;
                     h.busy_ms += x.busy_ms;
@@ -813,7 +854,7 @@ impl History {
 
 fn hour(sums: &mut BTreeMap<(u64, Job), Hour>, at: u64, job: Job) -> &mut Hour {
     let at = at - at % 3_600;
-    sums.entry((at, job)).or_insert(Hour { at, job, runs: 0, failed: 0, idle: 0, busy_ms: 0, max_ms: 0 })
+    sums.entry((at, job)).or_insert(Hour { at, job, runs: 0, partial: 0, failed: 0, idle: 0, busy_ms: 0, max_ms: 0 })
 }
 
 // ------------------------------------------------------------- échéances
@@ -912,7 +953,7 @@ pub fn view_live(r: &Recorder, now: u64) -> Value {
         .iter()
         .map(|j| {
             let due = r.due(*j);
-            let floor = if j.step() == Step::Outside { now } else { earliest };
+            let floor = if j.paced() { earliest } else { now };
             let overdue = due.is_some_and(|t| t <= now);
             let open = live.job == Some(*j);
             let wait = match r.wait_of(*j) {
@@ -946,9 +987,12 @@ pub fn view_live(r: &Recorder, now: u64) -> Value {
 pub fn view(r: &Recorder, h: &History, span: u64, now: u64) -> Value {
     #[derive(Default)]
     struct Row {
+        /// Dernier passage avec travail, dernier passage à vide.
         last: Option<Value>,
+        last_idle: Option<u64>,
         runs: Vec<Value>,
-        buckets: BTreeMap<u64, (u32, u32, u64)>,
+        /// Réussis, partiels, en échec, durée totale.
+        buckets: BTreeMap<u64, (u32, u32, u32, u64)>,
         idle: u64,
     }
     let from = now.saturating_sub(span);
@@ -968,15 +1012,19 @@ pub fn view(r: &Recorder, h: &History, span: u64, now: u64) -> Value {
                     }
                     if x.job.grouped() || span > DETAIL_S {
                         let b = row.buckets.entry(x.at - x.at % width).or_default();
-                        *(if outcome == Outcome::Done { &mut b.0 } else { &mut b.1 }) += 1;
-                        b.2 += x.busy_ms;
+                        *(match outcome {
+                            Outcome::Done => &mut b.0,
+                            Outcome::Partial => &mut b.1,
+                            Outcome::Failed => &mut b.2,
+                        }) += 1;
+                        b.3 += x.busy_ms;
                     } else {
                         row.runs.push(v);
                     }
                 }
                 for (j, n) in &t.idle {
                     let row = rows.entry(*j).or_default();
-                    row.last = Some(json!({ "at": t.at, "idle": true }));
+                    row.last_idle = Some(t.at);
                     if t.at >= from {
                         row.idle += u64::from(*n);
                     }
@@ -984,16 +1032,21 @@ pub fn view(r: &Recorder, h: &History, span: u64, now: u64) -> Value {
             }
             Line::Hour(x) => {
                 let row = rows.entry(x.job).or_default();
-                row.last = Some(json!({ "at": x.at, "idle": x.runs == 0, "hour": true }));
+                if x.runs > 0 {
+                    row.last = Some(json!({ "at": x.at, "hour": true }));
+                } else {
+                    row.last_idle = Some(x.at);
+                }
                 if x.at < from {
                     continue;
                 }
                 row.idle += u64::from(x.idle);
                 if x.runs > 0 {
                     let b = row.buckets.entry(x.at - x.at % width).or_default();
-                    b.0 += x.runs - x.failed.min(x.runs);
-                    b.1 += x.failed;
-                    b.2 += x.busy_ms;
+                    b.0 += x.runs.saturating_sub(x.partial + x.failed);
+                    b.1 += x.partial;
+                    b.2 += x.failed;
+                    b.3 += x.busy_ms;
                 }
             }
             Line::Stop { .. } => {}
@@ -1004,8 +1057,9 @@ pub fn view(r: &Recorder, h: &History, span: u64, now: u64) -> Value {
         for (j, o) in Job::ALL.iter().zip(jobs) {
             let row = rows.remove(j).unwrap_or_default();
             o["last"] = json!(row.last);
+            o["last_idle"] = json!(row.last_idle);
             o["runs"] = json!(row.runs);
-            o["buckets"] = row.buckets.iter().map(|(at, b)| json!([at, b.0, b.1, b.2])).collect();
+            o["buckets"] = row.buckets.iter().map(|(at, b)| json!([at, b.0, b.1, b.2, b.3])).collect();
             o["idle"] = json!(row.idle);
         }
     }

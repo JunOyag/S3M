@@ -824,6 +824,16 @@ pub const ASSETS: &[Asset] = &[
         include_bytes!("../dashboard/flux.js"),
     ),
     (
+        "planification.html",
+        "text/html; charset=utf-8",
+        include_bytes!("../dashboard/planification.html"),
+    ),
+    (
+        "planification.js",
+        "text/javascript; charset=utf-8",
+        include_bytes!("../dashboard/planification.js"),
+    ),
+    (
         "map.html",
         "text/html; charset=utf-8",
         include_bytes!("../dashboard/map.html"),
@@ -1084,6 +1094,7 @@ pub fn status(sh: &Shared, now: u64) -> Value {
         { "id": "distance", "titre": "Administration à distance", "groupe": "Système",
           "sections": ["2FA du nœud", "opérations critiques en attente", "administration à distance", "phrase secrète du Nœud"], "actions": [] },
         { "id": "alertes", "titre": "Alertes", "groupe": "Système", "sections": ["alertes"], "actions": [] },
+        { "id": "planification", "titre": "Planification", "groupe": "Système", "expert": true, "cadre": "planification.html", "sections": [], "actions": [] },
         { "id": "journal", "titre": "Journal", "groupe": "Système", "expert": true, "sections": ["journal"], "actions": [] },
         { "id": "diagnostic", "titre": "Diagnostic", "groupe": "Système", "expert": true, "autres": true,
           "sections": ["configuration", "migration"], "actions": [] }
@@ -2637,12 +2648,12 @@ fn twofa_gate(sh: &Shared, name: &str, v: &Value) -> Option<Result<Value, String
 
 /// Actions critiques échues : exécutées (un brouillon de volumes modifié
 /// depuis la demande abandonne l'opération).
-pub fn run_due_node_ops(sh: &Shared, now: u64) -> usize {
+pub fn run_due_node_ops(sh: &Shared, now: u64) -> schedule::Tally {
+    let mut tally = schedule::Tally::default();
     let due = sh.node2fa.lock().unwrap().take_due(now);
     if due.is_empty() {
-        return 0;
+        return tally;
     }
-    let done = due.len();
     twofa_save(sh);
     for op in due {
         let mut v = op.values.clone();
@@ -2650,6 +2661,7 @@ pub fn run_due_node_ops(sh: &Shared, now: u64) -> usize {
             let draft = json!(sh.volumes_ui.lock().unwrap().draft.clone());
             if v.get("_brouillon") != Some(&draft) {
                 note(sh, format!("delayed action dropped: {} (volume changes modified since the request)", op.label));
+                tally.fail("volume changes modified since the request");
                 continue;
             }
             if let Some(o) = v.as_object_mut() {
@@ -2657,11 +2669,17 @@ pub fn run_due_node_ops(sh: &Shared, now: u64) -> usize {
             }
         }
         match act_inner(sh, &op.name, v) {
-            Ok(_) => note(sh, format!("delayed action executed: {}", op.label)),
-            Err(e) => note(sh, format!("delayed action failed: {} ({e})", op.label)),
+            Ok(_) => {
+                tally.ok += 1;
+                note(sh, format!("delayed action executed: {}", op.label));
+            }
+            Err(e) => {
+                note(sh, format!("delayed action failed: {} ({e})", op.label));
+                tally.fail(e);
+            }
         }
     }
-    done
+    tally
 }
 
 /// Section « 2FA du nœud » et opérations critiques en attente ; bandeau
@@ -3201,9 +3219,10 @@ fn frozen(sh: &Shared) -> bool {
 /// chaque tour ; reprend après un redémarrage.
 /// Reprise de l'état de dispersion depuis les catalogues publiés
 /// (`protocols.dispersion-transactionnelle#reprise-catalogue`).
-async fn resume_tick(sh: &Shared, fabric: &NetFabric, d: &mut DispersalState, now: u64) {
+async fn resume_tick(sh: &Shared, fabric: &NetFabric, d: &mut DispersalState, now: u64) -> schedule::Tally {
     use crate::recovery::{resume_snapshot, resume_user, Net, RESUME_TIMEOUT_S};
-    let Some(mut r) = d.resume.clone() else { return };
+    let mut tally = schedule::Tally::default();
+    let Some(mut r) = d.resume.clone() else { return tally };
     let net = Net {
         server: &fabric.server,
         dht: &fabric.dht,
@@ -3218,6 +3237,7 @@ async fn resume_tick(sh: &Shared, fabric: &NetFabric, d: &mut DispersalState, no
     if !r.snapshot_done {
         match resume_snapshot(&sh.service, d, &net, now).await {
             Ok(found) => {
+                tally.ok += 1;
                 r.snapshot_done = true;
                 if found {
                     note(sh, format!("node backup read again: {} blacklisted node(s) restored", d.upkeep.blacklist.len()));
@@ -3226,8 +3246,9 @@ async fn resume_tick(sh: &Shared, fabric: &NetFabric, d: &mut DispersalState, no
             Err(e) if late => {
                 r.snapshot_done = true;
                 note(sh, format!("node backup unreadable ({e}): blacklist not restored"));
+                tally.fail(e);
             }
-            Err(_) => {}
+            Err(e) => tally.fail(e),
         }
     }
     for u in r.users.clone() {
@@ -3240,7 +3261,12 @@ async fn resume_tick(sh: &Shared, fabric: &NetFabric, d: &mut DispersalState, no
             sh.service.lock().unwrap().restoring.remove(&id);
             continue;
         };
-        let outcome = match resume_user(&sh.service, d, &net, id, &salt, now).await {
+        let res = resume_user(&sh.service, d, &net, id, &salt, now).await;
+        match &res {
+            Ok(_) => tally.ok += 1,
+            Err(e) => tally.fail(e.clone()),
+        }
+        let outcome = match res {
             Ok(Some(n)) => {
                 r.stripes += n;
                 Some(format!("user {}...: {n} stripe(s) resumed from the published catalog", &u[..16]))
@@ -3264,6 +3290,7 @@ async fn resume_tick(sh: &Shared, fabric: &NetFabric, d: &mut DispersalState, no
     } else {
         d.resume = Some(r);
     }
+    tally
 }
 
 async fn restore_tick(sh: &Shared, fabric: &NetFabric, d: &mut DispersalState, now: u64) {
@@ -4086,8 +4113,9 @@ pub async fn start_with(
                     cfg: &sh.config.dispersal,
                     addrs: &sh.addrs,
                 };
-                for line in crate::migration::tick(&sh.service, &net, clock()).await {
-                    span.ok(1);
+                let (lines, tally) = crate::migration::tick(&sh.service, &net, clock()).await;
+                span.tally(&tally);
+                for line in lines {
                     note(&sh, line);
                 }
                 sh.schedule.set_due(Job::Migrations, Some(clock() + schedule::TURN_PAUSE_S));
@@ -4147,16 +4175,21 @@ pub async fn start_with(
                     restore_tick(&sh, &fabric, &mut d, now).await;
                     match span {
                         // Une restauration en cours est un passage, même sans
-                        // utilisateur terminé à ce tour.
-                        Some(s) => s.ok(left.saturating_sub(restore_left(&sh)).max(1) as u32),
+                        // utilisateur terminé à ce tour ; en erreur, un échec.
+                        Some(s) => {
+                            let done = left.saturating_sub(restore_left(&sh)) as u32;
+                            let error = sh.restore.lock().unwrap().as_ref().and_then(|r| r.error().map(String::from));
+                            let failed = u32::from(error.is_some());
+                            s.tally(&schedule::Tally { ok: done.max(1 - failed), failed, error });
+                        }
                         None => schedule::wait(Job::RestoreNode, Wait::Nothing),
                     }
                 }
                 {
                     let span = d.resume.is_some().then(|| schedule::enter(Job::ResumeCatalog, now, Why::Work));
-                    resume_tick(&sh, &fabric, &mut d, now).await;
+                    let tally = resume_tick(&sh, &fabric, &mut d, now).await;
                     match span {
-                        Some(s) => s.ok(1),
+                        Some(s) => s.tally(&tally),
                         None => schedule::wait(Job::ResumeCatalog, Wait::Nothing),
                     }
                 }
@@ -4218,7 +4251,7 @@ pub async fn start_with(
                     usage_counts(&sh, &d);
                     // Opérations différées arrivées à échéance (rotation, purge, retrait du 2FA).
                     let span = schedule::enter(Job::DelayedOps, now, Why::Due);
-                    span.ok(run_due_node_ops(&sh, crate::daemon::unix_now()) as u32);
+                    span.tally(&run_due_node_ops(&sh, crate::daemon::unix_now()));
                     refresh_capacity(&sh);
                     let n = sh.service.lock().unwrap().run_due_ops(now);
                     span.ok(n as u32);
@@ -4350,9 +4383,11 @@ fn restore_left(sh: &Shared) -> usize {
 }
 
 /// Échéances des traitements, d'après l'état à la fin d'un tour.
-fn schedule_due(sh: &Shared, d: &DispersalState, tick: u64, now: u64) {
+pub fn schedule_due(sh: &Shared, d: &DispersalState, tick: u64, now: u64) {
     let node_op = sh.node2fa.lock().unwrap().pending.iter().map(|o| o.due_at).min();
     let known: std::collections::HashSet<[u8; 32]> = sh.addrs.lock().unwrap().keys().copied().collect();
+    // En retrait ou suspendus : le moteur ne les contacte plus.
+    let excluded = sh.excluded.lock().unwrap().clone();
     let inputs = {
         let s = sh.service.lock().unwrap();
         let user_op = s.pending_ops.values().flatten().map(|o| o.due_at).min();
@@ -4365,12 +4400,12 @@ fn schedule_due(sh: &Shared, d: &DispersalState, tick: u64, now: u64) {
             last_silent_purge: s.last_silent_purge,
             last_store_check: s.last_store_check,
             next_op: node_op.into_iter().chain(user_op).min(),
-            reachable: s.partners.keys().filter(|p| known.contains(*p)).map(|p| hx(p)).collect(),
+            reachable: s.partners.keys().filter(|p| known.contains(*p) && !excluded.contains(*p)).map(|p| hx(p)).collect(),
         }
     };
     for (j, at) in schedule::due_table(d, &inputs) {
         // Boucles hors du tour : elles posent leur échéance.
-        if j.step() != Step::Outside || j == Job::StoreCheck {
+        if j.paced() {
             sh.schedule.set_due(j, at);
         }
     }

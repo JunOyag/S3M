@@ -302,7 +302,8 @@ pub async fn tick(
     service: &crate::service_lock::ServiceLock<NodeService>,
     net: &crate::recovery::Net<'_>,
     now: u64,
-) -> Vec<String> {
+) -> (Vec<String>, crate::schedule::Tally) {
+    let mut tally = crate::schedule::Tally::default();
     let todo: Vec<(Id, Incoming)> = {
         let s = service.lock().unwrap();
         s.migrations
@@ -323,6 +324,7 @@ pub async fn tick(
             continue;
         }
         let before = cur.progress(now).state;
+        let counts = (cur.total, cur.from_old_node, cur.rebuilt);
         // Champs propres à la passe ; autorisation et transmission gardées.
         cur.total = r.total;
         cur.from_old_node = r.from_old_node;
@@ -336,6 +338,11 @@ pub async fn tick(
         cur.last_error = r.last_error.clone();
         cur.note_failure(now);
         let after = cur.progress(now).state;
+        if let Some(e) = &cur.last_error {
+            tally.fail(e.clone());
+        } else if before != after || counts != (cur.total, cur.from_old_node, cur.rebuilt) {
+            tally.ok += 1;
+        }
         if before != after {
             notes.push(format!(
                 "migration of user {}...: {after:?} ({} block(s), {} from the old node, {} rebuilt, {} missing)",
@@ -347,7 +354,7 @@ pub async fn tick(
             ));
         }
     }
-    notes
+    (notes, tally)
 }
 
 async fn pass(

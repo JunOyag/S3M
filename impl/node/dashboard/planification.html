@@ -1,0 +1,126 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>Planification</title>
+<link rel="icon" href="logo.png">
+<style>
+  :root { color-scheme: light; --bg: #f7f6f2; --card: #ffffff; --border: #cfcec6; --fg: #1d1d1b; --muted: #6b6b66;
+          --done: #1a7f5a; --partial: #c08400; --failed: #a3202c; --accent: #2e7d4f; --hatch: rgba(107,107,102,.28); }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) { color-scheme: dark; --bg: #161615; --card: #22221f; --border: #46463f; --fg: #ecece8; --muted: #a3a39c;
+            --done: #2fa579; --partial: #d9a02b; --failed: #d8484f; --accent: #5fc48a; --hatch: rgba(163,163,156,.28); }
+  }
+  :root[data-theme="dark"] { color-scheme: dark; --bg: #161615; --card: #22221f; --border: #46463f; --fg: #ecece8; --muted: #a3a39c;
+            --done: #2fa579; --partial: #d9a02b; --failed: #d8484f; --accent: #5fc48a; --hatch: rgba(163,163,156,.28); }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--fg); font: 14px/1.4 system-ui, sans-serif; }
+  body { display: flex; flex-direction: column; }
+  #scroll { flex: 1; min-height: 0; overflow: auto; scrollbar-gutter: stable; padding: 10px 14px 18px; }
+  h1 { font-size: 16px; margin: 0; }
+  h2 { font-size: 14px; margin: 0; }
+  button { font: inherit; color: inherit; }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+  .muted { color: var(--muted); font-size: 12px; }
+  .bar { display: flex; gap: 8px 14px; align-items: center; flex-wrap: wrap; margin-bottom: 10px; }
+  .panel { background: var(--card); border: 1px solid var(--border); border-radius: 8px; padding: 12px; margin-bottom: 14px; }
+  .warn { border-left: 4px solid var(--partial); padding: 8px 12px; margin-bottom: 12px; background: var(--card); }
+  [hidden] { display: none !important; }
+
+  /* En direct */
+  #steps { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 6px; margin: 0; padding: 0; list-style: none; }
+  #steps button { width: 100%; height: 100%; min-height: 58px; text-align: left; background: none; border: 1px solid var(--border); border-radius: 6px; padding: 6px 8px; cursor: pointer; }
+  #steps button:hover { border-color: var(--accent); }
+  #steps .name { display: block; overflow-wrap: anywhere; }
+  #steps .running button { border: 2px solid var(--accent); padding: 5px 7px; font-weight: 600; }
+  #steps .todo button, #steps .skipped button { border-style: dashed; color: var(--muted); }
+  #help { margin: 10px 0 0; min-height: 1.4em; }
+  progress { width: 220px; height: 8px; accent-color: var(--accent); vertical-align: middle; margin-left: 8px; }
+  #outside { display: flex; flex-wrap: wrap; gap: 4px 18px; margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--border); font-size: 12px; color: var(--muted); }
+  #outside b { color: var(--fg); font-weight: 600; }
+
+  /* Historique */
+  .seg { display: inline-flex; border: 1px solid var(--border); border-radius: 6px; overflow: hidden; }
+  .seg button { border: 0; border-right: 1px solid var(--border); background: none; padding: 4px 10px; cursor: pointer; }
+  .seg button:last-child { border-right: 0; }
+  .seg button[aria-pressed="true"] { background: var(--accent); color: var(--card); }
+  .seg button:focus-visible { outline-offset: -3px; }
+  .legend { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 12px; color: var(--muted); }
+  .legend svg { width: 14px; height: 14px; vertical-align: -2px; margin-right: 4px; }
+  .hatch { background: repeating-linear-gradient(135deg, var(--hatch) 0 3px, transparent 3px 7px); }
+  .legend .hatch { display: inline-block; width: 16px; height: 12px; border: 1px solid var(--border); vertical-align: -2px; margin-right: 4px; }
+  #chart { min-width: 720px; position: relative; }
+  #chartbox { overflow-x: auto; }
+  .line { display: grid; grid-template-columns: 285px minmax(0, 1fr); }
+  .line .job { display: flex; align-items: center; padding: 0 8px 0 0; line-height: 26px; white-space: nowrap; }
+  .line .job > span:first-child { overflow: hidden; text-overflow: ellipsis; }
+  .line.late .job { font-weight: 600; }
+  .late-tag { color: var(--fg); border: 1px solid var(--failed); border-radius: 4px; font-size: 11px; font-weight: 400; line-height: 1.5; padding: 0 4px; margin-left: 6px; flex: none; }
+  .plot { position: relative; height: 26px; border-bottom: 1px solid color-mix(in srgb, var(--border) 45%, transparent); }
+  .plot:focus-visible { outline-offset: -2px; }
+  .plot svg { position: absolute; left: 0; top: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
+  .plot:hover { background: color-mix(in srgb, var(--accent) 6%, transparent); }
+  .mark { cursor: pointer; pointer-events: all; }
+  .mark .hit { fill: transparent; }
+  .mark.sel .hit { stroke: var(--fg); stroke-width: 1.5; }
+  .done { fill: var(--done); stroke: var(--card); }
+  .half-ring { fill: var(--card); stroke: var(--partial); stroke-width: 2; }
+  .half { fill: var(--partial); }
+  .cross { stroke: var(--failed); stroke-width: 3; stroke-linecap: round; fill: none; }
+  .planned { fill: var(--card); stroke: var(--muted); stroke-width: 1.5; }
+  .now { position: absolute; top: 0; bottom: 0; width: 1px; background: var(--fg); pointer-events: none; }
+  .stop { position: absolute; top: 0; bottom: 0; }
+  .waiting { position: absolute; top: 0; right: 0; line-height: 26px; padding-left: 8px; font-size: 11px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .waiting.far { right: 20px; text-align: right; }
+  .group { font-size: 12px; font-weight: 600; color: var(--muted); padding: 10px 0 2px; border-bottom: 1px solid var(--border); }
+  .flash { animation: flash 1.6s ease-out; }
+  @keyframes flash { from { background: color-mix(in srgb, var(--accent) 35%, transparent); } }
+  @media (prefers-reduced-motion: reduce) { .flash { animation: none; text-decoration: underline; } }
+  #axis .plot { border: 0; font-size: 11px; color: var(--muted); }
+  #axis .plot span { position: absolute; top: 5px; transform: translateX(-50%); white-space: nowrap; }
+  #axis .plot .here { color: var(--fg); font-weight: 600; }
+  #tip { position: fixed; z-index: 5; pointer-events: none; background: var(--card); border: 1px solid var(--border); border-radius: 6px; padding: 4px 8px; font-size: 12px; box-shadow: 0 2px 8px rgba(0,0,0,.35); max-width: 340px; }
+  #detail { border-top: 1px solid var(--border); background: var(--card); padding: 10px 14px; max-height: 42%; overflow: auto; flex: none; }
+  #detail .close { float: right; border: 0; background: none; font-size: 18px; cursor: pointer; color: var(--muted); }
+  #detail dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 2px 14px; margin: 6px 0 10px; font-size: 13px; }
+  #detail dt { color: var(--muted); } #detail dd { margin: 0; overflow-wrap: anywhere; }
+  .tablebox { overflow-x: auto; }
+  table { border-collapse: collapse; font-size: 13px; width: 100%; }
+  th, td { border-bottom: 1px solid var(--border); padding: 5px 10px 5px 0; text-align: left; vertical-align: top; }
+  thead th { color: var(--muted); font-weight: normal; }
+  tbody th { font-weight: normal; }
+  .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  @media (max-width: 760px) { #steps { grid-template-columns: repeat(2, minmax(0, 1fr)); } .line { grid-template-columns: 170px minmax(0, 1fr); } }
+  @media (forced-colors: active) { .done, .half { fill: CanvasText; } .cross, .half-ring, .planned { stroke: CanvasText; } }
+</style>
+</head>
+<body translate="no">
+<div id="scroll">
+  <div class="bar"><h1 id="title"></h1><span class="muted" id="stamp" role="status"></span></div>
+  <div id="err" class="warn" role="alert" hidden></div>
+  <div id="degraded" class="warn" role="status" hidden></div>
+  <section class="panel" aria-labelledby="live-title">
+    <div class="bar"><h2 id="live-title"></h2><span id="headline"></span><span class="muted" id="last-turn"></span></div>
+    <ol id="steps"></ol>
+    <p id="help"></p>
+    <div id="outside"></div>
+  </section>
+  <section class="panel" aria-labelledby="history-title">
+    <div class="bar"><h2 id="history-title"></h2><span class="seg" id="spans" role="group"></span>
+      <label><input type="checkbox" id="anomalies"> <span id="anomalies-label"></span></label>
+      <span class="legend" id="legend"></span></div>
+    <div id="chartbox"><div id="chart"></div></div>
+    <p id="empty" class="muted" hidden></p>
+    <p id="pick" class="muted"></p>
+  </section>
+  <section class="panel tablebox"><table id="table"></table></section>
+</div>
+<div id="detail" role="region" aria-live="polite" hidden></div>
+<div id="tip" hidden></div>
+<script src="lang.js"></script>
+<script src="i18n.js"></script>
+<script src="planification.js"></script>
+</body>
+</html>

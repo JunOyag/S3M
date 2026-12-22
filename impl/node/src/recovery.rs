@@ -637,6 +637,14 @@ pub struct RestoreState {
 }
 
 impl RestoreState {
+    /// Erreur de l'étape en cours.
+    pub fn error(&self) -> Option<&str> {
+        if self.frozen() {
+            return self.last_error.as_deref();
+        }
+        self.users.values().filter(|u| u.done_at.is_none()).find_map(|u| u.error.as_deref())
+    }
+
     /// Nœud gelé (aucune publication) : sauvegarde pas encore reprise.
     pub fn frozen(&self) -> bool {
         !self.reconnect_only && self.snapshot.is_none()
