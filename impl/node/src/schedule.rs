@@ -151,6 +151,8 @@ pub enum Wait {
     Restoring,
     Disabled,
     TurnRunning,
+    /// Assez de partenaires, mais certains n'ont pas pris le fragment.
+    Retry,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -271,6 +273,8 @@ struct Inner {
     progress: Option<(Job, u32, u32)>,
     outside: Vec<Run>,
     outside_idle: BTreeMap<Job, u32>,
+    /// Traitements hors du tour en cours d'exécution.
+    outside_open: BTreeSet<Job>,
     due: BTreeMap<Job, u64>,
     wait: BTreeMap<Job, Wait>,
     /// Traitements arrêtés faute de partenaires pendant ce tour : cette
@@ -322,7 +326,9 @@ impl Recorder {
         };
         let due: Vec<(Job, u64)> = i.due.iter().map(|(j, t)| (*j, *t)).collect();
         for (j, t) in due {
-            if t <= at && !acc.runs.contains_key(&j) && !acc.idle.contains_key(&j) {
+            // Suspendu : la raison affichée dit pourquoi, ce n'est pas un retard.
+            let held = matches!(i.wait.get(&j), Some(Wait::Restoring | Wait::Clock));
+            if t <= at && !held && !acc.runs.contains_key(&j) && !acc.idle.contains_key(&j) {
                 *i.missed.entry(j).or_default() += 1;
             } else {
                 i.missed.remove(&j);
@@ -392,7 +398,7 @@ impl Recorder {
     pub fn late(&self, job: Job, now: u64) -> bool {
         let i = self.lock();
         if !job.paced() {
-            return i.due.get(&job).is_some_and(|t| now > t + LATE_OUTSIDE_S);
+            return !i.outside_open.contains(&job) && i.due.get(&job).is_some_and(|t| now > t + LATE_OUTSIDE_S);
         }
         i.missed.get(&job).is_some_and(|n| *n >= 2)
     }
@@ -440,6 +446,7 @@ impl Recorder {
             i.wait.remove(&job);
         }
         if job.step() == Step::Outside {
+            i.outside_open.insert(job);
             return;
         }
         if let Some(c) = &mut i.turn {
@@ -467,6 +474,7 @@ impl Recorder {
         let mut i = self.lock();
         let job = run.job;
         if job.step() == Step::Outside {
+            i.outside_open.remove(&job);
             if run.worked() {
                 // Un passage par tour, comme les autres : un volume qui se
                 // vide passe toutes les 2 s.
@@ -548,7 +556,31 @@ pub fn progress(job: Job, done: u32, total: u32) {
     with(|r| r.lock().progress = Some((job, done, total)));
 }
 
+/// Bilan d'un traitement qui en regroupe plusieurs.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Tally {
+    pub ok: u32,
+    pub failed: u32,
+    /// Première erreur.
+    pub error: Option<String>,
+}
+
+impl Tally {
+    pub fn fail(&mut self, e: impl Into<String>) {
+        self.failed += 1;
+        self.error.get_or_insert_with(|| e.into());
+    }
+}
+
 impl Span {
+    pub fn tally(&self, t: &Tally) {
+        self.ok(t.ok);
+        self.failed(t.failed);
+        if let Some(e) = &t.error {
+            self.error(e);
+        }
+    }
+
     fn edit(&self, f: impl FnOnce(&mut Run)) {
         f(&mut self.run.lock().unwrap_or_else(|e| e.into_inner()));
     }
@@ -955,7 +987,9 @@ pub fn view_live(r: &Recorder, now: u64) -> Value {
 pub fn view(r: &Recorder, h: &History, span: u64, now: u64) -> Value {
     #[derive(Default)]
     struct Row {
+        /// Dernier passage avec travail, dernier passage à vide.
         last: Option<Value>,
+        last_idle: Option<u64>,
         runs: Vec<Value>,
         /// Réussis, partiels, en échec, durée totale.
         buckets: BTreeMap<u64, (u32, u32, u32, u64)>,
@@ -990,7 +1024,7 @@ pub fn view(r: &Recorder, h: &History, span: u64, now: u64) -> Value {
                 }
                 for (j, n) in &t.idle {
                     let row = rows.entry(*j).or_default();
-                    row.last = Some(json!({ "at": t.at, "idle": true }));
+                    row.last_idle = Some(t.at);
                     if t.at >= from {
                         row.idle += u64::from(*n);
                     }
@@ -998,7 +1032,11 @@ pub fn view(r: &Recorder, h: &History, span: u64, now: u64) -> Value {
             }
             Line::Hour(x) => {
                 let row = rows.entry(x.job).or_default();
-                row.last = Some(json!({ "at": x.at, "idle": x.runs == 0, "hour": true }));
+                if x.runs > 0 {
+                    row.last = Some(json!({ "at": x.at, "hour": true }));
+                } else {
+                    row.last_idle = Some(x.at);
+                }
                 if x.at < from {
                     continue;
                 }
@@ -1019,6 +1057,7 @@ pub fn view(r: &Recorder, h: &History, span: u64, now: u64) -> Value {
         for (j, o) in Job::ALL.iter().zip(jobs) {
             let row = rows.remove(j).unwrap_or_default();
             o["last"] = json!(row.last);
+            o["last_idle"] = json!(row.last_idle);
             o["runs"] = json!(row.runs);
             o["buckets"] = row.buckets.iter().map(|(at, b)| json!([at, b.0, b.1, b.2, b.3])).collect();
             o["idle"] = json!(row.idle);

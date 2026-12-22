@@ -666,3 +666,34 @@ async fn the_schedule_page_is_expert_only() {
         assert!(s3m_node::daemon::ASSETS.iter().any(|a| a.0 == f), "{f}");
     }
 }
+
+/// Une opération différée refusée est un échec, pas un passage réussi.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_failed_delayed_operation_is_reported() {
+    let dir = temp_dir("delayed-failed");
+    let (sh, _url) = start(config(&dir)).await.unwrap();
+    let op = serde_json::json!({ "id": 1, "name": "inconnue", "label": "test", "values": {}, "created_at": 1, "due_at": 2 });
+    sh.node2fa.lock().unwrap().pending.push(serde_json::from_value(op).unwrap());
+    let r = run_due_node_ops(&sh, 10);
+    assert_eq!((r.ok, r.failed), (0, 1));
+    assert!(r.error.is_some());
+}
+
+/// Un partenaire en retrait n'est plus réconcilié : il ne crée aucun retard.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_withdrawn_partner_makes_no_reconcile_due() {
+    use s3m_node::schedule::Job;
+    let dir = temp_dir("withdrawn");
+    let (sh, _url) = start(config(&dir)).await.unwrap();
+    let p = [7u8; 32];
+    sh.service.lock().unwrap().partners.insert(p, Default::default());
+    sh.addrs.lock().unwrap().insert(p, Default::default());
+    let mut d = sh.dispersal.lock().await;
+    d.snapshot.stripe = Some(Default::default());
+    d.upkeep.reconciled.insert(hex::encode(p), 1);
+    schedule_due(&sh, &d, 1, 2_000_000_000);
+    assert!(sh.schedule.due(Job::Reconcile).is_some());
+    sh.excluded.lock().unwrap().insert(p);
+    schedule_due(&sh, &d, 1, 2_000_000_000);
+    assert_eq!(sh.schedule.due(Job::Reconcile), None);
+}

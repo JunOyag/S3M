@@ -310,6 +310,8 @@ struct Mem {
     seeds: HashMap<[u8; 32], [u8; 32]>,
     held: Mutex<HashMap<[u8; 32], Vec<u8>>>,
     silent: Mutex<HashSet<[u8; 32]>>,
+    /// Partenaires pleins : tout dépôt refusé.
+    full: Mutex<bool>,
 }
 
 #[async_trait::async_trait]
@@ -318,6 +320,9 @@ impl Fabric for Mem {
         self.seeds.keys().map(|n| Reachable { node_id: *n, ip: "127.0.0.1".into(), port: 1 }).collect()
     }
     async fn store(&self, partner: &[u8; 32], data: Vec<u8>) -> Result<Vec<u8>, String> {
+        if *self.full.lock().unwrap() {
+            return Err("plein".into());
+        }
         let h = hash_sha256(&data);
         self.held.lock().unwrap().insert(h, data);
         Ok(sign_receipt(&self.seeds[partner], &h, &pk(&NODE)))
@@ -581,7 +586,7 @@ fn codes_are_not_mistaken_for_french_labels() {
     let mut all = serde_json::json!([
         [Why::Due, Why::Work, Why::Startup],
         [Outcome::Done, Outcome::Partial, Outcome::Failed],
-        [Wait::NotDue, Wait::Nothing, Wait::Grouping, Wait::Partners { usable: 1, needed: 2 }, Wait::Clock, Wait::Restoring, Wait::Disabled, Wait::TurnRunning],
+        [Wait::NotDue, Wait::Nothing, Wait::Grouping, Wait::Partners { usable: 1, needed: 2 }, Wait::Clock, Wait::Restoring, Wait::Disabled, Wait::TurnRunning, Wait::Retry],
         [StepState::Done, StepState::Running, StepState::Todo, StepState::Skipped]
     ]);
     let before = all.clone();
@@ -601,7 +606,7 @@ fn every_schedule_code_has_a_label() {
         keys.push(format!("schedule.step.{}", code(serde_json::json!(s))));
     }
     keys.extend(Step::TURN.iter().map(|s| format!("schedule.help.{}", code(serde_json::json!(s)))));
-    for w in ["not_due", "nothing", "grouping", "partners", "clock", "restoring", "disabled", "turn_running"] {
+    for w in ["not_due", "nothing", "grouping", "partners", "clock", "restoring", "disabled", "turn_running", "retry"] {
         keys.push(format!("schedule.wait.{w}"));
     }
     keys.extend([Outcome::Done, Outcome::Partial, Outcome::Failed].map(|o| format!("schedule.outcome.{}", code(serde_json::json!(o)))));
@@ -627,4 +632,81 @@ async fn the_store_check_follows_the_turns() {
     turn(&r, NOW + 20, async {}).await;
     turn(&r, NOW + 50, async {}).await;
     assert!(r.late(Job::StoreCheck, NOW + 60));
+}
+
+/// Suspendu par une restauration ou une horloge douteuse : pas « en retard ».
+#[tokio::test]
+async fn a_suspended_job_is_not_late() {
+    for w in [Wait::Restoring, Wait::Clock] {
+        let r = Recorder::new();
+        r.set_due(Job::Discovery, Some(NOW));
+        for n in 0..3 {
+            turn(&r, NOW + 30 * n, async { wait(Job::Discovery, w.clone()) }).await;
+        }
+        assert!(!r.late(Job::Discovery, NOW + 90), "{w:?}");
+    }
+}
+
+/// Un long passage hors du tour travaille : il n'est pas en retard.
+#[tokio::test]
+async fn a_running_outside_job_is_not_late() {
+    let r = Recorder::new();
+    r.set_due(Job::Migrations, Some(NOW));
+    scope(r.clone(), async {
+        let s = enter(Job::Migrations, NOW, Why::Work);
+        assert!(!r.late(Job::Migrations, NOW + 600));
+        drop(s);
+        assert!(r.late(Job::Migrations, NOW + 600));
+    })
+    .await;
+}
+
+/// Un passage à vide n'efface pas le dernier résultat du tableau.
+#[test]
+fn an_idle_pass_keeps_the_last_result() {
+    let mut h = History::open(&dir("last").join(FILE), NOW - 7_200, true);
+    let mut t = a_turn(NOW - 600, 16, 0, 40);
+    t.runs.push(Run { failed: 1, error: Some("panne".into()), ..Run::new(Job::Expiry, NOW - 600, Why::Due) });
+    h.append(t);
+    let mut t = a_turn(NOW - 570, 16, 0, 40);
+    t.idle.push((Job::Expiry, 1));
+    h.append(t);
+    let v = view(&Recorder::new(), &h, 3_600, NOW);
+    let e = job(&v, "expiry");
+    assert_eq!((&e["last"]["outcome"], &e["last"]["error"]), (&serde_json::json!("failed"), &serde_json::json!("panne")));
+    assert_eq!(e["last_idle"], NOW - 570);
+    let s = job(&v, "scrub");
+    assert!(s["last"].is_null() && s["last_idle"] == NOW - 570);
+}
+
+/// Stripe incomplet malgré assez de partenaires (pleins, muets) : la raison
+/// n'est pas leur nombre.
+#[tokio::test]
+async fn an_incomplete_stripe_with_enough_partners_is_retried() {
+    let (service, net) = node(6, 2);
+    let (cfg, ucfg) = (engine_cfg(), UpkeepConfig::default());
+    let mut state = DispersalState::default();
+    run_cycle(&service, &mut state, &net, &cfg, NOW).await;
+    state.users.values_mut().next().unwrap().stripes[0].parity.truncate(2);
+    *net.full.lock().unwrap() = true;
+    let r = Recorder::new();
+    turn(&r, NOW + 30, async {
+        run_upkeep(&service, &mut state, &net, &cfg, &ucfg, NOW + 30).await;
+    })
+    .await;
+    assert_eq!(r.backlog_of(Job::Repair), 1);
+    assert_eq!(r.wait_of(Job::Repair), Some(Wait::Retry));
+}
+
+/// Restauration : l'erreur en cours ressort, celle d'une étape réussie non.
+#[test]
+fn a_restore_reports_its_current_error() {
+    use s3m_node::recovery::{RestoreState, SnapshotOutcome, UserOrigin};
+    let mut st = RestoreState { last_error: Some("sauvegarde illisible".into()), ..Default::default() };
+    assert_eq!(st.error(), Some("sauvegarde illisible"));
+    st.snapshot = Some(SnapshotOutcome::Absent);
+    assert_eq!(st.error(), None);
+    st.add_user(&[1; 32], &[2; 16], UserOrigin::Snapshot);
+    st.users.values_mut().next().unwrap().error = Some("catalogue absent".into());
+    assert_eq!(st.error(), Some("catalogue absent"));
 }

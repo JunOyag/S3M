@@ -108,10 +108,10 @@ function nextText(j) {
   // Un code d'attente dit mieux que « rien » pourquoi aucune heure n'est donnée.
   return j.wait.code === "nothing" ? U("on_demand") : "—";
 }
-function lastText(l) {
-  if (!l) return U("never");
-  return l.idle ? U("idle_pass", { at: when(l.at) }) : when(l.at);
-}
+// Dernier passage avec travail, et dernier passage à vide s'il est plus récent.
+const lastRun = (j) => (j.last ? when(j.last.at) : "");
+const lastIdle = (j) => (j.last_idle && !(j.last && j.last.at >= j.last_idle) ? U("idle_pass", { at: when(j.last_idle) }) : "");
+const lastText = (j) => [lastRun(j), lastIdle(j)].filter(Boolean).join(" · ") || U("never");
 
 // ------------------------------------------------------------ marques
 
@@ -296,7 +296,7 @@ function row(j, px, here, width) {
   plot.tabIndex = 0;
   plot.dataset.focus = "j:" + j.job;
   plot.setAttribute("role", "group");
-  plot.setAttribute("aria-label", jobName(j.job) + " · " + lastText(j.last) + " · " + waitText(j.wait));
+  plot.setAttribute("aria-label", jobName(j.job) + " · " + lastText(j) + " · " + waitText(j.wait));
   for (const [a, b] of full.stops) {
     const x0 = Math.max(0, px(a));
     const x1 = Math.min(here, px(b));
@@ -433,14 +433,16 @@ function renderTable(jobs) {
   for (const j of jobs) {
     const r = el("tr");
     const l = j.last;
-    const ran = l && !l.idle && l.outcome;
+    const ran = l && l.outcome;
     const name = el("th", null, jobName(j.job));
     name.scope = "row";
     if (j.late) name.append(el("span", "late-tag", U("late")));
     const result = el("td", null, ran ? outcomeName(l.outcome) + " · " + U("counts", { ok: nf.format(l.ok), bad: nf.format(l.failed) }) : "—");
     if (ran && l.error) result.append(el("div", "muted", tr(l.error)));
     if (j.idle) result.append(el("div", "muted", U("idle_count", { n: nf.format(j.idle) })));
-    r.append(name, el("td", null, lastText(l)), el("td", "num", ran ? duration(l.busy_ms) : "—"), result, el("td", null, nextText(j)), el("td", null, waitFull(j)));
+    const last = el("td", null, lastRun(j) || lastText(j));
+    if (l && lastIdle(j)) last.append(el("div", "muted", lastIdle(j)));
+    r.append(name, last, el("td", "num", ran ? duration(l.busy_ms) : "—"), result, el("td", null, nextText(j)), el("td", null, waitFull(j)));
     body.append(r);
   }
   t.append(th, body);

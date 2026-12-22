@@ -963,9 +963,9 @@ pub async fn run_upkeep(
             span.ok(n as u32);
             if n < indices.len() {
                 // Tous les porteurs voulus n'existent pas : attente, pas échec.
-                if partners.len() < cfg.k * cfg.coef || catching_up {
+                if partners.len() < cfg.k * cfg.coef {
                     schedule::lacking(partners.len(), cfg.k * cfg.coef);
-                } else {
+                } else if !catching_up {
                     span.failed((indices.len() - n) as u32);
                 }
             }
@@ -1032,7 +1032,8 @@ pub async fn run_upkeep(
 
     let short = state.users.values().flat_map(|d| &d.stripes).filter(|s| s.parity.len() < cfg.k * cfg.coef).count();
     if short > 0 {
-        schedule::wait(Job::Repair, Wait::Partners { usable: partners.len() as u32, needed: (cfg.k * cfg.coef) as u32 });
+        let (usable, needed) = (partners.len() as u32, (cfg.k * cfg.coef) as u32);
+        schedule::wait(Job::Repair, if usable < needed { Wait::Partners { usable, needed } } else { Wait::Retry });
     }
     schedule::backlog(Job::Repair, short);
 

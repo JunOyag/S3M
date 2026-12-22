@@ -933,7 +933,8 @@ sur 1 h, 6 h, 24 h ou 7 jours.
 
 **Raison de l'attente**, toujours affichée, l'une de : pas encore dû ; rien à
 faire ; regroupement en cours ; pas assez de partenaires (nombre utilisable
-et nombre requis) ; [horloge douteuse](#horloge) ; restauration en cours ;
+et nombre requis) ; nouvel essai au prochain tour (assez de partenaires, mais
+certains pleins ou injoignables) ; [horloge douteuse](#horloge) ; restauration en cours ;
 désactivé dans la configuration ; tour précédent encore en cours.
 
 **Relevé** : chaque traitement est relevé là où il s'exécute (début, durée,
