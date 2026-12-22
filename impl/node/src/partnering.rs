@@ -17,6 +17,7 @@ use s3m_protocol::dispersal::Id;
 use s3m_protocol::exchange::{Body, Request, Response};
 use serde::{Deserialize, Serialize};
 
+use crate::schedule::{self, Job, Wait, Why};
 use crate::dht_directory::DhtNode;
 use crate::dispersal_engine::DispersalState;
 use crate::exchange::{
@@ -334,13 +335,14 @@ pub async fn run_partnering(
     }
 
     // 1. Découverte.
+    schedule::wait(Job::Discovery, if cfg.enabled { Wait::NotDue } else { Wait::Disabled });
     if cfg.enabled && now >= st.last_discovery + cfg.discovery_period_s {
         st.last_discovery = now;
-        let peers = net
-            .dht
-            .closest_peers(random::<32>().to_vec())
-            .await
-            .unwrap_or_default();
+        let span = schedule::enter(Job::Discovery, now, Why::Due);
+        let peers = net.dht.closest_peers(random::<32>().to_vec()).await.unwrap_or_else(|e| {
+            span.error(&e.to_string());
+            Default::default()
+        });
         for peer in peers.iter().take(64) {
             let Some(n) = node_id_of(peer) else { continue };
             if n == me || st.peers.contains_key(&hx(&n)) || state.upkeep.is_blacklisted(&n) {
@@ -369,6 +371,7 @@ pub async fn run_partnering(
             );
             report.discovered += 1;
         }
+        span.ok(report.discovered as u32);
         if report.discovered > 0 {
             st.log(
                 now,
@@ -388,7 +391,11 @@ pub async fn run_partnering(
         .map(|(n, _)| n.clone())
         .take(32)
         .collect();
-    for n in due {
+    schedule::wait(Job::Probe, if st.peers.values().any(|p| p.status != "terminé") { Wait::NotDue } else { Wait::Nothing });
+    let probing = (!due.is_empty()).then(|| schedule::enter(Job::Probe, now, Why::Due));
+    let total = due.len() as u32;
+    for (j, n) in due.into_iter().enumerate() {
+        schedule::progress(Job::Probe, j as u32 + 1, total);
         let Some(p) = st.peers.get_mut(&n) else {
             continue;
         };
@@ -418,6 +425,15 @@ pub async fn run_partnering(
             }
             _ => false,
         };
+        if let Some(s) = &probing {
+            s.ok(u32::from(ok));
+            // Un candidat absent n'est pas une anomalie ; un partenaire, si.
+            let partner = p.status == "partenaire";
+            s.failed(u32::from(!ok && partner));
+            if let Some(i) = id(&n).filter(|_| ok || partner) {
+                s.peer(&i);
+            }
+        }
         if !ok && !p.alt_addrs.is_empty() {
             // Adresse suivante au prochain essai (directe, QUIC, relais).
             let next = p.alt_addrs.remove(0);
@@ -447,7 +463,10 @@ pub async fn run_partnering(
         report.probed += 1;
     }
 
+    drop(probing);
+
     // 3. Retrait et fin des partenariats faibles.
+    let span = schedule::enter(Job::Partnerships, now, Why::Work);
     let names: Vec<String> = st.peers.keys().cloned().collect();
     for n in &names {
         let (ok, fail) = pos_counts(state, n);
@@ -629,10 +648,22 @@ pub async fn run_partnering(
             if let Ok(Ok(Response::PartnershipAnswer { granted_blocks })) = answer {
                 if granted_blocks > 0 {
                     service.lock().unwrap().set_quota(&nid, granted_blocks, now);
+                    span.ok(1);
+                    span.peer(&nid);
                 }
             }
         }
     }
+    span.ok((report.accepted + report.retiring + report.ended) as u32);
+    let active = active + report.accepted;
+    schedule::wait(
+        Job::Partnerships,
+        match (cfg.enabled, active < target) {
+            (false, _) => Wait::Disabled,
+            (_, true) => Wait::Partners { usable: active as u32, needed: target as u32 },
+            _ => Wait::Nothing,
+        },
+    );
     state.partnering = st;
     report
 }

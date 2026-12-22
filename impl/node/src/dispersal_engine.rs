@@ -30,6 +30,7 @@ use s3m_protocol::exchange::{verify_receipt, Body, Request};
 use s3m_protocol::index::seal_index_node;
 use serde::{Deserialize, Serialize};
 
+use crate::schedule::{self, Job, Wait, Why};
 use crate::chunk_store::Space;
 use crate::exchange::NodeService;
 use crate::tombstones::{apply_acknowledged, TombstoneNotice};
@@ -508,6 +509,7 @@ pub(crate) async fn disperse(
         let room = candidates.len() - full.len();
         if room < cfg.min_confirmations() {
             s.need_room.extend(full);
+            crate::schedule::lacking(room, cfg.min_confirmations());
             return Err(format!(
                 "en attente de place : {room} partenaire(s) avec de la place sur {}, il en faut {}",
                 candidates.len(),
@@ -1124,21 +1126,33 @@ pub async fn run_cycle(
         }
     }
     let node_id = service.lock().unwrap().node_id();
+    let mut grouping = false;
     for (user, salt) in users {
         let Ok(k_attach) = derive_k_attach_as_node(&priv_node, &user, &salt) else {
             continue;
         };
         let mut u = state.users.remove(&hx(&user)).unwrap_or_default();
+        // Relevé (`deploiement.packaging#planification`).
+        let ready = u.pending.len() >= cfg.k || (!u.pending.is_empty() && now >= u.pending_since + cfg.idle_timeout_s);
+        grouping |= !ready && !u.pending.is_empty();
+        let span = ready.then(|| schedule::enter(Job::Placement, now, Why::Work));
+        let before = report.stripes_dispersed;
         let mut result = crate::usage::attribute(
             user,
             disperse_pending(service, fabric, cfg, &user, &mut u, now, &mut report),
         )
         .await;
+        if let Some(s) = span {
+            s.ok((report.stripes_dispersed - before) as u32);
+            s.result(0, &result);
+        }
         // Publications regroupées (`protocols.dispersion-transactionnelle#orchestration`).
         let due = u.published_at == 0 || now >= u.published_at + cfg.publish_interval_s;
         if result.is_ok() && u.dirty && due && !u.stripes.is_empty() {
+            let span = schedule::enter(Job::Publish, now, Why::Work);
             result = crate::usage::attribute(user, publish_tree(service, fabric, cfg, &user, &k_attach, &mut u, now))
                 .await;
+            span.result(1, &result);
             if result.is_ok() {
                 report.published += 1;
             }
@@ -1149,7 +1163,9 @@ pub async fn run_cycle(
                 .and_then(|p| hex::decode(p).ok())
                 .and_then(|b| decode_root_pointer(&b).ok());
             if let Some(p) = pointer {
+                let span = schedule::enter(Job::Publish, now, Why::Due);
                 result = publish(fabric, &user, &node_id, &k_attach, &p, &mut u, now).await;
+                span.result(1, &result);
                 if result.is_ok() {
                     report.published += 1;
                 }
@@ -1161,7 +1177,15 @@ pub async fn run_cycle(
         u.last_error = result.err();
         state.users.insert(hx(&user), u);
     }
-    report.purged = purge(service, fabric, cfg, state, now).await;
+    schedule::wait(Job::Placement, if grouping { Wait::Grouping } else { Wait::Nothing });
+    schedule::backlog(Job::Placement, state.users.values().map(|u| u.pending.len()).sum());
+    let published = state.users.values().any(|u| u.dirty || u.pointer.is_some());
+    schedule::wait(Job::Publish, if published { Wait::NotDue } else { Wait::Nothing });
+    {
+        let span = schedule::enter(Job::Expiry, now, Why::Due);
+        report.purged = purge(service, fabric, cfg, state, now).await;
+        span.ok(report.purged as u32);
+    }
     // Blocs restés en attente, pour `BlockStatus`.
     let undispersed = state
         .users

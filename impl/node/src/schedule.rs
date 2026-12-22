@@ -6,7 +6,7 @@
 //! bref, et n'est pris ni avec celui du service ni pendant un accès réseau ou
 //! disque.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Instant;
@@ -243,8 +243,9 @@ struct Current {
     started: Instant,
     /// Étape la plus avancée.
     reached: Option<Step>,
-    /// Traitements ouverts, le plus récent en dernier.
-    open: Vec<Job>,
+    /// Traitements ouverts, le plus récent en dernier ; vrai : arrêté faute
+    /// de partenaires.
+    open: Vec<(Job, bool)>,
     steps: BTreeMap<Step, u64>,
     acc: Acc,
 }
@@ -259,6 +260,11 @@ struct Inner {
     outside_idle: BTreeMap<Job, u32>,
     due: BTreeMap<Job, u64>,
     wait: BTreeMap<Job, Wait>,
+    /// Traitements arrêtés faute de partenaires pendant ce tour : cette
+    /// raison prime sur les autres.
+    lacking: BTreeSet<Job>,
+    /// Ce qui attend (blocs, stripes).
+    backlog: BTreeMap<Job, u32>,
     /// Tours terminés de suite, échéance dépassée, sans passage.
     missed: BTreeMap<Job, u32>,
 }
@@ -281,6 +287,7 @@ impl Recorder {
     pub fn begin_turn(&self, now: u64) {
         let mut i = self.lock();
         i.progress = None;
+        i.lacking.clear();
         i.turn = Some(Current {
             at: now,
             started: Instant::now(),
@@ -337,11 +344,22 @@ impl Recorder {
     }
 
     pub fn set_wait(&self, job: Job, w: Wait) {
-        self.lock().wait.insert(job, w);
+        let mut i = self.lock();
+        if !i.lacking.contains(&job) {
+            i.wait.insert(job, w);
+        }
     }
 
     pub fn wait_of(&self, job: Job) -> Option<Wait> {
         self.lock().wait.get(&job).cloned()
+    }
+
+    pub fn set_backlog(&self, job: Job, n: u32) {
+        self.lock().backlog.insert(job, n);
+    }
+
+    pub fn backlog_of(&self, job: Job) -> u32 {
+        self.lock().backlog.get(&job).copied().unwrap_or(0)
     }
 
     /// Échéance dépassée depuis deux tours (hors du tour : 60 s) ?
@@ -366,7 +384,7 @@ impl Recorder {
                 steps: Step::TURN.iter().map(|s| (*s, StepState::Todo, None)).collect(),
             };
         };
-        let job = c.open.last().copied();
+        let job = c.open.last().map(|(j, _)| *j);
         Live {
             running: true,
             since: Some(c.at),
@@ -392,15 +410,31 @@ impl Recorder {
 
     fn open(&self, job: Job) {
         let mut i = self.lock();
-        i.wait.remove(&job);
+        if !i.lacking.contains(&job) {
+            i.wait.remove(&job);
+        }
         if job.step() == Step::Outside {
             return;
         }
         if let Some(c) = &mut i.turn {
             c.reached = c.reached.max(Some(job.step()));
-            c.open.push(job);
+            c.open.push((job, false));
             c.steps.entry(job.step()).or_default();
         }
+    }
+
+    /// Le traitement ouvert s'arrête faute de partenaires.
+    fn lacking(&self, usable: usize, needed: usize) {
+        let mut i = self.lock();
+        let Some(open) = i.turn.as_mut().and_then(|c| c.open.last_mut()) else { return };
+        open.1 = true;
+        let job = open.0;
+        i.lacking.insert(job);
+        i.wait.insert(job, Wait::Partners { usable: usable as u32, needed: needed as u32 });
+    }
+
+    fn is_lacking(&self, job: Job) -> bool {
+        self.lock().turn.as_ref().is_some_and(|c| c.open.iter().any(|(j, l)| *j == job && *l))
     }
 
     fn close(&self, run: Run) {
@@ -415,7 +449,7 @@ impl Recorder {
             return;
         }
         let Some(c) = &mut i.turn else { return };
-        if let Some(p) = c.open.iter().rposition(|j| *j == job) {
+        if let Some(p) = c.open.iter().rposition(|(j, _)| *j == job) {
             c.open.remove(p);
         }
         // Traitement imbriqué : son temps est déjà dans celui qui l'entoure.
@@ -469,6 +503,16 @@ pub fn wait(job: Job, w: Wait) {
     with(|r| r.set_wait(job, w));
 }
 
+pub fn backlog(job: Job, n: usize) {
+    with(|r| r.set_backlog(job, n as u32));
+}
+
+/// Le traitement en cours s'arrête faute de partenaires : une attente, pas un
+/// échec ([`Span::result`] n'en compte pas).
+pub fn lacking(usable: usize, needed: usize) {
+    with(|r| r.lacking(usable, needed));
+}
+
 pub fn progress(job: Job, done: u32, total: u32) {
     with(|r| r.lock().progress = Some((job, done, total)));
 }
@@ -484,6 +528,19 @@ impl Span {
 
     pub fn failed(&self, n: u32) {
         self.edit(|r| r.failed = r.failed.saturating_add(n));
+    }
+
+    /// Issue du passage : `n` réussis, ou une erreur (sauf manque de partenaires).
+    pub fn result<T>(&self, n: u32, r: &Result<T, String>) {
+        match r {
+            Ok(_) => self.ok(n),
+            Err(e) => {
+                let job = self.run.lock().unwrap_or_else(|e| e.into_inner()).job;
+                if !self.rec.as_ref().is_some_and(|r| r.is_lacking(job)) {
+                    self.error(e);
+                }
+            }
+        }
     }
 
     pub fn peer(&self, id: &[u8; 32]) {

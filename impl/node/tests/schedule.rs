@@ -282,3 +282,199 @@ fn an_unwritable_file_never_fails() {
     assert!(h.degraded);
     assert_eq!(turns(&h), vec![NOW], "gardé en mémoire");
 }
+
+// ---------------------------------------------------------------- moteurs
+
+use std::collections::{HashMap, HashSet};
+use std::sync::Mutex;
+
+use s3m_core::symmetric_suite::hash_sha256;
+use s3m_node::chunk_store::Space;
+use s3m_node::dispersal_engine::*;
+use s3m_node::exchange::{NodeService, PartnerState, UserAccount};
+use s3m_node::service_lock::ServiceLock;
+use s3m_node::tombstones::TombstoneNotice;
+use s3m_node::upkeep::{run_upkeep, UpkeepConfig};
+use s3m_protocol::exchange::{sign_receipt, Body, Request, Response};
+
+const NODE: [u8; 32] = [0x10; 32];
+const USER: [u8; 32] = [0x40; 32];
+
+fn pk(s: &[u8; 32]) -> [u8; 32] {
+    ed25519_dalek::SigningKey::from_bytes(s).verifying_key().to_bytes()
+}
+
+/// Partenaires en mémoire ; ceux de `silent` ne répondent plus.
+#[derive(Default)]
+struct Mem {
+    seeds: HashMap<[u8; 32], [u8; 32]>,
+    held: Mutex<HashMap<[u8; 32], Vec<u8>>>,
+    silent: Mutex<HashSet<[u8; 32]>>,
+}
+
+#[async_trait::async_trait]
+impl Fabric for Mem {
+    fn partners(&self) -> Vec<Reachable> {
+        self.seeds.keys().map(|n| Reachable { node_id: *n, ip: "127.0.0.1".into(), port: 1 }).collect()
+    }
+    async fn store(&self, partner: &[u8; 32], data: Vec<u8>) -> Result<Vec<u8>, String> {
+        let h = hash_sha256(&data);
+        self.held.lock().unwrap().insert(h, data);
+        Ok(sign_receipt(&self.seeds[partner], &h, &pk(&NODE)))
+    }
+    async fn tombstone(&self, _: &[u8; 32], _: &TombstoneNotice) -> Result<u64, String> {
+        Ok(0)
+    }
+    async fn publish(&self, _: Vec<u8>, _: Vec<u8>) -> Result<(), String> {
+        Ok(())
+    }
+    async fn request(&self, partner: &[u8; 32], req: Request) -> Result<Response, String> {
+        if self.silent.lock().unwrap().contains(partner) {
+            return Err("injoignable".into());
+        }
+        match req.body {
+            Body::Challenge { hash, nonce } => {
+                let h: [u8; 32] = hash.try_into().unwrap();
+                let d = s3m_node::pos::challenge_response(&self.held.lock().unwrap()[&h], &nonce.try_into().unwrap());
+                Ok(Response::ChallengeResponse(d.to_vec()))
+            }
+            _ => Err("non géré".into()),
+        }
+    }
+}
+
+fn engine_cfg() -> EngineConfig {
+    EngineConfig { k: 2, coef: 2, idle_timeout_s: 100, grace_s: 3_600, min_confirmations: 0, publish_interval_s: 600 }
+}
+
+/// Un Utilisateur, `blocks` blocs à disperser, `n` partenaires.
+fn node(n: u8, blocks: u8) -> (ServiceLock<NodeService>, Mem) {
+    let mut s = NodeService::new(NODE);
+    s.partner_policy.filler = false;
+    s.users.insert(pk(&USER), UserAccount { salt: vec![7; 16], quota_bytes: 1 << 30, used_bytes: 0, root: [0; 32] });
+    for b in 1..=blocks {
+        let data: Vec<u8> = (0..65_536u32).map(|i| (i as u8).wrapping_mul(b).wrapping_add(b)).collect();
+        let h = hash_sha256(&data);
+        s.store.put(Space::UserBlock, &pk(&USER), &h, &data).unwrap();
+        s.dispersal_queue.push((pk(&USER), h));
+    }
+    let mut m = Mem::default();
+    for i in 0..n {
+        let seed = [0x60 + i; 32];
+        s.partners.insert(pk(&seed), PartnerState::default());
+        m.seeds.insert(pk(&seed), seed);
+    }
+    (ServiceLock::new(s), m)
+}
+
+fn run_of(t: &Turn, job: Job) -> Option<&Run> {
+    t.runs.iter().find(|r| r.job == job)
+}
+
+#[tokio::test]
+async fn challenges_report_passed_and_unanswered() {
+    let (service, net) = node(6, 2);
+    let (cfg, ucfg) = (engine_cfg(), UpkeepConfig::default());
+    let mut state = DispersalState::default();
+    let r = Recorder::new();
+    let t = turn(&r, NOW, async {
+        run_cycle(&service, &mut state, &net, &cfg, NOW).await;
+    })
+    .await;
+    assert_eq!(run_of(&t, Job::Placement).unwrap().ok, 1, "{t:?}");
+    assert_eq!(run_of(&t, Job::Publish).unwrap().ok, 1);
+    // Un des quatre porteurs du stripe se tait.
+    let holder: [u8; 32] = hex::decode(&state.users[&hex::encode(pk(&USER))].stripes[0].parity[0].2).unwrap().try_into().unwrap();
+    net.silent.lock().unwrap().insert(holder);
+    let t = turn(&r, NOW + 30, async {
+        run_upkeep(&service, &mut state, &net, &cfg, &ucfg, NOW + 30).await;
+    })
+    .await;
+    let c = run_of(&t, Job::Challenges).unwrap();
+    assert_eq!((c.ok, c.failed, c.outcome()), (3, 1, Outcome::Partial));
+    assert_eq!(c.peers.len(), 4);
+    assert_eq!(run_of(&t, Job::Volatility).unwrap().ok, 1);
+    assert_eq!(run_of(&t, Job::Scrub).unwrap().ok, 2);
+    // Au tour suivant, analyse et vérification locale ne sont plus dues.
+    turn(&r, NOW + 60, async {
+        run_upkeep(&service, &mut state, &net, &cfg, &ucfg, NOW + 60).await;
+    })
+    .await;
+    assert_eq!(r.wait_of(Job::Volatility), Some(Wait::NotDue));
+    assert_eq!(r.wait_of(Job::Scrub), Some(Wait::NotDue));
+    assert_eq!(r.wait_of(Job::Repair), Some(Wait::Nothing));
+}
+
+#[tokio::test]
+async fn placement_without_partners_waits_and_does_not_fail() {
+    let (service, net) = node(0, 2);
+    let mut state = DispersalState::default();
+    let r = Recorder::new();
+    let t = turn(&r, NOW, async {
+        run_cycle(&service, &mut state, &net, &engine_cfg(), NOW).await;
+    })
+    .await;
+    assert!(t.runs.iter().all(|x| x.outcome() == Outcome::Done), "{t:?}");
+    assert_eq!(r.wait_of(Job::Placement), Some(Wait::Partners { usable: 0, needed: 4 }));
+    assert_eq!(r.backlog_of(Job::Placement), 2);
+}
+
+#[tokio::test]
+async fn a_partial_batch_is_grouping() {
+    let (service, net) = node(6, 1);
+    let mut state = DispersalState::default();
+    let r = Recorder::new();
+    let t = turn(&r, NOW, async {
+        run_cycle(&service, &mut state, &net, &engine_cfg(), NOW).await;
+    })
+    .await;
+    assert!(run_of(&t, Job::Placement).is_none());
+    assert_eq!(r.wait_of(Job::Placement), Some(Wait::Grouping));
+    assert_eq!(r.backlog_of(Job::Placement), 1);
+    assert_eq!(r.wait_of(Job::Publish), Some(Wait::Nothing));
+}
+
+/// Horloge douteuse : l'analyse, due, attend l'opérateur.
+#[tokio::test]
+async fn a_doubtful_clock_is_the_reason_given() {
+    let (service, net) = node(6, 0);
+    service.lock().unwrap().clock_freeze = Some(s3m_node::clock_guard::Freeze { at: NOW, jump_s: 1, reason: "test".into() });
+    let mut state = DispersalState::default();
+    let r = Recorder::new();
+    turn(&r, NOW, async {
+        run_upkeep(&service, &mut state, &net, &engine_cfg(), &UpkeepConfig::default(), NOW).await;
+    })
+    .await;
+    assert_eq!(r.wait_of(Job::Volatility), Some(Wait::Clock));
+    assert_eq!(r.wait_of(Job::Challenges), Some(Wait::Nothing));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn disabled_partnering_says_so() {
+    use s3m_node::partnering::{run_partnering, Net, PartneringConfig};
+    let listen: libp2p::Multiaddr = "/ip4/127.0.0.1/tcp/0".parse().unwrap();
+    let clock: Arc<dyn Fn() -> u64 + Send + Sync> = Arc::new(|| NOW);
+    let service = Arc::new(ServiceLock::new(NodeService::new(NODE)));
+    let server = s3m_node::exchange::BlockServer::start(NODE, listen.clone(), service.clone(), clock.clone()).await.unwrap();
+    let dht = s3m_node::dht_directory::DhtNode::start(s3m_node::dht_directory::DhtConfig {
+        node_seed: NODE,
+        listen,
+        bootstrap: vec![],
+        vdf: Arc::new(|_, _| Ok(true)),
+        clock,
+    })
+    .await
+    .unwrap();
+    let addrs = Mutex::new(HashMap::new());
+    let net = Net { server: &server, dht: &dht, addrs: &addrs, own_entry: None };
+    let r = Recorder::new();
+    let mut state = DispersalState::default();
+    let cfg = PartneringConfig { enabled: false, ..Default::default() };
+    turn(&r, NOW, async {
+        run_partnering(&service, &mut state, &net, &cfg, 1, NOW).await;
+    })
+    .await;
+    assert_eq!(r.wait_of(Job::Discovery), Some(Wait::Disabled));
+    assert_eq!(r.wait_of(Job::Partnerships), Some(Wait::Disabled));
+    assert_eq!(r.wait_of(Job::Probe), Some(Wait::Nothing));
+}

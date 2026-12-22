@@ -14,6 +14,7 @@ use s3m_core::symmetric_suite::hash_sha256;
 use s3m_protocol::dispersal::Id;
 use s3m_protocol::snapshot::*;
 
+use crate::schedule::{Job, Wait, Why};
 use crate::dispersal_engine::{
     disperse, retire, DispersalState, EngineConfig, Fabric, PartnerTable,
 };
@@ -116,6 +117,7 @@ pub async fn run_snapshot(
     cfg: &EngineConfig,
     now: u64,
 ) -> bool {
+    crate::schedule::wait(Job::NodeSnapshot, Wait::Nothing);
     let desc = current_desc(service, state, now);
     if desc.users.is_empty() && desc.partners.is_empty() {
         return false; // jamais un snapshot vide (installation neuve ou restauration ratée)
@@ -135,9 +137,11 @@ pub async fn run_snapshot(
             snap.pending_since = now;
         }
         if now < snap.pending_since + IDLE_S && now < snap.first_unsaved + MAX_DELAY_S {
+            crate::schedule::wait(Job::NodeSnapshot, Wait::Grouping);
             return false;
         }
     }
+    let span = crate::schedule::enter(Job::NodeSnapshot, now, Why::Work);
     let priv_node = service.lock().unwrap().priv_node();
     let salt = random::<16>();
     let frames = match seal_snapshot(
@@ -149,6 +153,7 @@ pub async fn run_snapshot(
     ) {
         Ok(f) => f,
         Err(e) => {
+            span.error(&e.to_string());
             state.snapshot.last_error = Some(e.to_string());
             return false;
         }
@@ -171,6 +176,7 @@ pub async fn run_snapshot(
         Ok(r) => r,
         Err(e) => {
             state.snapshot.retired.extend(retired);
+            span.result::<()>(0, &Err(e.clone()));
             state.snapshot.last_error = Some(e);
             return false;
         }
@@ -192,6 +198,7 @@ pub async fn run_snapshot(
     snap.digest = dg;
     snap.last_at = now;
     snap.last_error = None;
+    span.ok(1);
     snap.pending_digest.clear();
     // Nouveau sel désormais restaurable : purge et déplacements permis
     // (`securite.rotation-attachement#deroule`, étape 6).
