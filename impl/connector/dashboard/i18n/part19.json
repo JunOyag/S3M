@@ -45,6 +45,7 @@
 ["schedule.wait.restoring", "Restauration en cours : traitement suspendu", "Restore in progress: task on hold", "복원 중: 작업 보류"],
 ["schedule.wait.disabled", "Désactivé dans la configuration", "Disabled in the configuration", "구성에서 비활성화됨"],
 ["schedule.wait.turn_running", "Attend son étape dans le tour en cours", "Waiting for its step in the current round", "현재 라운드에서 차례 대기 중"],
+["schedule.wait.retry", "Nouvel essai au prochain tour : des partenaires n'ont pas pris le bloc (pleins ou injoignables)", "New attempt next round: some partners did not take the block (full or unreachable)", "다음 라운드에 재시도: 일부 파트너가 블록을 받지 않음(가득 참 또는 연결 불가)"],
 ["schedule.outcome.done", "Passage réussi", "Successful run", "실행 성공"],
 ["schedule.outcome.partial", "Passage partiel", "Partial run", "부분 성공"],
 ["schedule.outcome.failed", "Passage en échec", "Failed run", "실행 실패"],
