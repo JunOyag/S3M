@@ -12,6 +12,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Instant;
 
 use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
 
 /// Partenaires gardés par passage.
 const MAX_PEERS: usize = 8;
@@ -19,7 +20,9 @@ const MAX_PEERS: usize = 8;
 const SHORT: usize = 12;
 const MAX_ERROR: usize = 200;
 /// Hors du tour : retard toléré avant « en retard ».
-const LATE_OUTSIDE_S: u64 = 60;
+const LATE_OUTSIDE_S: u64 = 120;
+/// Attente entre deux tours, et passages des boucles de 30 s.
+pub const TURN_PAUSE_S: u64 = 30;
 
 /// Étapes du tour, dans leur ordre d'exécution ; `Outside` : hors du tour.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -70,13 +73,16 @@ pub enum Job {
     SilentPartners,
     EmergencyReturn,
     NodeEntry,
+    /// « volumes » est un libellé du catalogue des langues : code distinct.
+    #[serde(rename = "volume_moves")]
     Volumes,
     Migrations,
     Usage,
+    StoreCheck,
 }
 
 impl Job {
-    pub const ALL: [Job; 22] = [
+    pub const ALL: [Job; 23] = [
         Job::RestoreNode,
         Job::ResumeCatalog,
         Job::Discovery,
@@ -99,6 +105,7 @@ impl Job {
         Job::Volumes,
         Job::Migrations,
         Job::Usage,
+        Job::StoreCheck,
     ];
 
     pub fn step(self) -> Step {
@@ -110,7 +117,7 @@ impl Job {
             Job::Placement | Job::Publish => Step::Dispersal,
             Job::NodeSnapshot => Step::Snapshot,
             Job::Successors | Job::SilentPartners | Job::EmergencyReturn => Step::End,
-            Job::NodeEntry | Job::Volumes | Job::Migrations | Job::Usage => Step::Outside,
+            Job::NodeEntry | Job::Volumes | Job::Migrations | Job::Usage | Job::StoreCheck => Step::Outside,
         }
     }
 }
@@ -326,6 +333,11 @@ impl Recorder {
         turn
     }
 
+    /// Début du prochain tour au plus tôt (démarrage du Nœud).
+    pub fn set_next(&self, at: u64) {
+        self.lock().next_at = Some(at);
+    }
+
     pub fn last_turn(&self) -> Option<Turn> {
         self.lock().last_turn.clone()
     }
@@ -354,6 +366,14 @@ impl Recorder {
         self.lock().wait.get(&job).cloned()
     }
 
+    /// Pas encore passé dans le tour en cours ?
+    fn pending_in_turn(&self, job: Job) -> bool {
+        let i = self.lock();
+        i.turn.as_ref().is_some_and(|c| {
+            c.reached.is_none_or(|r| r <= job.step()) && !c.acc.runs.contains_key(&job) && !c.acc.idle.contains_key(&job)
+        })
+    }
+
     pub fn set_backlog(&self, job: Job, n: u32) {
         self.lock().backlog.insert(job, n);
     }
@@ -362,7 +382,7 @@ impl Recorder {
         self.lock().backlog.get(&job).copied().unwrap_or(0)
     }
 
-    /// Échéance dépassée depuis deux tours (hors du tour : 60 s) ?
+    /// Échéance dépassée depuis deux tours (hors du tour : 120 s) ?
     pub fn late(&self, job: Job, now: u64) -> bool {
         let i = self.lock();
         if job.step() == Step::Outside {
@@ -371,7 +391,7 @@ impl Recorder {
         i.missed.get(&job).is_some_and(|n| *n >= 2)
     }
 
-    pub fn live(&self, _now: u64) -> Live {
+    pub fn live(&self) -> Live {
         let i = self.lock();
         let Some(c) = &i.turn else {
             return Live {
@@ -442,7 +462,12 @@ impl Recorder {
         let job = run.job;
         if job.step() == Step::Outside {
             if run.worked() {
-                i.outside.push(run);
+                // Un passage par tour, comme les autres : un volume qui se
+                // vide passe toutes les 2 s.
+                match i.outside.iter_mut().find(|r| r.job == job) {
+                    Some(r) => r.merge(run),
+                    None => i.outside.push(run),
+                }
             } else {
                 *i.outside_idle.entry(job).or_default() += 1;
             }
@@ -789,4 +814,204 @@ impl History {
 fn hour(sums: &mut BTreeMap<(u64, Job), Hour>, at: u64, job: Job) -> &mut Hour {
     let at = at - at % 3_600;
     sums.entry((at, job)).or_insert(Hour { at, job, runs: 0, failed: 0, idle: 0, busy_ms: 0, max_ms: 0 })
+}
+
+// ------------------------------------------------------------- échéances
+
+/// Ce que l'état de dispersion ne dit pas des échéances.
+#[derive(Debug, Clone, Default)]
+pub struct DueInputs {
+    pub now: u64,
+    /// Tours depuis le démarrage.
+    pub tick: u64,
+    pub partnering: crate::partnering::PartneringConfig,
+    pub upkeep: crate::upkeep::UpkeepConfig,
+    pub dispersal: crate::dispersal_engine::EngineConfig,
+    pub last_silent_purge: u64,
+    pub last_store_check: u64,
+    /// Première opération différée à exécuter.
+    pub next_op: Option<u64>,
+    /// Partenaires joignables, en hexadécimal.
+    pub reachable: Vec<String>,
+}
+
+/// Échéance de chaque traitement, au plus tôt ; `None` : aucune (il dépend du
+/// travail en attente).
+pub fn due_table(d: &crate::dispersal_engine::DispersalState, i: &DueInputs) -> Vec<(Job, Option<u64>)> {
+    let up = &d.upkeep;
+    let every = |n: u64| Some(i.now + (n - i.tick % n) * TURN_PAUSE_S);
+    let targets = d.users.values().any(|u| u.stripes.iter().any(|s| !s.parity.is_empty())) || !up.fillers.is_empty();
+    Job::ALL
+        .iter()
+        .map(|j| {
+            let at = match j {
+                Job::Discovery => {
+                    i.partnering.enabled.then(|| d.partnering.last_discovery + i.partnering.discovery_period_s)
+                }
+                Job::Probe => d
+                    .partnering
+                    .peers
+                    .values()
+                    .filter(|p| p.status != "terminé" && !p.addr.is_empty())
+                    .map(|p| p.last_probe + i.partnering.period_of(p))
+                    .min(),
+                Job::Challenges => targets.then_some(i.now),
+                Job::Reconcile if d.snapshot.stripe.is_some() => i
+                    .reachable
+                    .iter()
+                    .map(|p| {
+                        let waiting = up.orphans.get(p).is_some_and(|v| !v.is_empty());
+                        let period =
+                            if waiting { i.dispersal.grace_s.max(60) } else { crate::upkeep::RECONCILE_PERIOD_S };
+                        up.reconciled.get(p).map_or(i.now, |t| t + period)
+                    })
+                    .min(),
+                Job::Volatility => Some(up.last_analysis + i.upkeep.analysis_period_s),
+                Job::Scrub => Some(up.last_scrub + i.upkeep.scrub_period_s),
+                Job::DelayedOps => i.next_op,
+                Job::Publish => d
+                    .users
+                    .values()
+                    .filter(|u| !u.stripes.is_empty() && (u.dirty || u.pointer.is_some()))
+                    .map(|u| if u.dirty { u.published_at + i.dispersal.publish_interval_s } else { u.next_republish })
+                    .min(),
+                Job::NodeSnapshot if !d.snapshot.pending_digest.is_empty() => Some(
+                    (d.snapshot.pending_since + crate::snapshot_engine::IDLE_S)
+                        .min(d.snapshot.first_unsaved + crate::snapshot_engine::MAX_DELAY_S),
+                ),
+                Job::Successors => every(120),
+                Job::EmergencyReturn => every(10),
+                Job::SilentPartners => Some(i.last_silent_purge + crate::exchange::SILENT_PURGE_PERIOD_S),
+                Job::StoreCheck => Some(i.last_store_check + crate::exchange::STORE_CHECK_PERIOD_S),
+                _ => None,
+            };
+            (*j, at)
+        })
+        .collect()
+}
+
+// ------------------------------------------------------------------- vue
+
+/// Périodes affichables : 1 h, 6 h, 24 h, 7 jours.
+pub const SPANS: [u64; 4] = [3_600, 21_600, 86_400, 604_800];
+/// Intervalles de regroupement par période.
+const BUCKETS: u64 = 120;
+
+impl Job {
+    /// Passages trop fréquents pour être montrés un par un.
+    fn grouped(self) -> bool {
+        matches!(self, Job::Challenges | Job::Probe | Job::NodeEntry | Job::Volumes | Job::Usage)
+    }
+}
+
+/// « En direct » : tour en cours, dernier tour, prochains passages.
+pub fn view_live(r: &Recorder, now: u64) -> Value {
+    let live = r.live();
+    let earliest = if live.running { now } else { live.next_at.unwrap_or(now).max(now) };
+    let jobs: Vec<Value> = Job::ALL
+        .iter()
+        .map(|j| {
+            let due = r.due(*j);
+            let floor = if j.step() == Step::Outside { now } else { earliest };
+            let overdue = due.is_some_and(|t| t <= now);
+            let open = live.job == Some(*j);
+            let wait = match r.wait_of(*j) {
+                _ if live.running && overdue && !open && j.step() != Step::Outside && r.pending_in_turn(*j) => {
+                    Wait::TurnRunning
+                }
+                Some(w) => w,
+                None if due.is_some() => Wait::NotDue,
+                None => Wait::Nothing,
+            };
+            json!({
+                "job": j, "step": j.step(), "next": due.map(|t| t.max(floor)), "late": r.late(*j, now),
+                "wait": wait, "backlog": r.backlog_of(*j),
+            })
+        })
+        .collect();
+    let last = r.last_turn().map(|t| {
+        let steps: Vec<Value> = Step::TURN
+            .iter()
+            .map(|s| match t.steps.iter().find(|x| x.0 == *s) {
+                Some((_, ms)) => json!([s, StepState::Done, ms]),
+                None => json!([s, StepState::Skipped, null]),
+            })
+            .collect();
+        json!({ "at": t.at, "busy_ms": t.busy_ms, "steps": steps })
+    });
+    json!({ "now": now, "turn": live, "last_turn": last, "jobs": jobs })
+}
+
+/// « En direct » et historique des `span` dernières secondes.
+pub fn view(r: &Recorder, h: &History, span: u64, now: u64) -> Value {
+    #[derive(Default)]
+    struct Row {
+        last: Option<Value>,
+        runs: Vec<Value>,
+        buckets: BTreeMap<u64, (u32, u32, u64)>,
+        idle: u64,
+    }
+    let from = now.saturating_sub(span);
+    let width = (span / BUCKETS).max(1);
+    let mut rows: BTreeMap<Job, Row> = BTreeMap::new();
+    for l in &h.lines {
+        match l {
+            Line::Turn(t) => {
+                for x in &t.runs {
+                    let row = rows.entry(x.job).or_default();
+                    let outcome = x.outcome();
+                    let mut v = json!(x);
+                    v["outcome"] = json!(outcome);
+                    row.last = Some(v.clone());
+                    if x.at < from {
+                        continue;
+                    }
+                    if x.job.grouped() || span > DETAIL_S {
+                        let b = row.buckets.entry(x.at - x.at % width).or_default();
+                        *(if outcome == Outcome::Done { &mut b.0 } else { &mut b.1 }) += 1;
+                        b.2 += x.busy_ms;
+                    } else {
+                        row.runs.push(v);
+                    }
+                }
+                for (j, n) in &t.idle {
+                    let row = rows.entry(*j).or_default();
+                    row.last = Some(json!({ "at": t.at, "idle": true }));
+                    if t.at >= from {
+                        row.idle += u64::from(*n);
+                    }
+                }
+            }
+            Line::Hour(x) => {
+                let row = rows.entry(x.job).or_default();
+                row.last = Some(json!({ "at": x.at, "idle": x.runs == 0, "hour": true }));
+                if x.at < from {
+                    continue;
+                }
+                row.idle += u64::from(x.idle);
+                if x.runs > 0 {
+                    let b = row.buckets.entry(x.at - x.at % width).or_default();
+                    b.0 += x.runs - x.failed.min(x.runs);
+                    b.1 += x.failed;
+                    b.2 += x.busy_ms;
+                }
+            }
+            Line::Stop { .. } => {}
+        }
+    }
+    let mut v = view_live(r, now);
+    if let Some(jobs) = v["jobs"].as_array_mut() {
+        for (j, o) in Job::ALL.iter().zip(jobs) {
+            let row = rows.remove(j).unwrap_or_default();
+            o["last"] = json!(row.last);
+            o["runs"] = json!(row.runs);
+            o["buckets"] = row.buckets.iter().map(|(at, b)| json!([at, b.0, b.1, b.2])).collect();
+            o["idle"] = json!(row.idle);
+        }
+    }
+    v["span"] = json!(span);
+    v["bucket_s"] = json!(width);
+    v["degraded"] = json!(h.degraded);
+    v["stops"] = h.stops().iter().filter(|(_, to)| *to >= from).map(|(a, b)| json!([a, b])).collect();
+    v
 }

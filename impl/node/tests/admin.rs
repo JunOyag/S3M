@@ -251,3 +251,28 @@ fn a_locked_node_only_accepts_its_passphrase_with_limited_tries() {
     let r = open.handle(client, AdminRequest::Unlock { passphrase: "bonne phrase".into() }, now, unix, &st, &act);
     assert!(matches!(r, AdminResponse::Error(_)));
 }
+
+/// L'historique des traitements ne quitte pas le Nœud
+/// (`deploiement.packaging#planification`).
+#[test]
+fn the_schedule_is_refused_remotely() {
+    let (node, client) = (PeerId::random(), PeerId::random());
+    let f: SecretFn = Arc::new(|| Some([3u8; 20]));
+    let mut auth = Auth::new(Mode::Node { secret: f, unlock: None }, node);
+    let st: StatusFn = Arc::new(|| json!({ "pages": [{ "id": "alertes" }, { "id": "planification" }, { "id": "journal" }] }));
+    let (_, act) = fns();
+    let (now, unix) = (Instant::now(), 1_800_000_000u64);
+    let totp = format!("{:06}", hotp(&[3u8; 20], unix / TOTP_STEP, 6));
+    let AdminResponse::Session { token, .. } = auth.handle(client, AdminRequest::Login { totp }, now, unix, &st, &act) else {
+        panic!("session attendue")
+    };
+    let AdminResponse::Error(e) = auth.handle(client, call(&token, "action", Some("planification")), now, unix, &st, &act) else {
+        panic!("refus attendu")
+    };
+    assert_eq!(e, "action réservée au tableau de bord local du Nœud");
+    let AdminResponse::Result(v) = auth.handle(client, call(&token, "status", None), now, unix, &st, &act) else {
+        panic!("état attendu")
+    };
+    let ids: Vec<&str> = v["pages"].as_array().unwrap().iter().filter_map(|p| p["id"].as_str()).collect();
+    assert_eq!(ids, ["alertes", "journal"], "écran absent à distance");
+}

@@ -27,6 +27,7 @@ use crate::exchange::{refresh_successors, NodeService, PartnerState, UserAccount
 use crate::exchange::{AttachPolicy, PartnerPolicy, VdfCheck};
 use crate::geo::Geo;
 use crate::local_http::{ActionFn, Asset, StatusFn};
+use crate::schedule::{self, DueInputs, History, Job, Recorder, Step, Wait, Why};
 use crate::net::{NatState, NetConfig, RelayLimits};
 use crate::partnering::{excluded, run_partnering, score, Net, PartneringConfig, PartneringReport};
 use crate::publish::{ensure_node_proof, publish_entry, NodeEntryState};
@@ -958,6 +959,9 @@ pub struct Shared {
     pub restart: tokio::sync::Notify,
     /// Journal du processus : `(instant Unix, événement)`, borné.
     pub journal: Mutex<Vec<(u64, String)>>,
+    /// Traitements programmés (`deploiement.packaging#planification`).
+    pub schedule: Arc<Recorder>,
+    pub schedule_history: Mutex<History>,
     pub emergency_ui: Mutex<EmergencyUi>,
     pub peer_id: String,
     pub blocks_addr: Option<String>,
@@ -2357,10 +2361,13 @@ async fn store_check_tick(sh: &Arc<Shared>, d: &mut DispersalState, now: u64) {
     if sh.save_health.lock().unwrap().corrupt.is_some() || !sh.service.lock().unwrap().store_check_if_due(now) {
         return;
     }
+    let span = schedule::enter(Job::StoreCheck, now, Why::Due);
     let dir = sh.config.data_dir.clone();
     let res = tokio::task::spawn_blocking(move || crate::dispersal_db::quick_check(&dir))
         .await
         .unwrap_or_else(|e| Err(e.to_string()));
+    span.result(1, &res);
+    drop(span);
     let Err(e) = res else { return };
     // État exact gardé tout de suite ; plus aucune écriture dans la base.
     sh.save_health.lock().unwrap().corrupt = Some((now, e.clone()));
@@ -2630,11 +2637,12 @@ fn twofa_gate(sh: &Shared, name: &str, v: &Value) -> Option<Result<Value, String
 
 /// Actions critiques échues : exécutées (un brouillon de volumes modifié
 /// depuis la demande abandonne l'opération).
-pub fn run_due_node_ops(sh: &Shared, now: u64) {
+pub fn run_due_node_ops(sh: &Shared, now: u64) -> usize {
     let due = sh.node2fa.lock().unwrap().take_due(now);
     if due.is_empty() {
-        return;
+        return 0;
     }
+    let done = due.len();
     twofa_save(sh);
     for op in due {
         let mut v = op.values.clone();
@@ -2653,6 +2661,7 @@ pub fn run_due_node_ops(sh: &Shared, now: u64) {
             Err(e) => note(sh, format!("delayed action failed: {} ({e})", op.label)),
         }
     }
+    done
 }
 
 /// Section « 2FA du nœud » et opérations critiques en attente ; bandeau
@@ -2811,6 +2820,9 @@ fn act_inner(sh: &Shared, name: &str, v: Value) -> Result<Value, String> {
         } else {
             "Nouveau 2FA : scannez le nouveau QR code ; l'ancien et les sessions à distance ne valent plus"
         } }));
+    }
+    if name == "planification" {
+        return schedule_view(sh, &v);
     }
     if name == "usage" {
         return usage_view(sh, &v);
@@ -3825,6 +3837,10 @@ pub async fn start_with(
         let book = service.lock().unwrap().usage.clone();
         book.lock().unwrap().counts = counts;
     }
+    let schedule_history = {
+        let clock_ok = service.lock().unwrap().clock_freeze.is_none();
+        History::open(&config.data_dir.join(crate::schedule::FILE), system_clock()(), clock_ok)
+    };
     let shared = Arc::new(Shared {
         service,
         addrs: Arc::new(Mutex::new(addrs)),
@@ -3864,6 +3880,8 @@ pub async fn start_with(
         rehabilitate: Default::default(),
         restart: tokio::sync::Notify::new(),
         journal: Mutex::new(Vec::new()),
+        schedule: Recorder::new(),
+        schedule_history: Mutex::new(schedule_history),
         emergency_ui: Mutex::new(EmergencyUi::default()),
     });
     // Verrou gardé longtemps, requêtes lentes : au journal du Nœud.
@@ -3949,7 +3967,7 @@ pub async fn start_with(
     {
         let (sh, dht, clock) = (shared.clone(), fabric.dht.clone(), clock.clone());
         let pub_node = shared.service.lock().unwrap().node_id();
-        tokio::spawn(async move {
+        tokio::spawn(schedule::scope(shared.schedule.clone(), async move {
             let cache = sh.config.data_dir.join("vdf_proof.bin");
             let proof = match ensure_node_proof(&cache, &pub_node).await {
                 Ok(p) => p,
@@ -3964,6 +3982,7 @@ pub async fn start_with(
                 // Sauvegarde pas encore reprise : rien n'est publié (elle
                 // serait écrasée).
                 if frozen(&sh) {
+                    schedule::wait(Job::NodeEntry, Wait::Restoring);
                     tokio::time::sleep(Duration::from_secs(10)).await;
                     continue;
                 }
@@ -4022,9 +4041,15 @@ pub async fn start_with(
                         }
                     }
                 }
+                {
+                    // Erreur : nouvel essai à la minute suivante.
+                    let e = sh.node_entry.lock().unwrap();
+                    let next = if e.last_error.is_some() { clock() + 60 } else { e.next_republish };
+                    sh.schedule.set_due(Job::NodeEntry, Some(next));
+                }
                 tokio::time::sleep(Duration::from_secs(60)).await;
             }
-        });
+        }));
     }
     {
         let worker = NetFabric {
@@ -4035,23 +4060,26 @@ pub async fn start_with(
             excluded: shared.excluded.clone(),
         };
         let sh = shared.clone();
-        tokio::spawn(async move {
+        tokio::spawn(schedule::scope(shared.schedule.clone(), async move {
             loop {
                 tokio::time::sleep(Duration::from_secs(2)).await;
                 volumes_tick(&sh, &worker).await;
             }
-        });
+        }));
     }
     // Migrations entrantes : une passe toutes les 30 s
     // (`protocols.migration-noeud#transfert-direct`).
     {
         let (sh, server, dht, clock) = (shared.clone(), fabric.server.clone(), fabric.dht.clone(), clock.clone());
-        tokio::spawn(async move {
+        tokio::spawn(schedule::scope(shared.schedule.clone(), async move {
             loop {
                 tokio::time::sleep(Duration::from_secs(30)).await;
                 if sh.service.lock().unwrap().migrations.incoming.is_empty() {
+                    schedule::wait(Job::Migrations, Wait::Nothing);
+                    sh.schedule.set_due(Job::Migrations, None);
                     continue;
                 }
+                let span = schedule::enter(Job::Migrations, clock(), Why::Work);
                 let net = crate::recovery::Net {
                     server: &server,
                     dht: &dht,
@@ -4059,28 +4087,39 @@ pub async fn start_with(
                     addrs: &sh.addrs,
                 };
                 for line in crate::migration::tick(&sh.service, &net, clock()).await {
+                    span.ok(1);
                     note(&sh, line);
                 }
+                sh.schedule.set_due(Job::Migrations, Some(clock() + schedule::TURN_PAUSE_S));
             }
-        });
+        }));
     }
     let sh = shared.clone();
     let usage_clock = clock.clone();
-    tokio::spawn(async move {
+    tokio::spawn(schedule::scope(shared.schedule.clone(), async move {
         let mut n: u64 = 0;
         loop {
+            sh.schedule.set_due(Job::Usage, Some(usage_clock() + schedule::TURN_PAUSE_S));
             tokio::time::sleep(Duration::from_secs(30)).await;
             n += 1;
+            let span = schedule::enter(Job::Usage, usage_clock(), Why::Due);
             usage_tick(&sh, usage_clock(), n.is_multiple_of(10));
+            span.ok(1);
         }
-    });
+    }));
+    {
+        let d = shared.dispersal.lock().await;
+        schedule_due(&shared, &d, 0, clock());
+    }
+    shared.schedule.set_next(clock() + schedule::TURN_PAUSE_S);
     let sh = shared.clone();
-    tokio::spawn(async move {
+    tokio::spawn(schedule::scope(shared.schedule.clone(), async move {
         let mut tick: u64 = 0;
         let mut last = (clock(), std::time::Instant::now());
         loop {
-            tokio::time::sleep(Duration::from_secs(30)).await;
+            tokio::time::sleep(Duration::from_secs(schedule::TURN_PAUSE_S)).await;
             tick += 1;
+            sh.schedule.begin_turn(clock());
             {
                 let now = clock();
                 // Garde-fou d'horloge (`deploiement.packaging#horloge`).
@@ -4102,9 +4141,31 @@ pub async fn start_with(
                 let mut d = sh.dispersal.lock().await;
                 store_check_tick(&sh, &mut d, now).await;
                 let _cycle = CycleMark::start(&sh, now);
-                restore_tick(&sh, &fabric, &mut d, now).await;
-                resume_tick(&sh, &fabric, &mut d, now).await;
+                {
+                    let left = restore_left(&sh);
+                    let span = (left > 0).then(|| schedule::enter(Job::RestoreNode, now, Why::Work));
+                    restore_tick(&sh, &fabric, &mut d, now).await;
+                    match span {
+                        // Une restauration en cours est un passage, même sans
+                        // utilisateur terminé à ce tour.
+                        Some(s) => s.ok(left.saturating_sub(restore_left(&sh)).max(1) as u32),
+                        None => schedule::wait(Job::RestoreNode, Wait::Nothing),
+                    }
+                }
+                {
+                    let span = d.resume.is_some().then(|| schedule::enter(Job::ResumeCatalog, now, Why::Work));
+                    resume_tick(&sh, &fabric, &mut d, now).await;
+                    match span {
+                        Some(s) => s.ok(1),
+                        None => schedule::wait(Job::ResumeCatalog, Wait::Nothing),
+                    }
+                }
                 if frozen(&sh) {
+                    for j in Job::ALL {
+                        if (Step::Partners..=Step::Snapshot).contains(&j.step()) {
+                            schedule::wait(j, Wait::Restoring);
+                        }
+                    }
                     persist_dispersal(&sh, &mut d, now, false);
                 } else {
                     // Retraits de liste noire demandés pendant un cycle.
@@ -4156,12 +4217,16 @@ pub async fn start_with(
                     *sh.last_upkeep.lock().unwrap() = Some((now, up));
                     usage_counts(&sh, &d);
                     // Opérations différées arrivées à échéance (rotation, purge, retrait du 2FA).
-                    run_due_node_ops(&sh, crate::daemon::unix_now());
+                    let span = schedule::enter(Job::DelayedOps, now, Why::Due);
+                    span.ok(run_due_node_ops(&sh, crate::daemon::unix_now()) as u32);
                     refresh_capacity(&sh);
                     let n = sh.service.lock().unwrap().run_due_ops(now);
+                    span.ok(n as u32);
+                    drop(span);
                     if n > 0 {
                         crate::daemon::note(&sh, format!("{n} delayed operation(s) executed"));
                     }
+                    let span = schedule::enter(Job::Expiry, now, Why::Due);
                     // Migration conclue (ancien Nœud) ou annulée (nouveau) :
                     // compte et blocs effacés, fragments libérés.
                     let forget = {
@@ -4172,18 +4237,24 @@ pub async fn start_with(
                     };
                     for u in forget.iter().filter_map(|u| <[u8; 32]>::try_from(hex::decode(u).ok()?).ok()) {
                         crate::inactivity::forget_user(&sh.service, &mut d, &u, now);
+                        span.ok(1);
                         crate::daemon::note(&sh, format!("user {}... moved to another node: account and blocks released", &hx(&u)[..16]));
                     }
                     for u in crate::inactivity::purge_expired(&sh.service, &mut d, now) {
+                        span.ok(1);
                         crate::daemon::note(
                             &sh,
                             format!("user {}... permanently deleted (inactivity period elapsed)", &hx(&u)[..16]),
                         );
                     }
+                    drop(span);
                     let report =
                         run_cycle(&sh.service, &mut d, &fabric, &sh.config.dispersal, now).await;
                     usage_counts(&sh, &d);
+                    let span = schedule::enter(Job::Expiry, now, Why::Due);
                     let erased = crate::dispersal_engine::purge_released(&sh.service, &mut d, now);
+                    span.ok(erased as u32);
+                    drop(span);
                     if erased > 0 {
                         crate::daemon::note(
                             &sh,
@@ -4202,18 +4273,29 @@ pub async fn start_with(
                 }
             }
             if tick.is_multiple_of(120) {
-                let _ = refresh_successors(&sh.service, &fabric.dht).await;
+                let span = schedule::enter(Job::Successors, clock(), Why::Due);
+                let hosted = sh.service.lock().unwrap().store.owners(crate::chunk_store::Space::Fragment).len();
+                let r = refresh_successors(&sh.service, &fabric.dht).await.map_err(|e| e.to_string());
+                span.result(hosted as u32, &r);
             }
-            sh.service.lock().unwrap().purge_silent_if_due(clock());
+            let purged = sh.service.lock().unwrap().purge_silent_if_due(clock());
+            match purged {
+                Some(n) => schedule::enter(Job::SilentPartners, clock(), Why::Due).ok(n as u32),
+                None if clock_ok(&sh) => schedule::wait(Job::SilentPartners, Wait::NotDue),
+                None => schedule::wait(Job::SilentPartners, Wait::Clock),
+            }
             // Espace de secours, au premier tour (sauf restauration à faire)
             // puis toutes les 5 minutes : purge des dépôts oubliés,
             // intégration des blocs déposés pendant une absence
             // (`protocols.espace-secours#integration-physique-au-retour-du-noeud`).
             if crate::emergency::return_due(tick, restore_pending(&sh)) {
                 let now = clock();
+                let span = schedule::enter(Job::EmergencyReturn, now, Why::Due);
                 let purged = sh.service.lock().unwrap().purge_emergency(now);
                 let mut seen = std::mem::take(&mut sh.emergency_ui.lock().unwrap().seen);
                 let report = crate::emergency::integrate_returns(&fabric, &mut seen).await;
+                span.ok(purged as u32 + report.integrated as u32);
+                span.failed(report.missing as u32);
                 {
                     let mut ui = sh.emergency_ui.lock().unwrap();
                     ui.seen = seen;
@@ -4232,17 +4314,76 @@ pub async fn start_with(
                     }
                 }
             }
+            // Relevé du tour, écrit en une fois.
+            {
+                let d = sh.dispersal.lock().await;
+                schedule_due(&sh, &d, tick, clock());
+            }
+            let turn = sh.schedule.end_turn(clock() + schedule::TURN_PAUSE_S);
+            {
+                let ok = clock_ok(&sh);
+                let mut h = sh.schedule_history.lock().unwrap();
+                h.append(turn);
+                h.compact_if_due(clock(), ok);
+            }
             if let Err(e) = save(&sh) {
                 eprintln!("{}", s3m_protocol::i18n::tr(&format!("enregistrement de l'état : {e}")));
             }
         }
-    });
+    }));
     load_journal(&shared, system_clock()());
     note(&shared, "node started");
     if let Some(m) = store_note {
         note(&shared, m);
     }
     Ok(shared)
+}
+
+fn clock_ok(sh: &Shared) -> bool {
+    sh.service.lock().unwrap().clock_freeze.is_none()
+}
+
+/// Restaurations qui restent à faire : sauvegarde du Nœud, utilisateurs.
+fn restore_left(sh: &Shared) -> usize {
+    let r = sh.restore.lock().unwrap().as_ref().map_or(0, |r| usize::from(r.frozen()) + r.pending_users().len());
+    r + sh.service.lock().unwrap().reclaim.len()
+}
+
+/// Échéances des traitements, d'après l'état à la fin d'un tour.
+fn schedule_due(sh: &Shared, d: &DispersalState, tick: u64, now: u64) {
+    let node_op = sh.node2fa.lock().unwrap().pending.iter().map(|o| o.due_at).min();
+    let known: std::collections::HashSet<[u8; 32]> = sh.addrs.lock().unwrap().keys().copied().collect();
+    let inputs = {
+        let s = sh.service.lock().unwrap();
+        let user_op = s.pending_ops.values().flatten().map(|o| o.due_at).min();
+        DueInputs {
+            now,
+            tick,
+            partnering: sh.config.partnering,
+            upkeep: sh.config.upkeep,
+            dispersal: sh.config.dispersal,
+            last_silent_purge: s.last_silent_purge,
+            last_store_check: s.last_store_check,
+            next_op: node_op.into_iter().chain(user_op).min(),
+            reachable: s.partners.keys().filter(|p| known.contains(*p)).map(|p| hx(p)).collect(),
+        }
+    };
+    for (j, at) in schedule::due_table(d, &inputs) {
+        // Boucles hors du tour : elles posent leur échéance.
+        if j.step() != Step::Outside || j == Job::StoreCheck {
+            sh.schedule.set_due(j, at);
+        }
+    }
+}
+
+/// Écran Planification : `{ live: true }` ou `{ span: secondes }`.
+fn schedule_view(sh: &Shared, v: &Value) -> Result<Value, String> {
+    let now = unix_now();
+    if v["live"] == true {
+        return Ok(schedule::view_live(&sh.schedule, now));
+    }
+    let span = v["span"].as_u64().filter(|s| schedule::SPANS.contains(s)).ok_or("période inconnue")?;
+    Ok(schedule::view(&sh.schedule, &sh.schedule_history.lock().unwrap(), span, now))
 }
 
 /// Lignes gardées par le journal du processus.
@@ -4850,7 +4991,9 @@ fn remove_volume_entry(f: &mut Value, volume_id: u32) {
 /// Tâche de fond : vidage des volumes retirés, import des blocs trouvés.
 async fn volumes_tick(sh: &Arc<Shared>, fabric: &NetFabric) {
     let usage = volume_usage(sh);
+    schedule::wait(Job::Volumes, Wait::Nothing);
     for u in usage.iter().filter(|u| u.draining) {
+        let span = schedule::enter(Job::Volumes, unix_now(), Why::Work);
         let started = std::time::Instant::now();
         let mut remaining = usize::MAX;
         // Lots courts, verrou relâché entre deux lots (~1 s par tour).
@@ -4865,8 +5008,12 @@ async fn volumes_tick(sh: &Arc<Shared>, fabric: &NetFabric) {
                 }
             };
             match r {
-                Ok(n) => remaining = n,
+                Ok(n) => {
+                    remaining = n;
+                    span.ok(1);
+                }
                 Err(e) => {
+                    span.error(&e.to_string());
                     sh.volumes_ui
                         .lock()
                         .unwrap()
@@ -4897,6 +5044,7 @@ async fn volumes_tick(sh: &Arc<Shared>, fabric: &NetFabric) {
         if crate::volumes::import_dirs(&u.mount_path).is_empty() {
             continue;
         }
+        let span = schedule::enter(Job::Volumes, unix_now(), Why::Work);
         let mut counts = sh
             .volumes_ui
             .lock()
@@ -4915,6 +5063,7 @@ async fn volumes_tick(sh: &Arc<Shared>, fabric: &NetFabric) {
         .await;
         let mut ui = sh.volumes_ui.lock().unwrap();
         ui.imports.insert(u.volume_id, counts.clone());
+        span.ok(1);
         if done {
             ui.log(format!(
                 "import of volume {} finished: {} kept, {} already present, {} deleted",

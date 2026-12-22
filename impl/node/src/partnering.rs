@@ -52,6 +52,17 @@ fn default_partner_probe_s() -> u64 {
     60
 }
 
+impl PartneringConfig {
+    /// Période de sonde d'un pair : plus courte pour un partenaire en place.
+    pub fn period_of(&self, p: &Peer) -> u64 {
+        if p.status == "partenaire" {
+            self.partner_probe_s.min(self.probe_period_s)
+        } else {
+            self.probe_period_s
+        }
+    }
+}
+
 impl Default for PartneringConfig {
     fn default() -> Self {
         Self {
@@ -385,8 +396,7 @@ pub async fn run_partnering(
         .peers
         .iter()
         .filter(|(_, p)| {
-            let period = if p.status == "partenaire" { cfg.partner_probe_s.min(cfg.probe_period_s) } else { cfg.probe_period_s };
-            p.status != "terminé" && !p.addr.is_empty() && now >= p.last_probe + period
+            p.status != "terminé" && !p.addr.is_empty() && now >= p.last_probe + cfg.period_of(p)
         })
         .map(|(n, _)| n.clone())
         .take(32)

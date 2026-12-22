@@ -52,7 +52,7 @@ async fn an_early_return_closes_the_step() {
         let _ = job();
     })
     .await;
-    assert_eq!(r.live(NOW).job, None, "plus aucun traitement en cours");
+    assert_eq!(r.live().job, None, "plus aucun traitement en cours");
     let t = r.end_turn(NOW + 30);
     assert_eq!(t.runs[0].outcome(), Outcome::Failed);
     assert_eq!(t.runs[0].error.as_deref(), Some("x"));
@@ -79,10 +79,10 @@ async fn late_after_two_turns_only() {
     })
     .await;
     assert!(!r.late(Job::Scrub, NOW + 60));
-    // Hors du tour : 60 s de tolérance.
+    // Hors du tour : 120 s de tolérance.
     r.set_due(Job::NodeEntry, Some(NOW));
-    assert!(!r.late(Job::NodeEntry, NOW + 60));
-    assert!(r.late(Job::NodeEntry, NOW + 61));
+    assert!(!r.late(Job::NodeEntry, NOW + 120));
+    assert!(r.late(Job::NodeEntry, NOW + 121));
 }
 
 #[tokio::test]
@@ -127,7 +127,7 @@ async fn the_running_step_and_its_progress_are_visible() {
         enter(Job::Discovery, NOW, Why::Due).ok(1);
         let s = enter(Job::Challenges, NOW, Why::Work);
         progress(Job::Challenges, 9, 16);
-        let l = r.live(NOW + 8);
+        let l = r.live();
         assert!(l.running);
         assert_eq!((l.step, l.job, l.progress), (Some(Step::Checks), Some(Job::Challenges), Some((9, 16))));
         let state = |s: Step| l.steps.iter().find(|x| x.0 == s).unwrap().1;
@@ -144,7 +144,7 @@ async fn the_running_step_and_its_progress_are_visible() {
     .await;
     let t = r.end_turn(NOW + 60);
     assert!(t.runs.iter().any(|x| x.job == Job::NodeEntry && x.at == NOW + 9));
-    let l = r.live(NOW + 40);
+    let l = r.live();
     assert!(!l.running);
     assert_eq!(l.next_at, Some(NOW + 60));
 }
@@ -477,4 +477,111 @@ async fn disabled_partnering_says_so() {
     assert_eq!(r.wait_of(Job::Discovery), Some(Wait::Disabled));
     assert_eq!(r.wait_of(Job::Partnerships), Some(Wait::Disabled));
     assert_eq!(r.wait_of(Job::Probe), Some(Wait::Nothing));
+}
+
+// ------------------------------------------------------------ échéances, vue
+
+fn due_of(t: &[(Job, Option<u64>)], j: Job) -> Option<u64> {
+    t.iter().find(|x| x.0 == j).unwrap().1
+}
+
+#[test]
+fn due_dates_come_from_the_state_and_never_before_the_next_turn() {
+    let mut d = DispersalState::default();
+    d.partnering.last_discovery = NOW - 100;
+    d.upkeep.last_analysis = NOW - 86_400;
+    d.upkeep.last_scrub = NOW;
+    let inputs = DueInputs { now: NOW, tick: 5, last_silent_purge: NOW - 10, last_store_check: NOW - 20, ..Default::default() };
+    let t = due_table(&d, &inputs);
+    assert_eq!(due_of(&t, Job::Discovery), Some(NOW + 500));
+    assert_eq!(due_of(&t, Job::Scrub), Some(NOW + 86_400));
+    assert_eq!(due_of(&t, Job::Successors), Some(NOW + 115 * 30));
+    assert_eq!(due_of(&t, Job::EmergencyReturn), Some(NOW + 5 * 30));
+    assert_eq!(due_of(&t, Job::SilentPartners), Some(NOW - 10 + 86_400));
+    assert_eq!(due_of(&t, Job::StoreCheck), Some(NOW - 20 + 86_400));
+    assert_eq!(due_of(&t, Job::Placement), None);
+    // Recherche désactivée : aucune échéance.
+    let mut off = inputs;
+    off.partnering.enabled = false;
+    assert_eq!(due_of(&due_table(&d, &off), Job::Discovery), None);
+    // Affichage : jamais avant le prochain tour.
+    let r = Recorder::new();
+    r.begin_turn(NOW);
+    r.end_turn(NOW + 30);
+    for (j, at) in t {
+        r.set_due(j, at);
+    }
+    let h = History::open(&dir("due").join(FILE), NOW, true);
+    let v = view(&r, &h, 3_600, NOW + 1);
+    assert_eq!(job(&v, "volatility")["next"], NOW + 30);
+    assert_eq!(job(&v, "discovery")["next"], NOW + 500);
+    assert!(job(&v, "placement")["next"].is_null());
+}
+
+fn job<'a>(v: &'a serde_json::Value, name: &str) -> &'a serde_json::Value {
+    v["jobs"].as_array().unwrap().iter().find(|j| j["job"] == name).unwrap()
+}
+
+#[test]
+fn a_new_node_lists_every_job_as_never_run() {
+    let r = Recorder::new();
+    let h = History::open(&dir("new").join(FILE), NOW, true);
+    let v = view(&r, &h, 86_400, NOW);
+    assert_eq!(v["jobs"].as_array().unwrap().len(), Job::ALL.len());
+    for j in v["jobs"].as_array().unwrap() {
+        assert!(j["last"].is_null());
+        assert!(j["wait"]["code"].is_string(), "raison toujours donnée : {j}");
+    }
+    assert_eq!(v["degraded"], false);
+    assert!(v["last_turn"].is_null());
+}
+
+#[test]
+fn the_view_groups_frequent_jobs_and_details_the_others() {
+    let mut h = History::open(&dir("view").join(FILE), NOW - 7_200, true);
+    let mut t = a_turn(NOW - 600, 15, 1, 40);
+    t.runs.push(Run { ok: 2, ..Run::new(Job::Placement, NOW - 600, Why::Work) });
+    h.append(t);
+    let old = a_turn(NOW - 7_000, 16, 0, 5);
+    h.append(old);
+    let r = Recorder::new();
+    let v = view(&r, &h, 3_600, NOW);
+    let c = job(&v, "challenges");
+    assert!(c["runs"].as_array().unwrap().is_empty());
+    let b = c["buckets"].as_array().unwrap();
+    assert_eq!(b.len(), 1, "hors période : absent");
+    assert_eq!((b[0][1].as_u64(), b[0][2].as_u64(), b[0][3].as_u64()), (Some(0), Some(1), Some(40)));
+    let p = job(&v, "placement");
+    assert_eq!(p["runs"][0]["outcome"], "done");
+    assert_eq!(p["last"]["ok"], 2);
+    assert_eq!(job(&v, "scrub")["idle"], 1);
+    // Sur 7 jours : tout est groupé, résumés compris.
+    h.compact(NOW + 25 * 3_600, true);
+    let v = view(&r, &h, 604_800, NOW + 25 * 3_600);
+    assert!(job(&v, "placement")["runs"].as_array().unwrap().is_empty());
+    assert_eq!(job(&v, "placement")["buckets"].as_array().unwrap().len(), 1);
+}
+
+/// Les codes traversent l'API tels quels (`s3m_protocol::i18n::keyify` ne les
+/// prend pas pour des libellés français).
+#[test]
+fn codes_are_not_mistaken_for_french_labels() {
+    let r = Recorder::new();
+    let h = History::open(&dir("codes").join(FILE), NOW, true);
+    let v = view(&r, &h, 3_600, NOW);
+    let mut k = v.clone();
+    s3m_protocol::i18n::keyify(&mut k);
+    for (a, b) in k["jobs"].as_array().unwrap().iter().zip(v["jobs"].as_array().unwrap()) {
+        assert_eq!(a["job"], b["job"]);
+    }
+    assert!(k == v);
+    let mut all = serde_json::json!([
+        [Why::Due, Why::Work, Why::Startup],
+        [Outcome::Done, Outcome::Partial, Outcome::Failed],
+        [Wait::NotDue, Wait::Nothing, Wait::Grouping, Wait::Partners { usable: 1, needed: 2 }, Wait::Clock, Wait::Restoring, Wait::Disabled, Wait::TurnRunning],
+        [StepState::Done, StepState::Running, StepState::Todo, StepState::Skipped]
+    ]);
+    let before = all.clone();
+    s3m_protocol::i18n::keyify(&mut all);
+    assert_eq!(all, before);
 }
