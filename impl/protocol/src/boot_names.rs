@@ -70,9 +70,9 @@ impl BootName {
         if !is_peer_id(peer) {
             return Err(format!("adresse nommée sans PeerId valide : {a}"));
         }
-        // Noms ENS : `network.noms-web3`, pas encore implémenté.
+        // Noms ENS : non pris en charge, jamais demandés au DNS.
         if host.to_ascii_lowercase().ends_with(".eth") {
-            return Err(format!("nom web3 pas encore pris en charge, ignoré : {a}"));
+            return Err(format!("nom web3 non pris en charge, ignoré : {a}"));
         }
         Ok(Self { host: host.to_string(), port, peer: peer.to_string() })
     }

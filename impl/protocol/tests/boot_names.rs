@@ -66,7 +66,7 @@ fn a_name_without_peer_id_is_refused() {
     }
 }
 
-/// Un nom ENS ne passe jamais par le DNS (`network.noms-web3`).
+/// Un nom ENS ne passe jamais par le DNS (`network.bootstrap#noms`).
 #[test]
 fn an_ens_name_is_set_aside() {
     for h in ["boot.eth", "a.boot.ETH"] {
