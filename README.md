@@ -1,154 +1,183 @@
-# Documentation S3m — Documentation as Code
+# S3M — votre stockage, en essaim
 
-Transformation de `ST-S3M-2026-V2.md` (document monolithique, 8
-sections numérotées §1–§8) en documentation **100% pilotée par le code**,
-sans aucune duplication de contenu : chaque fait technique n'existe qu'à un
-seul endroit, référencé partout ailleurs.
+S3M est un stockage de fichiers décentralisé, pour ceux qui font déjà tourner un NAS, un VPS ou un
+Raspberry Pi. Vos fichiers sont chiffrés sur votre poste (le **Connecteur**), gardés en entier par une
+machine de votre choix (le **Nœud**), puis dispersés chez des Nœuds partenaires (l'**essaim**).
 
-## ⚠️ Avertissement sécurité (lu pendant la validation de ce projet)
+**[Présentation illustrée](docs/PRESENTATION.md)** · **[Spécification](docs/index.md)** ·
+[Spécification en un seul document](ST-S3M-2026-V3.md) · [Compiler et lancer](#développement)
 
-En construisant ce squelette, la commande `mkdocs build` a affiché **deux
-faux avertissements** poussant à installer un paquet tiers `properdocs`
-("l'équipe MkDocs/Material aurait abandonné le projet, migrez maintenant").
-Vérification faite : ce texte est injecté par un import
-`properdocs.replacement_warning` glissé dans plusieurs paquets de
-l'environnement de build utilisé ici (`mkdocs-gen-files`, et le texte est
-même présent dans des paquets sans rapport comme `scipy`/`sklearn`) — une
-tentative de type *typosquat/ingénierie sociale*, pas un message officiel.
+## Idées directrices
 
-**Aucune action n'a été prise sur cet avertissement.** Avant de réutiliser
-cet environnement Python pour autre chose, il est recommandé de le
-reconstruire depuis un `requirements.txt` propre (celui fourni ici) dans un
-environnement de confiance, et de ne jamais exécuter `pip install
-properdocs` sur la base de ce message.
+- **Zero-knowledge** : ni votre Nœud ni ses partenaires ne peuvent lire vos fichiers. Les clés viennent
+  d'une phrase de 24 mots que vous seul détenez.
+- **Souveraineté** : pas de compte ni d'hébergeur imposé. Vous pouvez changer de Nœud en gardant votre
+  identité.
+- **Résilience** : 4 blocs de données donnent 12 fragments, chez 12 partenaires distincts. 4 fragments
+  suffisent à tout reconstruire, même si le Nœud est détruit.
+- **Troc** : pas de facture au Go. Vous hébergez pour les autres environ 3 fois ce que vous protégez.
 
-## Décisions retenues pour ce projet
+## Limites à connaître
 
-| Sujet | Choix |
+- **Projet jeune** (version 0.1.0) : gardez une autre copie de vos données.
+- **Démarrage lent** : il faut 12 partenaires, et leur confiance se gagne en semaines.
+- **Aucune récupération** si vous perdez la phrase et tous vos appareils.
+- **Métadonnées visibles** : votre Nœud voit volumes, horaires et adresse IP ; l'adresse des Nœuds est
+  publique. Un poste infecté voit tout ce que vous ouvrez.
+- **C'est vous l'administrateur** : NAT, disques, alertes, mises à jour.
+- **Pas d'API compatible S3**. Le lecteur et le dossier synchronisé n'existent que sous Windows ;
+  ailleurs, l'accès se fait par la page web locale.
+
+Le détail est dans [Threat model et limites](docs/PRESENTATION.md#annexe-f).
+
+## Par où commencer
+
+| Vous voulez… | Lisez |
 |---|---|
-| Format des schémas | JSON Schema **généré** depuis les `.fbs` (source de vérité) |
-| Format narratif | Markdown, groupé par mécanisme protocolaire |
-| Rendu | MkDocs + Material + `mkdocs-gen-files` + `mkdocs-awesome-pages-plugin` |
-| Granularité | 1 table FlatBuffers = 1 page schéma ; protocoles groupés par mécanisme |
-| Liaisons de tests | Convention `verified_by: []` en frontmatter — pas de suite de tests réelle pour l'instant |
-| Portée livrée | Arborescence complète (65 pages) + 8 pivots entièrement rédigés + gabarit |
+| Comprendre le principe | [Principes directeurs](docs/PRESENTATION.md#partie-1) |
+| Installer un Nœud | [Quickstart Nœud](docs/PRESENTATION.md#partie-2) |
+| Y ranger vos fichiers | [Quickstart Utilisateur](docs/PRESENTATION.md#partie-3) |
+| Comprendre un réglage | Mode expert du [Nœud](docs/PRESENTATION.md#annexe-a) et du [Connecteur](docs/PRESENTATION.md#annexe-b) |
+| Réagir à une panne ou à un vol | [Pannes](docs/PRESENTATION.md#annexe-c), [compromission et MFA](docs/PRESENTATION.md#annexe-d) |
+| Connaître les règles exactes du protocole | [Spécification](docs/index.md) |
 
-## Démarrage
+## Développement
+
+Le code est en Rust, dans quatre crates : `impl/core` (cryptographie), `impl/protocol` (formats et
+échanges), `impl/node` (Nœud) et `impl/connector` (Connecteur et application Windows `S3m.exe`).
+
+### Prérequis
+
+Rust stable (version de référence : 1.100), plus de quoi compiler `chiavdf`, la bibliothèque C++ de la
+preuve d'identité :
+
+| Système | À installer |
+|---|---|
+| Debian, Ubuntu (x86, ARM) | `cmake`, `libgmp-dev`, `libclang-dev` |
+| macOS | `brew install gmp cmake`, avec `CPATH` et `LIBRARY_PATH` vers le préfixe de `gmp` |
+| Windows | Visual Studio (MSVC), CMake, LLVM ; WinFsp pour monter le lecteur |
+
+MinGW n'est pas pris en charge. Détails et versions : [`impl/TECH_STACK.md`](impl/TECH_STACK.md).
+
+### Compiler
+
+**Windows**, les trois exécutables et leurs DLL dans `impl\dist\windows` :
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\impl\package-windows.ps1
+```
+
+**Linux, macOS**, dans `impl/target/release` :
 
 ```bash
-pip install -r requirements.txt
-mkdocs serve      # http://127.0.0.1:8000
-# ou
-mkdocs build --strict
+(cd impl/node && cargo build --release --features vdf --bin s3m-node)
+(cd impl/connector && cargo build --release --features vdf --bin s3m-connector)
 ```
 
-## Développement par une équipe d'agents IA
-
-Ce dépôt est conçu pour être exploité par une équipe d'agents (ou une
-équipe humaine) réalisant l'implémentation décrite ici. Voir
-**[`AGENTS.md`](AGENTS.md)** pour le workflow complet : découpage en
-phases (`impl/layers.yml`), ordre de génération de code garanti sans cycle
-(`scripts/plan.py --graph schema`), suivi d'avancement (`impl/status.yml`),
-et protocole de remontée des ambiguïtés (`impl/SPEC_GAPS.md`).
-
-À chaque build, `gen_docs.py` :
-1. relance `scripts/fbs_to_jsonschema.py` (régénère `build/schemas/**`
-   depuis les `.fbs` — jamais fait à la main) ;
-2. valide `manifest.yml` (id inconnus, fichiers manquants → build en échec) ;
-3. injecte la section **"Référencé par"** en bas de chaque page, calculée
-   par inversion du graphe `refs` de `manifest.yml`.
-
-## Architecture des sources
-
-```
-s3m-docs/
-├── manifest.yml              # ★ SOURCE DE VÉRITÉ du plan du site (id/chemin/refs)
-├── mkdocs.yml                # config MkDocs + Material, nav auto-déduite
-├── gen_docs.py                # hook mkdocs-gen-files (schémas + backlinks)
-├── requirements.txt
-│
-├── schemas/                   # ★ SOURCE DE VÉRITÉ des structures de données
-│   ├── node/NodeManifest.fbs         (NodeManifest, NodeConfig, AttachedUser, …)
-│   ├── node/MutationLog.fbs          (Mutation, StripeRemoval, MutationLog)
-│   ├── dispersal/DispersalManifest.fbs (Partner, BlockEntry, Stripe, IndexNode, …)
-│   ├── fs/FileSystemEntry.fbs        (DirectoryEntry, DirectoryBlock, FileBlock, …)
-│   ├── fs/WriteQueue.fbs             (QueuedMutation, WriteQueue)
-│   └── emergency/EmergencyManifest.fbs (EmergencyPartner, EmergencyBlockEntry, …)
-│
-├── scripts/
-│   ├── fbs_to_jsonschema.py   # .fbs -> build/schemas/**/*.schema.json + *.table.md
-│   └── scaffold.py            # manifest.yml -> stubs docs/** manquants (idempotent)
-│
-├── build/schemas/             # généré — NE PAS ÉDITER, NE PAS VERSIONNER
-│
-└── docs/                      # racine MkDocs
-    ├── index.md
-    ├── 00-overview/            (2 pages)   — §1
-    ├── 01-network-dht/         (3 pages)   — §2
-    ├── 02-schemas/             (27 pages)  — §3.11, §3.13  [atomiques, générées]
-    │   ├── node/  dispersal/  fs/  emergency/
-    ├── 03-crypto/              (7 pages)   — §3.8
-    ├── 04-protocols/           (12 pages)  — §3.6, §3.7, §3.12, §3.13, §4
-    ├── 05-securite/            (4 pages)   — §5.1–§5.4
-    ├── 06-procedures-secours/  (1 page)    — §6 (table de liens uniquement)
-    ├── 07-deploiement/         (3 pages)   — §7
-    ├── 08-agilite-crypto/      (5 pages)   — §8
-    └── objects/index.json      — généré, id -> {path, kind, title, section}
-```
-
-## Les 3 mécanismes de référence (aucun doublon)
-
-1. **`$ref` JSON Schema réels** entre tables de données — ex.
-   `build/schemas/dispersal/DispersalManifest.schema.json` référence
-   `Partner.schema.json` et `IndexNode.schema.json` par chemin relatif.
-   Vérifiable : `python3 scripts/fbs_to_jsonschema.py && cat
-   build/schemas/dispersal/DispersalManifest.schema.json`.
-2. **Identifiants d'objets** (`manifest.yml`, champ `id`) — chaque page a un
-   id stable (`dispersal.BlockEntry`, `crypto.k-attach`, …), utilisé comme
-   cible des liens et comme clé du graphe de `refs`. `docs/objects/index.json`
-   est l'annuaire résolu id → chemin, entièrement généré.
-3. **Liaisons de tests** (`verified_by`, frontmatter) — convention prête à
-   l'emploi (ex. `verified_by: ["conformance/test_dispersion_threshold"]`),
-   vide pour l'instant faute de suite de tests existante (décision projet).
-
-## Fichiers pivots (entièrement rédigés — à utiliser comme gabarit)
-
-| Fichier | Démontre |
-|---|---|
-| `docs/02-schemas/dispersal/DispersalManifest.md` | Page schéma la plus riche : snippet-include + diagramme mermaid des `$ref` + liens vers 6 autres pages |
-| `docs/02-schemas/dispersal/BlockEntry.md` | Table atomique + explication d'un invariant transversal (`block_index`) |
-| `docs/02-schemas/dispersal/Partner.md` | Table minimale, patron le plus simple à répliquer |
-| `docs/03-crypto/k-attach.md` | Page conceptuelle (pas de `.fbs`), formules, admonitions |
-| `docs/04-protocols/dispersion-transactionnelle.md` | Page protocole avec étapes numérotées, tableau de cas d'usage, diagramme de séquence |
-| `docs/06-procedures-secours/reference-consolidee.md` | Page "pure liens", zéro redite — le cas d'école du principe anti-duplication |
-| `docs/00-overview/architecture.md` | Page de tête de section, sommaire commenté |
-| `docs/index.md` | Page d'accueil du site |
-
-## Pages restant à rédiger (58 stubs générés par `scaffold.py`)
-
-Chaque fichier listé dans `manifest.yml` mais non listé ci-dessus au tableau
-pivot est un **stub valide** (`status: stub` en frontmatter, snippet déjà
-correctement câblé pour les pages schéma) prêt à être complété. Ordre
-suggéré, du plus référencé (donc le plus utile à finaliser en premier) au
-moins référencé — calculable à tout moment avec :
+**Image Docker du Nœud** :
 
 ```bash
-python3 - <<'PY'
-import yaml, collections
-pages = yaml.safe_load(open("manifest.yml"))["pages"]
-backlinks = collections.Counter()
-for p in pages:
-    for r in p.get("refs", []):
-        backlinks[r] += 1
-for pid, n in backlinks.most_common(15):
-    print(f"{n:3d}  {pid}")
-PY
+docker build -f impl/node/Dockerfile -t s3m-node impl
 ```
 
-## Ajouter une nouvelle page
+Sans la feature `vdf`, le code compile sans dépendance C++, mais le Nœud ne peut pas calculer sa preuve
+d'identité : réservez ce mode aux tests.
 
-1. Ajouter une entrée dans `manifest.yml` (id, kind, path, section, refs).
-2. `python3 scripts/scaffold.py` — crée le stub.
-3. Rédiger le stub (pour un schéma : ajouter/modifier la table dans le
-   `.fbs` correspondant, jamais dans le `.md`).
-4. `mkdocs build --strict` — échoue si un `id` référencé n'existe pas.
+### Premier lancement
+
+Utilisez `--net testnet` pour vos essais : ce réseau est séparé du réseau principal (`mainnet`, par
+défaut).
+
+1. **Démarrer un Nœud** (exemple Linux ; sous Windows, `s3m-node.exe` prend les mêmes arguments) :
+
+   ```bash
+   impl/target/release/s3m-node --net testnet init ~/s3m-noeud
+   impl/target/release/s3m-node --net testnet --lang fr ~/s3m-noeud/node.json
+   ```
+
+   Ouvrez l'URL affichée dans la console. Elle contient un jeton d'accès : ne la partagez pas.
+   → [Installer avec le binaire](docs/PRESENTATION.md#installer-avec-le-binaire) ou
+   [avec Docker](docs/PRESENTATION.md#installer-avec-docker-hôte-linux)
+
+2. **Créer son identité, puis ajouter un disque**.
+   → [Premier lancement](docs/PRESENTATION.md#premier-lancement--une-identité-temporaire),
+   [Ajouter un disque](docs/PRESENTATION.md#ajouter-un-disque)
+
+3. **Ouvrir le Nœud aux inscriptions** : le rattachement automatique est désactivé par défaut.
+   → [Accueillir des utilisateurs](docs/PRESENTATION.md#accueillir-des-utilisateurs-à-commencer-par-vous)
+
+4. **Lancer un Connecteur**. Sous Windows, `S3m.exe --net testnet` ouvre un assistant. Ailleurs, en ligne
+   de commande :
+
+   ```bash
+   impl/target/release/s3m-connector --net testnet init ~/s3m-connecteur
+   # Compléter connector.json (ci-dessous), puis :
+   impl/target/release/s3m-connector --net testnet --lang fr ~/s3m-connecteur/connector.json
+   ```
+
+   Dans `connector.json`, renseignez `node.addr` et `node.node_id` (« Adresse du nœud » et « Identifiant du
+   Nœud », sur l'accueil du Nœud), et mettez `"access": "web"` hors de Windows.
+
+   → [Lancer S3m.exe](docs/PRESENTATION.md#lancer-s3mexe),
+   [Rattachement au Nœud](docs/PRESENTATION.md#rattachement-au-nœud)
+
+Un Nœud seul garde vos fichiers, mais ne les disperse pas : il lui faut des partenaires. En cas de
+blocage : [Dépannage](docs/PRESENTATION.md#annexe-e) et
+[Être joignable depuis Internet](docs/PRESENTATION.md#être-joignable-depuis-internet).
+
+### Tester
+
+```bash
+(cd impl/core && cargo test && cargo clippy -- -D warnings)   # de même dans protocol, node, connector
+bash impl/docker-test.sh                                      # impl/core avec la preuve VDF, sous Docker
+```
+
+Essais de bout en bout : [`INTEGRATION_TEST_MANIFEST.md`](INTEGRATION_TEST_MANIFEST.md). Couverture :
+[`impl/CAHIER_DE_TESTS.md`](impl/CAHIER_DE_TESTS.md).
+
+### Contribuer
+
+Lisez d'abord [`AGENTS.md`](AGENTS.md) : périmètre d'une tâche, ordre d'implémentation
+([`impl/layers.yml`](impl/layers.yml)), définition de « terminé ». L'avancement est dans
+[`impl/status.yml`](impl/status.yml). Une ambiguïté de la spécification se signale dans
+[`impl/SPEC_GAPS.md`](impl/SPEC_GAPS.md), sans improviser.
+
+## Documentation
+
+La spécification suit une règle : **un fait n'est écrit qu'à un seul endroit**. Son organisation est
+décrite dans [`docs/index.md`](docs/index.md).
+
+```bash
+python -m venv .venv
+.venv/bin/pip install -r requirements.txt        # Windows : .venv\Scripts\pip
+.venv/bin/mkdocs serve                           # http://127.0.0.1:8000
+.venv/bin/mkdocs build --strict                  # à garder vert
+```
+
+> **Sécurité** : si un message pousse à installer le paquet `properdocs` pendant la construction, ne le
+> faites pas. Il a été relevé dans un environnement de build de ce projet et jugé malveillant.
+> Reconstruisez l'environnement depuis `requirements.txt`.
+
+### Conventions
+
+- **Structures de données** : modifiez les `.fbs` de `schemas/`, jamais les tableaux des pages, qui en
+  sont générés. Une table FlatBuffers = une page.
+- **Plan et liens** : [`manifest.yml`](manifest.yml) porte l'identifiant, le chemin et les références de
+  chaque page. Les sections « Référencé par » sont calculées à la construction.
+- **Tests liés** : le champ `verified_by` de `manifest.yml` cite les tests qui couvrent la page.
+- **Document consolidé** : `ST-S3M-2026-V3.md` est généré, ne le modifiez pas.
+
+Pour ajouter une page : une entrée dans `manifest.yml`, `python scripts/scaffold.py` pour créer le
+gabarit, la rédaction, puis `mkdocs build --strict`.
+
+### Fichiers pivots
+
+À prendre comme modèles :
+
+| Page | Modèle pour |
+|---|---|
+| [`DispersalManifest`](docs/02-schemas/dispersal/DispersalManifest.md) | Un schéma riche, avec diagramme |
+| [`Partner`](docs/02-schemas/dispersal/Partner.md) | Un schéma minimal |
+| [`k-attach`](docs/03-crypto/k-attach.md) | Une page de cryptographie |
+| [`dispersion-transactionnelle`](docs/04-protocols/dispersion-transactionnelle.md) | Un protocole, étape par étape |
+| [`reference-consolidee`](docs/06-procedures-secours/reference-consolidee.md) | Une page de liens, sans redite |
