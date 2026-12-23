@@ -107,8 +107,8 @@ fichiers `boot_mainnet.rs` et `boot_testnet.rs`) :
 
 | Réseau | Nœud d'amorçage |
 |---|---|
-| mainnet | `/ip4/82.236.27.159/tcp/24500/p2p/12D3KooWR7WEoLMhreDWAf4KSnZuY2BYYYNeSH69Xpb4vLBAHH8d` |
-| testnet | `/ip4/82.236.27.159/tcp/20885/p2p/12D3KooWCtudj9sVgBHZg3hgxh3qvAnEKojWLurU87ELeMBANL4Q` |
+| mainnet | `/ip4/82.236.27.159/tcp/24500/p2p/12D3KooWEZBK2i3RmuB4RnbVxz6mHYVNcXNjMVDdavUqSpbxVY8D` |
+| testnet | `/ip4/82.236.27.159/tcp/20885/p2p/12D3KooWT2HJdHinj8k6yQb4k62tTmCGErYCv79WYfmCF9srEpWN` |
 
 Les adresses `bootstrap` de la configuration s'ajoutent à la liste du
 réseau ; leur usage suit [`network.bootstrap`](bootstrap.md#amorcage-noeud).
