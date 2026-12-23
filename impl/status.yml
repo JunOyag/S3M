@@ -273,6 +273,7 @@ entries:
     status: in_progress
     owner: claude-code
     tests:
+      - alerts::every_alert_is_sent_in_the_language_of_the_node
       - schedule::a_suspended_job_is_not_late
       - schedule::a_running_outside_job_is_not_late
       - schedule::an_idle_pass_keeps_the_last_result

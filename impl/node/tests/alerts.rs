@@ -49,13 +49,57 @@ fn the_webhook_receives_the_alert_as_json() {
         webhook: Some(format!("http://127.0.0.1:{port}/hook")),
         ..Default::default()
     };
-    assert!(dispatch(&cfg, "nœud-1", "Volume 3 introuvable", "Rebranchez le disque").is_empty());
+    // JSON lu par des logiciels tiers : toujours en anglais, même si le Nœud
+    // est dans une autre langue — `deploiement.packaging#alertes`.
+    s3m_protocol::i18n::set_ui_lang(s3m_protocol::i18n::Lang::Ko);
+    assert!(dispatch(&cfg, "nœud-1", "Alerte d'essai", "Les alertes de ce Nœud vous parviennent.").is_empty());
     let req = server.join().unwrap();
     assert!(req.starts_with("POST /hook"), "{req}");
     let body: serde_json::Value = serde_json::from_str(req.split("\r\n\r\n").nth(1).unwrap()).unwrap();
-    assert_eq!(body["alert"], "Volume 3 introuvable");
+    // Clés en anglais, et aucune autre.
+    let keys: std::collections::BTreeSet<&str> = body.as_object().unwrap().keys().map(String::as_str).collect();
+    assert_eq!(keys, ["alert", "detail", "node"].into());
+    assert_eq!(body["alert"], "Test alert");
     assert_eq!(body["node"], "nœud-1");
-    assert_eq!(body["detail"], "Rebranchez le disque");
+    assert_eq!(body["detail"], "This Node's alerts reach you.");
+}
+
+/// Toutes les alertes du Nœud sortent dans la langue demandée : aucun texte
+/// français en anglais ni en coréen, texte d'origine en français.
+#[test]
+fn every_alert_is_sent_in_the_language_of_the_node() {
+    use s3m_node::{FaultKind::*, VolumeFault};
+    use s3m_protocol::i18n::{french_leftovers, Lang};
+    let label = s3m_node::node2fa::label("volume_apply");
+    let mut all: Vec<(String, String)> = [
+        ("Alerte d'essai", "Les alertes de ce Nœud vous parviennent.".to_string()),
+        ("Maintenance du stockage", "Une partie du stockage a été perdue ou altérée : le Nœud reconstruit les fichiers depuis le réseau (tableau de bord, vue d'ensemble).".into()),
+        ("Sauvegarde de l'état impossible", "Depuis 12 min, l'état de dispersion ne peut plus être enregistré dans la base du stockage : disk full\nUne copie de secours est écrite dans dispersal.json : le Nœud repartira de son état exact.\nVérifiez la place libre et l'état du disque du Nœud.".into()),
+        ("Base du stockage corrompue", "Le contrôle quotidien a trouvé la base du stockage corrompue : malformed\nL'état de dispersion est gardé dans dispersal.json ; au redémarrage, la base est mise de côté et l'index reconstruit depuis les volumes.\nLe Nœud redémarre automatiquement.".into()),
+        ("Action critique en attente", format!("Une action critique a été demandée sur le tableau de bord de votre Nœud sans code 2FA : {label}. Elle sera exécutée dans 72 h. Si ce n'est pas vous, annulez-la (tableau de bord, « Opérations critiques en attente ») et activez le 2FA du Nœud.")),
+    ]
+    .map(|(t, x)| (t.to_string(), x))
+    .to_vec();
+    for kind in [Unreachable, Read, Write, Corrupted, Permission, Full] {
+        let f = VolumeFault { volume_id: 3, mount_path: "/mnt/x".into(), kind, error: "os error 5".into(), count: 1, first_at: 1, last_at: 1 };
+        all.push((f.title(), format!("{}\n{}", f.error, f.advice())));
+    }
+    for reason in ["heure antérieure au dernier arrêt", "Nœud arrêté longtemps", "heure avancée brusquement", "heure reculée brusquement"] {
+        let f = s3m_node::clock_guard::Freeze { at: 1, jump_s: 200_000, reason: reason.into() };
+        all.push(("Horloge à vérifier".into(), s3m_node::clock_guard::describe(&f)));
+    }
+    for (title, text) in &all {
+        let body = webhook_body("n", title, text);
+        assert!(french_leftovers(&body).is_empty(), "{body}");
+        assert!(!body["detail"].as_str().unwrap().contains('\n'));
+        assert_eq!(localized(title, text, Lang::Fr), (title.clone(), text.clone()));
+        for lang in [Lang::En, Lang::Ko] {
+            let (t, x) = localized(title, text, lang);
+            assert_ne!(&t, title, "{lang:?}");
+            let left = french_leftovers(&serde_json::json!([t, x]));
+            assert!(left.is_empty(), "{lang:?} : {left:?}");
+        }
+    }
 }
 
 #[test]

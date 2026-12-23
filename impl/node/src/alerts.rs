@@ -8,6 +8,8 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
+use s3m_protocol::i18n::{localize, ui_lang, Lang};
+
 /// Canaux d'alerte (configuration du Nœud).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AlertConfig {
@@ -67,11 +69,29 @@ pub fn new_alerts(current: &[Alert], sent: &mut BTreeMap<String, u64>, now: u64)
     out
 }
 
+/// Titre et texte d'une alerte dans la langue `lang`
+/// (`deploiement.packaging#langues`). Un texte composé a une phrase du
+/// catalogue par ligne : chaque ligne est traduite séparément.
+pub fn localized(title: &str, text: &str, lang: Lang) -> (String, String) {
+    let text: Vec<String> = text.lines().map(|l| localize(l, lang)).collect();
+    (localize(title, lang), text.join("\n"))
+}
+
+/// JSON du webhook : clés et valeurs en anglais, quelle que soit la langue du
+/// Nœud ; seul `node` (nom donné au Nœud) reste tel quel.
+pub fn webhook_body(node: &str, title: &str, text: &str) -> serde_json::Value {
+    let (title, text) = localized(title, text, Lang::En);
+    json!({ "node": node, "alert": title, "detail": text.replace('\n', " ") })
+}
+
 /// Envoie une alerte sur tous les canaux configurés ; rend les erreurs.
+/// Fenêtre et courriel sont dans la langue du Nœud (`--lang`, anglais par
+/// défaut) ; le JSON du webhook est toujours en anglais, clés et valeurs,
+/// pour rester stable et exploitable par des logiciels tiers.
 pub fn dispatch(cfg: &AlertConfig, node: &str, title: &str, text: &str) -> Vec<String> {
     let mut errors = Vec::new();
     if let Some(url) = cfg.webhook.as_deref().filter(|u| !u.trim().is_empty()) {
-        let body = json!({ "node": node, "alert": title, "detail": text });
+        let body = webhook_body(node, title, text);
         if let Err(e) = ureq::post(url.trim())
             .timeout(std::time::Duration::from_secs(10))
             .set("Content-Type", "application/json")
@@ -80,11 +100,12 @@ pub fn dispatch(cfg: &AlertConfig, node: &str, title: &str, text: &str) -> Vec<S
             errors.push(format!("webhook : {e}"));
         }
     }
+    let (title, text) = localized(title, text, ui_lang());
     if let (Some(server), Some(to)) = (
         cfg.smtp_server.as_deref().filter(|s| !s.trim().is_empty()),
         cfg.email_to.as_deref().filter(|s| !s.trim().is_empty()),
     ) {
-        if let Err(e) = send_mail(cfg, server, to, &format!("[S3m] {node} : {title}"), text) {
+        if let Err(e) = send_mail(cfg, server, to, &format!("[S3m] {node} : {title}"), &text) {
             errors.push(format!("courriel : {e}"));
         }
     }
@@ -151,5 +172,5 @@ fn popup(title: &str, text: &str) {
 
 #[cfg(not(windows))]
 fn popup(title: &str, text: &str) {
-    eprintln!("{}: {}", s3m_protocol::i18n::tr(title), s3m_protocol::i18n::tr(text));
+    eprintln!("{title}: {text}");
 }
