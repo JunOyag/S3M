@@ -123,9 +123,12 @@ de la machine du Nœud (Windows, activée par défaut), appel HTTP POST
 `{"node", "alert", "detail"}` (webhook), courriel (serveur SMTP, STARTTLS
 ou TLS, destinataires séparés par des virgules). Un envoi en échec est
 noté au journal ; « Envoyer une alerte d'essai » vérifie les canaux.
-Titre et texte, alerte d'essai comprise, sortent sur tous les canaux dans la
-langue du Nœud ([`--lang`](#langue-console), anglais par défaut), et non dans
-celle choisie dans un navigateur (précisé le 2026-12-23).
+Dans la fenêtre et le courriel, titre et texte, alerte d'essai comprise, sont
+dans la langue du Nœud ([`--lang`](#langue-console), anglais par défaut), et
+non dans celle choisie dans un navigateur. Le JSON du webhook est
+**toujours en anglais**, clés (`node`, `alert`, `detail`) et valeurs, quelle
+que soit la langue du Nœud, pour rester stable et exploitable par des
+logiciels tiers ; seul le nom du Nœud reste tel quel (précisé le 2026-12-23).
 
 ## Dashboards : écrans et menu {: #ecrans }
 

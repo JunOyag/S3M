@@ -49,12 +49,16 @@ fn the_webhook_receives_the_alert_as_json() {
         webhook: Some(format!("http://127.0.0.1:{port}/hook")),
         ..Default::default()
     };
-    // Alerte d'essai, dans la langue du Nœud : anglais par défaut
-    // (`deploiement.packaging#langues`).
+    // JSON lu par des logiciels tiers : toujours en anglais, même si le Nœud
+    // est dans une autre langue — `deploiement.packaging#alertes`.
+    s3m_protocol::i18n::set_ui_lang(s3m_protocol::i18n::Lang::Ko);
     assert!(dispatch(&cfg, "nœud-1", "Alerte d'essai", "Les alertes de ce Nœud vous parviennent.").is_empty());
     let req = server.join().unwrap();
     assert!(req.starts_with("POST /hook"), "{req}");
     let body: serde_json::Value = serde_json::from_str(req.split("\r\n\r\n").nth(1).unwrap()).unwrap();
+    // Clés en anglais, et aucune autre.
+    let keys: std::collections::BTreeSet<&str> = body.as_object().unwrap().keys().map(String::as_str).collect();
+    assert_eq!(keys, ["alert", "detail", "node"].into());
     assert_eq!(body["alert"], "Test alert");
     assert_eq!(body["node"], "nœud-1");
     assert_eq!(body["detail"], "This Node's alerts reach you.");
@@ -85,6 +89,9 @@ fn every_alert_is_sent_in_the_language_of_the_node() {
         all.push(("Horloge à vérifier".into(), s3m_node::clock_guard::describe(&f)));
     }
     for (title, text) in &all {
+        let body = webhook_body("n", title, text);
+        assert!(french_leftovers(&body).is_empty(), "{body}");
+        assert!(!body["detail"].as_str().unwrap().contains('\n'));
         assert_eq!(localized(title, text, Lang::Fr), (title.clone(), text.clone()));
         for lang in [Lang::En, Lang::Ko] {
             let (t, x) = localized(title, text, lang);

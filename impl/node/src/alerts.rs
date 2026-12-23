@@ -77,14 +77,21 @@ pub fn localized(title: &str, text: &str, lang: Lang) -> (String, String) {
     (localize(title, lang), text.join("\n"))
 }
 
-/// Envoie une alerte, dans la langue du Nœud (`--lang`, anglais par défaut),
-/// sur tous les canaux configurés ; rend les erreurs.
+/// JSON du webhook : clés et valeurs en anglais, quelle que soit la langue du
+/// Nœud ; seul `node` (nom donné au Nœud) reste tel quel.
+pub fn webhook_body(node: &str, title: &str, text: &str) -> serde_json::Value {
+    let (title, text) = localized(title, text, Lang::En);
+    json!({ "node": node, "alert": title, "detail": text.replace('\n', " ") })
+}
+
+/// Envoie une alerte sur tous les canaux configurés ; rend les erreurs.
+/// Fenêtre et courriel sont dans la langue du Nœud (`--lang`, anglais par
+/// défaut) ; le JSON du webhook est toujours en anglais, clés et valeurs,
+/// pour rester stable et exploitable par des logiciels tiers.
 pub fn dispatch(cfg: &AlertConfig, node: &str, title: &str, text: &str) -> Vec<String> {
-    let (title, text) = localized(title, text, ui_lang());
-    let (title, text) = (title.as_str(), text.as_str());
     let mut errors = Vec::new();
     if let Some(url) = cfg.webhook.as_deref().filter(|u| !u.trim().is_empty()) {
-        let body = json!({ "node": node, "alert": title, "detail": text });
+        let body = webhook_body(node, title, text);
         if let Err(e) = ureq::post(url.trim())
             .timeout(std::time::Duration::from_secs(10))
             .set("Content-Type", "application/json")
@@ -93,11 +100,12 @@ pub fn dispatch(cfg: &AlertConfig, node: &str, title: &str, text: &str) -> Vec<S
             errors.push(format!("webhook : {e}"));
         }
     }
+    let (title, text) = localized(title, text, ui_lang());
     if let (Some(server), Some(to)) = (
         cfg.smtp_server.as_deref().filter(|s| !s.trim().is_empty()),
         cfg.email_to.as_deref().filter(|s| !s.trim().is_empty()),
     ) {
-        if let Err(e) = send_mail(cfg, server, to, &format!("[S3m] {node} : {title}"), text) {
+        if let Err(e) = send_mail(cfg, server, to, &format!("[S3m] {node} : {title}"), &text) {
             errors.push(format!("courriel : {e}"));
         }
     }
