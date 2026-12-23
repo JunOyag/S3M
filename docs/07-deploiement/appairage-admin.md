@@ -126,6 +126,14 @@ redérive de la clé qu'il détient déjà.
   (`admin_totp_serial` de `node.json`) et ferme toutes les sessions.
   L'affichage du QR code 2FA et sa régénération ne sont possibles que
   depuis le dashboard local, jamais par le canal distant.
+- **Redémarrage** (décision du 2026-12-23) : par le canal distant,
+  « Redémarrer le Nœud » (`restart_node`) exige un **nouveau** code TOTP,
+  même session ouverte ; celui de la connexion a déjà servi. Le code est
+  obligatoire : sans lui, l'action est refusée, jamais différée de 72 h
+  comme les [actions critiques](packaging.md#2fa-noeud). Les codes faux
+  comptent avec ceux de la connexion ([essais limités](#canal)) ; une saisie
+  qui ne peut pas être un code ne compte pas. Le dashboard local du Nœud ne
+  demande pas de code.
 - Le Connecteur joint le `PeerId` **déjà connu** de son Nœud (sa
   configuration) : le Nœud est authentifié par libp2p avant tout envoi du
   code TOTP. L'adresse par défaut reprend l'IP du Nœud et le port 4003.
@@ -138,6 +146,7 @@ redérive de la clé qu'il détient déjà.
 | Écoute du code d'appairage | jamais transmis (SPAKE2) |
 | Faux Nœud « à configurer » | `mac_nœud` invérifiable sans le code |
 | Vol d'un code TOTP en transit | Noise vers le `PeerId` attendu ; pas à usage unique |
+| Session distante laissée ouverte, redémarrage du Nœud | nouveau code TOTP exigé |
 | Téléphone 2FA perdu | régénération locale (numéro de série) |
 | Phrase de récupération compromise | hors périmètre : 2FA compromis aussi ([`securite.incidents-compromissions`](../05-securite/incidents-compromissions.md)) |
 
