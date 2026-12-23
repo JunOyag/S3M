@@ -110,6 +110,11 @@ fichiers `boot_mainnet.rs` et `boot_testnet.rs`) :
 | mainnet | `/ip4/82.236.27.159/tcp/24500/p2p/12D3KooWEZBK2i3RmuB4RnbVxz6mHYVNcXNjMVDdavUqSpbxVY8D` |
 | testnet | `/ip4/82.236.27.159/tcp/20885/p2p/12D3KooWT2HJdHinj8k6yQb4k62tTmCGErYCv79WYfmCF9srEpWN` |
 
+Une entrée de ces listes peut porter un nom
+([`/dns4/…`](bootstrap.md#noms), ajout du 2026-12-23). Un Nœud d'amorçage
+nommé garde aussi une entrée `/ip4` de même `PeerId`, en secours d'une panne
+DNS ou de la perte du nom. Aucun nom n'est inscrit à ce jour.
+
 Les adresses `bootstrap` de la configuration s'ajoutent à la liste du
 réseau ; leur usage suit [`network.bootstrap`](bootstrap.md#amorcage-noeud).
 Côté Nœud, `trusted_bootstrap: false` dans `node.json` retire la liste de
@@ -145,6 +150,8 @@ affiché dans les tableaux de bord (« Réseau »).
 5. Bloc chiffré sur l'autre réseau : indéchiffrable.
 6. Données d'un réseau, programme lancé sur l'autre : refus de démarrer.
 7. Sans `--net` : mainnet.
+8. Listes du code : tout Nœud d'amorçage nommé a aussi une entrée `/ip4` de
+   même `PeerId`.
 
 <!-- GENERATED:BACKLINKS:START (ne pas éditer, voir gen_docs.py) -->
 
