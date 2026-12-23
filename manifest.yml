@@ -185,7 +185,7 @@ pages:
     path: 01-network-dht/bootstrap.md
     title: "Amorçage (Bootstrapping) & Résolution"
     section: "§2.2"
-    refs: [network.dht-directory, protocols.write-queue, crypto.identity-derivation, network.reseaux]
+    refs: [network.dht-directory, protocols.write-queue, crypto.identity-derivation, network.reseaux, network.noms-web3]
     verified_by:
       - bootstrap::cold_path_resolves_current_node_from_seed_alone
       - bootstrap::fast_path_adopts_newer_dht_entry_otherwise_keeps_cache
@@ -194,6 +194,14 @@ pages:
       - bootstrap::local_cache_roundtrips_and_rejects_corruption
       - partition::local_entries_are_replaced_by_newer_ones_after_bootstrap
       - lan_setup::a_new_connector_finds_a_temporary_node_of_its_own_network_only
+
+  - id: network.noms-web3
+    kind: narrative
+    path: 01-network-dht/noms-web3.md
+    title: "Noms web3 (ENS) des Nœuds d'amorçage"
+    section: "§2.2"
+    refs: [network.bootstrap, network.reseaux]
+    verified_by: []
 
   # ------------------------------------------------------ schemas: network.*
   - id: network.DhtEnvelope

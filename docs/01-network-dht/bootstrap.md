@@ -127,6 +127,9 @@ partie : un Nœud déplacé se retrouve par l'annuaire. Pas de `/dns6` ni de
   `/ip4`.
 - Un échec n'empêche jamais le démarrage : une ligne au journal, puis l'essai
   suivant.
+- Un nom en `.eth` ne passe pas par le DNS : voir
+  [`network.noms-web3`](noms-web3.md). Tant que cet id n'est pas implémenté,
+  il est ignoré, avec une ligne au journal.
 
 **Sécurité** : `PeerId` obligatoire ; une adresse nommée sans `PeerId` est
 refusée. Il est vérifié à la connexion : un DNS détourné peut empêcher de
