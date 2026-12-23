@@ -8,6 +8,7 @@ pub mod app_lang;
 pub mod audit;
 pub mod block_cache;
 pub mod admin_client;
+pub mod boot_names;
 pub mod bootstrap;
 pub mod channel;
 #[cfg(all(windows, feature = "folder"))]

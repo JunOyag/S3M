@@ -96,13 +96,18 @@ pub async fn client(entry: Vec<Multiaddr>) -> Result<DhtClient, String> {
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |d| d.as_secs())
     });
-    DhtClient::start(DhtClientConfig {
-        bootstrap: entry,
+    // Noms (`network.bootstrap#noms`) : résolus avant de rendre le client,
+    // ses requêtes n'étant pas reprises.
+    let boot = s3m_protocol::boot_names::split(&entry.iter().map(|a| a.to_string()).collect::<Vec<_>>());
+    let c = DhtClient::start_without_peers(DhtClientConfig {
+        bootstrap: boot.direct.iter().filter_map(|a| a.parse().ok()).collect(),
         vdf: chiavdf_verifier(),
         clock,
     })
     .await
-    .map_err(|e| e.to_string())
+    .map_err(|e| e.to_string())?;
+    crate::boot_names::resolve_once(&c, &boot.names, crate::boot_names::system_resolver(), false).await;
+    Ok(c)
 }
 
 /// Adresse de `node_id` d'après son entrée dans l'annuaire, cherchée de
