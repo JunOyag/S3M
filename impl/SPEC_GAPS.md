@@ -28,10 +28,10 @@ Arbitré et fait le 2026-12-17 : **`protocols.migration-noeud` —
 Changement de Nœud sans aucune donnée récupérable** (spec, Nœud et
 Connecteur ; scénario de bout en bout 5/5).
 
-Encore ouvertes :
+Arbitré et fait le 2026-12-23 : **`network.reseaux` — PeerId du Nœud
+d'amorçage testnet** (`PeerId` mainnet fourni, testnet confirmé).
 
-1. **`network.reseaux` — PeerId du Nœud d'amorçage testnet** : `PeerId`
-   mainnet encore à fournir (fourni plus tard par l'utilisateur, 2026-12-16).
+Encore ouvertes : aucune.
 
 Format d'entrée :
 
@@ -835,6 +835,27 @@ testnet), inscrit dans `boot_testnet.rs`. Mainnet : `PeerId` encore à fournir
 (l'ancien `12D3KooWR7WE…` date d'avant le marquage des réseaux).
 **Mise à jour** (utilisateur, 2026-12-16) : le `PeerId` mainnet sera fourni
 plus tard.
+**Mise à jour** (2026-12-23) : le `PeerId` testnet a changé le 2026-12-11
+(`1abfcf9`) : `12D3KooWT2HJdHinj8k6yQb4k62tTmCGErYCv79WYfmCF9srEpWN`. La page
+`network.reseaux`, restée sur l'ancien, est alignée sur `boot_testnet.rs`.
+**Résolution** (utilisateur, 2026-12-23) : mainnet —
+`12D3KooWEZBK2i3RmuB4RnbVxz6mHYVNcXNjMVDdavUqSpbxVY8D`, inscrit dans
+`boot_mainnet.rs` et dans la page ; testnet confirmé.
+
+## network.bootstrap / network.noms-web3 — Nœuds d'amorçage désignés par un nom
+
+**Constat** (2026-12-23) : les adresses d'amorçage sont des IP inscrites dans
+le code ; changer d'hébergeur impose une nouvelle version des exécutables.
+
+**Arbitrage** (utilisateur, 2026-12-23) : deux lots. (1) `/dns4/…`, pour
+l'amorçage seulement, résolu par S3m et non par libp2p, entrée `/ip4` gardée
+en secours (`network.bootstrap#noms`, `network.reseaux#amorcage`). (2) Noms
+ENS en dernier recours (`network.noms-web3`), à coder une fois le premier lot
+éprouvé.
+
+**Reste à fournir** : le nom à inscrire dans les listes (utilisateur) ; au
+lot 2, les serveurs RPC par défaut. Non bloquant : sans nom, les listes
+restent inchangées.
 
 ## network.reseaux — Protocoles libp2p standard sur QUIC
 
