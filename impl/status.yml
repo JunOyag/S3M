@@ -1704,12 +1704,6 @@ entries:
       change d'adresse. Non couverts par un test automatique : interrogation
       UPnP réelle de la box ; déclaration de fournisseur par la boucle de
       publication du démon (testée au niveau de DhtNode::provide).
-  network.noms-web3:
-    kind: narrative
-    status: not_started
-    owner: null
-    tests: []
-    notes: ""
   network.reseaux:
     kind: narrative
     status: done

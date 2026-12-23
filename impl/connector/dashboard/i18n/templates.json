@@ -82,7 +82,7 @@
 ["errors.bad_address", "adresse invalide : {e}", "invalid address: {e}", "잘못된 주소: {e}"],
 ["bootstrap.name_invalid", "adresse nommée invalide : {a} (forme attendue : /dns4/<nom>/tcp/<port>/p2p/<PeerId>)", "invalid named address: {a} (expected form: /dns4/<name>/tcp/<port>/p2p/<PeerId>)", "잘못된 이름 주소: {a}(올바른 형식: /dns4/<이름>/tcp/<포트>/p2p/<PeerId>)"],
 ["bootstrap.name_without_peer", "adresse nommée sans PeerId valide : {a}", "named address without a valid PeerId: {a}", "유효한 PeerId가 없는 이름 주소: {a}"],
-["bootstrap.web3_unsupported", "nom web3 pas encore pris en charge, ignoré : {a}", "web3 name not supported yet, ignored: {a}", "아직 지원되지 않는 web3 이름, 무시됨: {a}"],
+["bootstrap.web3_unsupported", "nom web3 non pris en charge, ignoré : {a}", "web3 name not supported, ignored: {a}", "지원되지 않는 web3 이름, 무시됨: {a}"],
 ["bootstrap.name_unresolved", "Nœud d'amorçage {host} non résolu : {e}", "bootstrap Node {host} not resolved: {e}", "부트스트랩 노드 {host} 확인 실패: {e}"],
 ["alerts.webhook_error", "webhook : {e}", "webhook: {e}", "웹훅: {e}"],
 ["alerts.mail_error", "courriel : {e}", "e-mail: {e}", "이메일: {e}"],

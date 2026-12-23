@@ -857,7 +857,9 @@ ENS en dernier recours (`network.noms-web3`), à coder une fois le premier lot
 réseaux. Il suit la Freebox : un bootstrap hébergé ailleurs demandera un autre
 nom.
 
-**Reste à fournir** : au lot 2, les serveurs RPC par défaut. Non bloquant.
+**Abandon du lot 2** (utilisateur, 2026-12-23) : les noms web3 (ENS) ne
+seront pas implémentés. Id `network.noms-web3` retiré (page, `manifest.yml`,
+`layers.yml`, `status.yml`) ; un nom en `.eth` reste ignoré.
 
 ## network.reseaux — Protocoles libp2p standard sur QUIC
 
