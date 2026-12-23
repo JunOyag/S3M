@@ -9,7 +9,7 @@ verified_by: []
 
 # Packaging & Interface
 
-Deux applications Web locales distinctes (`http://127.0.0.1:<port>`) — l'une
+Deux applications Web locales distinctes (`http://localhost:<port>`) — l'une
 pour le **Nœud**, l'autre pour le **Connecteur**. Chacune est un ensemble de
 fichiers web statiques **servis par le binaire lui-même**, qui dialogue avec
 le moteur par l'[API locale](#api-locale) ci-dessous.
@@ -130,6 +130,11 @@ non dans celle choisie dans un navigateur. Le JSON du webhook est
 que soit la langue du Nœud, pour rester stable et exploitable par des
 logiciels tiers ; seul le nom du Nœud reste tel quel (précisé le 2026-12-23).
 
+Ajouts du 2026-12-23 : les réglages d'alerte sont
+[chiffrés sur le disque](configuration-noeud.md#disque), et les mêmes canaux
+portent les [seuils d'alerte](monitoring.md#seuils) du processeur, de la
+mémoire et des disques.
+
 ## Dashboards : écrans et menu {: #ecrans }
 
 ### Saisies et présentation {: #durees }
@@ -220,8 +225,8 @@ dans le navigateur. En mode simple, seules les sections citées par chaque
 jamais en mode expert.
 
 **Nœud** (révision du 2026-12-14) : le mode simple est le mode expert moins
-quelques écrans (marqués `expert`) : Protection, Connexion, Planification
-(ajout du 2026-12-22), Journal et Diagnostic. Les écrans
+quelques écrans (marqués `expert`) : Protection, Connexion, Monitoring (ajout du
+2026-12-23), Planification (ajout du 2026-12-22), Journal et Diagnostic. Les écrans
 communs ont le même contenu et le même ordre dans les deux modes. Sur
 l'accueil, une carte qui mène à un écran masqué l'est aussi.
 
@@ -967,7 +972,18 @@ Chaque dashboard dialogue avec son moteur par une **API locale** (HTTP et
 WebSocket). Les mêmes protections s'appliquent au Nœud et au Connecteur
 (arbitrage du 2026-11-19) :
 
-- **Liaison** : uniquement `127.0.0.1`, sur un port connu du processus.
+- **Adresse** (révisée le 2026-12-23) : `http://localhost:<port>`, et non plus
+  `http://127.0.0.1:<port>`. WebAuthn refuse les adresses IP : sans ce nom, pas
+  de [clé de sécurité](../05-securite/mfa.md).
+- **Liaison** : uniquement les adresses de bouclage `127.0.0.1` **et** `::1`,
+  sur le même port. `localhost` peut désigner l'une ou l'autre : en laisser une
+  libre permettrait à un autre programme de se faire passer pour le tableau de
+  bord. Si le port est pris sur l'une des deux, le moteur le traite comme pris.
+  Machine sans IPv6 : `127.0.0.1` seule.
+- **Ancienne adresse** : une page demandée sous `127.0.0.1:<port>` est redirigée
+  vers `localhost`, fragment compris ; l'API n'y répond pas. Le jeton retenu par
+  le navigateur est propre à l'ancienne adresse : il faut rouvrir une fois le
+  tableau de bord depuis S3m ou l'URL de la console.
 - **Jeton** : un secret aléatoire de **256 bits**, jamais écrit dans l'URL
   de requête, transmis dans l'en-tête `Authorization: Bearer`. Comparaison
   à temps constant. Arbitrage du 2026-11-21 (favoris) : le jeton et le port
@@ -980,13 +996,13 @@ WebSocket). Les mêmes protections s'appliquent au Nœud et au Connecteur
   est placé dans le **fragment d'URL** (`#…`), qui n'est jamais envoyé au
   serveur, ni journalisé, ni transmis dans `Referer`. La page le retient
   dans le stockage local du navigateur, propre à cette adresse, et le
-  retire de la barre d'adresse : l'adresse nue (`http://127.0.0.1:<port>/`)
+  retire de la barre d'adresse : l'adresse nue (`http://localhost:<port>/`)
   peut être mise en favori.
 - **`Origin`** : toute requête qui en porte un est rejetée si elle ne
   correspond pas exactement à l'origine du dashboard servi par le binaire.
   Aucun en-tête CORS permissif.
-- **`Host`** : limité à l'adresse et au port effectivement liés (protection
-  contre le rebond DNS).
+- **`Host`** : exactement `localhost:<port>` (protection contre le rebond
+  DNS), sauf pour la redirection ci-dessus.
 - **WebSocket** : les navigateurs ne permettent pas d'ajouter un en-tête
   `Authorization` à l'ouverture d'un WebSocket ; le jeton est envoyé dans le
   **premier message**, la connexion étant fermée sans lui. `Origin` et
@@ -995,7 +1011,7 @@ WebSocket). Les mêmes protections s'appliquent au Nœud et au Connecteur
   (précision du 2026-12-09) : actions `explorer_*` de la page
   [Explorateur](#explorateur) (lister, lire et écrire par morceaux de
   512 Kio, créer, déplacer, supprimer, versions, partages). Elles sont
-  soumises aux mêmes protections (adresse `127.0.0.1`, jeton, `Origin`,
+  soumises aux mêmes protections (adresse de bouclage, jeton, `Origin`,
   `Host`) que le reste de l'API ; le lecteur monté et le dossier
   synchronisé restent les autres accès aux données.
 
@@ -1003,6 +1019,9 @@ WebSocket). Les mêmes protections s'appliquent au Nœud et au Connecteur
 
 Ajout du 2026-11-28, même principe que le 2FA des utilisateurs
 ([`securite.incidents-compromissions#2fa`](../05-securite/incidents-compromissions.md#2fa)).
+Depuis le 2026-12-23, l'opérateur peut aussi enregistrer des
+[clés de sécurité](../05-securite/mfa.md#noeud), acceptées partout où un code
+l'est.
 
 - **Activation** : section « 2FA du nœud », sur l'accueil et sur la page
   Administration à distance, dans les deux modes. « Afficher le QR code » demande
@@ -1010,10 +1029,13 @@ Ajout du 2026-11-28, même principe que le 2FA des utilisateurs
   ([preuve de la phrase](../05-securite/incidents-compromissions.md#preuve-phrase),
   aussi avant « régénérer le 2FA »), puis montre
   le secret TOTP de l'administration à distance pendant 2 min ; un code
-  à 6 chiffres le confirme. L'état est gardé dans
-  `data/operations-noeud.json`. Une fois activé, la même section propose
+  à 6 chiffres le confirme. L'état est gardé dans les
+  [secrets chiffrés](configuration-noeud.md#disque) du Nœud (révisé le
+  2026-12-23). Une fois activé, la même section propose
   « Régénérer le 2FA » (téléphone perdu) et « Désactiver » ; régénérer
-  change de série : le 2FA est à réactiver. Ces actions n'apparaissent
+  tire un [nouveau secret](appairage-admin.md#administration) : le 2FA est à
+  réactiver. Le QR code d'un secret confirmé n'est plus jamais réaffiché
+  (révisé le 2026-12-23) : la phrase ne suffit donc pas à le lire. Ces actions n'apparaissent
   nulle part ailleurs (pas de panneau Actions).
 - **Bandeau rouge** tant que le 2FA n'est pas activé, avec les risques
   expliqués simplement.
@@ -1051,7 +1073,7 @@ regroupé).
   | Utilisateurs | Utilisateurs, Messages | les mêmes |
   | Stockage | Disques, Espace de secours, Protection | Disques, Espace de secours |
   | Réseau | Partenaires, Flux et espace, Carte du monde, Géolocalisation, Connexion | tous sauf Connexion |
-  | Système | Administration à distance, Alertes, [Planification](#planification), Journal, Diagnostic | Administration à distance, Alertes |
+  | Système | Administration à distance, Alertes, [Monitoring](monitoring.md), [Planification](#planification), Journal, Diagnostic | Administration à distance, Alertes |
 
   | Connecteur | Onglets (mode expert) | Mode simple |
   |---|---|---|

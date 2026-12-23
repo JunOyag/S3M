@@ -1,0 +1,15 @@
+// ---- SecurityKey.fbs ----
+// Clé de sécurité FIDO2 / WebAuthn enregistrée comme facteur MFA.
+// Source: securite.mfa (fonctionnalité ajoutée le 2026-12-23)
+namespace S3m.Node;
+
+/// Clé de sécurité enregistrée. Ne contient aucun secret : la clé privée ne quitte pas l'authentificateur.
+table SecurityKey {
+  credential_id: [ubyte];     // identifiant WebAuthn, 1 023 o au plus
+  public_key: [ubyte];        // clé publique au format COSE_Key
+  sign_count: uint32;         // dernier compteur de signatures accepté (0 : clé sans compteur)
+  name: string;               // nom donné par l'utilisateur, 64 o au plus
+  added_at: uint64;           // secondes Unix
+}
+
+root_type SecurityKey;

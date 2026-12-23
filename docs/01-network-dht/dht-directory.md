@@ -103,7 +103,7 @@ pour le détail de cette dérivation et son asymétrie d'usage.
 
 | Identité | Champs publiés | Durée de vie |
 |---|---|---|
-| **Node** | IP/port, `timestamp`, preuve VDF, `pub_node_recovery`, `migration_pointer` optionnel, `pub_node_announce` optionnelle, `Encrypt(K_node_self, NodeSnapshotPointer)` | 15 552 000 s, republication toutes les 2 592 000 s |
+| **Node** | IP/port, `timestamp`, preuve VDF, `pub_node_recovery`, `migration_pointer` optionnel, `pub_node_announce` optionnelle, `Encrypt(K_node_self, NodeSnapshotPointer)`, `Encrypt(K_node_config, NodeConfigBackup)` optionnel ([configuration du Nœud](../07-deploiement/configuration-noeud.md#publication)) | 15 552 000 s, republication toutes les 2 592 000 s |
 | **User** | `sig_pub_user`, `timestamp`, preuve VDF, `Encrypt(K_self, UserEntryPlaintext)`. **Pas d'IP/port** : le Connecteur n'accepte aucune connexion entrante | 315 360 000 s |
 | **DispersalManifest** | `sig_pub_dispersal` en clair, `timestamp`, `Encrypt(K_attach, DispersalRootPointer)` | 15 552 000 s, republication toutes les 2 592 000 s |
 | **EmergencyManifest** (par `user_id`, indépendant du Nœud) | `sig_pub_emergency` en clair, `seq`, `timestamp`, `Encrypt(K_emergency_content, EmergencyManifest)` | 15 552 000 s, **ni republication ni suppression** |
@@ -116,7 +116,7 @@ L'`EmergencyManifest` est écrit par n'importe quel Connecteur du même
 réconcilié par n'importe quel Connecteur, intégré mécaniquement par le
 Nœud.
 
-### Blobs chiffrés
+### Blobs chiffrés {: #blobs-chiffres }
 
 Chaque champ `Encrypt(…)` est une trame `nonce (12 o, aléatoire) ‖ chiffré ‖
 tag` sous la clé indiquée ([`crypto.symmetric-suite`](../03-crypto/symmetric-suite.md)).
@@ -128,6 +128,7 @@ valeur 1) :
 | Blob | Clé | Libellé AAD |
 |---|---|---|
 | `NodeSnapshotPointer` | `K_node_self` | `"dht-node-snapshot"` |
+| `NodeConfigBackup` | `K_node_config` | `"dht-node-config"` |
 | `UserEntryPlaintext` | `K_self` | `"dht-user-plaintext"` |
 | `DispersalRootPointer` | `K_attach` | `"dht-dispersal-root"` |
 | `EmergencyManifest` | `K_emergency_content` | `"dht-emergency-manifest"` |

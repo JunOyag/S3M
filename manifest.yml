@@ -261,13 +261,22 @@ pages:
     verified_by:
       - schemas::every_generated_table_builds_and_verifies
 
+  - id: network.NodeConfigBackup
+    kind: schema
+    path: 02-schemas/network/NodeConfigBackup.md
+    title: "NodeConfigBackup"
+    section: "deploiement.configuration-noeud"
+    fbs: "schemas/network/NodeEntry.fbs#NodeConfigBackup"
+    refs: [deploiement.configuration-noeud, network.NodeEntry, node.SecurityKey]
+    verified_by: []
+
   - id: network.NodeEntry
     kind: schema
     path: 02-schemas/network/NodeEntry.md
     title: "NodeEntry"
     section: "§3.9, §3.11"
     fbs: "schemas/network/NodeEntry.fbs#NodeEntry"
-    refs: [network.dht-directory, network.VdfProof, network.SignedMigrationPointer, network.NodeSnapshotPointer]
+    refs: [network.dht-directory, network.VdfProof, network.SignedMigrationPointer, network.NodeSnapshotPointer, network.NodeConfigBackup]
     verified_by:
       - schemas::dht_entries_carry_distinct_file_identifiers
       - schemas::node_entry_roundtrips_with_vdf_proof_and_migration_pointer
@@ -500,6 +509,15 @@ pages:
     refs: [crypto.k-attach]
     verified_by:
       - schemas::every_generated_table_builds_and_verifies
+
+  - id: node.SecurityKey
+    kind: schema
+    path: 02-schemas/node/SecurityKey.md
+    title: "SecurityKey"
+    section: "securite.mfa"
+    fbs: "schemas/node/SecurityKey.fbs#SecurityKey"
+    refs: [securite.mfa]
+    verified_by: []
 
   - id: node.BlacklistedPartner
     kind: schema
@@ -822,7 +840,7 @@ pages:
     path: 03-crypto/k-node-self.md
     title: "K_node_self — Confidentialité de la Cartographie Nœud"
     section: "§3.8"
-    refs: [node.NodeManifest, crypto.identity-derivation]
+    refs: [node.NodeManifest, crypto.identity-derivation, deploiement.configuration-noeud]
     verified_by:
       - k_node_self_vectors::k_node_self_derivation_is_deterministic
       - k_node_self_vectors::k_node_self_differs_per_priv_node
@@ -1381,7 +1399,7 @@ pages:
     path: 05-securite/incidents-compromissions.md
     title: "Gestion des Incidents & Compromissions"
     section: "§5.2"
-    refs: [crypto.master-key-chain, protocols.migration-noeud, protocols.espace-secours, crypto.identity-derivation, protocols.canal-noeud]
+    refs: [crypto.master-key-chain, protocols.migration-noeud, protocols.espace-secours, crypto.identity-derivation, protocols.canal-noeud, securite.mfa]
     verified_by:
       - rotation::a_compromised_phrase_is_replaced_without_losing_files
       - rotation::without_2fa_the_rotation_is_deferred_then_applied
@@ -1413,6 +1431,14 @@ pages:
       - daemon::the_2fa_qr_code_needs_four_words_of_the_node_phrase
       - code_2fa::only_plausible_codes_are_tried
       - phrase_proof::draw_gives_four_distinct_positions_in_range
+
+  - id: securite.mfa
+    kind: narrative
+    path: 05-securite/mfa.md
+    title: "Authentification multifacteur (MFA) et clés de sécurité"
+    section: "§5.2, §7.3"
+    refs: [securite.incidents-compromissions, deploiement.packaging, deploiement.appairage-admin, deploiement.configuration-noeud, protocols.echange-blocs, node.SecurityKey, node.AttachedUser, crypto.symmetric-suite]
+    verified_by: []
 
   - id: securite.blacklist-fraude
     kind: narrative
@@ -1483,7 +1509,7 @@ pages:
     path: 07-deploiement/disaster-recovery.md
     title: "Gestion des Clés (Disaster Recovery)"
     section: "§7.1"
-    refs: [crypto.k-self, crypto.k-node-self, crypto.master-key-chain, protocols.stockage-physique, crypto.identity-derivation]
+    refs: [crypto.k-self, crypto.k-node-self, crypto.master-key-chain, protocols.stockage-physique, crypto.identity-derivation, deploiement.configuration-noeud]
     verified_by:
       - bootstrap::cold_path_resolves_current_node_from_seed_alone
       - migration::new_node_rebuilds_from_parity_and_signs_with_its_own_key
@@ -1512,7 +1538,7 @@ pages:
     path: 07-deploiement/packaging.md
     title: "Packaging & Interface (Dashboards)"
     section: "§7.3"
-    refs: [protocols.write-queue, protocols.espace-secours, securite.blacklist-fraude, protocols.acces-applicatif, protocols.mesures-flux, protocols.partenariat-automatique, protocols.dispersion-transactionnelle, protocols.volatilite-reparation, securite.pos-challenges, securite.integrite-autoreparation]
+    refs: [deploiement.monitoring, deploiement.configuration-noeud, securite.mfa, protocols.write-queue, protocols.espace-secours, securite.blacklist-fraude, protocols.acces-applicatif, protocols.mesures-flux, protocols.partenariat-automatique, protocols.dispersion-transactionnelle, protocols.volatilite-reparation, securite.pos-challenges, securite.integrite-autoreparation]
     verified_by:
       - alerts::every_alert_is_sent_in_the_language_of_the_node
       - schedule::a_suspended_job_is_not_late
@@ -1612,6 +1638,21 @@ pages:
       - identities::each_identity_gets_its_own_synced_folder
       - journal::old_log_lines_are_purged_and_the_retention_is_configurable
 
+  - id: deploiement.configuration-noeud
+    kind: narrative
+    path: 07-deploiement/configuration-noeud.md
+    title: "Configuration du Nœud : secrets chiffrés et sauvegarde dans l'annuaire"
+    section: "§7.1, §7.3"
+    refs: [crypto.k-node-self, crypto.symmetric-suite, network.dht-directory, network.NodeEntry, network.NodeConfigBackup, deploiement.disaster-recovery, deploiement.packaging, securite.mfa, node.AttachedUser]
+    verified_by: []
+
+  - id: deploiement.monitoring
+    kind: narrative
+    path: 07-deploiement/monitoring.md
+    title: "Monitoring du Nœud et seuils d'alerte"
+    section: "§7.3"
+    refs: [deploiement.packaging, deploiement.configuration-noeud, deploiement.appairage-admin, protocols.mesures-flux, node.PartnerAccount]
+    verified_by: []
 
   - id: deploiement.pseudos
     kind: narrative
@@ -1640,7 +1681,7 @@ pages:
     path: 07-deploiement/appairage-admin.md
     title: "Identité temporaire, Appairage et Administration à distance du Nœud"
     section: "§7.3"
-    refs: [deploiement.packaging, crypto.identity-derivation, crypto.symmetric-suite, crypto.key-hierarchy, network.bootstrap, network.vdf-identity, network.dht-directory, deploiement.disaster-recovery, securite.incidents-compromissions]
+    refs: [deploiement.packaging, crypto.identity-derivation, crypto.symmetric-suite, crypto.key-hierarchy, network.bootstrap, network.vdf-identity, network.dht-directory, deploiement.disaster-recovery, securite.incidents-compromissions, securite.mfa, deploiement.configuration-noeud]
     verified_by:
       - recovery_code::base32_matches_rfc4648_vectors
       - recovery_code::admin_totp_secret_is_deterministic_and_rotates_with_serial

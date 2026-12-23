@@ -56,7 +56,9 @@ d'ensemble du dashboard (faite, en cours, à faire, erreur) :
 
 1. identité et preuve VDF ;
 2. Nœuds du réseau joints (réseau local ou Nœuds d'amorçage) ;
-3. entrée DHT Node lue ;
+3. entrée DHT Node lue, et
+   [configuration du Nœud](configuration-noeud.md#restauration) appliquée
+   (ajout du 2026-12-23) ;
 4. snapshot reconstruit depuis k fragments ;
 5. Utilisateurs, partenaires et liste noire restaurés ;
 6. copie locale de chaque Utilisateur reconstruite depuis la parité,

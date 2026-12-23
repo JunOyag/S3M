@@ -106,11 +106,13 @@ Versions relevées le 2026-12-16 dans les `Cargo.toml` (contrainte) et les
 | Réseau / DHT | `libp2p` 0.54.1 (Kademlia, requête/réponse, QUIC, relais, DCUtR, mDNS), Nœud et Connecteur ; `tokio` 1.54.1 |
 | Stockage local (Nœud) | `rusqlite` 0.32.1 (SQLite embarqué, WAL) |
 | Alertes du Nœud ([`deploiement.packaging`](../docs/07-deploiement/packaging.md#alertes)) | courriel `lettre` 0.11.24 (SMTP, rustls), webhook `ureq` 2.12.1 |
+| Clés de sécurité ([`securite.mfa`](../docs/05-securite/mfa.md)) | **à trancher à l'implémentation** : bibliothèque WebAuthn, ou vérification des signatures par des crates auditées ; critère : compiler sous Windows, Linux et macOS sans OpenSSL à installer |
+| Mesures de la machine ([`deploiement.monitoring`](../docs/07-deploiement/monitoring.md)) | **à trancher à l'implémentation** : `sysinfo` à évaluer (débits par disque, température) |
 | Fichiers creux (Nœud) | `libc` (`fallocate`) |
 | Application de barre des tâches (Connecteur, feature `tray`) | `tray-icon` 0.26.1, `tao` 0.37.3, `winreg`, `tauri-winrt-notification`, `embed-resource` |
 | Coffre des phrases (feature `vault` de `impl/protocol`) | `argon2` 0.5.3, `chacha20poly1305`, `keyring` 3.6.3, `zeroize` |
 | Lecteur monté (Connecteur) | `winfsp` =0.13.2 (feature `mount`) ; dossier synchronisé Cloud Files par `windows` 0.61 / 0.62 (feature `folder`) ; FUSE (`fuser`) pas encore commencé. Crate WinFsp tranchée à l'implémentation (ancienne mention « à trancher ») |
-| API locale HTTP / WebSocket | `axum` 0.7.9 (feature `ws`), Nœud et Connecteur ; tranché à l'implémentation (ancienne mention « à trancher ») ; contraintes : liaison `127.0.0.1`, contrôle `Origin`/`Host`, voir [`deploiement.packaging`](../docs/07-deploiement/packaging.md#api-locale) |
+| API locale HTTP / WebSocket | `axum` 0.7.9 (feature `ws`), Nœud et Connecteur ; tranché à l'implémentation (ancienne mention « à trancher ») ; contraintes : bouclage seulement (`127.0.0.1` et `::1`, servi sous `localhost`), contrôle `Origin`/`Host`, voir [`deploiement.packaging`](../docs/07-deploiement/packaging.md#api-locale) |
 
 ## Contraintes du binding `chiavdf`
 

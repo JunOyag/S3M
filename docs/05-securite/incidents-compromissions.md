@@ -112,6 +112,11 @@ accepté refusé) et les empreintes SHA-256 de 10 codes de secours à usage
 unique (`Set2fa`, premier code exigé ; remplacement : code courant
 exigé).
 
+Depuis le 2026-12-23, une **clé de sécurité** est acceptée partout où un code
+TOTP l'est, en plus de lui ou à sa place :
+[`securite.mfa`](mfa.md). « 2FA actif » se lit alors « au moins un facteur
+enregistré ».
+
 Opérations protégées : `RotateUser`, `PurgeRoots` et le retrait du 2FA
 (`Remove2fa`).
 

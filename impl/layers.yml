@@ -158,6 +158,12 @@ phases:
       - { id: protocols.migration-noeud,            component: node+connector, depends_on: [crypto.k-dispersal, protocols.dispersion-transactionnelle, protocols.echange-blocs, network.MigrationGrant, protocols.write-queue] }
       - { id: securite.rotation-attachement,        component: protocol+node+connector, depends_on: [crypto.k-attach, crypto.k-dispersal, protocols.echange-blocs, protocols.dispersion-transactionnelle, protocols.espace-secours, protocols.canal-noeud] }
       - { id: protocols.mesures-flux,               component: protocol+node+connector, depends_on: [protocols.echange-blocs, protocols.espace-secours, protocols.migration-noeud, securite.audit-dispersion, deploiement.packaging] }
+      # Ajouts du 2026-12-23, dans l'ordre d'implémentation retenu.
+      - { id: node.SecurityKey,                     component: protocol }
+      - { id: network.NodeConfigBackup,             component: protocol, depends_on: [node.SecurityKey] }
+      - { id: deploiement.configuration-noeud,      component: core+protocol+node, depends_on: [network.NodeConfigBackup, crypto.k-node-self, network.dht-directory, deploiement.disaster-recovery, deploiement.packaging] }
+      - { id: deploiement.monitoring,               component: node, depends_on: [deploiement.packaging, deploiement.appairage-admin] }
+      - { id: securite.mfa,                         component: protocol+node+connector, depends_on: [node.SecurityKey, deploiement.configuration-noeud, securite.incidents-compromissions, deploiement.appairage-admin, deploiement.packaging, protocols.echange-blocs] }
 
   - phase: 7
     name: "Agilité cryptographique (post-quantique) — optionnel pour un MVP"

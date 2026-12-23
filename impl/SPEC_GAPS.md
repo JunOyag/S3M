@@ -31,6 +31,10 @@ Connecteur ; scénario de bout en bout 5/5).
 Arbitré et fait le 2026-12-23 : **`network.reseaux` — PeerId du Nœud
 d'amorçage testnet** (`PeerId` mainnet fourni, testnet confirmé).
 
+Arbitrés le 2026-12-23, travail à faire : **`deploiement.configuration-noeud`,
+`deploiement.monitoring`, `securite.mfa` — Trois ajouts** (spec écrite, code à
+faire).
+
 Encore ouvertes : aucune.
 
 Format d'entrée :
@@ -1343,3 +1347,32 @@ les Nœuds souvent redémarrés.
 **Résolution** (validée par l'utilisateur, 2026-12-22) : oui ; premier contrôle
 24 h après l'installation, puis tous les jours
 (`NodeService::store_check_if_due`). Page complétée (« Contrôle quotidien »).
+
+---
+
+## deploiement.configuration-noeud, deploiement.monitoring, securite.mfa — Trois ajouts
+
+**Constat** (2026-12-23, demande de l'utilisateur) : chiffrer et sauvegarder la
+configuration du Nœud, accepter des clés de sécurité, suivre l'usage de la
+machine avec des seuils d'alerte. À la lecture du code :
+
+- le mot de passe SMTP est en clair dans `node.json`, les secrets TOTP des
+  Utilisateurs dans `state.json` ;
+- le numéro de série du TOTP du Nœud n'est ni dans le snapshot ni dans
+  l'annuaire : un 2FA régénéré n'est pas retrouvé après une restauration, alors
+  que `deploiement.appairage-admin` l'annonce ;
+- WebAuthn refuse les adresses IP, or l'API locale n'acceptait que
+  `127.0.0.1`.
+
+**Question** : un ou deux facteurs exigés ; changer l'adresse des tableaux de
+bord ; publier ou non le mot de passe SMTP ; quel processeur surveiller ?
+
+**Impact si non résolu** : bloquant pour les trois ids.
+
+**Résolution** (validée par l'utilisateur, 2026-12-23) : un seul facteur suffit ;
+tableaux de bord sous `http://localhost:<port>`, écoute sur `127.0.0.1` et `::1` ;
+mot de passe SMTP publié, chiffré, pour être restauré ; seuil sur le processeur
+de toute la machine. TOTP du Nœud tiré au hasard, au lieu d'être dérivé de la
+phrase, et gardé sur le Nœud seulement : un nouveau QR code est à scanner après
+une restauration, et le numéro de série disparaît. Pages créées ou complétées dans `docs/` ; code à faire, dans
+l'ordre de `impl/layers.yml`.

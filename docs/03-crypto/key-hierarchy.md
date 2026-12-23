@@ -27,6 +27,7 @@ d'usage vit sur sa propre page.
 | `K_dispersal_content` / `K_dispersal_block` | Dérivées de `K_attach`, blocs internes de l'arbre d'index | [`crypto.k-dispersal`](k-dispersal.md) |
 | `K_block` | Propre au User, contenu réel des blocs | [`crypto.k-block`](k-block.md) |
 | `K_node_self` | Propre au Nœud, confidentialité de sa cartographie | [`crypto.k-node-self`](k-node-self.md) |
+| `K_node_config` | Propre au Nœud, secrets locaux et configuration publiée | [`deploiement.configuration-noeud`](../07-deploiement/configuration-noeud.md#cle) |
 | `K_self` | Propre au User, récupération de l'historique d'attachement | [`crypto.k-self`](k-self.md) |
 | `K_emergency_content` / `sig_priv_emergency` | Dérivées de `K_attach`, espace de secours | [`protocols.espace-secours`](../04-protocols/espace-secours.md) |
 
