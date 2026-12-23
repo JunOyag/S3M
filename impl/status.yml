@@ -1733,7 +1733,8 @@ entries:
       - boot_names::every_named_trusted_node_keeps_an_ip4_fallback
     notes: >-
       2026-12-23 : entrées /dns4 admises dans les listes du code, avec entrée
-      /ip4 de secours (invariant 8, vérifié par test) ; aucun nom inscrit.
+      /ip4 de secours (invariant 8, vérifié par test) ; tse.freeboxos.fr
+      inscrit pour les deux réseaux.
       PeerId mainnet fourni et inscrit, testnet confirmé (SPEC_GAPS).
       Livré le 2026-11-30. core : module network (réseau du processus,
       surcharge par thread pour les tests), indice de réseau dans le chemin

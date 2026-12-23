@@ -6,4 +6,5 @@
 /// (`/dns4/…`, `network.bootstrap#noms`), en plus de son adresse `/ip4`.
 pub const TRUSTED: &[&str] = &[
     "/ip4/82.236.27.159/tcp/20885/p2p/12D3KooWT2HJdHinj8k6yQb4k62tTmCGErYCv79WYfmCF9srEpWN",
+    "/dns4/tse.freeboxos.fr/tcp/20885/p2p/12D3KooWT2HJdHinj8k6yQb4k62tTmCGErYCv79WYfmCF9srEpWN",
 ];

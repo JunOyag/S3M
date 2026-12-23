@@ -39,10 +39,12 @@ fn config() -> Config {
 #[test]
 fn the_trusted_list_of_the_network_is_added_to_the_configuration() {
     let c = config().with_trusted_bootstrap(Network::Testnet);
-    assert_eq!(c.dht_bootstrap[0], network::bootstrap(Network::Testnet)[0]);
-    assert_eq!(c.dht_bootstrap.len(), 2);
+    let trusted = network::bootstrap(Network::Testnet);
+    assert_eq!(c.dht_bootstrap[..trusted.len()], *trusted);
+    assert_eq!(c.dht_bootstrap.len(), trusted.len() + 1);
     let m = config().with_trusted_bootstrap(Network::Mainnet);
-    assert_eq!(m.dht_bootstrap[0], network::bootstrap(Network::Mainnet)[0]);
+    let trusted = network::bootstrap(Network::Mainnet);
+    assert_eq!(m.dht_bootstrap[..trusted.len()], *trusted);
 }
 
 /// Dossier de données par réseau (l'adresse directe retenue `node.addr` y
