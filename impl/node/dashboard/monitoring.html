@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>Monitoring</title>
+<link rel="icon" href="logo.png">
+<style>
+  :root { color-scheme: light; --bg: #f7f6f2; --card: #ffffff; --border: #cfcec6; --fg: #1d1d1b; --muted: #6b6b66;
+          --s1: #257de0; --s2: #f47230; --alert: #a3202c; --accent: #2e7d4f; --hatch: rgba(107,107,102,.22); }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) { color-scheme: dark; --bg: #161615; --card: #22221f; --border: #46463f; --fg: #ecece8; --muted: #a3a39c;
+            --s1: #338ced; --s2: #e76624; --alert: #f08a8e; --accent: #5fc48a; --hatch: rgba(163,163,156,.22); }
+  }
+  :root[data-theme="dark"] { color-scheme: dark; --bg: #161615; --card: #22221f; --border: #46463f; --fg: #ecece8; --muted: #a3a39c;
+            --s1: #338ced; --s2: #e76624; --alert: #f08a8e; --accent: #5fc48a; --hatch: rgba(163,163,156,.22); }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--fg); font: 14px/1.4 system-ui, sans-serif; }
+  #scroll { height: 100%; overflow: auto; scrollbar-gutter: stable; padding: 10px 14px 18px; }
+  h1 { font-size: 16px; margin: 0; }
+  h2 { font-size: 14px; margin: 0; }
+  button, select, input { font: inherit; color: inherit; }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+  .muted { color: var(--muted); font-size: 12px; }
+  .bar { display: flex; gap: 8px 14px; align-items: center; flex-wrap: wrap; margin-bottom: 10px; }
+  .box { background: var(--card); border: 1px solid var(--border); border-radius: 8px; padding: 12px; margin-bottom: 14px; }
+  .warn { border-left: 4px solid var(--alert); padding: 8px 12px; margin-bottom: 12px; background: var(--card); }
+  [hidden] { display: none !important; }
+  .btn, select, input[type="number"] { background: var(--card); border: 1px solid var(--border); border-radius: 6px; padding: 4px 10px; }
+  .btn { cursor: pointer; } .btn:hover { border-color: var(--accent); }
+  .btn.main { background: var(--accent); color: var(--card); border-color: var(--accent); }
+  input[type="number"] { width: 76px; }
+  .seg { display: inline-flex; border: 1px solid var(--border); border-radius: 6px; overflow: hidden; background: var(--card); }
+  .seg button { border: 0; border-right: 1px solid var(--border); background: none; padding: 4px 10px; cursor: pointer; }
+  .seg button:last-child { border-right: 0; }
+  .seg button[aria-pressed="true"] { background: var(--accent); color: var(--card); }
+  .seg button:focus-visible { outline-offset: -3px; }
+
+  #tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 10px; margin-bottom: 14px; }
+  .tile { background: var(--card); border: 1px solid var(--border); border-radius: 8px; padding: 8px 12px; min-width: 0; }
+  .tile .k { font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
+  .tile .v { font-size: 22px; font-weight: 600; line-height: 1.3; }
+  .tile.over { border: 2px solid var(--alert); padding: 7px 11px; }
+  .tile .flag { color: var(--alert); font-size: 12px; font-weight: 600; }
+
+  #charts { position: relative; outline-offset: 4px; }
+  .panel { padding: 8px 0 2px; border-top: 1px solid color-mix(in srgb, var(--border) 55%, transparent); }
+  .panel:first-child { border-top: 0; padding-top: 0; }
+  .panel .head { display: flex; flex-wrap: wrap; gap: 2px 14px; align-items: baseline; font-size: 13px; }
+  .panel .name { font-weight: 600; overflow-wrap: anywhere; }
+  .panel .leg { font-size: 12px; color: var(--muted); }
+  .panel .leg svg { width: 22px; height: 8px; vertical-align: 1px; margin-right: 5px; }
+  .panel .none { padding: 14px 0; color: var(--muted); font-size: 13px; }
+  svg.plot { display: block; width: 100%; height: 118px; touch-action: pan-y; cursor: crosshair; user-select: none; }
+  svg.axis { display: block; width: 100%; height: 20px; }
+  svg text { fill: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; }
+  .grid { stroke: color-mix(in srgb, var(--border) 55%, transparent); stroke-width: 1; }
+  .line { fill: none; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+  .a { stroke: var(--s1); } .b { stroke: var(--s2); stroke-dasharray: 6 4; }
+  .fa { fill: var(--s1); } .fb { fill: var(--s2); }
+  .band { opacity: .2; stroke: none; }
+  .limit { stroke: var(--alert); stroke-width: 1.5; stroke-dasharray: 2 3; }
+  text.limit-t { fill: var(--alert); stroke: none; }
+  .gap { fill: url(#hatch); }
+  .hair { stroke: var(--fg); stroke-width: 1; pointer-events: none; }
+  .sel { fill: var(--accent); opacity: .22; pointer-events: none; }
+  .dot { stroke: var(--card); stroke-width: 2; pointer-events: none; }
+  #tip { position: fixed; z-index: 5; pointer-events: none; background: var(--card); border: 1px solid var(--border); border-radius: 6px; padding: 6px 10px; font-size: 12px; box-shadow: 0 2px 8px rgba(0,0,0,.35); max-width: min(560px, 96vw); }
+  #tip .t { font-weight: 600; margin-bottom: 3px; }
+  #tip table { border-collapse: collapse; } #tip td { border: 0; padding: 0 10px 0 0; white-space: nowrap; }
+  #tip td.n { text-align: right; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
+
+  .tablebox { overflow: auto; max-height: 420px; margin-top: 10px; }
+  .tablebox table, #limits table { border-collapse: collapse; font-size: 13px; }
+  .tablebox th, .tablebox td, #limits th, #limits td { border-bottom: 1px solid var(--border); padding: 5px 14px 5px 0; text-align: left; vertical-align: middle; }
+  .tablebox td, .tablebox th { white-space: nowrap; } .tablebox td { font-variant-numeric: tabular-nums; }
+  .tablebox thead th { position: sticky; top: 0; background: var(--card); color: var(--muted); font-weight: normal; }
+  #limits thead th { color: var(--muted); font-weight: normal; } #limits tbody th { font-weight: normal; overflow-wrap: anywhere; }
+  #limits tr.off input[type="number"] { opacity: .45; }
+</style>
+</head>
+<body translate="no">
+<div id="scroll">
+  <div class="bar"><h1 id="title"></h1><span class="muted" id="stamp" role="status"></span></div>
+  <div id="err" class="warn" role="alert" hidden></div>
+  <div id="incomplete" class="warn" role="status" hidden></div>
+  <div id="tiles"></div>
+  <section class="box" aria-labelledby="title">
+    <div class="bar" id="controls">
+      <span class="seg" id="spans" role="group"></span>
+      <button class="btn" id="all" hidden></button>
+      <label><span id="step-label"></span> <select id="step"></select></label>
+      <span class="seg" id="amount" role="group"></span>
+      <span class="seg" id="io" role="group"></span>
+      <span class="seg" id="degrees" role="group"></span>
+      <span id="disks"></span>
+    </div>
+    <p class="muted" id="hint"></p>
+    <div id="charts" tabindex="0" role="group"></div>
+    <div class="bar" style="margin: 10px 0 0"><button class="btn" id="show-table" aria-expanded="false" aria-controls="table"></button><button class="btn" id="csv"></button></div>
+    <div class="tablebox" id="tablebox" hidden><table id="table"></table></div>
+  </section>
+  <section class="box" id="limits" aria-labelledby="limits-title">
+    <h2 id="limits-title"></h2>
+    <p class="muted" id="limits-help"></p>
+    <form id="limits-form"></form>
+  </section>
+</div>
+<div id="tip" hidden></div>
+<script src="lang.js"></script>
+<script src="i18n.js"></script>
+<script src="monitoring.js"></script>
+</body>
+</html>

@@ -2011,10 +2011,23 @@ entries:
     notes: "node/src/secrets.rs (secrets.bin, conversion, reprise) et node/src/config_backup.rs (réglages publiés ou propres à la machine, délai de publication). Publication relue par un annuaire local : node/tests/publish.rs ; MFA relu dans le snapshot : node/tests/recovery.rs."
   deploiement.monitoring:
     kind: narrative
-    status: not_started
-    owner: null
-    tests: []
-    notes: "Spécifié le 2026-12-23. Indépendant des deux autres ids du même jour."
+    status: done
+    owner: claude-code
+    tests:
+      - monitoring::history_covers_24_hours_and_survives_a_restart
+      - monitoring::an_unwritable_history_does_not_stop_the_readings
+      - monitoring::a_corrected_clock_moves_the_readings_without_gap_or_peak
+      - monitoring::slices_give_mean_maximum_last_value_and_volume
+      - monitoring::the_slice_follows_the_window_and_the_answer_is_bounded
+      - monitoring::an_average_over_the_limit_alerts_once_until_it_falls_5_points_below
+      - monitoring::each_disk_has_its_own_limit_and_alert
+      - monitoring::a_missing_temperature_is_not_zero
+      - monitoring::the_date_of_a_full_disk_needs_6_hours_and_a_growth
+      - monitoring::limits_are_bounded
+      - monitoring::a_path_belongs_to_its_deepest_mount
+      - monitoring::this_machine_is_measured
+      - daemon::alert_limits_apply_at_once_and_reach_the_alerts
+    notes: "node/src/monitoring.rs (sysinfo) et node/dashboard/monitoring.{html,js}, servis aussi par le Connecteur pour l'administration à distance. Écran essayé dans Chrome sous Windows ; température et limite de conteneur non essayées sur une vraie machine Linux."
   securite.mfa:
     kind: narrative
     status: not_started

@@ -1669,7 +1669,20 @@ pages:
     title: "Monitoring du Nœud et seuils d'alerte"
     section: "§7.3"
     refs: [deploiement.packaging, deploiement.configuration-noeud, deploiement.appairage-admin, protocols.mesures-flux, node.PartnerAccount]
-    verified_by: []
+    verified_by:
+      - monitoring::history_covers_24_hours_and_survives_a_restart
+      - monitoring::an_unwritable_history_does_not_stop_the_readings
+      - monitoring::a_corrected_clock_moves_the_readings_without_gap_or_peak
+      - monitoring::slices_give_mean_maximum_last_value_and_volume
+      - monitoring::the_slice_follows_the_window_and_the_answer_is_bounded
+      - monitoring::an_average_over_the_limit_alerts_once_until_it_falls_5_points_below
+      - monitoring::each_disk_has_its_own_limit_and_alert
+      - monitoring::a_missing_temperature_is_not_zero
+      - monitoring::the_date_of_a_full_disk_needs_6_hours_and_a_growth
+      - monitoring::limits_are_bounded
+      - monitoring::a_path_belongs_to_its_deepest_mount
+      - monitoring::this_machine_is_measured
+      - daemon::alert_limits_apply_at_once_and_reach_the_alerts
 
   - id: deploiement.pseudos
     kind: narrative

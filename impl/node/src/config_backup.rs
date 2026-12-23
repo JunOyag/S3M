@@ -22,6 +22,7 @@ pub const PUBLISHED: &[&str] = &[
     "history_days",
     "journal_days",
     "store_check",
+    "monitoring",
     "upnp",
     "relay_server",
     "relay_limits",
@@ -44,6 +45,7 @@ pub const MACHINE: &[&str] = &[
     "admin_listen",
     "public_ip",
     "public_port",
+    "disk_thresholds",
 ];
 
 /// Section des alertes : dans les secrets sur le disque, publiée avec le reste.
