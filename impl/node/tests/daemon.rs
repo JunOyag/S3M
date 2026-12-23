@@ -325,6 +325,13 @@ fn settings_apply_edits_file() {
     )
     .is_err());
     assert_eq!(Config::load(&path).unwrap().partner_policy.max_partners, 7);
+    // Nœud d'amorçage désigné par un nom (`network.bootstrap#noms`) : admis
+    // avec un PeerId, refusé sans, configuration inchangée.
+    let named = "/dns4/boot.example.org/tcp/1/p2p/12D3KooWR7WEoLMhreDWAf4KSnZuY2BYYYNeSH69Xpb4vLBAHH8d";
+    let boot = |v: &str| apply(&path, &serde_json::json!({ "nœuds d'amorçage": v }));
+    assert_eq!(boot(named).unwrap().config.bootstrap, [named]);
+    assert!(boot("/dns4/boot.example.org/tcp/1").err().unwrap().contains("sans PeerId"));
+    assert_eq!(Config::load(&path).unwrap().bootstrap, [named]);
     // Ports d'écoute réglables (plusieurs Nœuds sur une machine).
     let a = apply(
         &path,

@@ -3796,16 +3796,20 @@ pub async fn start_with(
     }
     // Réseau courant (`network.reseaux`) : liste d'amorçage de confiance
     // inscrite dans le code, puis adresses de la configuration.
+    // Les noms (`network.bootstrap#noms`) sont résolus une fois le Nœud
+    // lancé, sans retarder les adresses IP.
     let network = s3m_protocol::network::current();
+    let boot = s3m_protocol::boot_names::split(&if config.trusted_bootstrap {
+        s3m_protocol::network::bootstrap_with(network, &config.bootstrap)
+    } else {
+        config.bootstrap.clone()
+    });
     let node_net = crate::net::start(NetConfig {
         network,
         node_seed: seed,
         listen,
-        bootstrap: if config.trusted_bootstrap {
-            s3m_protocol::network::bootstrap_with(network, &config.bootstrap)
-        } else {
-            config.bootstrap.clone()
-        }
+        bootstrap: boot
+            .direct
             .iter()
             .map(|b| parse(b))
             .collect::<Result<_, _>>()?,
@@ -3990,6 +3994,21 @@ pub async fn start_with(
         addrs: shared.addrs.clone(),
         excluded: shared.excluded.clone(),
     };
+    // Nœuds d'amorçage désignés par un nom (`network.bootstrap#noms`).
+    for r in boot.refused {
+        note(&shared, r);
+    }
+    if !boot.names.is_empty() {
+        let (sh, dht) = (shared.clone(), fabric.dht.as_ref().clone());
+        tokio::spawn(crate::boot_names::run(
+            dht,
+            boot.names,
+            crate::boot_names::system_resolver(),
+            crate::boot_names::RETRY,
+            false,
+            move |m| note(&sh, m),
+        ));
+    }
     // Entrée DHT Node : preuve VDF (une fois), publication, republication.
     {
         let (sh, dht, clock) = (shared.clone(), fabric.dht.clone(), clock.clone());
