@@ -185,7 +185,7 @@ pages:
     path: 01-network-dht/bootstrap.md
     title: "Amorçage (Bootstrapping) & Résolution"
     section: "§2.2"
-    refs: [network.dht-directory, protocols.write-queue, crypto.identity-derivation]
+    refs: [network.dht-directory, protocols.write-queue, crypto.identity-derivation, network.reseaux]
     verified_by:
       - bootstrap::cold_path_resolves_current_node_from_seed_alone
       - bootstrap::fast_path_adopts_newer_dht_entry_otherwise_keeps_cache

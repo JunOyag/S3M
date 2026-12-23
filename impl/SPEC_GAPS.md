@@ -842,6 +842,21 @@ plus tard.
 `12D3KooWEZBK2i3RmuB4RnbVxz6mHYVNcXNjMVDdavUqSpbxVY8D`, inscrit dans
 `boot_mainnet.rs` et dans la page ; testnet confirmé.
 
+## network.bootstrap / network.noms-web3 — Nœuds d'amorçage désignés par un nom
+
+**Constat** (2026-12-23) : les adresses d'amorçage sont des IP inscrites dans
+le code ; changer d'hébergeur impose une nouvelle version des exécutables.
+
+**Arbitrage** (utilisateur, 2026-12-23) : deux lots. (1) `/dns4/…`, pour
+l'amorçage seulement, résolu par S3m et non par libp2p, entrée `/ip4` gardée
+en secours (`network.bootstrap#noms`, `network.reseaux#amorcage`). (2) Noms
+ENS en dernier recours (`network.noms-web3`), à coder une fois le premier lot
+éprouvé.
+
+**Reste à fournir** : le nom à inscrire dans les listes (utilisateur) ; au
+lot 2, les serveurs RPC par défaut. Non bloquant : sans nom, les listes
+restent inchangées.
+
 ## network.reseaux — Protocoles libp2p standard sur QUIC
 
 **Constat** (2026-11-30) : sur QUIC (sans Noise), les protocoles libp2p

@@ -70,8 +70,8 @@ démarrage suivant ; la configuration n'est pas réécrite.
 ## Amorçage d'un Nœud {: #amorcage-noeud }
 
 Précisé le 2026-11-30. Les adresses `bootstrap` de `node.json`
-(`/ip4/…/tcp/…/p2p/<PeerId>`) servent **uniquement à rejoindre un réseau
-existant** :
+(`/ip4/…/tcp/…/p2p/<PeerId>`, ou un [nom de domaine](#noms)) servent
+**uniquement à rejoindre un réseau existant** :
 
 1. connexion aux Nœuds d'amorçage, puis requête d'amorçage Kademlia
    (recherche de son propre identifiant), renouvelée périodiquement :
@@ -99,6 +99,53 @@ démarrage, et les ajoute quand son Nœud est hors ligne. L'écriture d'urgence
 ([`protocols.espace-secours`](../04-protocols/espace-secours.md)) et la
 lecture de secours ([`protocols.integrite-lecture`](../04-protocols/integrite-lecture.md#noeud-hors-ligne))
 restent ainsi possibles.
+
+## Noms de domaine {: #noms }
+
+Ajout du 2026-12-23. Une adresse d'amorçage peut désigner son Nœud par un nom
+plutôt que par une IP, pour qu'il change d'hébergeur sans nouvelle version des
+exécutables : **`/dns4/<nom>/tcp/<port>/p2p/<PeerId>`**.
+
+**Portée** : les adresses d'amorçage seulement — listes de confiance du code
+([`network.reseaux`](reseaux.md#amorcage)), `bootstrap` du Nœud,
+`dht_bootstrap` du Connecteur. L'adresse du Nœud d'un Connecteur n'en fait pas
+partie : un Nœud déplacé se retrouve par l'annuaire. Pas de `/dns6` ni de
+`/dns` tant que l'écoute reste en IPv4.
+
+**Résolution** :
+
+- S3m résout le nom lui-même, par le résolveur du système, puis ne transmet à
+  libp2p que des adresses `/ip4/…` de même port et de même `PeerId`, une par
+  adresse IPv4 obtenue. Le transport DNS de libp2p n'est **jamais activé** :
+  un nom reçu d'un pair (Identify, annuaire) n'est donc jamais résolu.
+- Au démarrage, les adresses `/ip4` sont essayées sans attendre la
+  résolution. Tant qu'aucun pair de l'annuaire n'est connecté, les noms sont
+  résolus de nouveau toutes les 5 minutes.
+- Seules les adresses **publiques** sont gardées (mêmes règles que
+  [`network.traversee-nat`](traversee-nat.md#annonce)) : un nom ne peut pas
+  diriger S3m vers le réseau local. Pour un Nœud d'amorçage local, utiliser
+  `/ip4`.
+- Un échec n'empêche jamais le démarrage : une ligne au journal, puis l'essai
+  suivant.
+
+**Sécurité** : `PeerId` obligatoire ; une adresse nommée sans `PeerId` est
+refusée. Il est vérifié à la connexion : un DNS détourné peut empêcher de
+joindre le Nœud d'amorçage, pas lui en substituer un autre. En contrepartie,
+le résolveur DNS voit que le poste cherche un Nœud S3m. Un nom n'est jamais
+publié dans l'annuaire.
+
+**Invariants à tester** :
+
+1. Un nom donne une adresse `/ip4` par IPv4 publique, port et `PeerId`
+   inchangés.
+2. Les adresses privées, de boucle locale, de lien local ou CGNAT sont
+   écartées.
+3. Résolution en échec ou sans réponse : le démarrage aboutit, les adresses
+   `/ip4` sont essayées sans retard.
+4. Sans pair connecté, le nom est résolu de nouveau, et une IP changée entre
+   deux essais est prise en compte.
+5. Une adresse nommée sans `PeerId` est refusée.
+6. Une adresse `/dns4` annoncée par un pair n'est jamais résolue.
 
 ## Chemin rapide (cache local présent)
 
