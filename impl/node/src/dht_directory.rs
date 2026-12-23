@@ -95,6 +95,10 @@ pub(crate) enum Command {
     ListenAddr(oneshot::Sender<Option<Multiaddr>>),
     /// Pairs les plus proches d'une clé (découverte de partenaires).
     Closest(Vec<u8>, oneshot::Sender<Vec<PeerId>>),
+    /// Points d'entrée ajoutés en marche (`network.bootstrap#noms`).
+    AddPeers(Vec<Multiaddr>),
+    /// Nombre de pairs de l'annuaire connectés.
+    Connected(oneshot::Sender<usize>),
 }
 
 /// Poignée sur l'adaptateur DHT (la boucle réseau tourne dans une tâche tokio).
@@ -192,6 +196,19 @@ impl DhtNode {
             .send(Command::Closest(key, tx))
             .await
             .map_err(|_| DhtNodeError::Stopped)?;
+        rx.await.map_err(|_| DhtNodeError::Stopped)
+    }
+
+    /// Ajoute des Nœuds d'amorçage (`/ip4/…/p2p/<PeerId>`) et relance
+    /// l'amorçage (`network.bootstrap#noms`).
+    pub async fn add_peers(&self, addrs: Vec<Multiaddr>) -> Result<(), DhtNodeError> {
+        self.tx.send(Command::AddPeers(addrs)).await.map_err(|_| DhtNodeError::Stopped)
+    }
+
+    /// Nombre de pairs de l'annuaire connectés à cet instant.
+    pub async fn connected_peers(&self) -> Result<usize, DhtNodeError> {
+        let (tx, rx) = oneshot::channel();
+        self.tx.send(Command::Connected(tx)).await.map_err(|_| DhtNodeError::Stopped)?;
         rx.await.map_err(|_| DhtNodeError::Stopped)
     }
 
@@ -306,6 +323,8 @@ pub(crate) struct DhtLoop {
     /// Rafraîchissement de l'annuaire local attendu à la prochaine requête
     /// d'amorçage réussie (`network.bootstrap#amorcage-noeud`).
     refresh_pending: bool,
+    /// Rafraîchissement déjà demandé une fois depuis le démarrage.
+    refresh_armed: bool,
     /// Relectures en cours des entrées locales.
     refreshing: std::collections::HashSet<kad::QueryId>,
 }
@@ -319,6 +338,7 @@ impl DhtLoop {
             pending_put: Default::default(),
             pending_closest: Default::default(),
             refresh_pending: false,
+            refresh_armed: false,
             refreshing: Default::default(),
         }
     }
@@ -328,6 +348,7 @@ impl DhtLoop {
     /// la version la plus récente remplace la copie locale.
     pub(crate) fn refresh_after_bootstrap(&mut self) {
         self.refresh_pending = true;
+        self.refresh_armed = true;
     }
 
     fn start_refresh(&mut self, kad: &mut kad::Behaviour<MemoryStore>) {
@@ -389,6 +410,25 @@ impl DhtLoop {
                 let _ = kad.start_providing(RecordKey::new(&key));
             }
             Command::Unprovide(key) => kad.stop_providing(&RecordKey::new(&key)),
+            Command::AddPeers(addrs) => {
+                for a in addrs {
+                    if let Some(Protocol::P2p(peer)) = a.iter().last() {
+                        kad.add_address(&peer, a.clone());
+                    }
+                }
+                // Nœuds d'amorçage tous nommés : rafraîchissement demandé ici.
+                if !self.refresh_armed {
+                    self.refresh_after_bootstrap();
+                }
+                let _ = kad.bootstrap();
+            }
+            Command::Connected(reply) => {
+                let n = kad
+                    .kbuckets()
+                    .map(|b| b.iter().filter(|e| matches!(e.status, kad::NodeStatus::Connected)).count())
+                    .sum();
+                let _ = reply.send(n);
+            }
             Command::Closest(key, reply) => {
                 let id = kad.get_closest_peers(key);
                 self.pending_closest.insert(id, reply);

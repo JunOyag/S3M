@@ -853,9 +853,11 @@ en secours (`network.bootstrap#noms`, `network.reseaux#amorcage`). (2) Noms
 ENS en dernier recours (`network.noms-web3`), à coder une fois le premier lot
 éprouvé.
 
-**Reste à fournir** : le nom à inscrire dans les listes (utilisateur) ; au
-lot 2, les serveurs RPC par défaut. Non bloquant : sans nom, les listes
-restent inchangées.
+**Nom inscrit** (utilisateur, 2026-12-23) : `tse.freeboxos.fr`, pour les deux
+réseaux. Il suit la Freebox : un bootstrap hébergé ailleurs demandera un autre
+nom.
+
+**Reste à fournir** : au lot 2, les serveurs RPC par défaut. Non bloquant.
 
 ## network.reseaux — Protocoles libp2p standard sur QUIC
 

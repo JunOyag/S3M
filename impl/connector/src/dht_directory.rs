@@ -92,6 +92,8 @@ enum Command {
     Providers(Vec<u8>, oneshot::Sender<Vec<PeerId>>),
     AddPeers(Vec<Multiaddr>),
     Known(oneshot::Sender<Vec<Multiaddr>>),
+    /// Nombre de pairs de l'annuaire connectés.
+    Connected(oneshot::Sender<usize>),
 }
 
 type PendingGets = HashMap<kad::QueryId, (Vec<u8>, oneshot::Sender<Option<Vec<u8>>>)>;
@@ -113,6 +115,13 @@ impl DhtClient {
         if config.bootstrap.is_empty() {
             return Err(DhtClientError::NoBootstrap);
         }
+        Self::start_without_peers(config).await
+    }
+
+    /// Comme [`Self::start`], points d'entrée ajoutés plus tard
+    /// ([`Self::add_peers`]) : Nœuds d'amorçage tous désignés par un nom
+    /// (`network.bootstrap#noms`).
+    pub async fn start_without_peers(config: DhtClientConfig) -> Result<Self, DhtClientError> {
         let net = |e: &dyn std::fmt::Display| DhtClientError::Network(e.to_string());
         let mut seed = [0u8; 32];
         getrandom::getrandom(&mut seed).map_err(|e| net(&e))?;
@@ -201,6 +210,16 @@ impl DhtClient {
             .send(Command::AddPeers(addrs))
             .await
             .map_err(|_| DhtClientError::Stopped)
+    }
+
+    /// Nombre de pairs de l'annuaire connectés à cet instant.
+    pub async fn connected_peers(&self) -> Result<usize, DhtClientError> {
+        let (tx, rx) = oneshot::channel();
+        self.tx
+            .send(Command::Connected(tx))
+            .await
+            .map_err(|_| DhtClientError::Stopped)?;
+        rx.await.map_err(|_| DhtClientError::Stopped)
     }
 
     /// Adresses des Nœuds de la table de routage (`/…/p2p/<PeerId>`).
@@ -302,6 +321,15 @@ async fn run(
                         }
                     }
                     let _ = swarm.behaviour_mut().kad.bootstrap();
+                }
+                Some(Command::Connected(reply)) => {
+                    let n = swarm
+                        .behaviour_mut()
+                        .kad
+                        .kbuckets()
+                        .map(|b| b.iter().filter(|e| matches!(e.status, kad::NodeStatus::Connected)).count())
+                        .sum();
+                    let _ = reply.send(n);
                 }
                 Some(Command::Known(reply)) => {
                     let mut out = Vec::new();

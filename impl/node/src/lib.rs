@@ -9,6 +9,7 @@ pub mod admin;
 pub mod node2fa;
 pub mod alerts;
 pub mod blacklist;
+pub mod boot_names;
 pub mod channel;
 pub mod clock_guard;
 pub mod inactivity;

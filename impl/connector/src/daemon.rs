@@ -2417,22 +2417,27 @@ fn save_dht_peers(dir: &std::path::Path, peers: &[Multiaddr]) {
 /// chaque nouvelle racine.
 fn spawn_user_entry(sh: Arc<Shared>, priv_user: [u8; 32], pub_node: [u8; 32], salt: Vec<u8>) {
     spawn_tracked(&sh.clone(), async move {
-        let mut bootstrap: Vec<Multiaddr> = sh
-            .config
-            .dht_bootstrap
-            .iter()
-            .filter_map(|a| a.parse().ok())
-            .collect();
+        // Noms (`network.bootstrap#noms`) : résolus une fois le client lancé,
+        // sans retarder les adresses IP.
+        let boot = s3m_protocol::boot_names::split(&sh.config.dht_bootstrap);
+        for r in &boot.refused {
+            journal_line(&sh, r);
+        }
+        let mut bootstrap: Vec<Multiaddr> = boot.direct.iter().filter_map(|a| a.parse().ok()).collect();
         // Nœuds vus lors des sessions précédentes : l'annuaire reste
         // joignable si le Nœud d'amorçage est hors ligne au démarrage.
         bootstrap.extend(load_dht_peers(&sh.config.data_dir));
-        let client = match DhtClient::start(DhtClientConfig {
+        let config = DhtClientConfig {
             bootstrap,
             vdf: chiavdf_verifier(),
             clock: sh.clock.clone(),
-        })
-        .await
-        {
+        };
+        let started = if boot.names.is_empty() {
+            DhtClient::start(config).await
+        } else {
+            DhtClient::start_without_peers(config).await
+        };
+        let client = match started {
             Ok(c) => c,
             Err(e) => {
                 sh.user_entry.lock().unwrap().last_error = Some(e.to_string());
@@ -2441,6 +2446,20 @@ fn spawn_user_entry(sh: Arc<Shared>, priv_user: [u8; 32], pub_node: [u8; 32], sa
         };
         sh.user_entry.lock().unwrap().dht_connected = true;
         let _ = sh.dht.set(client.clone());
+        if !boot.names.is_empty() {
+            use crate::boot_names::{run, system_resolver, RETRY};
+            let sh2 = sh.clone();
+            let log = move |m: String| journal_line(&sh2, &m);
+            spawn_tracked(&sh, run(client.clone(), boot.names, system_resolver(), RETRY, false, log));
+            // L'entrée User est lue une seule fois, juste après : laisser aux
+            // noms le temps d'aboutir si aucune adresse IP ne répond.
+            for _ in 0..100 {
+                if client.connected_peers().await.unwrap_or(0) > 0 {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+        }
         // Nouvel appareil : racine relue dans l'entrée User publiée.
         if let Some(plain) = read_user_entry(&client, &priv_user, &sh.pub_user).await {
             adopt_devices(&sh, &plain.devices);
@@ -2900,6 +2919,17 @@ fn logs_dir(sh: &Shared) -> Option<std::path::PathBuf> {
         None => dir,
     };
     Some(base.join("logs"))
+}
+
+/// Ligne du moteur : console dans la langue choisie et, lancé par `S3m`,
+/// journal `s3m.log` en anglais (`deploiement.packaging#journal`).
+fn journal_line(sh: &Shared, msg: &str) {
+    use std::io::Write;
+    eprintln!("{}", s3m_protocol::i18n::tr(msg));
+    let Some(f) = logs_dir(sh).map(|d| d.join("s3m.log")) else { return };
+    if let Ok(mut f) = std::fs::OpenOptions::new().append(true).open(f) {
+        let _ = writeln!(f, "{} {}", (sh.clock)(), s3m_protocol::i18n::english(msg));
+    }
 }
 
 /// Règle la conservation du journal de S3m et purge aussitôt.

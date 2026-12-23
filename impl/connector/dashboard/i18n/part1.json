@@ -63,7 +63,7 @@
 ["label.router_public_address", "Adresse publique de la box", "Router public address", "공유기 공인 주소"],
 ["label.network_address_in_ip4_tcp_p2p_format", "Adresse réseau au format /ip4/…/tcp/…/p2p/…", "Network address in /ip4/…/tcp/…/p2p/… format", "/ip4/…/tcp/…/p2p/… 형식의 네트워크 주소"],
 ["label.address_in_use", "Adresse utilisée", "Address in use", "사용 중인 주소"],
-["label.ip4_tcp_p2p_addresses_comma_separated", "Adresses /ip4/…/tcp/…/p2p/…, séparées par des virgules.", "/ip4/…/tcp/…/p2p/… addresses, comma-separated.", "쉼표로 구분한 /ip4/…/tcp/…/p2p/… 주소."],
+["label.ip4_tcp_p2p_addresses_comma_separated", "Adresses /ip4/…/tcp/…/p2p/… ou /dns4/<nom>/tcp/…/p2p/…, séparées par des virgules.", "/ip4/…/tcp/…/p2p/… or /dns4/<name>/tcp/…/p2p/… addresses, comma-separated.", "쉼표로 구분한 /ip4/…/tcp/…/p2p/… 또는 /dns4/<이름>/tcp/…/p2p/… 주소."],
 ["label.internet_addresses_where_this_node_can_be", "Adresses Internet où ce Nœud est joignable directement.", "Internet addresses where this Node can be reached directly.", "이 노드에 직접 연결할 수 있는 인터넷 주소."],
 ["label.administration_addresses", "Adresses d'administration", "Administration addresses", "관리 주소"],
 ["label.direct_addresses", "Adresses directes", "Direct addresses", "직접 주소"],

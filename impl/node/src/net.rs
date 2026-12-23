@@ -518,6 +518,12 @@ async fn run(
                 None => return,
                 Some(c) => {
                     let listen = first_direct(&swarm);
+                    // Même connexion directe qu'au démarrage (`start`).
+                    if let DhtCommand::AddPeers(addrs) = &c {
+                        for a in addrs {
+                            let _ = swarm.dial(new_port(a.clone()));
+                        }
+                    }
                     dl.on_cmd(&mut swarm.behaviour_mut().kad, listen, c);
                 }
             },

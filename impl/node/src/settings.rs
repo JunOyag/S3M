@@ -111,7 +111,7 @@ pub const FIELDS: &[Field] = &[
         "bootstrap",
         Kind::List,
         false,
-        "Adresses /ip4/…/tcp/…/p2p/…, séparées par des virgules.",
+        "Adresses /ip4/…/tcp/…/p2p/… ou /dns4/<nom>/tcp/…/p2p/…, séparées par des virgules.",
     ),
     f(
         "Réseau",
@@ -629,6 +629,9 @@ pub fn apply(path: &Path, input: &Value) -> Result<Applied, String> {
         if field.path == "listen" || field.path == "admin_listen" {
             check_listen(field.label, &new)?;
         }
+        if field.path == "bootstrap" {
+            check_bootstrap(&new)?;
+        }
         let old = get(&current, field.path).or_else(|| get(&file, field.path));
         if old == Some(&new) || (new.is_null() && old.is_none_or(Value::is_null)) {
             continue;
@@ -664,6 +667,16 @@ pub fn apply(path: &Path, input: &Value) -> Result<Applied, String> {
         live,
         restart,
     })
+}
+
+/// Nœuds d'amorçage désignés par un nom (`network.bootstrap#noms`).
+fn check_bootstrap(v: &Value) -> Result<(), String> {
+    for a in v.as_array().into_iter().flatten().filter_map(Value::as_str) {
+        if s3m_protocol::boot_names::is_named(a) {
+            s3m_protocol::boot_names::BootName::parse(a)?;
+        }
+    }
+    Ok(())
 }
 
 /// Adresse d'écoute : multiaddr `/ip4/…/tcp/<port>` (ou `/ip6/…`).

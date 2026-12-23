@@ -157,6 +157,7 @@ pages:
       - network::the_trusted_list_of_the_network_is_added_to_the_configuration
       - network::data_live_in_a_folder_per_network_and_the_other_network_is_refused
       - lan_setup::a_new_connector_finds_a_temporary_node_of_its_own_network_only
+      - boot_names::every_named_trusted_node_keeps_an_ip4_fallback
 
   - id: network.decouverte-noeuds
     kind: narrative
@@ -194,6 +195,18 @@ pages:
       - bootstrap::local_cache_roundtrips_and_rejects_corruption
       - partition::local_entries_are_replaced_by_newer_ones_after_bootstrap
       - lan_setup::a_new_connector_finds_a_temporary_node_of_its_own_network_only
+      - boot_names::a_name_gives_one_ip4_address_per_public_ipv4
+      - boot_names::a_name_never_leads_to_the_local_network
+      - boot_names::a_name_without_peer_id_is_refused
+      - boot_names::an_ens_name_is_set_aside
+      - boot_names::a_bootstrap_list_is_split_and_nothing_is_lost
+      - boot_names::refusals_are_translated
+      - boot_names::a_name_is_resolved_again_until_the_directory_is_joined
+      - boot_names::a_name_leading_to_a_private_address_is_not_followed
+      - boot_names::a_name_given_to_libp2p_is_never_resolved
+      - boot_names::a_connector_joins_the_directory_by_name_after_failures
+      - boot_names::a_short_lived_client_resolves_names_before_its_queries
+      - daemon::settings_apply_edits_file
 
   - id: network.noms-web3
     kind: narrative
