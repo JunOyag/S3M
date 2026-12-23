@@ -43,7 +43,6 @@ lesquels une session Claude Code se trompe le plus souvent.
   Couverture et campagnes d'essais : `impl/CAHIER_DE_TESTS.md`.
 - **Phase 7 (post-quantique) reportée** : optionnelle pour un MVP et contraire à la V3
   (seul le tag 0 est accepté).
-- L'essai V1 de `network.dht-directory` reste archivé sur `archive/dht-directory-v1`.
 - Builds : `cargo test` en local (Windows) ; lecteur : `--features mount` (WinFsp + LLVM) ;
   dossier synchronisé : `--features folder` ; application `S3m.exe` : `--features tray` ;
   VDF natif Windows : `--features vdf` (MSVC + CMake + LLVM, DLL MPIR dans le PATH, par
