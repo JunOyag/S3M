@@ -123,6 +123,9 @@ de la machine du Nœud (Windows, activée par défaut), appel HTTP POST
 `{"node", "alert", "detail"}` (webhook), courriel (serveur SMTP, STARTTLS
 ou TLS, destinataires séparés par des virgules). Un envoi en échec est
 noté au journal ; « Envoyer une alerte d'essai » vérifie les canaux.
+Titre et texte, alerte d'essai comprise, sortent sur tous les canaux dans la
+langue du Nœud ([`--lang`](#langue-console), anglais par défaut), et non dans
+celle choisie dans un navigateur (précisé le 2026-12-23).
 
 ## Dashboards : écrans et menu {: #ecrans }
 
@@ -1165,7 +1168,8 @@ autre valeur est refusée au lancement, avec la liste des valeurs
 admises.
 
 - `s3m-node` et `s3m-connector` écrivent sur leur sortie standard en
-  anglais par défaut ; `--lang` en change la langue.
+  anglais par défaut ; `--lang` en change la langue, et pour `s3m-node` celle
+  des [alertes](#alertes).
 - `S3m` : `--lang` fixe la [langue de S3m](#langue-application) comme le
   sous-menu « Langue » (enregistrée dans `langue`) ; au premier lancement,
   la boîte de dialogue n'est alors pas affichée.

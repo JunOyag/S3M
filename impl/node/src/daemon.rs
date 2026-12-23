@@ -1995,7 +1995,7 @@ pub fn critical_alerts(sh: &Shared) -> Vec<crate::alerts::Alert> {
     }
     if let Some(p) = s.store.physical() {
         for f in p.faults() {
-            out.push((format!("disque:{}:{:?}", f.volume_id, f.kind), f.title(), format!("{} — {}", f.error, f.advice())));
+            out.push((format!("disque:{}:{:?}", f.volume_id, f.kind), f.title(), format!("{}\n{}", f.error, f.advice())));
         }
     }
     drop(s);
@@ -2060,7 +2060,7 @@ fn store_alert_lines(a: &StoreAlert) -> Vec<String> {
 }
 
 fn store_alert_text(a: &StoreAlert) -> String {
-    store_alert_lines(a).join(" ")
+    store_alert_lines(a).join("\n")
 }
 
 /// Envoie les alertes apparues depuis le dernier cycle.
@@ -2079,6 +2079,7 @@ async fn alert_tick(sh: &Arc<Shared>, now: u64) {
     let _ = tokio::task::spawn_blocking(move || {
         for (_, title, text) in fresh {
             for e in crate::alerts::dispatch(&cfg, &node, &title, &text) {
+                let (title, e) = (s3m_protocol::i18n::english(&title), s3m_protocol::i18n::english(&e));
                 note(&sh2, format!("alert \"{title}\" not sent: {e}"));
             }
         }
@@ -2866,7 +2867,8 @@ fn act_inner(sh: &Shared, name: &str, v: Value) -> Result<Value, String> {
         return if errors.is_empty() {
             Ok(json!({ "ok": true, "message": "Alerte d'essai envoyée sur les canaux configurés" }))
         } else {
-            Err(errors.join(" ; "))
+            // Une erreur par canal : chacune convertie en clé avant la réunion.
+            Err(errors.iter().map(|e| s3m_protocol::i18n::keyed(e)).collect::<Vec<_>>().join(" ; "))
         };
     }
     if name == "clock_confirm" {

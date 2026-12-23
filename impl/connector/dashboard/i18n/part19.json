@@ -80,5 +80,8 @@
 ["schedule.ui.col_peers", "Nœuds concernés", "Nodes involved", "관련 노드"],
 ["schedule.ui.col_error", "Erreur relevée", "Recorded error", "기록된 오류"],
 ["schedule.ui.pick", "Cliquez un passage de la frise pour en voir le détail.", "Click a run on the timeline to see its details.", "타임라인에서 실행을 클릭하면 상세 정보가 표시됩니다."],
-["schedule.ui.unreachable", "Le Nœud ne répond pas : dernier état connu.", "The Node is not answering: last known state.", "노드가 응답하지 않습니다. 마지막으로 알려진 상태입니다."]
+["schedule.ui.unreachable", "Le Nœud ne répond pas : dernier état connu.", "The Node is not answering: last known state.", "노드가 응답하지 않습니다. 마지막으로 알려진 상태입니다."],
+["alerts.test_title", "Alerte d'essai", "Test alert", "테스트 경고"],
+["alerts.critical_pending_title", "Action critique en attente", "Critical action pending", "대기 중인 중요 작업"],
+["alerts.bad_smtp_port", "port SMTP invalide", "invalid SMTP port", "잘못된 SMTP 포트"]
 ]

@@ -8,6 +8,8 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
+use s3m_protocol::i18n::{localize, ui_lang, Lang};
+
 /// Canaux d'alerte (configuration du Nœud).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AlertConfig {
@@ -67,8 +69,19 @@ pub fn new_alerts(current: &[Alert], sent: &mut BTreeMap<String, u64>, now: u64)
     out
 }
 
-/// Envoie une alerte sur tous les canaux configurés ; rend les erreurs.
+/// Titre et texte d'une alerte dans la langue `lang`
+/// (`deploiement.packaging#langues`). Un texte composé a une phrase du
+/// catalogue par ligne : chaque ligne est traduite séparément.
+pub fn localized(title: &str, text: &str, lang: Lang) -> (String, String) {
+    let text: Vec<String> = text.lines().map(|l| localize(l, lang)).collect();
+    (localize(title, lang), text.join("\n"))
+}
+
+/// Envoie une alerte, dans la langue du Nœud (`--lang`, anglais par défaut),
+/// sur tous les canaux configurés ; rend les erreurs.
 pub fn dispatch(cfg: &AlertConfig, node: &str, title: &str, text: &str) -> Vec<String> {
+    let (title, text) = localized(title, text, ui_lang());
+    let (title, text) = (title.as_str(), text.as_str());
     let mut errors = Vec::new();
     if let Some(url) = cfg.webhook.as_deref().filter(|u| !u.trim().is_empty()) {
         let body = json!({ "node": node, "alert": title, "detail": text });
@@ -151,5 +164,5 @@ fn popup(title: &str, text: &str) {
 
 #[cfg(not(windows))]
 fn popup(title: &str, text: &str) {
-    eprintln!("{}: {}", s3m_protocol::i18n::tr(title), s3m_protocol::i18n::tr(text));
+    eprintln!("{title}: {text}");
 }
