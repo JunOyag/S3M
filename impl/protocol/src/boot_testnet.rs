@@ -2,7 +2,8 @@
 //! `network.reseaux` § Amorçage. Inscrits dans le code : les adresses
 //! `bootstrap` de la configuration s'y ajoutent.
 
-/// Multiaddrs `/ip4/…/tcp/…/p2p/<PeerId>`.
+/// Multiaddrs `/ip4/…/tcp/…/p2p/<PeerId>` ; un Nœud peut aussi avoir un nom
+/// (`/dns4/…`, `network.bootstrap#noms`), en plus de son adresse `/ip4`.
 pub const TRUSTED: &[&str] = &[
     "/ip4/82.236.27.159/tcp/20885/p2p/12D3KooWT2HJdHinj8k6yQb4k62tTmCGErYCv79WYfmCF9srEpWN",
 ];

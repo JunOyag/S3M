@@ -41,7 +41,7 @@ fn protocols_and_noise_prologue_are_specific_to_each_network() {
     assert!(!is_foreign_identify("/ipfs/id/1.0.0", m));
 }
 
-/// Forme d'une adresse d'amorçage : `/ip4|ip6|dns*/<hôte>/tcp/<port>/p2p/<PeerId Ed25519>`.
+/// Forme d'une adresse d'amorçage : `/ip4|ip6|dns4/<hôte>/tcp/<port>/p2p/<PeerId Ed25519>`.
 fn assert_bootstrap_addr(a: &str) {
     let parts: Vec<&str> = a.split('/').collect();
     assert_eq!(parts.len(), 7, "{a}");
@@ -53,7 +53,7 @@ fn assert_bootstrap_addr(a: &str) {
         "ip6" => {
             parts[2].parse::<std::net::Ipv6Addr>().expect(a);
         }
-        "dns" | "dns4" | "dns6" => assert!(!parts[2].is_empty(), "{a}"),
+        "dns4" => drop(s3m_protocol::boot_names::BootName::parse(a).expect(a)),
         p => panic!("protocole d'adresse inattendu {p} : {a}"),
     }
     assert_eq!(parts[3], "tcp", "{a}");
