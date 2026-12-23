@@ -276,3 +276,58 @@ fn the_schedule_is_refused_remotely() {
     let ids: Vec<&str> = v["pages"].as_array().unwrap().iter().filter_map(|p| p["id"].as_str()).collect();
     assert_eq!(ids, ["alertes", "journal"], "écran absent à distance");
 }
+
+/// Redémarrage à distance (`deploiement.appairage-admin#administration`) :
+/// la session ouverte ne suffit pas, un nouveau code est exigé, essais
+/// comptés ; les autres actions n'en demandent pas.
+#[test]
+fn a_remote_restart_requires_a_fresh_code() {
+    let (node, client) = (PeerId::random(), PeerId::random());
+    let f: SecretFn = Arc::new(|| Some([3u8; 20]));
+    let mut auth = Auth::new(Mode::Node { secret: f, unlock: None }, node);
+    let st: StatusFn = Arc::new(|| json!({ "actions": [{ "nom": "restart_node", "champs": [] }, { "nom": "autre", "champs": [] }] }));
+    let done = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let d2 = done.clone();
+    let act: ActionFn = Arc::new(move |n, b| {
+        d2.lock().unwrap().push((n.to_string(), b));
+        Ok(json!({}))
+    });
+    let (now, unix) = (Instant::now(), 1_800_000_000u64);
+    let code = |at: u64| format!("{:06}", hotp(&[3u8; 20], at / TOTP_STEP, 6));
+    let AdminResponse::Session { token, .. } = auth.handle(client, AdminRequest::Login { totp: code(unix) }, now, unix, &st, &act) else {
+        panic!("session attendue")
+    };
+    let AdminResponse::Result(v) = auth.handle(client, call(&token, "status", None), now, unix, &st, &act) else {
+        panic!("état attendu")
+    };
+    assert_eq!(v["actions"][0]["champs"], json!(["code 2FA"]));
+    assert_eq!(v["actions"][0]["formats"]["code 2FA"]["vide"], false, "champ obligatoire");
+    assert_eq!(v["actions"][1]["champs"], json!([]));
+
+    let mut restart = |body: serde_json::Value, now: Instant, unix: u64| {
+        let req = AdminRequest::Call { token: token.clone(), op: "action".into(), name: Some("restart_node".into()), body };
+        match auth.handle(client, req, now, unix, &st, &act) {
+            AdminResponse::Error(e) => Err(e),
+            _ => Ok(()),
+        }
+    };
+    let with = |c: &str| json!({ "code 2FA": c });
+    // Sans code : refusé, sans compter comme un essai.
+    for _ in 0..6 {
+        assert!(restart(json!({}), now, unix).unwrap_err().contains("6 chiffres"));
+    }
+    // Code de la connexion : déjà utilisé.
+    assert!(restart(with(&code(unix)), now, unix).unwrap_err().contains("déjà utilisé"));
+    assert!(done.lock().unwrap().is_empty(), "rien n'est exécuté");
+    // Code suivant : exécuté, le code n'est pas transmis à l'action.
+    let next = unix + TOTP_STEP;
+    restart(with(&code(next)), now, next).unwrap();
+    assert_eq!(*done.lock().unwrap(), [("restart_node".to_string(), json!({}))]);
+    // Cinq codes faux : même un code juste est refusé pendant le blocage.
+    for _ in 0..5 {
+        assert!(restart(with(&code(unix)), now, next).is_err());
+    }
+    let later = next + TOTP_STEP;
+    assert!(restart(with(&code(later)), now, later).unwrap_err().contains("trop d'essais"));
+    restart(with(&code(later)), now + Duration::from_secs(61), later).unwrap();
+}

@@ -414,6 +414,7 @@ pub static EXACT: &[(&str, &str)] = &[
     ("De 1 à 64 ; chaque fragment demande la lecture des blocs de son stripe.", "audit.sample_help"),
     ("Demande de votre Nœud, à accepter seulement après confirmation de son opérateur par un autre moyen.", "label.request_from_your_node_to_accept_only"),
     ("Demande à la box d'ouvrir le port du Nœud.", "label.asks_the_router_to_open_the_node"),
+    ("Demandé à distance seulement : code à 6 chiffres de votre application d'authentification. Le code qui a servi à vous connecter n'est plus accepté : attendez le suivant.", "admin.remote_code_help"),
     ("Demandée le", "label.requested_on"),
     ("Depuis", "label.since"),
     ("Depuis un Connecteur, avec le code 2FA.", "label.from_a_connector_with_the_twofa_code"),
@@ -2692,6 +2693,7 @@ pub static TEMPLATES: &[(&str, &str)] = &[
 ];
 /// Texte anglais de chaque clé (journaux, toujours en anglais).
 pub static ENGLISH: &[(&str, &str)] = &[
+    ("admin.remote_code_help", "Asked for remotely only: 6-digit code from your authenticator app. The code you signed in with is no longer accepted: wait for the next one."),
     ("alerts.bad_smtp_port", "invalid SMTP port"),
     ("alerts.critical_pending_title", "Critical action pending"),
     ("alerts.disk_faults", "Disk alert: {n_faults} volume failure(s) — see Home, “Hardware alerts” section"),
@@ -5396,6 +5398,7 @@ pub static ENGLISH: &[(&str, &str)] = &[
 ];
 /// Texte coréen de chaque clé (menus, notifications et console dans la langue choisie).
 pub static KOREAN: &[(&str, &str)] = &[
+    ("admin.remote_code_help", "원격에서만 요청됩니다: 인증 앱의 6자리 코드. 로그인에 사용한 코드는 더 이상 사용할 수 없으니 다음 코드를 기다리세요."),
     ("alerts.bad_smtp_port", "잘못된 SMTP 포트"),
     ("alerts.critical_pending_title", "대기 중인 중요 작업"),
     ("alerts.disk_faults", "디스크 경고: 볼륨 오류 {n_faults}건 — 홈의 “하드웨어 경고” 섹션을 보세요"),

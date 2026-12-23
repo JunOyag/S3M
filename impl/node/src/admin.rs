@@ -29,8 +29,31 @@ pub const SESSION_IDLE: Duration = Duration::from_secs(30 * 60);
 pub const MAX_FAILURES: u32 = 5;
 /// Actions réservées au dashboard local.
 pub const LOCAL_ONLY: &[&str] = &["show_totp", "regenerate_totp", "vault_plain", "planification"];
+/// Actions qui exigent un nouveau code 2FA par ce canal, session ouverte ou
+/// non ; le tableau de bord local ne le demande pas.
+pub const REMOTE_CODE: &[&str] = &["restart_node"];
 /// Écrans servis seulement par le tableau de bord local.
 const LOCAL_PAGES: &[&str] = &["planification"];
+
+const CODE_FIELD: &str = "code 2FA";
+
+/// Champ « code 2FA » obligatoire des actions de [`REMOTE_CODE`], dans l'état
+/// envoyé à distance.
+fn add_remote_code(status: &mut serde_json::Value) {
+    let Some(actions) = status.get_mut("actions").and_then(serde_json::Value::as_array_mut) else {
+        return;
+    };
+    for a in actions {
+        if !a["nom"].as_str().is_some_and(|n| REMOTE_CODE.contains(&n)) {
+            continue;
+        }
+        a["champs"] = serde_json::json!([CODE_FIELD]);
+        a["types"] = serde_json::json!({ CODE_FIELD: "secret" });
+        a["formats"] = serde_json::json!({ CODE_FIELD: s3m_protocol::code_2fa::format(false, false) });
+        a["aide"] = serde_json::json!({ CODE_FIELD:
+            "Demandé à distance seulement : code à 6 chiffres de votre application d'authentification. Le code qui a servi à vous connecter n'est plus accepté : attendez le suivant." });
+    }
+}
 
 /// HOTP (RFC 4226) sur HMAC-SHA1, `digits` chiffres.
 pub fn hotp(secret: &[u8], counter: u64, digits: u32) -> u32 {
@@ -175,6 +198,27 @@ impl Auth {
             }
             None => false,
         }
+    }
+
+    /// Nouveau code exigé par une action de [`REMOTE_CODE`] ; essais comptés
+    /// avec ceux de la connexion.
+    fn check_action_code(&mut self, body: &serde_json::Value, now: Instant, unix: u64) -> Result<(), String> {
+        if self.locked(now) {
+            return Err("trop d'essais : réessayez plus tard".into());
+        }
+        let code = body.get(CODE_FIELD).and_then(serde_json::Value::as_str).unwrap_or("");
+        // Pas un code (champ vide, faute de frappe) : essai non compté.
+        if s3m_protocol::code_2fa::totp(code).is_none() {
+            return Err(s3m_protocol::code_2fa::TOTP_EXPECTED.into());
+        }
+        let secret = self.current_secret().ok_or("administration à distance indisponible")?;
+        if !self.totp_ok(&secret, code, unix) {
+            self.fail(now);
+            return Err("code 2FA invalide ou déjà utilisé".into());
+        }
+        self.failures = 0;
+        self.locked_until = None;
+        Ok(())
     }
 
     fn current_secret(&self) -> Option<[u8; 20]> {
@@ -326,6 +370,9 @@ impl Auth {
                         if let Some(p) = v.get_mut("pages").and_then(serde_json::Value::as_array_mut) {
                             p.retain(|p| !p["id"].as_str().is_some_and(|i| LOCAL_PAGES.contains(&i)));
                         }
+                        if !setup {
+                            add_remote_code(&mut v);
+                        }
                         AdminResponse::Result(v)
                     }
                     "map" => match &self.map {
@@ -338,6 +385,15 @@ impl Auth {
                             return AdminResponse::Error(
                                 "action réservée au tableau de bord local du Nœud".into(),
                             );
+                        }
+                        let mut body = body;
+                        if !setup && REMOTE_CODE.contains(&name.as_str()) {
+                            if let Err(e) = self.check_action_code(&body, now, unix) {
+                                return AdminResponse::Error(e);
+                            }
+                            if let Some(o) = body.as_object_mut() {
+                                o.remove(CODE_FIELD);
+                            }
                         }
                         match action(&name, body) {
                             Ok(v) => AdminResponse::Result(v),

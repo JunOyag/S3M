@@ -1796,6 +1796,7 @@ entries:
       - admin::pairing_opens_a_session_only_with_the_right_code_and_limits_attempts
       - admin::totp_login_refuses_replay_and_local_only_actions_and_follows_the_serial
       - admin::recovery_input_accepts_the_words_only
+      - admin::a_remote_restart_requires_a_fresh_code
       - appairage::a_temporary_node_is_configured_remotely_with_its_pairing_code
       - appairage::a_configured_node_is_administered_with_the_totp_code_only
       - daemon::fixing_the_identity_enables_upnp_and_keeps_mdns

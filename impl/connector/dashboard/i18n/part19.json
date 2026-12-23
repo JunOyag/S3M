@@ -83,5 +83,6 @@
 ["schedule.ui.unreachable", "Le Nœud ne répond pas : dernier état connu.", "The Node is not answering: last known state.", "노드가 응답하지 않습니다. 마지막으로 알려진 상태입니다."],
 ["alerts.test_title", "Alerte d'essai", "Test alert", "테스트 경고"],
 ["alerts.critical_pending_title", "Action critique en attente", "Critical action pending", "대기 중인 중요 작업"],
-["alerts.bad_smtp_port", "port SMTP invalide", "invalid SMTP port", "잘못된 SMTP 포트"]
+["alerts.bad_smtp_port", "port SMTP invalide", "invalid SMTP port", "잘못된 SMTP 포트"],
+["admin.remote_code_help", "Demandé à distance seulement : code à 6 chiffres de votre application d'authentification. Le code qui a servi à vous connecter n'est plus accepté : attendez le suivant.", "Asked for remotely only: 6-digit code from your authenticator app. The code you signed in with is no longer accepted: wait for the next one.", "원격에서만 요청됩니다: 인증 앱의 6자리 코드. 로그인에 사용한 코드는 더 이상 사용할 수 없으니 다음 코드를 기다리세요."]
 ]
