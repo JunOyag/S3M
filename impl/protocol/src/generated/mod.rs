@@ -22,6 +22,8 @@ pub mod s3m {
     pub use self::emergency_entry_generated::*;
     mod migration_pointer_payload_generated;
     pub use self::migration_pointer_payload_generated::*;
+    mod node_config_backup_generated;
+    pub use self::node_config_backup_generated::*;
     mod node_entry_generated;
     pub use self::node_entry_generated::*;
     mod node_snapshot_pointer_generated;
@@ -71,6 +73,8 @@ pub mod s3m {
     use super::*;
     mod ack_generated;
     pub use self::ack_generated::*;
+    mod add_security_key_generated;
+    pub use self::add_security_key_generated::*;
     mod attach_generated;
     pub use self::attach_generated::*;
     mod attached_generated;
@@ -135,6 +139,8 @@ pub mod s3m {
     pub use self::freeze_space_generated::*;
     mod get_block_generated;
     pub use self::get_block_generated::*;
+    mod get_mfa_challenge_generated;
+    pub use self::get_mfa_challenge_generated::*;
     mod get_usage_generated;
     pub use self::get_usage_generated::*;
     mod grant_issued_generated;
@@ -159,6 +165,10 @@ pub mod s3m {
     pub use self::message_kind_generated::*;
     mod messages_generated;
     pub use self::messages_generated::*;
+    mod mfa_challenge_generated;
+    pub use self::mfa_challenge_generated::*;
+    mod mfa_operation_generated;
+    pub use self::mfa_operation_generated::*;
     mod migration_credential_generated;
     pub use self::migration_credential_generated::*;
     mod migration_failure_generated;
@@ -205,6 +215,8 @@ pub mod s3m {
     pub use self::release_blocks_generated::*;
     mod remove_2fa_generated;
     pub use self::remove_2fa_generated::*;
+    mod remove_security_key_generated;
+    pub use self::remove_security_key_generated::*;
     mod renew_grant_generated;
     pub use self::renew_grant_generated::*;
     mod report_incident_generated;
@@ -235,6 +247,10 @@ pub mod s3m {
     pub use self::rotate_user_generated::*;
     mod rotation_envelope_generated;
     pub use self::rotation_envelope_generated::*;
+    mod security_key_assertion_generated;
+    pub use self::security_key_assertion_generated::*;
+    mod security_key_info_generated;
+    pub use self::security_key_info_generated::*;
     mod set_2fa_generated;
     pub use self::set_2fa_generated::*;
     mod share_credential_generated;
@@ -319,6 +335,8 @@ pub mod s3m {
     pub use self::partner_account_generated::*;
     mod pending_user_op_generated;
     pub use self::pending_user_op_generated::*;
+    mod security_key_generated;
+    pub use self::security_key_generated::*;
     mod stripe_removal_generated;
     pub use self::stripe_removal_generated::*;
     mod user_quota_generated;

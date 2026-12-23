@@ -27,6 +27,7 @@ impl<'a> flatbuffers::Follow<'a> for PurgeRoots<'a> {
 impl<'a> PurgeRoots<'a> {
   pub const VT_BEFORE: flatbuffers::VOffsetT = 4;
   pub const VT_CODE: flatbuffers::VOffsetT = 6;
+  pub const VT_ASSERTION: flatbuffers::VOffsetT = 8;
 
   #[inline]
   pub unsafe fn init_from_table(table: flatbuffers::Table<'a>) -> Self {
@@ -39,6 +40,7 @@ impl<'a> PurgeRoots<'a> {
   ) -> flatbuffers::WIPOffset<PurgeRoots<'bldr>> {
     let mut builder = PurgeRootsBuilder::new(_fbb);
     builder.add_before(args.before);
+    if let Some(x) = args.assertion { builder.add_assertion(x); }
     if let Some(x) = args.code { builder.add_code(x); }
     builder.finish()
   }
@@ -58,6 +60,13 @@ impl<'a> PurgeRoots<'a> {
     // which contains a valid value in this slot
     unsafe { self._tab.get::<flatbuffers::ForwardsUOffset<&str>>(PurgeRoots::VT_CODE, None)}
   }
+  #[inline]
+  pub fn assertion(&self) -> Option<SecurityKeyAssertion<'a>> {
+    // Safety:
+    // Created from valid Table for this object
+    // which contains a valid value in this slot
+    unsafe { self._tab.get::<flatbuffers::ForwardsUOffset<SecurityKeyAssertion>>(PurgeRoots::VT_ASSERTION, None)}
+  }
 }
 
 impl flatbuffers::Verifiable for PurgeRoots<'_> {
@@ -69,6 +78,7 @@ impl flatbuffers::Verifiable for PurgeRoots<'_> {
     v.visit_table(pos)?
      .visit_field::<u64>("before", Self::VT_BEFORE, false)?
      .visit_field::<flatbuffers::ForwardsUOffset<&str>>("code", Self::VT_CODE, false)?
+     .visit_field::<flatbuffers::ForwardsUOffset<SecurityKeyAssertion>>("assertion", Self::VT_ASSERTION, false)?
      .finish();
     Ok(())
   }
@@ -76,6 +86,7 @@ impl flatbuffers::Verifiable for PurgeRoots<'_> {
 pub struct PurgeRootsArgs<'a> {
     pub before: u64,
     pub code: Option<flatbuffers::WIPOffset<&'a str>>,
+    pub assertion: Option<flatbuffers::WIPOffset<SecurityKeyAssertion<'a>>>,
 }
 impl<'a> Default for PurgeRootsArgs<'a> {
   #[inline]
@@ -83,6 +94,7 @@ impl<'a> Default for PurgeRootsArgs<'a> {
     PurgeRootsArgs {
       before: 0,
       code: None,
+      assertion: None,
     }
   }
 }
@@ -99,6 +111,10 @@ impl<'a: 'b, 'b> PurgeRootsBuilder<'a, 'b> {
   #[inline]
   pub fn add_code(&mut self, code: flatbuffers::WIPOffset<&'b  str>) {
     self.fbb_.push_slot_always::<flatbuffers::WIPOffset<_>>(PurgeRoots::VT_CODE, code);
+  }
+  #[inline]
+  pub fn add_assertion(&mut self, assertion: flatbuffers::WIPOffset<SecurityKeyAssertion<'b >>) {
+    self.fbb_.push_slot_always::<flatbuffers::WIPOffset<SecurityKeyAssertion>>(PurgeRoots::VT_ASSERTION, assertion);
   }
   #[inline]
   pub fn new(_fbb: &'b mut flatbuffers::FlatBufferBuilder<'a>) -> PurgeRootsBuilder<'a, 'b> {
@@ -120,6 +136,7 @@ impl core::fmt::Debug for PurgeRoots<'_> {
     let mut ds = f.debug_struct("PurgeRoots");
       ds.field("before", &self.before());
       ds.field("code", &self.code());
+      ds.field("assertion", &self.assertion());
       ds.finish()
   }
 }

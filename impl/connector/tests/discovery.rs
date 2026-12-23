@@ -63,6 +63,7 @@ fn entry(seed: u8, ip: &str, port: u16, addrs: &[String]) -> Vec<u8> {
             addrs,
             pub_node_announce: None,
             name: None,
+            config_ciphertext: None,
         },
         &[seed; 12],
     )

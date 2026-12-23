@@ -42,12 +42,16 @@ pub mod layout;
 pub mod local_api;
 pub mod local_fs;
 pub mod message;
+pub mod mfa;
 pub mod migration;
 pub mod network;
+pub mod node_config;
 pub mod phrase_proof;
 pub mod pseudo;
 pub mod share;
 pub mod snapshot;
 pub mod usage;
+#[cfg(feature = "webauthn")]
+pub mod webauthn;
 #[cfg(feature = "vault")]
 pub mod vault;

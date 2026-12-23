@@ -494,6 +494,7 @@ impl NodeSession {
                 new_user_id: new_user.to_vec(),
                 new_salt: new_salt.to_vec(),
                 code: code.to_string(),
+                assertion: None,
             })
             .await?
         {
@@ -506,7 +507,7 @@ impl NodeSession {
     /// Active ou remplace le 2FA (`securite.incidents-compromissions#2fa`).
     pub async fn set_2fa(&self, secret: &[u8], code: &str, recovery: Vec<u8>, current: &str) -> Result<(), ExchangeError> {
         match self
-            .call(Body::Set2fa { secret: secret.to_vec(), code: code.into(), recovery, current: current.into() })
+            .call(Body::Set2fa { secret: secret.to_vec(), code: code.into(), recovery, current: current.into(), assertion: None })
             .await?
         {
             Response::Ack { .. } => Ok(()),
@@ -516,7 +517,7 @@ impl NodeSession {
 
     /// Retire le 2FA : `Ok(None)` fait ; différé sans code.
     pub async fn remove_2fa(&self, code: &str) -> Result<Option<(u64, u64)>, ExchangeError> {
-        match self.call(Body::Remove2fa { code: code.into() }).await? {
+        match self.call(Body::Remove2fa { code: code.into(), assertion: None, totp_only: false }).await? {
             Response::Ack { .. } => Ok(None),
             Response::Deferred { id, due_at } => Ok(Some((id, due_at))),
             _ => Err(ExchangeError::Unexpected),
@@ -528,7 +529,7 @@ impl NodeSession {
         match self.call(Body::ListPending).await? {
             // Type d'opération reçu en clé : relu en français pour la
             // logique locale (le tableau de bord le traduit à la sortie).
-            Response::PendingList { twofa, mut ops } => {
+            Response::PendingList { twofa, mut ops, .. } => {
                 for o in &mut ops {
                     o.kind = s3m_protocol::i18n::render_fr(&o.kind);
                 }
@@ -556,7 +557,7 @@ impl NodeSession {
     /// Oublie les versions remplacées avant `before` (0 : toutes).
     /// `Ok(None)` : fait ; `Ok(Some((id, échéance)))` : différé sans 2FA.
     pub async fn purge_roots(&self, before: u64, code: &str) -> Result<Option<(u64, u64)>, ExchangeError> {
-        match self.call(Body::PurgeRoots { before, code: code.into() }).await? {
+        match self.call(Body::PurgeRoots { before, code: code.into(), assertion: None }).await? {
             Response::Ack { .. } => Ok(None),
             Response::Deferred { id, due_at } => Ok(Some((id, due_at))),
             _ => Err(ExchangeError::Unexpected),

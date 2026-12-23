@@ -17,6 +17,8 @@ use s3m_protocol::entries::{
     decode_proof, encode_proof, node_entry_envelope, node_identity, NodeEntryParams,
 };
 
+use s3m_protocol::node_config::{self, NodeConfig};
+
 use crate::dht_directory::DhtNode;
 
 /// État de l'entrée Node (dashboard).
@@ -39,6 +41,9 @@ pub struct NodeEntryState {
     /// Clé d'annonce à publier (`protocols.canal-noeud`) et celle publiée.
     pub announce: Option<[u8; 32]>,
     pub published_announce: Option<[u8; 32]>,
+    /// Configuration à publier (`deploiement.configuration-noeud`) et celle publiée.
+    pub config: Option<NodeConfig>,
+    pub published_config: Option<NodeConfig>,
     /// Entrée sous notre clé, non publiée par nous et aux adresses
     /// différentes, relue de suite (`securite.incidents-compromissions#identite-dupliquee`).
     pub foreign_seen: u32,
@@ -145,18 +150,25 @@ pub async fn publish_entry(
             || s.published_snapshot != snapshot
             || s.published_announce != s.announce
             || s.published_name != s.name
+            || s.published_config != s.config
     };
-    let (announce, name) = {
+    let (announce, name, config) = {
         let s = state.lock().unwrap();
-        (s.announce, s.name.clone())
+        (s.announce, s.name.clone(), s.config.clone())
     };
     crate::schedule::wait(Job::NodeEntry, Wait::NotDue);
     if !due {
         return;
     }
     let span = crate::schedule::enter(Job::NodeEntry, now, Why::Due);
-    let mut nonce = [0u8; 12];
-    getrandom::getrandom(&mut nonce).expect("CSPRNG du système");
+    let nonce = || {
+        let mut n = [0u8; 12];
+        getrandom::getrandom(&mut n).expect("CSPRNG du système");
+        n
+    };
+    let config_ciphertext = config
+        .as_ref()
+        .and_then(|c| node_config::seal(priv_node, c, &nonce()).ok().flatten());
     let env = node_entry_envelope(
         priv_node,
         &NodeEntryParams {
@@ -169,8 +181,9 @@ pub async fn publish_entry(
             addrs: &addrs,
             pub_node_announce: announce.as_ref(),
             name: name.as_deref(),
+            config_ciphertext: config_ciphertext.as_deref(),
         },
-        &nonce,
+        &nonce(),
     );
     let result = match env {
         Err(e) => Err(e.to_string()),
@@ -192,6 +205,7 @@ pub async fn publish_entry(
             s.published_snapshot = snapshot;
             s.published_announce = announce;
             s.published_name = name;
+            s.published_config = config;
             s.last_error = None;
         }
         Err(e) => {

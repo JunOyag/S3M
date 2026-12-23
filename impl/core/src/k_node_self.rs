@@ -30,6 +30,12 @@ pub fn derive_k_node_self(priv_node: &[u8; 32]) -> Result<[u8; 32], CoreError> {
     kdf(priv_node, labels::NODE_RECOVERY, &[], &[])
 }
 
+/// `K_node_config = KDF(priv_node, "node-config")` — secrets du Nœud sur le
+/// disque et configuration publiée (`deploiement.configuration-noeud#cle`).
+pub fn derive_k_node_config(priv_node: &[u8; 32]) -> Result<[u8; 32], CoreError> {
+    kdf(priv_node, labels::NODE_CONFIG, &[], &[])
+}
+
 /// `K_node_snapshot = KDF(priv_node, "node-snapshot", sel, u32(index))` —
 /// clé du bloc `index` du snapshot du NodeManifest
 /// (`deploiement.disaster-recovery` § Snapshot), sel de 16 o neuf à chaque

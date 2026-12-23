@@ -19,6 +19,7 @@ use s3m_core::symmetric_suite::{canonical_encode, kdf};
 
 use crate::dht::{sign, verify_signature};
 use crate::fb::exchange as fb;
+use crate::mfa::{Assertion, KeyInfo, MfaOperation};
 
 // Nom du protocole libp2p requête/réponse : `crate::network::blocks_protocol`.
 /// Taille maximale d'un message (requête ou réponse), préfixe exclu.
@@ -254,6 +255,8 @@ pub enum Body {
         before: u64,
         /// Code 2FA ou de secours ; vide : purge différée sans 2FA.
         code: String,
+        /// Clé de sécurité, à la place du code (`securite.mfa`).
+        assertion: Option<Assertion>,
     },
     /// État de blocs de l'Utilisateur
     /// (`protocols.dispersion-transactionnelle#copie-locale`).
@@ -267,6 +270,8 @@ pub enum Body {
         new_salt: Vec<u8>,
         /// Code 2FA ou de secours ; vide : rotation différée sans 2FA.
         code: String,
+        /// Clé de sécurité, à la place du code (`securite.mfa`).
+        assertion: Option<Assertion>,
     },
     /// Active ou remplace le 2FA (`securite.incidents-compromissions#2fa`).
     Set2fa {
@@ -274,10 +279,37 @@ pub enum Body {
         code: String,
         recovery: Vec<u8>,
         current: String,
+        /// Clé de sécurité, à la place du code (`securite.mfa`).
+        assertion: Option<Assertion>,
     },
     /// Retire le 2FA (différé sans code).
     Remove2fa {
         code: String,
+        /// Clé de sécurité, à la place du code (`securite.mfa`).
+        assertion: Option<Assertion>,
+        /// Retire le TOTP seul (il doit rester une clé).
+        totp_only: bool,
+    },
+    /// Défi WebAuthn pour une opération (`securite.mfa#verification`).
+    GetMfaChallenge {
+        operation: MfaOperation,
+        binding: [u8; 32],
+    },
+    /// Enregistre une clé de sécurité.
+    AddSecurityKey {
+        nonce: Vec<u8>,
+        attestation_object: Vec<u8>,
+        client_data_json: Vec<u8>,
+        name: String,
+        recovery: Vec<u8>,
+        code: String,
+        assertion: Option<Assertion>,
+    },
+    /// Retire une clé de sécurité.
+    RemoveSecurityKey {
+        credential_id: Vec<u8>,
+        code: String,
+        assertion: Option<Assertion>,
     },
     /// Opérations différées en cours.
     ListPending,
@@ -590,8 +622,17 @@ pub enum Response {
     },
     /// Réponse à `ListPending`.
     PendingList {
+        /// MFA actif : au moins un facteur.
         twofa: bool,
         ops: Vec<PendingOp>,
+        keys: Vec<KeyInfo>,
+        /// TOTP actif.
+        totp: bool,
+    },
+    /// Réponse à `GetMfaChallenge`.
+    MfaChallenge {
+        nonce: Vec<u8>,
+        expires_at: u64,
     },
     /// Réponse à `ListDevices`.
     DeviceList {
@@ -977,23 +1018,69 @@ pub fn encode_request(r: &Request) -> Vec<u8> {
             let o = fb::ListRoots::create(&mut b, &fb::ListRootsArgs {});
             (fb::RequestBody::ListRoots, o.as_union_value())
         }
-        Body::PurgeRoots { before, code } => {
+        Body::PurgeRoots { before, code, assertion } => {
             let c = (!code.is_empty()).then(|| b.create_string(code));
-            let o = fb::PurgeRoots::create(&mut b, &fb::PurgeRootsArgs { before: *before, code: c });
+            let a = assertion.as_ref().map(|a| a.to_fb(&mut b));
+            let o = fb::PurgeRoots::create(&mut b, &fb::PurgeRootsArgs { before: *before, code: c, assertion: a });
             (fb::RequestBody::PurgeRoots, o.as_union_value())
         }
-        Body::Set2fa { secret, code, recovery, current } => {
+        Body::Set2fa { secret, code, recovery, current, assertion } => {
             let s = b.create_vector(secret);
             let c = b.create_string(code);
             let r = b.create_vector(recovery);
             let cur = (!current.is_empty()).then(|| b.create_string(current));
-            let o = fb::Set2fa::create(&mut b, &fb::Set2faArgs { secret: Some(s), code: Some(c), recovery: Some(r), current: cur });
+            let a = assertion.as_ref().map(|a| a.to_fb(&mut b));
+            let o = fb::Set2fa::create(
+                &mut b,
+                &fb::Set2faArgs { secret: Some(s), code: Some(c), recovery: Some(r), current: cur, assertion: a },
+            );
             (fb::RequestBody::Set2fa, o.as_union_value())
         }
-        Body::Remove2fa { code } => {
+        Body::Remove2fa { code, assertion, totp_only } => {
             let c = (!code.is_empty()).then(|| b.create_string(code));
-            let o = fb::Remove2fa::create(&mut b, &fb::Remove2faArgs { code: c });
+            let a = assertion.as_ref().map(|a| a.to_fb(&mut b));
+            let o = fb::Remove2fa::create(&mut b, &fb::Remove2faArgs { code: c, assertion: a, totp_only: *totp_only });
             (fb::RequestBody::Remove2fa, o.as_union_value())
+        }
+        Body::GetMfaChallenge { operation, binding } => {
+            let v = b.create_vector(binding);
+            let o = fb::GetMfaChallenge::create(
+                &mut b,
+                &fb::GetMfaChallengeArgs { operation: operation.to_fb(), binding: Some(v) },
+            );
+            (fb::RequestBody::GetMfaChallenge, o.as_union_value())
+        }
+        Body::AddSecurityKey { nonce, attestation_object, client_data_json, name, recovery, code, assertion } => {
+            let n = b.create_vector(nonce);
+            let at = b.create_vector(attestation_object);
+            let cd = b.create_vector(client_data_json);
+            let name = b.create_string(name);
+            let r = b.create_vector(recovery);
+            let c = (!code.is_empty()).then(|| b.create_string(code));
+            let a = assertion.as_ref().map(|a| a.to_fb(&mut b));
+            let o = fb::AddSecurityKey::create(
+                &mut b,
+                &fb::AddSecurityKeyArgs {
+                    nonce: Some(n),
+                    attestation_object: Some(at),
+                    client_data_json: Some(cd),
+                    name: Some(name),
+                    recovery: Some(r),
+                    code: c,
+                    assertion: a,
+                },
+            );
+            (fb::RequestBody::AddSecurityKey, o.as_union_value())
+        }
+        Body::RemoveSecurityKey { credential_id, code, assertion } => {
+            let id = b.create_vector(credential_id);
+            let c = (!code.is_empty()).then(|| b.create_string(code));
+            let a = assertion.as_ref().map(|a| a.to_fb(&mut b));
+            let o = fb::RemoveSecurityKey::create(
+                &mut b,
+                &fb::RemoveSecurityKeyArgs { credential_id: Some(id), code: c, assertion: a },
+            );
+            (fb::RequestBody::RemoveSecurityKey, o.as_union_value())
         }
         Body::ListPending => {
             let o = fb::ListPending::create(&mut b, &fb::ListPendingArgs {});
@@ -1016,16 +1103,19 @@ pub fn encode_request(r: &Request) -> Vec<u8> {
             new_user_id,
             new_salt,
             code,
+            assertion,
         } => {
             let u = b.create_vector(new_user_id);
             let s = b.create_vector(new_salt);
             let c = (!code.is_empty()).then(|| b.create_string(code));
+            let a = assertion.as_ref().map(|a| a.to_fb(&mut b));
             let o = fb::RotateUser::create(
                 &mut b,
                 &fb::RotateUserArgs {
                     new_user_id: Some(u),
                     new_salt: Some(s),
                     code: c,
+                    assertion: a,
                     ..Default::default()
                 },
             );
@@ -1143,6 +1233,20 @@ pub fn encode_request(r: &Request) -> Vec<u8> {
     );
     fb::finish_block_request_buffer(&mut b, root);
     b.finished_data().to_vec()
+}
+
+fn text(v: Option<&str>) -> String {
+    v.unwrap_or("").to_string()
+}
+
+fn assertion(a: Option<fb::SecurityKeyAssertion<'_>>) -> Option<Assertion> {
+    a.map(|a| Assertion {
+        nonce: bytes(a.nonce()),
+        credential_id: bytes(a.credential_id()),
+        authenticator_data: bytes(a.authenticator_data()),
+        client_data_json: bytes(a.client_data_json()),
+        signature: bytes(a.signature()),
+    })
 }
 
 fn bytes(v: Option<flatbuffers::Vector<'_, u8>>) -> Vec<u8> {
@@ -1406,7 +1510,7 @@ pub fn decode_request(buf: &[u8]) -> Result<Request, Refusal> {
         fb::RequestBody::ListRoots => Body::ListRoots,
         fb::RequestBody::PurgeRoots => {
             let x = r.body_as_purge_roots().ok_or(m)?;
-            Body::PurgeRoots { before: x.before(), code: x.code().unwrap_or("").to_string() }
+            Body::PurgeRoots { before: x.before(), code: text(x.code()), assertion: assertion(x.assertion()) }
         }
         fb::RequestBody::Set2fa => {
             let x = r.body_as_set_2fa().ok_or(m)?;
@@ -1414,12 +1518,41 @@ pub fn decode_request(buf: &[u8]) -> Result<Request, Refusal> {
                 secret: bytes(x.secret()),
                 code: x.code().unwrap_or("").to_string(),
                 recovery: bytes(x.recovery()),
-                current: x.current().unwrap_or("").to_string(),
+                current: text(x.current()),
+                assertion: assertion(x.assertion()),
             }
         }
-        fb::RequestBody::Remove2fa => Body::Remove2fa {
-            code: r.body_as_remove_2fa().ok_or(m)?.code().unwrap_or("").to_string(),
-        },
+        fb::RequestBody::Remove2fa => {
+            let x = r.body_as_remove_2fa().ok_or(m)?;
+            Body::Remove2fa { code: text(x.code()), assertion: assertion(x.assertion()), totp_only: x.totp_only() }
+        }
+        fb::RequestBody::GetMfaChallenge => {
+            let x = r.body_as_get_mfa_challenge().ok_or(m)?;
+            Body::GetMfaChallenge {
+                operation: MfaOperation::from_fb(x.operation()).ok_or(m)?,
+                binding: x.binding().and_then(|v| v.bytes().try_into().ok()).ok_or(m)?,
+            }
+        }
+        fb::RequestBody::AddSecurityKey => {
+            let x = r.body_as_add_security_key().ok_or(m)?;
+            Body::AddSecurityKey {
+                nonce: bytes(x.nonce()),
+                attestation_object: bytes(x.attestation_object()),
+                client_data_json: bytes(x.client_data_json()),
+                name: text(x.name()),
+                recovery: bytes(x.recovery()),
+                code: text(x.code()),
+                assertion: assertion(x.assertion()),
+            }
+        }
+        fb::RequestBody::RemoveSecurityKey => {
+            let x = r.body_as_remove_security_key().ok_or(m)?;
+            Body::RemoveSecurityKey {
+                credential_id: bytes(x.credential_id()),
+                code: text(x.code()),
+                assertion: assertion(x.assertion()),
+            }
+        }
         fb::RequestBody::ListPending => Body::ListPending,
         fb::RequestBody::ListDevices => Body::ListDevices,
         fb::RequestBody::CancelPending => Body::CancelPending {
@@ -1437,7 +1570,8 @@ pub fn decode_request(buf: &[u8]) -> Result<Request, Refusal> {
             Body::RotateUser {
                 new_user_id: bytes(x.new_user_id()),
                 new_salt: bytes(x.new_salt()),
-                code: x.code().unwrap_or("").to_string(),
+                code: text(x.code()),
+                assertion: assertion(x.assertion()),
             }
         }
         fb::RequestBody::StartMigration => {
@@ -1715,7 +1849,12 @@ pub fn encode_response(r: &Response) -> Vec<u8> {
             let o = fb::Deferred::create(&mut b, &fb::DeferredArgs { id: *id, due_at: *due_at });
             (fb::ResponseBody::Deferred, o.as_union_value())
         }
-        Response::PendingList { twofa, ops } => {
+        Response::MfaChallenge { nonce, expires_at } => {
+            let n = b.create_vector(nonce);
+            let o = fb::MfaChallenge::create(&mut b, &fb::MfaChallengeArgs { nonce: Some(n), expires_at: *expires_at });
+            (fb::ResponseBody::MfaChallenge, o.as_union_value())
+        }
+        Response::PendingList { twofa, ops, keys, totp } => {
             let list: Vec<_> = ops
                 .iter()
                 .map(|o| {
@@ -1724,7 +1863,19 @@ pub fn encode_response(r: &Response) -> Vec<u8> {
                 })
                 .collect();
             let list = b.create_vector(&list);
-            let o = fb::PendingList::create(&mut b, &fb::PendingListArgs { twofa: *twofa, ops: Some(list) });
+            let keys: Vec<_> = keys
+                .iter()
+                .map(|k| {
+                    let id = b.create_vector(&k.credential_id);
+                    let n = b.create_string(&k.name);
+                    fb::SecurityKeyInfo::create(
+                        &mut b,
+                        &fb::SecurityKeyInfoArgs { credential_id: Some(id), name: Some(n), added_at: k.added_at },
+                    )
+                })
+                .collect();
+            let keys = b.create_vector(&keys);
+            let o = fb::PendingList::create(&mut b, &fb::PendingListArgs { twofa: *twofa, ops: Some(list), security_keys: Some(keys), totp: *totp });
             (fb::ResponseBody::PendingList, o.as_union_value())
         }
         Response::DeviceList { devices } => {
@@ -2044,10 +2195,23 @@ pub fn decode_response(buf: &[u8]) -> Result<Response, Refusal> {
             let x = r.body_as_deferred().ok_or(m)?;
             Response::Deferred { id: x.id(), due_at: x.due_at() }
         }
+        fb::ResponseBody::MfaChallenge => {
+            let x = r.body_as_mfa_challenge().ok_or(m)?;
+            Response::MfaChallenge { nonce: bytes(x.nonce()), expires_at: x.expires_at() }
+        }
         fb::ResponseBody::PendingList => {
             let x = r.body_as_pending_list().ok_or(m)?;
+            let keys: Vec<KeyInfo> = x
+                .security_keys()
+                .into_iter()
+                .flatten()
+                .map(|k| KeyInfo { credential_id: bytes(k.credential_id()), name: text(k.name()), added_at: k.added_at() })
+                .collect();
             Response::PendingList {
                 twofa: x.twofa(),
+                // Nœud antérieur aux clés de sécurité : son 2FA est un TOTP.
+                totp: x.totp() || (x.twofa() && keys.is_empty()),
+                keys,
                 ops: x
                     .ops()
                     .map(|v| {

@@ -79,6 +79,7 @@ fn node_entry_roundtrips_with_vdf_proof_and_migration_pointer() {
             addrs: None,
             pub_node_announce: None,
             name: None,
+            config_ciphertext: None,
         },
     );
     dht::finish_node_entry_buffer(&mut fbb, root);

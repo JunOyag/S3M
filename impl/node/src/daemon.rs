@@ -31,7 +31,7 @@ use crate::schedule::{self, DueInputs, History, Job, Recorder, Step, Wait, Why};
 use crate::net::{NatState, NetConfig, RelayLimits};
 use crate::partnering::{excluded, run_partnering, score, Net, PartneringConfig, PartneringReport};
 use crate::publish::{ensure_node_proof, publish_entry, NodeEntryState};
-use crate::recovery::{RestoreState, SnapshotOutcome, UserOrigin};
+use crate::recovery::{ConfigOutcome, RestoreState, SnapshotOutcome, UserOrigin};
 use crate::snapshot_engine::run_snapshot;
 use crate::tombstones::PartnerLedger;
 use crate::upkeep::{run_upkeep, UpkeepConfig, UpkeepReport};
@@ -132,8 +132,10 @@ pub struct Config {
     /// Conservation du journal (jours ; `deploiement.packaging#journal`).
     #[serde(default = "default_journal_days")]
     pub journal_days: u64,
-    /// Alertes critiques hors tableau de bord (`deploiement.packaging#alertes`).
-    #[serde(default)]
+    /// Alertes critiques hors tableau de bord (`deploiement.packaging#alertes`) :
+    /// lues ici si elles y sont encore, puis gardées dans les secrets chiffrés
+    /// (`crate::secrets`), jamais réécrites en clair.
+    #[serde(default, skip_serializing)]
     pub alerts: crate::alerts::AlertConfig,
     /// Surveillance de la base du stockage
     /// (`protocols.stockage-physique#surveillance-base`).
@@ -166,8 +168,9 @@ pub struct Config {
     pub remote_admin: bool,
     #[serde(default = "default_admin_listen")]
     pub admin_listen: String,
-    /// Numéro de série du secret 2FA (régénération).
-    #[serde(default)]
+    /// Série du TOTP dérivé d'une version antérieure : lue pour la
+    /// conversion (`crate::secrets::open`), puis retirée du fichier.
+    #[serde(default, skip_serializing)]
     pub admin_totp_serial: u32,
     /// Fichier d'origine (modification depuis le dashboard) ; non sérialisé.
     #[serde(skip)]
@@ -386,9 +389,11 @@ pub struct SavedUser {
     /// `PeerId` (hex) qui a validé la racine courante.
     #[serde(default)]
     pub root_by: String,
-    /// 2FA et opérations différées (`securite.incidents-compromissions#2fa`).
-    #[serde(default)]
+    /// 2FA (`securite.incidents-compromissions#2fa`) : gardé dans les secrets
+    /// chiffrés ; présent ici seulement dans un fichier d'une version antérieure.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub twofa: Option<crate::user2fa::TwoFa>,
+    /// Opérations différées.
     #[serde(default)]
     pub pending: Vec<crate::user2fa::Pending>,
     /// Appareils vus `(PeerId hex, première connexion)`.
@@ -429,6 +434,10 @@ pub struct SavedPartner {
 /// État du service hors blocs (les blocs sont dans le stockage physique).
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct SavedState {
+    /// Le MFA des Utilisateurs est dans `secrets.bin` : son absence est une
+    /// perte, jamais « pas de MFA ».
+    #[serde(default)]
+    pub mfa_in_secrets: bool,
     pub users: Vec<SavedUser>,
     pub partners: Vec<SavedPartner>,
     pub previous_node_ids: Vec<String>,
@@ -552,6 +561,7 @@ impl SavedState {
             .collect();
         partners.sort_by(|a, b| a.node_id.cmp(&b.node_id));
         Self {
+            mfa_in_secrets: false,
             saved_at: system_clock()(),
             revoked_users: sorted(s.revoked_users.iter().map(|i| hx(i))),
             clock_freeze: s.clock_freeze.clone(),
@@ -946,10 +956,13 @@ pub struct Shared {
     pub geoip: Mutex<GeoipState>,
     pub last_partnering: Mutex<Option<(u64, PartneringReport)>>,
     pub config: Config,
-    /// Administration à distance : graine `priv_node` (secret TOTP), série
-    /// courante, affichage du QR code jusqu'à, serveur.
+    /// Administration à distance : graine `priv_node`, affichage du QR code
+    /// jusqu'à, serveur.
     pub priv_node: [u8; 32],
-    pub admin_serial: std::sync::atomic::AtomicU32,
+    /// Secrets chiffrés sur le disque (`crate::secrets`).
+    pub secrets: Mutex<crate::secrets::Store>,
+    /// Changements de configuration en attente de publication.
+    pub config_changes: Mutex<crate::config_backup::Debounce>,
     pub admin_reveal_until: Mutex<Option<u64>>,
     /// 2FA de l'opérateur et actions critiques différées (`crate::node2fa`).
     pub node2fa: Mutex<crate::node2fa::State>,
@@ -1003,6 +1016,7 @@ pub fn status(sh: &Shared, now: u64) -> Value {
     v["republication DHT"] = republication_status(sh);
     volumes_status(sh, &mut v);
     v["administration à distance"] = admin_status(sh);
+    secrets_status(sh, &mut v);
     v["phrase secrète du Nœud"] = vault_status(sh);
     v["configuration"] = json!({
         "fichier": sh.config.source.as_ref().map(|p| p.display().to_string()),
@@ -1308,11 +1322,44 @@ fn node_summary(v: &Value) -> Value {
     ])
 }
 
+/// Bandeaux des secrets chiffrés (`deploiement.configuration-noeud`).
+fn secrets_status(sh: &Shared, v: &mut Value) {
+    let (recovery, smtp_was_plain) = {
+        let s = sh.secrets.lock().unwrap();
+        (s.get().recovery.clone(), s.get().smtp_was_plain)
+    };
+    let unknown = sh.service.lock().unwrap().twofa_unknown.len();
+    if let Some(r) = recovery {
+        let mut detail = vec![json!("Le fichier chiffré des secrets (alertes, double authentification) était absent ou illisible au démarrage. S'il existait, il a été mis de côté dans le dossier de données, jamais effacé.")];
+        detail.push(json!(if r.pending() {
+            "Le Nœud relit sa configuration dans l'annuaire et la double authentification des utilisateurs dans sa sauvegarde."
+        } else {
+            "Vérifiez les réglages d'alerte et activez de nouveau le 2FA du Nœud : son secret n'est jamais publié."
+        }));
+        if unknown > 0 {
+            detail.push(json!(format!("Double authentification inconnue pour {unknown} utilisateur(s) : leurs opérations sensibles sont refusées en attendant.")));
+        }
+        push_banner(v, json!({ "texte": "Secrets du Nœud perdus", "détail": detail,
+            "page": "alertes", "section": "alertes", "bouton": "Vérifier les alertes" }));
+        if let (false, Some(a)) = (r.pending(), v.get_mut("actions").and_then(Value::as_array_mut)) {
+            a.push(json!({ "nom": "secrets_checked", "mise_en_avant": true, "titre": "Secrets du Nœud perdus",
+                "texte": "Alertes et 2FA vérifiés ? Ce message ne sera plus affiché.",
+                "libellé": "J'ai vérifié", "style": "secondary", "champs": [] }));
+        }
+    }
+    if smtp_was_plain {
+        push_banner(v, json!({ "texte": "Alertes : changez le mot de passe SMTP",
+            "détail": ["Il était écrit en clair dans node.json. Il est maintenant chiffré, mais l'ancien texte peut subsister sur le disque ou dans une sauvegarde."],
+            "page": "alertes", "section": "alertes", "bouton": "Changer le mot de passe" }));
+    }
+    if sh.config_changes.lock().unwrap().too_large {
+        push_banner(v, json!({ "texte": "Configuration trop grande pour l'annuaire",
+            "détail": ["L'annuaire garde la dernière version qui tenait : une restauration ne retrouverait pas les réglages plus récents. Raccourcissez les listes (nœuds d'amorçage, relais)."],
+            "page": "reseau", "section": "adresses et ports", "bouton": "Voir les réglages" }));
+    }
+}
+
 fn admin_status(sh: &Shared) -> Value {
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0);
     let listen: Vec<String> = sh
         .admin
         .lock()
@@ -1327,26 +1374,10 @@ fn admin_status(sh: &Shared) -> Value {
                 .collect()
         })
         .unwrap_or_default();
-    let mut v = json!({
+    json!({
         "active": sh.config.remote_admin && !listen.is_empty(),
         "écoute": listen,
-        "série du 2FA": sh.admin_serial.load(std::sync::atomic::Ordering::SeqCst),
-    });
-    let reveal = sh
-        .admin_reveal_until
-        .lock()
-        .unwrap()
-        .is_some_and(|t| now < t);
-    if let (true, Some(secret)) = (reveal, admin_secret(sh)) {
-        let node_id = ed25519_dalek::SigningKey::from_bytes(&sh.priv_node)
-            .verifying_key()
-            .to_bytes();
-        v["QR code 2FA"] = json!(crate::admin::qr_svg(&crate::admin::otpauth_uri(
-            &secret, &node_id
-        )));
-        v["clé 2FA"] = json!(s3m_core::identity_derivation::base32_encode(&secret));
-    }
-    v
+    })
 }
 
 /// Section « phrase secrète du Nœud » (`deploiement.packaging#coffre-local`).
@@ -1410,17 +1441,12 @@ fn vault_action(sh: &Shared, name: &str, v: &Value) -> Result<Value, String> {
     }
 }
 
-/// Régénère le secret 2FA : série + 1, enregistrée dans `node.json`.
-fn regenerate_totp(sh: &Shared) -> Result<Value, String> {
-    let next = sh.admin_serial.load(std::sync::atomic::Ordering::SeqCst) + 1;
-    if let Some(path) = sh.config.source.as_deref() {
-        crate::settings::set_raw(path, "admin_totp_serial", json!(next))?;
-    }
-    sh.admin_serial
-        .store(next, std::sync::atomic::Ordering::SeqCst);
-    Ok(
-        json!({ "ok": true, "message": "Nouveau 2FA : scannez le nouveau QR code ; l'ancien code et les sessions à distance ne valent plus" }),
-    )
+/// Nouveau secret TOTP, tiré au hasard, à confirmer par un code. L'ancien et
+/// les sessions à distance cessent aussitôt de valoir.
+fn regenerate_totp(sh: &Shared) -> Result<(), String> {
+    let secret = crate::node2fa::random_secret()?;
+    sh.node2fa.lock().unwrap().set_totp(secret);
+    twofa_save(sh)
 }
 
 fn geoip_status(sh: &Shared) -> Value {
@@ -1441,16 +1467,51 @@ fn geoip_status(sh: &Shared) -> Value {
     })
 }
 
-fn config_forms(sh: &Shared) -> (Vec<Value>, Vec<String>) {
-    let Some(path) = sh.config.source.as_deref() else {
-        return (vec![], vec![]);
-    };
-    let running = serde_json::to_value(&sh.config).unwrap_or_default();
-    let file = std::fs::read_to_string(path)
-        .ok()
+/// Configuration du fichier `node.json`, sinon celle en cours.
+fn file_config(sh: &Shared) -> Config {
+    sh.config
+        .source
+        .as_deref()
+        .and_then(|p| std::fs::read_to_string(p).ok())
         .and_then(|s| serde_json::from_str::<Config>(&s).ok())
-        .and_then(|c| serde_json::to_value(c).ok());
-    crate::settings::forms(file.as_ref().unwrap_or(&running), &running)
+        .unwrap_or_else(|| sh.config.clone())
+}
+
+fn config_forms(sh: &Shared) -> (Vec<Value>, Vec<String>) {
+    if sh.config.source.is_none() {
+        return (vec![], vec![]);
+    }
+    // Les alertes ne sont pas dans le fichier : valeurs en cours.
+    let alerts = serde_json::to_value(&*sh.alert_cfg.lock().unwrap()).unwrap_or_default();
+    let value = |c: &Config| {
+        let mut v = serde_json::to_value(c).unwrap_or_default();
+        v["alerts"] = alerts.clone();
+        v
+    };
+    crate::settings::forms(&value(&file_config(sh)), &value(&sh.config))
+}
+
+/// Applique les réglages pris en compte sans redémarrage.
+fn apply_live(sh: &Shared, c: &Config) {
+    {
+        let mut s = sh.service.lock().unwrap();
+        s.partner_policy = c.partner_policy;
+        s.record_user_ips = c.record_user_ips;
+        s.history_retention_s = c.history_days * 86_400;
+    }
+    sh.store_auto_restart.store(c.store_check.auto_restart, std::sync::atomic::Ordering::SeqCst);
+}
+
+/// Enregistre les réglages d'alerte dans les secrets chiffrés, puis les applique.
+fn set_alerts(sh: &Shared, a: crate::alerts::AlertConfig) -> Result<(), String> {
+    sh.secrets.lock().unwrap().update(|s| {
+        if s.alerts.smtp_password != a.smtp_password {
+            s.smtp_was_plain = false;
+        }
+        s.alerts = a.clone();
+    })?;
+    *sh.alert_cfg.lock().unwrap() = a;
+    Ok(())
 }
 
 /// Télécharge la base de géolocalisation en arrière-plan puis la recharge.
@@ -1487,18 +1548,13 @@ fn set_config(sh: &Shared, v: &Value) -> Result<Value, String> {
         .source
         .as_deref()
         .ok_or("configuration sans fichier source")?;
-    let a = crate::settings::apply(path, v)?;
+    let alerts = sh.alert_cfg.lock().unwrap().clone();
+    let a = crate::settings::apply(path, &alerts, v)?;
     if a.live.is_empty() && a.restart.is_empty() {
         return Ok(json!({ "ok": true, "message": "Aucun changement" }));
     }
-    {
-        let mut s = sh.service.lock().unwrap();
-        s.partner_policy = a.config.partner_policy;
-        s.record_user_ips = a.config.record_user_ips;
-        s.history_retention_s = a.config.history_days * 86_400;
-    }
-    *sh.alert_cfg.lock().unwrap() = a.config.alerts.clone();
-    sh.store_auto_restart.store(a.config.store_check.auto_restart, std::sync::atomic::Ordering::SeqCst);
+    set_alerts(sh, a.config.alerts.clone())?;
+    apply_live(sh, &a.config);
     let message = if a.restart.is_empty() {
         "Configuration enregistrée et appliquée".to_string()
     } else {
@@ -1999,6 +2055,13 @@ pub fn critical_alerts(sh: &Shared) -> Vec<crate::alerts::Alert> {
         }
     }
     drop(s);
+    if let Some(r) = &sh.secrets.lock().unwrap().get().recovery {
+        out.push((
+            format!("secrets:{}", r.since),
+            "Secrets du Nœud perdus".into(),
+            "Le fichier chiffré des secrets (alertes, double authentification) était absent ou illisible au démarrage : vérifiez les alertes et activez de nouveau le 2FA (tableau de bord).".into(),
+        ));
+    }
     let (title, text) = (store_alert_title, store_alert_text);
     if let Some(b) = store_banner(sh, unix_now()) {
         out.push((b.0, title(&b.1), text(&b.1)));
@@ -2585,16 +2648,21 @@ fn is_critical(sh: &Shared, name: &str) -> bool {
         || (name == "volume_apply" && !sh.volumes_ui.lock().unwrap().draft.is_empty())
 }
 
-fn twofa_save(sh: &Shared) {
+/// Enregistre l'état du MFA de l'opérateur dans les secrets chiffrés.
+fn twofa_save(sh: &Shared) -> Result<(), String> {
     let st = sh.node2fa.lock().unwrap().clone();
-    crate::node2fa::save(&sh.config.data_dir, &st);
+    let r = sh.secrets.lock().unwrap().update(|s| s.operator = st);
+    if let Err(e) = &r {
+        note(sh, format!("encrypted secrets not saved: {e}"));
+    }
+    r
 }
 
 /// Essai d'un code 2FA, compté et enregistré (5 échecs : 15 min).
 fn try_2fa_code(sh: &Shared, code: &str, now: u64) -> Result<(), String> {
     let secret = admin_secret(sh).ok_or("2FA indisponible")?;
     let r = sh.node2fa.lock().unwrap().try_code(&secret, code, now);
-    twofa_save(sh);
+    let _ = twofa_save(sh);
     r.map_err(|e| {
         if e != crate::node2fa::CodeError::Malformed {
             note(sh, "2FA code refused (node 2FA)");
@@ -2610,9 +2678,8 @@ fn twofa_gate(sh: &Shared, name: &str, v: &Value) -> Option<Result<Value, String
         return None;
     }
     let now = unix_now();
-    let serial = sh.admin_serial.load(std::sync::atomic::Ordering::SeqCst);
     let code = v.get("code 2FA").and_then(Value::as_str).unwrap_or("").trim().to_string();
-    let enabled = sh.node2fa.lock().unwrap().enabled(serial);
+    let enabled = sh.node2fa.lock().unwrap().active();
     if !code.is_empty() {
         if !enabled {
             return Some(Err("2FA du Nœud non activé : laissez le code vide (exécution dans 72 h, annulable) ou activez d'abord le 2FA".into()));
@@ -2631,7 +2698,9 @@ fn twofa_gate(sh: &Shared, name: &str, v: &Value) -> Option<Result<Value, String
     }
     let label = crate::node2fa::label(name);
     let op = sh.node2fa.lock().unwrap().defer(name, values, label, now);
-    twofa_save(sh);
+    if let Err(e) = twofa_save(sh) {
+        return Some(Err(e));
+    }
     let when = format!("le {}", op.due_at);
     note(sh, format!("critical action delayed by 72 h (no 2FA code): {label}, runs {when} unless cancelled"));
     let cfg = sh.alert_cfg.lock().unwrap().clone();
@@ -2655,7 +2724,7 @@ pub fn run_due_node_ops(sh: &Shared, now: u64) -> schedule::Tally {
     if due.is_empty() {
         return tally;
     }
-    twofa_save(sh);
+    let _ = twofa_save(sh);
     for op in due {
         let mut v = op.values.clone();
         if op.name == "volume_apply" {
@@ -2686,12 +2755,11 @@ pub fn run_due_node_ops(sh: &Shared, now: u64) -> schedule::Tally {
 /// Section « 2FA du nœud » et opérations critiques en attente ; bandeau
 /// tant que le 2FA n'est pas activé ; champ « code 2FA » des actions critiques.
 fn node2fa_status(sh: &Shared, v: &mut Value) {
-    let serial = sh.admin_serial.load(std::sync::atomic::Ordering::SeqCst);
     let st = sh.node2fa.lock().unwrap().clone();
-    let enabled = st.enabled(serial);
+    let enabled = st.active();
     let reveal = sh.admin_reveal_until.lock().unwrap().is_some_and(|t| unix_now() < t);
-    let mut content = json!({ "état": if enabled { "activé" } else if st.enabled_serial.is_some() { "à réactiver (2FA régénéré)" } else { "non activé" } });
-    if let (true, Some(secret)) = (reveal && !enabled, admin_secret(sh)) {
+    let mut content = json!({ "état": if st.totp_on { "activé" } else if st.totp_lost || st.totp_secret.is_some() { "à activer : code à confirmer" } else { "non activé" } });
+    if let (true, Some(secret)) = (reveal && !st.totp_on, admin_secret(sh)) {
         let node_id = ed25519_dalek::SigningKey::from_bytes(&sh.priv_node).verifying_key().to_bytes();
         content["QR code 2FA"] = json!(crate::admin::qr_svg(&crate::admin::otpauth_uri(&secret, &node_id)));
         content["clé 2FA"] = json!(s3m_core::identity_derivation::base32_encode(&secret));
@@ -2723,7 +2791,7 @@ fn node2fa_status(sh: &Shared, v: &mut Value) {
         v["opérations critiques en attente"] = json!(rows);
     }
     if !enabled {
-        v["bandeau"] = json!({
+        push_banner(v, json!({
             "texte": "Sécurité : le tableau de bord de ce Nœud n'est pas protégé par la double authentification (2FA)",
             "détail": [
                 "Toute personne qui ouvre ce tableau de bord (session laissée ouverte, ordinateur partagé ou piraté) peut, par exemple, envoyer une fausse alerte de compromission à vos utilisateurs, remplacer votre clé d'annonce ou déclarer un disque perdu. Ces actions attendent 72 h et vous êtes prévenu, mais seulement si vous voyez l'alerte à temps.",
@@ -2731,7 +2799,12 @@ fn node2fa_status(sh: &Shared, v: &mut Value) {
             ],
             "page": "accueil", "bouton": "Activer le 2FA maintenant",
             "montrer": "2FA du nœud", "action": "show_totp",
-        });
+        }));
+    }
+    if st.totp_on && st.totp_derived {
+        push_banner(v, json!({ "texte": "Sécurité : régénérez le 2FA du Nœud",
+            "détail": ["Le secret actuel se déduit de la phrase de récupération : qui la vole a aussi le 2FA. Un nouveau secret, tiré au hasard, n'en dépend plus."],
+            "page": "accueil", "section": "2FA du nœud", "bouton": "Régénérer le 2FA" }));
     }
     let critical = |n: &str| is_critical(sh, n);
     crate::node2fa::add_code_fields(v, &critical, enabled, code_locked.filter(|_| enabled));
@@ -2770,10 +2843,9 @@ fn check_phrase_proof(sh: &Shared, v: &mut Value) -> Result<(), String> {
 pub fn act(sh: &Shared, name: &str, v: Value) -> Result<Value, String> {
     if name == "enable_node_2fa" {
         let code = v.get("code").and_then(Value::as_str).unwrap_or("").to_string();
-        let serial = sh.admin_serial.load(std::sync::atomic::Ordering::SeqCst);
         try_2fa_code(sh, &code, unix_now())?;
-        sh.node2fa.lock().unwrap().enabled_serial = Some(serial);
-        twofa_save(sh);
+        sh.node2fa.lock().unwrap().confirm_totp();
+        twofa_save(sh)?;
         *sh.admin_reveal_until.lock().unwrap() = None;
         note(sh, "node 2FA enabled");
         return Ok(json!({ "ok": true, "message": "2FA du Nœud activé : les actions critiques demandent désormais un code (ou attendent 72 h)" }));
@@ -2785,7 +2857,7 @@ pub fn act(sh: &Shared, name: &str, v: Value) -> Result<Value, String> {
             let pos = st.pending.iter().position(|o| o.id == id).ok_or("opération déjà exécutée ou annulée")?;
             st.pending.remove(pos).label
         };
-        twofa_save(sh);
+        twofa_save(sh)?;
         note(sh, format!("delayed action cancelled: {label}"));
         return Ok(json!({ "ok": true, "message": format!("Annulée : {label}") }));
     }
@@ -2804,8 +2876,8 @@ pub fn act(sh: &Shared, name: &str, v: Value) -> Result<Value, String> {
 
 fn act_inner(sh: &Shared, name: &str, v: Value) -> Result<Value, String> {
     if name == "disable_node_2fa" {
-        sh.node2fa.lock().unwrap().enabled_serial = None;
-        twofa_save(sh);
+        sh.node2fa.lock().unwrap().remove_totp();
+        twofa_save(sh)?;
         note(sh, "node 2FA disabled");
         return Ok(json!({ "ok": true, "message": "2FA du Nœud désactivé" }));
     }
@@ -2827,6 +2899,19 @@ fn act_inner(sh: &Shared, name: &str, v: Value) -> Result<Value, String> {
     }
     if name == "regenerate_totp" {
         regenerate_totp(sh)?;
+    }
+    if name == "show_totp" {
+        // Un secret confirmé n'est plus jamais réaffiché.
+        let (on, missing) = {
+            let st = sh.node2fa.lock().unwrap();
+            (st.totp_on, st.secret().is_none())
+        };
+        if on {
+            return Err("2FA déjà activé : son QR code n'est plus affiché ; régénérez le 2FA pour en obtenir un nouveau".into());
+        }
+        if missing {
+            regenerate_totp(sh)?;
+        }
     }
     if name == "show_totp" || name == "regenerate_totp" {
         let now = std::time::SystemTime::now()
@@ -2870,6 +2955,14 @@ fn act_inner(sh: &Shared, name: &str, v: Value) -> Result<Value, String> {
             // Une erreur par canal : chacune convertie en clé avant la réunion.
             Err(errors.iter().map(|e| s3m_protocol::i18n::keyed(e)).collect::<Vec<_>>().join(" ; "))
         };
+    }
+    if name == "secrets_checked" {
+        sh.secrets.lock().unwrap().update(|s| {
+            if s.recovery.as_ref().is_some_and(|r| !r.pending()) {
+                s.recovery = None;
+            }
+        })?;
+        return Ok(json!({ "ok": true, "message": "Message retiré" }));
     }
     if name == "clock_confirm" {
         sh.service.lock().unwrap().clock_freeze = None;
@@ -3195,6 +3288,147 @@ fn channel_action(sh: &Shared, name: &str, v: &Value) -> Option<Result<Value, St
     Some(r)
 }
 
+/// Configuration à publier dans l'entrée Node : la dernière, une fois les
+/// changements rapprochés regroupés (`crate::config_backup`).
+fn config_to_publish(sh: &Shared, now: u64) -> Option<s3m_protocol::node_config::NodeConfig> {
+    let attach = sh.service.lock().unwrap().attach_policy;
+    let alerts = sh.alert_cfg.lock().unwrap().clone();
+    let operator = sh.node2fa.lock().unwrap().clone();
+    let current = crate::config_backup::collect(&file_config(sh), &alerts, attach, &operator);
+    let last = sh.secrets.lock().unwrap().get().config.clone();
+    let next = sh.config_changes.lock().unwrap().next(current, last.as_ref(), now);
+    let Some(c) = next else { return last };
+    if let Err(e) = sh.secrets.lock().unwrap().update(|s| s.config = Some(c.clone())) {
+        note(sh, format!("encrypted secrets not saved: {e}"));
+    }
+    Some(c)
+}
+
+/// Configuration lue dans l'entrée Node pendant une restauration.
+fn restore_config(sh: &Shared, env: &[u8]) -> crate::recovery::ConfigOutcome {
+    use crate::recovery::ConfigOutcome;
+    match s3m_protocol::node_config::open_node_entry_config(&sh.priv_node, env) {
+        Ok(Some(c)) => match apply_restored_config(sh, &c) {
+            Ok(ignored) => ConfigOutcome::Restored { ignored },
+            Err(e) => {
+                note(sh, format!("published settings not applied: {e}"));
+                ConfigOutcome::Unreadable
+            }
+        },
+        Ok(None) => ConfigOutcome::Absent,
+        Err(e) => {
+            note(sh, format!("published settings unreadable: {e}"));
+            ConfigOutcome::Unreadable
+        }
+    }
+}
+
+/// Applique une configuration publiée ; rend le nombre de réglages ignorés.
+pub fn apply_restored_config(sh: &Shared, c: &s3m_protocol::node_config::NodeConfig) -> Result<usize, String> {
+    let raw = match sh.config.source.as_deref() {
+        Some(p) => serde_json::from_str(&std::fs::read_to_string(p).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?,
+        None => serde_json::to_value(&sh.config).map_err(|e| e.to_string())?,
+    };
+    let r = crate::config_backup::merge(raw, &c.settings_json);
+    let config: Config = serde_json::from_value(r.file.clone()).map_err(|e| e.to_string())?;
+    if let Some(p) = sh.config.source.as_deref() {
+        crate::settings::edit_raw(p, |f| *f = r.file)?;
+    }
+    if let Some(a) = r.alerts {
+        set_alerts(sh, a)?;
+    }
+    if let Some(a) = r.attach {
+        sh.service.lock().unwrap().attach_policy = a;
+    }
+    apply_live(sh, &config);
+    restore_operator(sh, c)?;
+    sh.secrets.lock().unwrap().update(|s| s.config = Some(c.clone()))?;
+    for k in &r.ignored {
+        note(sh, format!("published setting ignored (unknown or invalid): {k}"));
+    }
+    note(sh, "node settings restored from the directory");
+    Ok(r.ignored.len())
+}
+
+/// Clés de sécurité publiées, actives aussitôt ; TOTP à activer de nouveau.
+fn restore_operator(sh: &Shared, c: &s3m_protocol::node_config::NodeConfig) -> Result<(), String> {
+    {
+        let mut st = sh.node2fa.lock().unwrap();
+        for k in &c.security_keys {
+            if !st.keys.iter().any(|x| x.credential_id == k.credential_id) {
+                st.keys.push(k.clone());
+            }
+        }
+        if c.totp_disabled && !st.totp_on {
+            st.remove_totp();
+        } else {
+            st.totp_lost = !st.totp_on;
+        }
+    }
+    twofa_save(sh)
+}
+
+/// Secrets perdus et configuration publiée pas encore relue : publier
+/// l'entrée l'écraserait.
+fn config_unread(sh: &Shared) -> bool {
+    sh.secrets.lock().unwrap().get().recovery.as_ref().is_some_and(|r| !r.config_done)
+}
+
+/// MFA des Utilisateurs perdu et pas encore relu : émettre un snapshot
+/// l'écraserait.
+fn users_mfa_unread(sh: &Shared) -> bool {
+    sh.secrets.lock().unwrap().get().recovery.as_ref().is_some_and(|r| !r.users_done)
+}
+
+/// Reprise après la perte de `secrets.bin` : configuration relue dans
+/// l'annuaire, MFA des Utilisateurs dans le snapshot.
+async fn secrets_tick(sh: &Shared, fabric: &NetFabric, now: u64) {
+    let Some(mut r) = sh.secrets.lock().unwrap().get().recovery.clone().filter(|r| r.pending()) else {
+        return;
+    };
+    let pub_node = sh.service.lock().unwrap().node_id();
+    let joined = fabric.dht.closest_peers(pub_node.to_vec()).await.is_ok_and(|p| !p.is_empty());
+    if !joined {
+        return;
+    }
+    let env = fabric.dht.get(pub_node.to_vec()).await.ok().flatten();
+    let expired = now >= r.since + crate::recovery::ABSENT_AFTER_S;
+    if !r.config_done {
+        match env.as_deref().map(|e| s3m_protocol::node_config::open_node_entry_config(&sh.priv_node, e)) {
+            Some(Ok(Some(c))) => {
+                let alerts = crate::config_backup::merge(json!({}), &c.settings_json).alerts;
+                let done = alerts.map_or(Ok(()), |a| set_alerts(sh, a)).and_then(|()| restore_operator(sh, &c));
+                if let Err(e) = done {
+                    note(sh, format!("encrypted secrets not saved: {e}"));
+                    return;
+                }
+                note(sh, "alert settings and operator security keys read again from the directory");
+                r.config_done = true;
+            }
+            Some(_) => r.config_done = true,
+            None => r.config_done = expired,
+        }
+    }
+    if !r.users_done {
+        let net = crate::recovery::Net {
+            server: &fabric.server,
+            dht: &fabric.dht,
+            cfg: &sh.config.dispersal,
+            addrs: &sh.addrs,
+        };
+        match crate::recovery::resume_mfa(&sh.service, &net).await {
+            Ok(Some(n)) => {
+                note(sh, format!("MFA of {n} user(s) read again from the node backup"));
+                r.users_done = true;
+            }
+            Ok(None) => r.users_done = env.is_some() || expired,
+            Err(e) => note(sh, format!("node backup unreadable, new try at the next cycle: {e}")),
+        }
+    }
+    let _ = sh.secrets.lock().unwrap().update(|s| s.recovery = Some(r));
+    let _ = save(sh);
+}
+
 fn restore_path(c: &Config) -> PathBuf {
     c.data_dir.join("restore.json")
 }
@@ -3349,7 +3583,7 @@ async fn restore_tick(sh: &Shared, fabric: &NetFabric, d: &mut DispersalState, n
         );
     }
     let Some(st) = r.as_mut() else { return };
-    // Étapes 2 à 5 : Nœuds joints, sauvegarde du Nœud.
+    // Étapes 2 à 5 : Nœuds joints, configuration, sauvegarde du Nœud.
     if st.frozen() {
         let pub_node = sh.service.lock().unwrap().node_id();
         let peers = fabric
@@ -3360,6 +3594,12 @@ async fn restore_tick(sh: &Shared, fabric: &NetFabric, d: &mut DispersalState, n
             .unwrap_or(false);
         if peers && st.peers_at.is_none() {
             st.peers_at = Some(now);
+        }
+        // Étape 3 : la configuration, dès l'entrée lue, sans les partenaires.
+        if st.peers_at.is_some() && st.config.is_none() {
+            if let Ok(Some(env)) = fabric.dht.get(pub_node.to_vec()).await {
+                st.config = Some(restore_config(sh, &env));
+            }
         }
         if st.peers_at.is_some() {
             match restore_snapshot(&sh.service, d, &net, now).await {
@@ -3516,6 +3756,15 @@ fn restore_status(sh: &Shared, rebuild: &HashMap<[u8; 32], crate::recovery::Rebu
             _ => ("à faire", Value::Null),
         };
         steps.push(step(3, "Entrée du Nœud lue dans l'annuaire", s3, d3));
+        let (sc, dc) = match &r.config {
+            Some(ConfigOutcome::Restored { ignored: 0 }) => ("fait", json!("réglages retrouvés ; 2FA à activer de nouveau (nouveau QR code)")),
+            Some(ConfigOutcome::Restored { ignored }) => ("fait", json!(format!("réglages retrouvés, {ignored} ignoré(s) : voir le journal"))),
+            Some(ConfigOutcome::Absent) => ("sans objet", json!("aucun réglage publié : vérifiez les alertes et le 2FA")),
+            Some(ConfigOutcome::Unreadable) => ("erreur", json!("réglages publiés illisibles : vérifiez les alertes et le 2FA")),
+            None if r.snapshot.is_some() => ("sans objet", Value::Null),
+            None => ("à faire", Value::Null),
+        };
+        steps.push(step(3, "Réglages du Nœud appliqués", sc, dc));
         let restored = matches!(r.snapshot, Some(SnapshotOutcome::Restored { .. }));
         let s45 = if r.snapshot.is_some() {
             if restored {
@@ -3639,14 +3888,25 @@ fn usage_tick(sh: &Shared, now: u64, save: bool) {
 pub fn save(sh: &Shared) -> Result<(), DaemonError> {
     // Capture et mise de côté du journal des validations sous le même
     // verrou : rien n'est validé entre les deux.
-    let (st, log) = {
+    let (mut st, unknown, log) = {
         let s = sh.service.lock().unwrap();
         let st = SavedState::capture(&s, &sh.addrs.lock().unwrap());
         if let Some(l) = &s.root_log {
             l.seal()?;
         }
-        (st, s.root_log.clone())
+        (st, s.twofa_unknown.iter().map(|u| hx(u)).collect(), s.root_log.clone())
     };
+    // MFA des Utilisateurs : dans les secrets chiffrés, écrits d'abord.
+    let users = st.users.iter_mut().filter_map(|u| Some((u.user_id.clone(), u.twofa.take()?))).collect();
+    sh.secrets
+        .lock()
+        .unwrap()
+        .update(|s| {
+            s.users = users;
+            s.unknown_users = unknown;
+        })
+        .map_err(DaemonError::Config)?;
+    st.mfa_in_secrets = true;
     save_state(&state_path(&sh.config), &st)?;
     if let Some(l) = log {
         l.forget_sealed();
@@ -3665,15 +3925,14 @@ pub async fn start(config: Config) -> Result<(Arc<Shared>, String), DaemonError>
     Ok((sh, url))
 }
 
-/// Secret TOTP courant du Nœud.
+/// Secret TOTP courant du Nœud ; `None` : pas de TOTP.
 pub fn admin_secret(sh: &Shared) -> Option<[u8; 20]> {
-    let serial = sh.admin_serial.load(std::sync::atomic::Ordering::SeqCst);
-    s3m_core::symmetric_suite::derive_admin_totp_secret(&sh.priv_node, serial).ok()
+    sh.node2fa.lock().unwrap().secret()
 }
 
 /// Démarre le Nœud derrière le dashboard `switch` (déjà servi).
 pub async fn start_with(
-    config: Config,
+    mut config: Config,
     switch: &Arc<crate::local_http::Switch>,
 ) -> Result<Arc<Shared>, DaemonError> {
     let start = |e: &dyn std::fmt::Display| DaemonError::Start(e.to_string());
@@ -3716,7 +3975,24 @@ pub async fn start_with(
     let vdf = chiavdf_verifier();
     let check: VdfCheck = Arc::new(move |id, proof| vdf(id, proof).unwrap_or(false));
     service.vdf = Some(check);
-    let saved = load_state(&state_path(&config))?;
+    let had_state = state_path(&config).exists();
+    let mut saved = load_state(&state_path(&config))?;
+    // Secrets chiffrés ; ceux d'une version antérieure sont convertis.
+    let (secrets, opened) = crate::secrets::open(
+        &config.data_dir,
+        &seed,
+        crate::secrets::Legacy {
+            config_file: config.source.as_deref(),
+            alerts: &config.alerts,
+            totp_serial: config.admin_totp_serial,
+            state: had_state.then_some(&mut saved),
+        },
+        system_clock()(),
+    )
+    .map_err(DaemonError::Start)?;
+    config.alerts = secrets.get().alerts.clone();
+    service.twofa_unknown =
+        secrets.get().unknown_users.iter().filter_map(|u| hex::decode(u).ok()?.try_into().ok()).collect();
     let addrs = saved.restore(&mut service).map_err(DaemonError::Config)?;
     // Validations confirmées depuis la dernière sauvegarde (arrêt brutal).
     service.root_log = Some(crate::root_log::RootLog::new(&config.data_dir));
@@ -3902,9 +4178,10 @@ pub async fn start_with(
         dht_addr: dht.listen_addr().await.map(|a| a.to_string()),
         config: config.clone(),
         priv_node: seed,
-        admin_serial: std::sync::atomic::AtomicU32::new(config.admin_totp_serial),
         admin_reveal_until: Mutex::new(None),
-        node2fa: Mutex::new(crate::node2fa::load(&config.data_dir)),
+        node2fa: Mutex::new(secrets.get().operator.clone()),
+        secrets: Mutex::new(secrets),
+        config_changes: Default::default(),
         phrase: mnemonic.clone(),
         phrase_proof: Mutex::new(crate::node2fa::load_proof(&config.data_dir)),
         admin: Mutex::new(None),
@@ -3917,6 +4194,9 @@ pub async fn start_with(
         schedule_history: Mutex::new(schedule_history),
         emergency_ui: Mutex::new(EmergencyUi::default()),
     });
+    for n in opened.notes {
+        note(&shared, n);
+    }
     // Verrou gardé longtemps, requêtes lentes : au journal du Nœud.
     {
         let weak = Arc::downgrade(&shared);
@@ -4029,7 +4309,7 @@ pub async fn start_with(
             loop {
                 // Sauvegarde pas encore reprise : rien n'est publié (elle
                 // serait écrasée).
-                if frozen(&sh) {
+                if frozen(&sh) || config_unread(&sh) {
                     schedule::wait(Job::NodeEntry, Wait::Restoring);
                     tokio::time::sleep(Duration::from_secs(10)).await;
                     continue;
@@ -4064,10 +4344,12 @@ pub async fn start_with(
                         let s = sh.service.lock().unwrap();
                         (s.channel.announce, s.name.clone())
                     };
+                    let config = config_to_publish(&sh, clock());
                     {
                         let mut e = sh.node_entry.lock().unwrap();
                         e.announce = announce;
                         e.name = name;
+                        e.config = config;
                     }
                     publish_entry(
                         &dht,
@@ -4214,6 +4496,7 @@ pub async fn start_with(
                         None => schedule::wait(Job::ResumeCatalog, Wait::Nothing),
                     }
                 }
+                secrets_tick(&sh, &fabric, now).await;
                 if frozen(&sh) {
                     for j in Job::ALL {
                         if (Step::Partners..=Step::Snapshot).contains(&j.step()) {
@@ -4315,7 +4598,7 @@ pub async fn start_with(
                             format!("{erased} block(s) released by their users erased"),
                         );
                     }
-                    if run_snapshot(&sh.service, &mut d, &fabric, &sh.config.dispersal, now).await {
+                    if !users_mfa_unread(&sh) && run_snapshot(&sh.service, &mut d, &fabric, &sh.config.dispersal, now).await {
                         *sh.snapshot_pointer.lock().unwrap() = d
                             .snapshot
                             .pointer

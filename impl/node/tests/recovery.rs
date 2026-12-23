@@ -239,6 +239,22 @@ async fn node_restored_from_seed_alone_recovers_users_partners_and_every_block()
     assert!(state.snapshot.pointer.is_some());
     drop(s);
 
+    // Secrets locaux perdus, reste intact : MFA relu dans le snapshot ; un
+    // Utilisateur que le snapshot ne connaît pas reste refusé.
+    {
+        let mut s = fresh.lock().unwrap();
+        s.twofa.clear();
+        s.twofa_unknown.extend([pk(&USER), [0xee; 32]]);
+    }
+    let addrs = Arc::new(Mutex::new(HashMap::new()));
+    let net = s3m_node::recovery::Net { server: &server, dht: &dht2, cfg: &cfg, addrs: &addrs };
+    assert_eq!(s3m_node::recovery::resume_mfa(&fresh, &net).await, Ok(Some(1)));
+    {
+        let s = fresh.lock().unwrap();
+        assert_eq!(s.twofa.get(&pk(&USER)), Some(&twofa));
+        assert_eq!(s.twofa_unknown.iter().collect::<Vec<_>>(), [&[0xee; 32]]);
+    }
+
     // Reprise à la reconnexion : la fiche de dispersion existe pour ce
     // Nœud avec ce sel seulement.
     let third = s3m_node::service_lock::ServiceLock::new(NodeService::new(NODE));

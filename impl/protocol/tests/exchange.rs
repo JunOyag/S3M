@@ -13,6 +13,16 @@ const NEW_NODE: [u8; 32] = [2; 32];
 const DEVICE: [u8; 32] = [3; 32];
 const NOW: u64 = 1_000_000;
 
+fn assertion() -> s3m_protocol::mfa::Assertion {
+    s3m_protocol::mfa::Assertion {
+        nonce: vec![1; 32],
+        credential_id: vec![2; 64],
+        authenticator_data: vec![3; 37],
+        client_data_json: vec![4; 100],
+        signature: vec![5; 71],
+    }
+}
+
 #[test]
 fn every_request_and_response_roundtrips() {
     let g = issue_grant(&NODE, &pk(&DEVICE), NOW, &[]);
@@ -27,16 +37,29 @@ fn every_request_and_response_roundtrips() {
         },
         Body::ReportIncident { hash: vec![5; 32] },
         Body::ListRoots,
-        Body::PurgeRoots { before: 1_800_000_000, code: "123456".into() },
-        Body::Set2fa { secret: vec![1; 20], code: "654321".into(), recovery: vec![2; 64], current: String::new() },
-        Body::Remove2fa { code: String::new() },
+        Body::PurgeRoots { before: 1_800_000_000, code: "123456".into(), assertion: None },
+        Body::Set2fa { secret: vec![1; 20], code: "654321".into(), recovery: vec![2; 64], current: String::new(), assertion: None },
+        Body::Remove2fa { code: String::new(), assertion: None, totp_only: false },
+        Body::Remove2fa { code: String::new(), assertion: Some(assertion()), totp_only: true },
+        Body::PurgeRoots { before: 1, code: String::new(), assertion: Some(assertion()) },
+        Body::GetMfaChallenge { operation: s3m_protocol::mfa::MfaOperation::Purge, binding: [3; 32] },
+        Body::AddSecurityKey {
+            nonce: vec![1; 32],
+            attestation_object: vec![2; 200],
+            client_data_json: vec![3; 90],
+            name: "clé du bureau".into(),
+            recovery: vec![4; 64],
+            code: "123456".into(),
+            assertion: None,
+        },
+        Body::RemoveSecurityKey { credential_id: vec![5; 64], code: String::new(), assertion: Some(assertion()) },
         Body::ListPending,
         Body::CancelPending { id: 7 },
         Body::BlockStatus { hashes: vec![4; 64] },
         Body::RotateUser {
             new_user_id: vec![5; 32],
             new_salt: vec![6; 16],
-            code: String::new(),
+            code: String::new(), assertion: None,
         },
         Body::RenewGrant {
             grant_pub: vec![6; 32],
@@ -171,7 +194,12 @@ fn every_request_and_response_roundtrips() {
         Response::PendingList {
             twofa: true,
             ops: vec![PendingOp { id: 4, kind: "changement d'identité".into(), created_at: 1, due_at: 2 }],
+            keys: vec![s3m_protocol::mfa::KeyInfo { credential_id: vec![1; 16], name: "clé".into(), added_at: 3 }],
+            totp: false,
         },
+        // Nœud antérieur aux clés : `totp` absent, 2FA actif → TOTP.
+        Response::PendingList { twofa: true, ops: vec![], keys: vec![], totp: true },
+        Response::MfaChallenge { nonce: vec![4; 32], expires_at: 9 },
     ] {
         assert_eq!(decode_response(&encode_response(&r)).unwrap(), r);
     }

@@ -19,11 +19,15 @@ serde_json = "1.0.154"
 spake2 = "0.4"
 hmac = "0.12"
 sha2 = "0.10"
+base64 = "0.22"
+# Vérification des clés de sécurité (feature `webauthn`, securite.mfa).
+ring = { version = "0.17", optional = true }
+ciborium = { version = "0.2", optional = true }
 # Coffre local des phrases secrètes (feature `vault`, deploiement.packaging#coffre-local).
 argon2 = { version = "0.5", optional = true }
 chacha20poly1305 = { version = "0.10", optional = true }
 getrandom = { version = "0.2", optional = true }
-hex = { version = "0.4", optional = true }
+hex = "0.4"
 zeroize = { version = "1", optional = true }
 
 [target.'cfg(windows)'.dependencies]
@@ -35,10 +39,11 @@ keyring = { version = "3", optional = true, features = ["windows-native", "apple
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
 
-[dev-dependencies]
-hex = "0.4"
-
 [features]
 default = []
+# Vérification WebAuthn, par le Nœud.
+webauthn = ["dep:ring", "dep:ciborium"]
+# Clé de sécurité logicielle, pour les tests seulement.
+soft-authenticator = ["webauthn", "dep:getrandom"]
 vdf = ["s3m-core/vdf"]
-vault = ["dep:argon2", "dep:chacha20poly1305", "dep:getrandom", "dep:hex", "dep:zeroize", "dep:keyring"]
+vault = ["dep:argon2", "dep:chacha20poly1305", "dep:getrandom", "dep:zeroize", "dep:keyring"]

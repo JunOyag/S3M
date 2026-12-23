@@ -305,16 +305,8 @@ pub async fn restore_snapshot(
             }
             s.adopt_next_root.insert(u.user_id);
             // 2FA et opérations différées (`securite.incidents-compromissions#2fa`).
-            if !u.twofa_secret.is_empty() && !s.twofa.contains_key(&u.user_id) {
-                s.twofa.insert(
-                    u.user_id,
-                    crate::user2fa::TwoFa {
-                        secret: hex::encode(&u.twofa_secret),
-                        recovery: u.twofa_recovery.chunks(32).map(hex::encode).collect(),
-                        last_step: u.twofa_last_step,
-                        ..Default::default()
-                    },
-                );
+            if let (Some(m), false) = (twofa_of(u), s.twofa.contains_key(&u.user_id)) {
+                s.twofa.insert(u.user_id, m);
             }
             if !u.pending.is_empty() && !s.pending_ops.contains_key(&u.user_id) {
                 s.pending_ops.insert(u.user_id, u.pending.iter().filter_map(crate::user2fa::from_snap).collect());
@@ -488,6 +480,60 @@ pub async fn resume_user(
     Ok(Some(stripes))
 }
 
+/// Snapshot publié : pointeur, trames et contenu ; `None` : aucun.
+async fn read_snapshot(
+    service: &crate::service_lock::ServiceLock<NodeService>,
+    net: &Net<'_>,
+) -> Result<Option<(s3m_protocol::snapshot::SnapshotPointer, Vec<Vec<u8>>, s3m_protocol::snapshot::SnapshotDesc)>, String> {
+    let (priv_node, pub_node) = {
+        let s = service.lock().unwrap();
+        (s.priv_node(), s.node_id())
+    };
+    let Some(env) = net.dht.get(pub_node.to_vec()).await.map_err(|e| e.to_string())? else {
+        return Ok(None);
+    };
+    let Some(pointer) = open_node_entry_pointer(&priv_node, &env).map_err(|e| e.to_string())? else {
+        return Ok(None);
+    };
+    let frames = net.fetcher().data(&pointer.stripe, &pointer.partners).await?;
+    let clear = open_snapshot(&priv_node, &pointer.salt, &frames).map_err(|e| e.to_string())?;
+    let manifest = decode_snapshot(&clear).map_err(|e| e.to_string())?;
+    Ok(Some((pointer, frames, manifest)))
+}
+
+/// Rend aux Utilisateurs le MFA gardé par le snapshot, après la perte des
+/// secrets locaux (`deploiement.configuration-noeud#disque`) ; un Utilisateur
+/// absent du snapshot reste refusé. Rend le nombre de MFA repris.
+pub async fn resume_mfa(
+    service: &crate::service_lock::ServiceLock<NodeService>,
+    net: &Net<'_>,
+) -> Result<Option<usize>, String> {
+    let Some((_, _, manifest)) = read_snapshot(service, net).await? else {
+        return Ok(None);
+    };
+    let mut s = service.lock().unwrap();
+    let mut n = 0;
+    for u in &manifest.users {
+        if s.twofa_unknown.remove(&u.user_id) {
+            if let Some(t) = twofa_of(u) {
+                s.twofa.insert(u.user_id, t);
+                n += 1;
+            }
+        }
+    }
+    Ok(Some(n))
+}
+
+/// MFA d'un Utilisateur du snapshot.
+fn twofa_of(u: &s3m_protocol::snapshot::SnapUser) -> Option<crate::user2fa::TwoFa> {
+    (!u.twofa_secret.is_empty()).then(|| crate::user2fa::TwoFa {
+        secret: hex::encode(&u.twofa_secret),
+        recovery: u.twofa_recovery.chunks(32).map(hex::encode).collect(),
+        last_step: u.twofa_last_step,
+        ..Default::default()
+    })
+}
+
 /// Reprise : liste noire et sauvegarde du Nœud depuis la DHT. `false` :
 /// aucune sauvegarde publiée.
 pub async fn resume_snapshot(
@@ -496,22 +542,9 @@ pub async fn resume_snapshot(
     net: &Net<'_>,
     now: u64,
 ) -> Result<bool, String> {
-    let (priv_node, pub_node) = {
-        let s = service.lock().unwrap();
-        (s.priv_node(), s.node_id())
-    };
-    let Some(env) = net.dht.get(pub_node.to_vec()).await.map_err(|e| e.to_string())? else {
+    let Some((pointer, frames, manifest)) = read_snapshot(service, net).await? else {
         return Ok(false);
     };
-    let Some(pointer) = open_node_entry_pointer(&priv_node, &env).map_err(|e| e.to_string())? else {
-        return Ok(false);
-    };
-    let f = net.fetcher();
-    let frames = f.data(&pointer.stripe, &pointer.partners).await?;
-    let manifest = decode_snapshot(
-        &open_snapshot(&priv_node, &pointer.salt, &frames).map_err(|e| e.to_string())?,
-    )
-    .map_err(|e| e.to_string())?;
     for (n, at, why) in &manifest.blacklist {
         state.upkeep.blacklist.insert(hx(n), (*at, why.clone()));
     }
@@ -611,6 +644,18 @@ pub enum SnapshotOutcome {
     Absent,
 }
 
+/// Issue de la reprise des réglages publiés (étape 3).
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum ConfigOutcome {
+    Restored {
+        /// Réglages inconnus ou invalides.
+        ignored: usize,
+    },
+    /// Entrée sans configuration (publiée par une version antérieure).
+    Absent,
+    Unreadable,
+}
+
 /// Délai sans entrée Node trouvée (Nœuds joints) avant de tenir le Nœud
 /// pour neuf (`deploiement.disaster-recovery` § Restauration automatique).
 pub const ABSENT_AFTER_S: u64 = 600;
@@ -623,6 +668,9 @@ pub struct RestoreState {
     pub peers_at: Option<u64>,
     /// Entrée Node introuvable depuis (Nœuds joints).
     pub absent_since: Option<u64>,
+    /// Étape 3 : réglages publiés du Nœud ; `None` : entrée pas encore lue.
+    #[serde(default)]
+    pub config: Option<ConfigOutcome>,
     /// Étapes 3 à 5.
     pub snapshot: Option<SnapshotOutcome>,
     pub snapshot_at: Option<u64>,

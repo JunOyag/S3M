@@ -296,7 +296,8 @@ async fn node_starts_serves_a_guarded_dashboard_and_persists_its_state() {
 /// applicables à chaud sont signalés.
 #[test]
 fn settings_apply_edits_file() {
-    use s3m_node::settings::{apply, forms};
+    use s3m_node::settings::forms;
+    let apply = |p: &std::path::Path, v: &serde_json::Value| s3m_node::settings::apply(p, &Default::default(), v);
     let dir = temp_dir("settings");
     let path = dir.join("node.json");
     let running = config(&dir);
@@ -383,7 +384,6 @@ fn listen_setting_is_single_and_old_files_still_load() {
 /// annulable, puis exécutée à échéance ; avec un code valide, aussitôt.
 #[tokio::test(flavor = "multi_thread")]
 async fn critical_actions_need_the_node_2fa_or_wait_72_hours() {
-    use std::sync::atomic::Ordering::SeqCst;
     let dir = temp_dir("node2fa");
     let (sh, _url) = start(config(&dir)).await.unwrap();
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
@@ -396,15 +396,20 @@ async fn critical_actions_need_the_node_2fa_or_wait_72_hours() {
     // Sans code : différée, puis annulée.
     let r = act(&sh, "regenerate_totp", with_proof(&sh, now, serde_json::json!({}))).unwrap();
     assert!(r["message"].as_str().unwrap().contains("72 h"), "{r}");
-    assert_eq!(sh.admin_serial.load(SeqCst), 0, "rien d'exécuté");
+    let secret = sh.node2fa.lock().unwrap().secret();
+    assert_eq!(secret, None, "rien d'exécuté");
     let id = sh.node2fa.lock().unwrap().pending[0].id;
     act(&sh, "cancel_node_op", serde_json::json!({ "id": id.to_string() })).unwrap();
     assert!(sh.node2fa.lock().unwrap().pending.is_empty());
     // Activation par un code, puis code exigé et vérifié.
+    act(&sh, "show_totp", with_proof(&sh, now, serde_json::json!({}))).unwrap();
     let secret = admin_secret(&sh).unwrap();
     let code = |t: u64| format!("{:06}", s3m_node::admin::hotp(&secret, t / 30, 6));
     act(&sh, "enable_node_2fa", serde_json::json!({ "code": code(now - 30) })).unwrap();
     assert!(status(&sh, now).get("bandeau").is_none(), "bandeau retiré");
+    // Secret confirmé : QR code plus jamais réaffiché, même avec la phrase.
+    assert!(act(&sh, "show_totp", with_proof(&sh, now, serde_json::json!({}))).unwrap_err().contains("plus affiché"));
+    assert!(!status(&sh, now).to_string().contains("<svg"));
     assert!(act(&sh, "regenerate_totp", with_proof(&sh, now, serde_json::json!({ "code 2FA": "000000" }))).is_err());
     // Saisies qui ne peuvent pas être un code : refusées sans compter.
     for bad in ["12345", "abcdef", "1234567"] {
@@ -423,22 +428,29 @@ async fn critical_actions_need_the_node_2fa_or_wait_72_hours() {
     }
     assert!(act(&sh, "disable_node_2fa", serde_json::json!({ "code 2FA": "000000" })).unwrap_err().contains("15 min"));
     assert!(act(&sh, "disable_node_2fa", serde_json::json!({ "code 2FA": code(now) })).unwrap_err().contains("min"));
-    assert!(s3m_node::node2fa::load(&dir.join("data")).code_locked_until > now, "gardé sur le disque");
+    assert!(sh.secrets.lock().unwrap().get().operator.code_locked_until > now, "gardé sur le disque");
     let st = status(&sh, now);
     s3m_protocol::i18n::assert_no_french(&st);
     let f = &st["2FA du nœud"]["_formulaires"][1];
     assert!(!f.to_string().contains("code 2FA") && f["texte"][0].as_str().unwrap().contains("bloqué"), "{f}");
     sh.node2fa.lock().unwrap().code_locked_until = now - 1;
     assert!(status(&sh, now)["2FA du nœud"]["_formulaires"][1].to_string().contains("code 2FA"));
-    // Différée puis exécutée à échéance : nouvelle série, 2FA à réactiver.
+    // Différée puis exécutée à échéance : nouveau secret, 2FA à réactiver.
     act(&sh, "regenerate_totp", with_proof(&sh, now, serde_json::json!({}))).unwrap();
     run_due_node_ops(&sh, now + 71 * 3600);
-    assert_eq!(sh.admin_serial.load(SeqCst), 0);
+    assert_eq!(admin_secret(&sh), Some(secret));
     run_due_node_ops(&sh, now + 73 * 3600);
-    assert_eq!(sh.admin_serial.load(SeqCst), 1, "exécutée à échéance");
+    assert!(admin_secret(&sh).is_some_and(|s| s != secret), "exécutée à échéance");
     assert!(status(&sh, now).get("bandeau").is_some(), "2FA à réactiver");
-    // État conservé sur disque.
-    assert_eq!(s3m_node::node2fa::load(&dir.join("data")).enabled_serial, Some(0));
+    // État conservé sur disque, chiffré ; retrait : secret oublié.
+    let stored = sh.secrets.lock().unwrap().get().operator.clone();
+    assert!(!stored.totp_on && stored.secret() == admin_secret(&sh));
+    let raw = std::fs::read(dir.join("data/secrets.bin")).unwrap();
+    assert!(!raw.windows(11).any(|w| w == b"totp_secret"));
+    assert!(!dir.join("data/operations-noeud.json").exists());
+    act(&sh, "disable_node_2fa", serde_json::json!({})).unwrap();
+    run_due_node_ops(&sh, now + 80 * 3600);
+    assert_eq!(admin_secret(&sh), None);
 }
 
 /// Mots demandés par la preuve de la phrase, ajoutés à `v`.

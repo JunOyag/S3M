@@ -36,6 +36,7 @@ impl<'a> NodeEntry<'a> {
   pub const VT_ADDRS: flatbuffers::VOffsetT = 18;
   pub const VT_PUB_NODE_ANNOUNCE: flatbuffers::VOffsetT = 20;
   pub const VT_NAME: flatbuffers::VOffsetT = 22;
+  pub const VT_CONFIG_CIPHERTEXT: flatbuffers::VOffsetT = 24;
 
   #[inline]
   pub unsafe fn init_from_table(table: flatbuffers::Table<'a>) -> Self {
@@ -48,6 +49,7 @@ impl<'a> NodeEntry<'a> {
   ) -> flatbuffers::WIPOffset<NodeEntry<'bldr>> {
     let mut builder = NodeEntryBuilder::new(_fbb);
     builder.add_timestamp(args.timestamp);
+    if let Some(x) = args.config_ciphertext { builder.add_config_ciphertext(x); }
     if let Some(x) = args.name { builder.add_name(x); }
     if let Some(x) = args.pub_node_announce { builder.add_pub_node_announce(x); }
     if let Some(x) = args.addrs { builder.add_addrs(x); }
@@ -131,6 +133,13 @@ impl<'a> NodeEntry<'a> {
     // which contains a valid value in this slot
     unsafe { self._tab.get::<flatbuffers::ForwardsUOffset<&str>>(NodeEntry::VT_NAME, None)}
   }
+  #[inline]
+  pub fn config_ciphertext(&self) -> Option<flatbuffers::Vector<'a, u8>> {
+    // Safety:
+    // Created from valid Table for this object
+    // which contains a valid value in this slot
+    unsafe { self._tab.get::<flatbuffers::ForwardsUOffset<flatbuffers::Vector<'a, u8>>>(NodeEntry::VT_CONFIG_CIPHERTEXT, None)}
+  }
 }
 
 impl flatbuffers::Verifiable for NodeEntry<'_> {
@@ -150,6 +159,7 @@ impl flatbuffers::Verifiable for NodeEntry<'_> {
      .visit_field::<flatbuffers::ForwardsUOffset<flatbuffers::Vector<'_, flatbuffers::ForwardsUOffset<&'_ str>>>>("addrs", Self::VT_ADDRS, false)?
      .visit_field::<flatbuffers::ForwardsUOffset<flatbuffers::Vector<'_, u8>>>("pub_node_announce", Self::VT_PUB_NODE_ANNOUNCE, false)?
      .visit_field::<flatbuffers::ForwardsUOffset<&str>>("name", Self::VT_NAME, false)?
+     .visit_field::<flatbuffers::ForwardsUOffset<flatbuffers::Vector<'_, u8>>>("config_ciphertext", Self::VT_CONFIG_CIPHERTEXT, false)?
      .finish();
     Ok(())
   }
@@ -165,6 +175,7 @@ pub struct NodeEntryArgs<'a> {
     pub addrs: Option<flatbuffers::WIPOffset<flatbuffers::Vector<'a, flatbuffers::ForwardsUOffset<&'a str>>>>,
     pub pub_node_announce: Option<flatbuffers::WIPOffset<flatbuffers::Vector<'a, u8>>>,
     pub name: Option<flatbuffers::WIPOffset<&'a str>>,
+    pub config_ciphertext: Option<flatbuffers::WIPOffset<flatbuffers::Vector<'a, u8>>>,
 }
 impl<'a> Default for NodeEntryArgs<'a> {
   #[inline]
@@ -180,6 +191,7 @@ impl<'a> Default for NodeEntryArgs<'a> {
       addrs: None,
       pub_node_announce: None,
       name: None,
+      config_ciphertext: None,
     }
   }
 }
@@ -230,6 +242,10 @@ impl<'a: 'b, 'b> NodeEntryBuilder<'a, 'b> {
     self.fbb_.push_slot_always::<flatbuffers::WIPOffset<_>>(NodeEntry::VT_NAME, name);
   }
   #[inline]
+  pub fn add_config_ciphertext(&mut self, config_ciphertext: flatbuffers::WIPOffset<flatbuffers::Vector<'b , u8>>) {
+    self.fbb_.push_slot_always::<flatbuffers::WIPOffset<_>>(NodeEntry::VT_CONFIG_CIPHERTEXT, config_ciphertext);
+  }
+  #[inline]
   pub fn new(_fbb: &'b mut flatbuffers::FlatBufferBuilder<'a>) -> NodeEntryBuilder<'a, 'b> {
     let start = _fbb.start_table();
     NodeEntryBuilder {
@@ -257,6 +273,7 @@ impl core::fmt::Debug for NodeEntry<'_> {
       ds.field("addrs", &self.addrs());
       ds.field("pub_node_announce", &self.pub_node_announce());
       ds.field("name", &self.name());
+      ds.field("config_ciphertext", &self.config_ciphertext());
       ds.finish()
   }
 }

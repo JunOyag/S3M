@@ -51,6 +51,7 @@ fn entry(seed: &[u8; 32]) -> Vec<u8> {
             addrs: &[],
             pub_node_announce: None,
             name: None,
+            config_ciphertext: None,
         },
         &[1; 12],
     )

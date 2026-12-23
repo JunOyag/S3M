@@ -12,6 +12,7 @@ use std::path::Path;
 
 use serde_json::{json, Map, Value};
 
+use crate::alerts::AlertConfig;
 use crate::daemon::Config;
 
 /// Type d'un champ éditable.
@@ -407,7 +408,7 @@ pub const FIELDS: &[Field] = &[
         "alerts.smtp_password",
         Kind::Secret,
         true,
-        "Gardé en clair dans node.json : préférez un mot de passe d'application dédié.",
+        "Chiffré sur le disque et dans l'annuaire, mais lisible par qui possède la phrase du Nœud : utilisez un mot de passe d'application dédié aux alertes, facile à révoquer.",
     ),
     f(
         "Alertes",
@@ -612,10 +613,13 @@ pub struct Applied {
     pub restart: Vec<&'static str>,
 }
 
-/// Applique au fichier `path` les champs reçus (clés = libellés).
-pub fn apply(path: &Path, input: &Value) -> Result<Applied, String> {
+/// Applique au fichier `path` les champs reçus (clés = libellés). Les
+/// alertes, gardées dans les secrets chiffrés, partent de `alerts` et sont
+/// rendues dans [`Applied::config`], jamais écrites dans le fichier.
+pub fn apply(path: &Path, alerts: &AlertConfig, input: &Value) -> Result<Applied, String> {
     let raw = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
     let mut file: Value = serde_json::from_str(&raw).map_err(|e| e.to_string())?;
+    file["alerts"] = serde_json::to_value(alerts).map_err(|e| e.to_string())?;
     let current = serde_json::from_value::<Config>(file.clone())
         .ok()
         .and_then(|c| serde_json::to_value(c).ok())
@@ -654,6 +658,9 @@ pub fn apply(path: &Path, input: &Value) -> Result<Applied, String> {
     let config: Config = serde_json::from_value(file.clone())
         .map_err(|e| format!("configuration invalide : {e}"))?;
     if !live.is_empty() || !restart.is_empty() {
+        if let Some(o) = file.as_object_mut() {
+            o.shift_remove("alerts");
+        }
         let tmp = path.with_extension("json.tmp");
         std::fs::write(
             &tmp,

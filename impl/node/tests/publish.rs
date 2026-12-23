@@ -83,4 +83,17 @@ async fn node_entry_is_published_cached_proof_reused_and_republished_on_schedule
     )
     .await;
     assert_eq!(state.lock().unwrap().published_at, Some(1_002));
+
+    // Configuration changée : republiée, lisible par ce Nœud seulement
+    // (`deploiement.configuration-noeud#publication`).
+    let c = s3m_protocol::node_config::NodeConfig { settings_json: r#"{"history_days":12}"#.into(), updated_at: 1_003, ..Default::default() };
+    state.lock().unwrap().config = Some(c.clone());
+    let addr = || ("203.0.113.10".to_string(), 4002);
+    publish_if_due(&dht, &seed, &pub_node, &[7; 32], addr(), &proof, None, &state, 1_003).await;
+    assert_eq!(state.lock().unwrap().published_at, Some(1_003));
+    let env = dht.get(pub_node.to_vec()).await.unwrap().unwrap();
+    assert_eq!(s3m_protocol::node_config::open_node_entry_config(&seed, &env).unwrap(), Some(c));
+    assert!(!env.windows(12).any(|w| w == b"history_days"));
+    publish_if_due(&dht, &seed, &pub_node, &[7; 32], addr(), &proof, None, &state, 1_004).await;
+    assert_eq!(state.lock().unwrap().published_at, Some(1_003), "inchangée : rien à publier");
 }

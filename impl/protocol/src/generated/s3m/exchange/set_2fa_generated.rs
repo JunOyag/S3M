@@ -29,6 +29,7 @@ impl<'a> Set2fa<'a> {
   pub const VT_CODE: flatbuffers::VOffsetT = 6;
   pub const VT_RECOVERY: flatbuffers::VOffsetT = 8;
   pub const VT_CURRENT: flatbuffers::VOffsetT = 10;
+  pub const VT_ASSERTION: flatbuffers::VOffsetT = 12;
 
   #[inline]
   pub unsafe fn init_from_table(table: flatbuffers::Table<'a>) -> Self {
@@ -40,6 +41,7 @@ impl<'a> Set2fa<'a> {
     args: &'args Set2faArgs<'args>
   ) -> flatbuffers::WIPOffset<Set2fa<'bldr>> {
     let mut builder = Set2faBuilder::new(_fbb);
+    if let Some(x) = args.assertion { builder.add_assertion(x); }
     if let Some(x) = args.current { builder.add_current(x); }
     if let Some(x) = args.recovery { builder.add_recovery(x); }
     if let Some(x) = args.code { builder.add_code(x); }
@@ -76,6 +78,13 @@ impl<'a> Set2fa<'a> {
     // which contains a valid value in this slot
     unsafe { self._tab.get::<flatbuffers::ForwardsUOffset<&str>>(Set2fa::VT_CURRENT, None)}
   }
+  #[inline]
+  pub fn assertion(&self) -> Option<SecurityKeyAssertion<'a>> {
+    // Safety:
+    // Created from valid Table for this object
+    // which contains a valid value in this slot
+    unsafe { self._tab.get::<flatbuffers::ForwardsUOffset<SecurityKeyAssertion>>(Set2fa::VT_ASSERTION, None)}
+  }
 }
 
 impl flatbuffers::Verifiable for Set2fa<'_> {
@@ -89,6 +98,7 @@ impl flatbuffers::Verifiable for Set2fa<'_> {
      .visit_field::<flatbuffers::ForwardsUOffset<&str>>("code", Self::VT_CODE, false)?
      .visit_field::<flatbuffers::ForwardsUOffset<flatbuffers::Vector<'_, u8>>>("recovery", Self::VT_RECOVERY, false)?
      .visit_field::<flatbuffers::ForwardsUOffset<&str>>("current", Self::VT_CURRENT, false)?
+     .visit_field::<flatbuffers::ForwardsUOffset<SecurityKeyAssertion>>("assertion", Self::VT_ASSERTION, false)?
      .finish();
     Ok(())
   }
@@ -98,6 +108,7 @@ pub struct Set2faArgs<'a> {
     pub code: Option<flatbuffers::WIPOffset<&'a str>>,
     pub recovery: Option<flatbuffers::WIPOffset<flatbuffers::Vector<'a, u8>>>,
     pub current: Option<flatbuffers::WIPOffset<&'a str>>,
+    pub assertion: Option<flatbuffers::WIPOffset<SecurityKeyAssertion<'a>>>,
 }
 impl<'a> Default for Set2faArgs<'a> {
   #[inline]
@@ -107,6 +118,7 @@ impl<'a> Default for Set2faArgs<'a> {
       code: None,
       recovery: None,
       current: None,
+      assertion: None,
     }
   }
 }
@@ -133,6 +145,10 @@ impl<'a: 'b, 'b> Set2faBuilder<'a, 'b> {
     self.fbb_.push_slot_always::<flatbuffers::WIPOffset<_>>(Set2fa::VT_CURRENT, current);
   }
   #[inline]
+  pub fn add_assertion(&mut self, assertion: flatbuffers::WIPOffset<SecurityKeyAssertion<'b >>) {
+    self.fbb_.push_slot_always::<flatbuffers::WIPOffset<SecurityKeyAssertion>>(Set2fa::VT_ASSERTION, assertion);
+  }
+  #[inline]
   pub fn new(_fbb: &'b mut flatbuffers::FlatBufferBuilder<'a>) -> Set2faBuilder<'a, 'b> {
     let start = _fbb.start_table();
     Set2faBuilder {
@@ -154,6 +170,7 @@ impl core::fmt::Debug for Set2fa<'_> {
       ds.field("code", &self.code());
       ds.field("recovery", &self.recovery());
       ds.field("current", &self.current());
+      ds.field("assertion", &self.assertion());
       ds.finish()
   }
 }

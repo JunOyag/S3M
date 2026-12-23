@@ -4,15 +4,14 @@
 //! configuration depuis un Connecteur du réseau local ; la phrase de
 //! récupération n'est écrite qu'après confirmation.
 
-use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
-use s3m_core::symmetric_suite::derive_admin_totp_secret;
 use serde_json::{json, Value};
 use tokio::sync::oneshot;
 
 use crate::admin::{self, otpauth_uri, qr_svg, Mode};
 use crate::daemon::{generate_mnemonic, node_seed_from_mnemonic, Config};
+use crate::node2fa::random_secret;
 use crate::local_http::{ActionFn, StatusFn, Switch};
 
 /// Saisie d'une identité existante : phrase de 12 à 24 mots (casse et
@@ -28,22 +27,22 @@ pub fn parse_recovery(input: &str) -> Result<String, String> {
         .map_err(|e| format!("phrase de récupération : {e}"))
 }
 
-/// Enrôlement 2FA de l'identité `mnemonic` : `(secret base32, QR SVG)`.
-pub fn totp_enrolment(mnemonic: &str, index: u32, serial: u32) -> Result<(String, String), String> {
+/// Enrôlement du TOTP `secret` pour l'identité `mnemonic` : `(secret base32, QR SVG)`.
+pub fn totp_enrolment(mnemonic: &str, index: u32, secret: &[u8; 20]) -> Result<(String, String), String> {
     let seed = node_seed_from_mnemonic(mnemonic, index).map_err(|e| e.to_string())?;
-    let secret = derive_admin_totp_secret(&seed, serial).map_err(|e| e.to_string())?;
     let node_id = ed25519_dalek::SigningKey::from_bytes(&seed)
         .verifying_key()
         .to_bytes();
     Ok((
-        s3m_core::identity_derivation::base32_encode(&secret),
-        qr_svg(&otpauth_uri(&secret, &node_id)),
+        s3m_core::identity_derivation::base32_encode(secret),
+        qr_svg(&otpauth_uri(secret, &node_id)),
     ))
 }
 
 enum Phase {
     Choose,
-    Reveal { mnemonic: String, restored: bool },
+    /// `totp` : secret tiré au hasard, enregistré à la confirmation.
+    Reveal { mnemonic: String, restored: bool, totp: [u8; 20] },
     Done,
 }
 
@@ -72,7 +71,7 @@ fn status(st: &State, cfg: &Config, code: &str, temp: &str) -> Value {
                   "aide": { "phrase de récupération": "Les 24 mots du Nœud, séparés par des espaces" } }
             ]
         }),
-        Phase::Reveal { mnemonic, restored } => {
+        Phase::Reveal { mnemonic, restored, totp } => {
             let mut v = json!({ "titre": "S3m Nœud — identité à confirmer" });
             if !restored {
                 v["1. phrase de récupération (à noter sur papier, ne pas photographier)"] = json!({
@@ -80,12 +79,16 @@ fn status(st: &State, cfg: &Config, code: &str, temp: &str) -> Value {
                     "important": "Seule cette phrase permet de reconstruire le Nœud et ses données. Gardez-la hors de cette machine.",
                 });
             }
-            let (secret, qr) = totp_enrolment(mnemonic, cfg.identity_index, cfg.admin_totp_serial)
+            let (secret, qr) = totp_enrolment(mnemonic, cfg.identity_index, totp)
                 .unwrap_or_default();
             v["2. double authentification (administration à distance)"] = json!({
                 "QR code 2FA": qr,
                 "clé": secret,
-                "aide": "Scannez ce QR code (et lui seul) avec votre application d'authentification.",
+                "aide": if *restored {
+                    "Scannez ce nouveau QR code avec votre application d'authentification : celui de l'ancienne installation ne vaut plus. Vous pouvez passer cette étape si vous aviez enregistré une clé de sécurité."
+                } else {
+                    "Scannez ce QR code (et lui seul) avec votre application d'authentification."
+                },
             });
             v["actions"] = json!([
                 { "nom": "confirm", "libellé": if *restored { "Démarrer et restaurer le Nœud" } else { "J'ai noté ma phrase : démarrer le Nœud" }, "champs": [] },
@@ -99,13 +102,14 @@ fn status(st: &State, cfg: &Config, code: &str, temp: &str) -> Value {
     }
 }
 
-fn act(st: &mut State, seed_file: &PathBuf, name: &str, v: &Value) -> Result<Value, String> {
+fn act(st: &mut State, cfg: &Config, name: &str, v: &Value) -> Result<Value, String> {
     match (name, &st.phase) {
         ("new_identity", Phase::Choose) => {
             let mnemonic = generate_mnemonic().map_err(|e| e.to_string())?;
             st.phase = Phase::Reveal {
                 mnemonic,
                 restored: false,
+                totp: random_secret()?,
             };
             Ok(
                 json!({ "ok": true, "message": "Nouvelle identité créée : notez la phrase avant de démarrer" }),
@@ -120,6 +124,7 @@ fn act(st: &mut State, seed_file: &PathBuf, name: &str, v: &Value) -> Result<Val
             st.phase = Phase::Reveal {
                 mnemonic,
                 restored: true,
+                totp: random_secret()?,
             };
             Ok(json!({ "ok": true, "message": "Identité reconnue" }))
         }
@@ -127,7 +132,10 @@ fn act(st: &mut State, seed_file: &PathBuf, name: &str, v: &Value) -> Result<Val
             st.phase = Phase::Choose;
             Ok(json!({ "ok": true, "message": "Retour au choix" }))
         }
-        ("confirm", Phase::Reveal { mnemonic, restored }) => {
+        ("confirm", Phase::Reveal { mnemonic, restored, totp }) => {
+            let seed_file = &cfg.seed_file;
+            let seed = node_seed_from_mnemonic(mnemonic, cfg.identity_index).map_err(|e| e.to_string())?;
+            crate::secrets::enrol(&cfg.data_dir, &seed, *totp)?;
             // Identité neuve : aucune sauvegarde à chercher au démarrage.
             let marker = crate::daemon::new_identity_marker(seed_file);
             if *restored {
@@ -182,8 +190,8 @@ pub async fn run(config: &mut Config, switch: &Arc<Switch>) -> Result<(), String
         Arc::new(move || status(&state.lock().unwrap(), &cfg, &code, &temp))
     };
     let act_fn: ActionFn = {
-        let (state, seed) = (state.clone(), config.seed_file.clone());
-        Arc::new(move |n, v| act(&mut state.lock().unwrap(), &seed, n, &v))
+        let (state, cfg) = (state.clone(), config.clone());
+        Arc::new(move |n, v| act(&mut state.lock().unwrap(), &cfg, n, &v))
     };
     switch.set(st_fn, act_fn, None);
     let server = admin::serve(

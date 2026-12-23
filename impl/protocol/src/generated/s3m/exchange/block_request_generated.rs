@@ -820,6 +820,51 @@ impl<'a> BlockRequest<'a> {
     }
   }
 
+  #[inline]
+  #[allow(non_snake_case)]
+  pub fn body_as_get_mfa_challenge(&self) -> Option<GetMfaChallenge<'a>> {
+    if self.body_type() == RequestBody::GetMfaChallenge {
+      self.body().map(|t| {
+       // Safety:
+       // Created from a valid Table for this object
+       // Which contains a valid union in this slot
+       unsafe { GetMfaChallenge::init_from_table(t) }
+     })
+    } else {
+      None
+    }
+  }
+
+  #[inline]
+  #[allow(non_snake_case)]
+  pub fn body_as_add_security_key(&self) -> Option<AddSecurityKey<'a>> {
+    if self.body_type() == RequestBody::AddSecurityKey {
+      self.body().map(|t| {
+       // Safety:
+       // Created from a valid Table for this object
+       // Which contains a valid union in this slot
+       unsafe { AddSecurityKey::init_from_table(t) }
+     })
+    } else {
+      None
+    }
+  }
+
+  #[inline]
+  #[allow(non_snake_case)]
+  pub fn body_as_remove_security_key(&self) -> Option<RemoveSecurityKey<'a>> {
+    if self.body_type() == RequestBody::RemoveSecurityKey {
+      self.body().map(|t| {
+       // Safety:
+       // Created from a valid Table for this object
+       // Which contains a valid union in this slot
+       unsafe { RemoveSecurityKey::init_from_table(t) }
+     })
+    } else {
+      None
+    }
+  }
+
 }
 
 impl flatbuffers::Verifiable for BlockRequest<'_> {
@@ -886,6 +931,9 @@ impl flatbuffers::Verifiable for BlockRequest<'_> {
           RequestBody::GetUsage => v.verify_union_variant::<flatbuffers::ForwardsUOffset<GetUsage>>("RequestBody::GetUsage", pos),
           RequestBody::FreezeSpace => v.verify_union_variant::<flatbuffers::ForwardsUOffset<FreezeSpace>>("RequestBody::FreezeSpace", pos),
           RequestBody::UnfreezeSpace => v.verify_union_variant::<flatbuffers::ForwardsUOffset<UnfreezeSpace>>("RequestBody::UnfreezeSpace", pos),
+          RequestBody::GetMfaChallenge => v.verify_union_variant::<flatbuffers::ForwardsUOffset<GetMfaChallenge>>("RequestBody::GetMfaChallenge", pos),
+          RequestBody::AddSecurityKey => v.verify_union_variant::<flatbuffers::ForwardsUOffset<AddSecurityKey>>("RequestBody::AddSecurityKey", pos),
+          RequestBody::RemoveSecurityKey => v.verify_union_variant::<flatbuffers::ForwardsUOffset<RemoveSecurityKey>>("RequestBody::RemoveSecurityKey", pos),
           _ => Ok(()),
         }
      })?
@@ -1304,6 +1352,27 @@ impl core::fmt::Debug for BlockRequest<'_> {
         },
         RequestBody::UnfreezeSpace => {
           if let Some(x) = self.body_as_unfreeze_space() {
+            ds.field("body", &x)
+          } else {
+            ds.field("body", &"InvalidFlatbuffer: Union discriminant does not match value.")
+          }
+        },
+        RequestBody::GetMfaChallenge => {
+          if let Some(x) = self.body_as_get_mfa_challenge() {
+            ds.field("body", &x)
+          } else {
+            ds.field("body", &"InvalidFlatbuffer: Union discriminant does not match value.")
+          }
+        },
+        RequestBody::AddSecurityKey => {
+          if let Some(x) = self.body_as_add_security_key() {
+            ds.field("body", &x)
+          } else {
+            ds.field("body", &"InvalidFlatbuffer: Union discriminant does not match value.")
+          }
+        },
+        RequestBody::RemoveSecurityKey => {
+          if let Some(x) = self.body_as_remove_security_key() {
             ds.field("body", &x)
           } else {
             ds.field("body", &"InvalidFlatbuffer: Union discriminant does not match value.")
