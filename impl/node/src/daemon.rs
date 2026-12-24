@@ -1388,24 +1388,41 @@ fn secrets_status(sh: &Shared, v: &mut Value) {
 }
 
 fn admin_status(sh: &Shared) -> Value {
-    let listen: Vec<String> = sh
-        .admin
-        .lock()
-        .unwrap()
-        .as_ref()
-        .map(|s| {
-            s.listen
-                .lock()
-                .unwrap()
-                .iter()
-                .map(|a| a.to_string())
-                .collect()
-        })
-        .unwrap_or_default();
+    let addrs: Vec<Multiaddr> =
+        sh.admin.lock().unwrap().as_ref().map(|s| s.listen.lock().unwrap().clone()).unwrap_or_default();
+    let listen: Vec<String> = addrs.iter().map(|a| a.to_string()).collect();
     json!({
         "active": sh.config.remote_admin && !listen.is_empty(),
+        "adresse à saisir dans S3m": admin_addr_to_type(&addrs, crate::upnp::lan_ipv4().map(Into::into)),
         "écoute": listen,
     })
+}
+
+/// `IP:port` à saisir dans S3m : l'adresse du réseau local (`lan`) si le canal
+/// l'écoute, sinon la première autre que la boucle locale, sinon celle-ci
+/// (même machine).
+pub fn admin_addr_to_type(listen: &[Multiaddr], lan: Option<std::net::IpAddr>) -> Option<String> {
+    use libp2p::multiaddr::Protocol;
+    let all: Vec<std::net::SocketAddr> = listen
+        .iter()
+        .filter_map(|m| {
+            let mut it = m.iter();
+            let ip: std::net::IpAddr = match it.next()? {
+                Protocol::Ip4(i) => i.into(),
+                Protocol::Ip6(i) => i.into(),
+                _ => return None,
+            };
+            match it.next()? {
+                Protocol::Tcp(p) => Some((ip, p).into()),
+                _ => None,
+            }
+        })
+        .collect();
+    all.iter()
+        .find(|a| Some(a.ip()) == lan)
+        .or_else(|| all.iter().find(|a| !a.ip().is_loopback()))
+        .or(all.first())
+        .map(|a| a.to_string())
 }
 
 /// Section « phrase secrète du Nœud » (`deploiement.packaging#coffre-local`).

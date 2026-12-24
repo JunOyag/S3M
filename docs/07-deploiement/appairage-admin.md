@@ -148,7 +148,27 @@ Règles communes :
   demande pas de code.
 - Le Connecteur joint le `PeerId` **déjà connu** de son Nœud (sa
   configuration) : le Nœud est authentifié par libp2p avant tout envoi du
-  code TOTP. L'adresse par défaut reprend l'IP du Nœud et le port 4003.
+  code TOTP.
+
+### Adresse à joindre {: #adresse }
+
+Ajout du 2026-12-24. L'opérateur ne compose plus d'adresse libp2p :
+
+- **Saisie** : `IP:port`, une IP seule (port 4003), un port seul (IP connue du
+  Nœud) ou une adresse libp2p. Le `PeerId` n'est **jamais** pris dans la
+  saisie : c'est celui de la configuration du Connecteur. Une adresse qui en
+  désigne un autre est refusée avant tout envoi : une adresse piégée ne peut
+  donc pas recevoir le code TOTP ou la phrase de passe.
+- **Préremplissage** : la dernière adresse qui a ouvert une session, sinon
+  l'IP du Nœud et le port 4003. Elle est gardée sur l'appareil, dans le dossier
+  de données du Connecteur (`adresse-administration.json`), avec le `PeerId` :
+  un autre Nœud ne la reprend pas. Si l'IP était celle du Nœud, seul le port
+  est gardé. Un Nœud joint par un relais n'a pas d'adresse par défaut : l'IP
+  connue est celle du relais.
+- **Dashboard du Nœud** : « Adresse à saisir dans S3m », à copier.
+- **Écarté** : publier cette adresse dans l'annuaire ou par mDNS, ou essayer
+  des ports. Un attaquant y trouverait le canal d'administration. Rien n'est
+  ajouté au protocole.
 
 ## Menaces couvertes
 

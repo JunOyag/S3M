@@ -695,6 +695,7 @@ Lecture seule. Surveillez **Identité peut-être dupliquée** : jamais deux Nœu
 | Option | Défaut | Effet, et quand y toucher |
 |---|---|---|
 | Administration à distance | oui | Ouvre le dashboard depuis votre Connecteur, avec un code 2FA ou une clé de sécurité. Non : accès local ou SSH. |
+| Adresse à saisir dans S3m | - | IP et port à copier dans votre Connecteur, la première fois. |
 | Adresse d'écoute | 0.0.0.0:4003 | N'ouvrez ce port sur la box que si vous administrez depuis l'extérieur. |
 
 ---
@@ -893,7 +894,7 @@ L'espace se compte en blocs de 64 Kio : 1 000 fichiers de 2 Kio occupent 62,5 Mi
 | Fragments par contrôle | 8 | Plus haut : fraude vue plus tôt, plus de trafic. |
 | Délai de dispersion toléré | 1 jour | Au-delà, un bloc non dispersé devient un constat. |
 | Lancer l'audit maintenant | action | Après une panne, ou avant de confier des données importantes. |
-| Administrer mon Nœud à distance | - | Code 2FA ou clé de sécurité, adresse d'administration, phrase de passe si le Nœud est verrouillé. |
+| Administrer mon Nœud à distance | - | Code 2FA ou clé de sécurité, IP et port du Nœud (préremplis), phrase de passe si le Nœud est verrouillé. |
 
 **Cas d'usage** : votre Nœud est chez un ami. Lancez l'audit une fois par mois et lisez les constats.
 

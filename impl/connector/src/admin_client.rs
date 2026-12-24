@@ -316,6 +316,10 @@ async fn run(mut swarm: Swarm<Rr>, mut rx: mpsc::Receiver<(Multiaddr, AdminReque
 pub fn default_admin_addr(blocks_addr: &str) -> Result<Multiaddr, String> {
     let m: Multiaddr = blocks_addr.parse().map_err(|e| format!("adresse : {e}"))?;
     let peer = peer_of(&m).ok_or("adresse sans /p2p/<identifiant>")?;
+    // Nœud joint par un relais : l'IP est celle du relais, pas la sienne.
+    if m.iter().any(|p| matches!(p, Protocol::P2pCircuit)) {
+        return Err(EXPECTED.into());
+    }
     let ip = m
         .iter()
         .find_map(|p| match p {
@@ -327,6 +331,106 @@ pub fn default_admin_addr(blocks_addr: &str) -> Result<Multiaddr, String> {
         .with(ip)
         .with(Protocol::Tcp(s3m_protocol::admin::DEFAULT_PORT))
         .with(Protocol::P2p(peer)))
+}
+
+const EXPECTED: &str = "adresse d'administration attendue : IP et port du Nœud, par exemple 192.168.1.20:4003";
+const OTHER_NODE: &str = "cette adresse désigne un autre Nœud que le vôtre : rien ne lui a été envoyé";
+
+/// Adresse d'administration saisie : `IP:port`, IP, port, ou adresse libp2p ;
+/// vide : [`default_admin_addr`]. Le `PeerId` est toujours celui du Nœud connu
+/// (`blocks_addr`) : une adresse qui en désigne un autre est refusée, avant
+/// tout envoi du code 2FA.
+pub fn typed_admin_addr(blocks_addr: &str, typed: &str) -> Result<Multiaddr, String> {
+    use std::net::{IpAddr, SocketAddr};
+    let typed = typed.trim();
+    if typed.is_empty() {
+        return default_admin_addr(blocks_addr);
+    }
+    let known: Multiaddr = blocks_addr.parse().map_err(|e| format!("adresse : {e}"))?;
+    let peer = peer_of(&known).ok_or("adresse sans /p2p/<identifiant>")?;
+    let build = |ip: Protocol<'_>, port: u16| {
+        Multiaddr::empty().with(ip.acquire()).with(Protocol::Tcp(port)).with(Protocol::P2p(peer))
+    };
+    if typed.starts_with('/') {
+        let m: Multiaddr = typed.parse().map_err(|_| EXPECTED)?;
+        if m.iter().any(|p| matches!(p, Protocol::P2p(x) if x != peer)) {
+            return Err(OTHER_NODE.into());
+        }
+        let parts: Vec<Protocol<'_>> = m.iter().filter(|p| !matches!(p, Protocol::P2p(_))).collect();
+        return match parts.as_slice() {
+            [ip @ (Protocol::Ip4(_) | Protocol::Ip6(_) | Protocol::Dns(_) | Protocol::Dns4(_)), Protocol::Tcp(port)] if *port > 0 => {
+                Ok(build(ip.clone(), *port))
+            }
+            _ => Err(EXPECTED.into()),
+        };
+    }
+    if let Ok(port) = typed.parse::<u16>() {
+        let ip = default_admin_addr(blocks_addr)?;
+        return match ip.iter().next() {
+            Some(ip) if port > 0 => Ok(build(ip, port)),
+            _ => Err(EXPECTED.into()),
+        };
+    }
+    let (ip, port) = match (typed.parse::<SocketAddr>(), typed.parse::<IpAddr>()) {
+        (Ok(a), _) if a.port() > 0 => (a.ip(), a.port()),
+        (_, Ok(ip)) => (ip, s3m_protocol::admin::DEFAULT_PORT),
+        _ => return Err(EXPECTED.into()),
+    };
+    Ok(build(ip.into(), port))
+}
+
+/// `IP:port` d'une adresse d'administration, pour le champ de saisie.
+pub fn admin_addr_text(m: &Multiaddr) -> Option<String> {
+    let mut it = m.iter();
+    let host = match it.next()? {
+        Protocol::Ip4(ip) => ip.to_string(),
+        Protocol::Ip6(ip) => format!("[{ip}]"),
+        // Nom : seule la forme libp2p est relue.
+        Protocol::Dns(_) | Protocol::Dns4(_) => {
+            return Some(m.iter().filter(|p| !matches!(p, Protocol::P2p(_))).collect::<Multiaddr>().to_string());
+        }
+        _ => return None,
+    };
+    match it.next()? {
+        Protocol::Tcp(port) => Some(format!("{host}:{port}")),
+        _ => None,
+    }
+}
+
+/// Dernière adresse qui a ouvert une session, gardée sur cet appareil
+/// seulement (`deploiement.appairage-admin#adresse`). `addr` : le port seul
+/// quand l'IP est celle du Nœud, pour suivre un changement d'IP.
+#[derive(serde::Serialize, serde::Deserialize)]
+struct LastAddr {
+    peer: String,
+    addr: String,
+}
+
+pub fn remember_admin_addr(file: &std::path::Path, blocks_addr: &str, used: &Multiaddr) {
+    let (Some(peer), Some(text)) = (peer_of(used), admin_addr_text(used)) else { return };
+    let same_ip = default_admin_addr(blocks_addr).is_ok_and(|d| d.iter().next() == used.iter().next());
+    let port = used.iter().find_map(|p| match p {
+        Protocol::Tcp(p) => Some(p.to_string()),
+        _ => None,
+    });
+    let addr = port.filter(|_| same_ip).unwrap_or(text);
+    if let Ok(s) = serde_json::to_string(&LastAddr { peer: peer.to_string(), addr }) {
+        let _ = std::fs::write(file, s);
+    }
+}
+
+/// Texte prérempli : dernière adresse qui a fonctionné pour ce Nœud, sinon
+/// son IP et le port par défaut ; vide si l'IP n'est pas connue.
+pub fn suggested_admin_addr(file: &std::path::Path, blocks_addr: &str) -> String {
+    let peer = blocks_addr.parse::<Multiaddr>().ok().and_then(|m| peer_of(&m)).map(|p| p.to_string());
+    std::fs::read_to_string(file)
+        .ok()
+        .and_then(|s| serde_json::from_str::<LastAddr>(&s).ok())
+        .filter(|l| Some(&l.peer) == peer.as_ref())
+        .and_then(|l| typed_admin_addr(blocks_addr, &l.addr).ok())
+        .or_else(|| default_admin_addr(blocks_addr).ok())
+        .and_then(|m| admin_addr_text(&m))
+        .unwrap_or_default()
 }
 
 /// Même adresse, autre `PeerId` (déverrouillage).

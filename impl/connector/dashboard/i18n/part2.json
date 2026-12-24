@@ -73,7 +73,7 @@
 ["label.s3m_explorer", "Explorateur S3m", "S3m Explorer", "S3m 탐색기"],
 ["label.export", "Exporter", "Export", "내보내기"],
 ["label.export_to_csv", "Exporter en CSV", "Export to CSV", "CSV로 내보내기"],
-["label.optional_by_default_the_node_address_and", "Facultatif : par défaut, adresse du Nœud et port 4003.", "Optional: by default, the Node address and port 4003.", "선택 사항: 기본값은 노드 주소와 포트 4003."],
+["label.optional_by_default_the_node_address_and", "IP et port du Nœud, par exemple 192.168.1.20:4003.", "The Node's IP and port, for example 192.168.1.20:4003.", "노드의 IP와 포트, 예: 192.168.1.20:4003."],
 ["label.favourite_renamed", "Favori renommé", "Favourite renamed", "즐겨찾기 이름 변경됨"],
 ["label.close", "Fermer", "Close", "닫기"],
 ["label.closed_to_automatic_attachment", "Fermé au rattachement automatique", "Closed to automatic attachment", "자동 연결 닫힘"],

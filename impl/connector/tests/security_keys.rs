@@ -39,6 +39,12 @@ fn dir(name: &str) -> Dir {
 
 /// Nœud (service d'échange) et Connecteur rattaché.
 async fn pair(d: &Path) -> (Service, BlockServer, Arc<Shared>) {
+    pair_with(d, None).await
+}
+
+/// `addr` : adresse du Nœud dans la configuration, si ce n'est pas celui
+/// d'essai.
+async fn pair_with(d: &Path, addr: Option<String>) -> (Service, BlockServer, Arc<Shared>) {
     std::fs::write(d.join("user.seed"), MNEMONIC).unwrap();
     let (_, user) = user_keys(MNEMONIC, 0).unwrap();
     let mut ns = NodeService::new(NODE);
@@ -49,7 +55,7 @@ async fn pair(d: &Path) -> (Service, BlockServer, Arc<Shared>) {
     let path = d.join("connector.json");
     let cfg = json!({
         "seed_file": "user.seed", "identity_index": 0, "data_dir": "data",
-        "node": { "addr": node.listen_addr().await.unwrap().to_string(), "node_id": hex::encode(pk(&NODE)), "salt": "07".repeat(16) },
+        "node": { "addr": addr.unwrap_or(node.listen_addr().await.unwrap().to_string()), "node_id": hex::encode(pk(&NODE)), "salt": "07".repeat(16) },
         "api_port": 0, "q_max_bytes": DEFAULT_Q_MAX_BYTES, "watch_interval_s": 3600, "access": "web", "dht_bootstrap": [],
         "auto_attach": true, "emergency_write": false, "n_secours": 4, "free_after_days": 0, "keep_offline": []
     });
@@ -211,7 +217,6 @@ fn post(url: &str, action: &str, v: &Value) -> Result<Value, String> {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_node_is_administered_remotely_with_a_key() {
     let (d, dn) = (dir("admin"), dir("noeud"));
-    let (_service, _node, sh) = pair(&d.0).await;
     std::fs::write(dn.0.join("node.seed"), MNEMONIC).unwrap();
     let cfg = json!({
         "seed_file": dn.0.join("node.seed"), "data_dir": dn.0.join("data"), "identity_index": 0, "bootstrap": [],
@@ -221,9 +226,23 @@ async fn a_node_is_administered_remotely_with_a_key() {
     });
     let (n, _url) = s3m_node::daemon::start(serde_json::from_value(cfg).unwrap()).await.unwrap();
     let listen = n.admin.lock().unwrap().as_ref().unwrap().listen.lock().unwrap()[0].clone();
-    let addr = format!("{listen}/p2p/{}", n.peer_id);
+    let blocks = format!("/ip4/127.0.0.1/tcp/9/p2p/{}", n.peer_id);
+    let (_service, _node, sh) = pair_with(&d.0, Some(blocks)).await;
+    let typed = s3m_connector::admin_client::admin_addr_text(&listen).unwrap();
+    let prefilled = |sh: &Shared| {
+        let st = s3m_connector::daemon::status(sh);
+        let f = st["actions"].as_array().unwrap().iter().find(|a| a["nom"] == "admin_node").unwrap().clone();
+        f["valeurs"]["adresse d'administration"].as_str().unwrap().to_string()
+    };
     blocking(move || {
-        let values = json!({ "adresse d'administration": addr });
+        assert_eq!(prefilled(&sh), "127.0.0.1:4003", "jamais connecté : port par défaut");
+        // Adresse qui désigne un autre Nœud : refusée avant tout envoi.
+        let other = format!("{listen}/p2p/{}", libp2p::PeerId::random());
+        let e = admin_node(&sh, &json!({ "code 2FA": "123456", "adresse d'administration": other })).unwrap_err();
+        assert!(e.contains("autre Nœud"), "{e}");
+        let shown = s3m_node::daemon::status(&n, 1)["administration à distance"]["adresse à saisir dans S3m"].clone();
+        assert_eq!(shown, typed, "affichée sur le tableau de bord du Nœud");
+        let values = json!({ "adresse d'administration": typed });
         let ask = json!({ "action": "admin_node", "valeurs": values });
         let e = act(&sh, "mfa_challenge", ask.clone()).unwrap_err();
         assert!(s3m_protocol::i18n::render_fr(&e).contains("aucune clé"), "{e}");
@@ -246,6 +265,7 @@ async fn a_node_is_administered_remotely_with_a_key() {
         let v = signed(&sh, &mut k, "admin_node", values.clone());
         let url = admin_node(&sh, &v).unwrap()["ouvrir"].as_str().unwrap().to_string();
         assert!(admin_node(&sh, &v).is_err(), "rejeu");
+        assert_eq!(prefilled(&sh), typed, "dernière adresse qui a fonctionné");
         // Action critique : défi demandé par la page distante.
         let id = json!({ "clé": "00" });
         let e = post(&url, "remove_security_key", &id).unwrap_err();
