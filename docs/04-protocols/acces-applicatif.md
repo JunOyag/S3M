@@ -14,8 +14,8 @@ monté natif**, via un pilote de système de fichiers en espace utilisateur,
 derrière un **trait de système de fichiers commun** dans le moteur :
 
 - **WinFsp** sous Windows — cible de la première version ;
-- **FUSE** sous Linux, puis macOS (macFUSE ou FUSE-T, choix à trancher à ce
-  moment) — ajoutés ensuite sans modifier le moteur.
+- **FUSE** sous Linux ([lecteur FUSE](#lecteur-fuse)), puis macOS (macFUSE ou
+  FUSE-T, choix à trancher à ce moment).
 
 Le moteur n'a qu'une implémentation de la logique de fichiers ; chaque
 système fournit son backend. **Aucun service réseau n'est exposé pour
@@ -58,14 +58,65 @@ l'arborescence et de consulter les fichiers déjà confirmés. Ce chemin reste
 [`protocols.write-queue`](write-queue.md) (coupure totale) ou
 [`protocols.espace-secours`](espace-secours.md) (Nœud seul injoignable).
 
+## Lecteur FUSE (Linux) {: #lecteur-fuse }
+
+Ajout du 2026-12-25. Le Connecteur monte l'espace de l'utilisateur dans un
+dossier, sans être root, avec le programme `fusermount3` du système (paquet
+`fuse3`). Lectures, écritures et synchronisation sont celles du lecteur
+Windows ; rien ne change pour le Nœud ni pour les partenaires.
+
+- **Emplacement** : `~/S3m` par défaut, réglable ; une identité
+  supplémentaire a son propre dossier, comme en
+  [mode dossier](#mode-dossier). Le dossier est créé s'il manque. S'il
+  n'est pas vide, le montage est refusé, pour ne pas masquer des fichiers
+  existants. Un montage laissé par un arrêt brutal du Connecteur est
+  démonté au démarrage suivant.
+- **Choix** : `lecteur` ou `web` ([mode web](#mode-web)) ; le mode
+  `dossier` n'existe pas sous Linux. Sans réglage, `lecteur` si FUSE est
+  disponible, sinon `web`, et le tableau de bord indique le paquet à
+  installer.
+- **Accès** : réservé au compte qui a lancé le Connecteur. Les autres
+  comptes, root compris, sont refusés par le système (pas d'option
+  `allow_other`). Les fichiers sont présentés comme appartenant à ce
+  compte.
+- **Droits** : seul le droit d'exécution est conservé, dans
+  `attributes.permissions` de
+  [`fs.DirectoryEntry`](../02-schemas/fs/DirectoryEntry.md) : 755 pour un
+  fichier exécutable, 644 sinon (valeur absente ou nulle : 644), 755 pour un
+  répertoire. Les autres changements de droits, de propriétaire ou de
+  groupe sont acceptés sans effet, pour ne pas faire échouer les copies.
+  Sur tout système, modifier ou déplacer un fichier garde son droit
+  d'exécution.
+- **Dates** : une date de modification imposée (`cp -p`, `rsync -t`,
+  `touch`) est conservée dans `attributes.modified_at`, à la seconde.
+- **Liens** : la création de liens symboliques et physiques est refusée
+  (`EPERM`), comme celle des fichiers spéciaux.
+- **Noms** : ils distinguent majuscules et minuscules, comme sous Windows.
+  Un nom contenant `\` est refusé (`EINVAL`), ce caractère étant un
+  séparateur pour les autres appareils. Un nom que Windows ne peut pas
+  afficher (caractères `< > : " | ? *`, nom réservé comme `CON`, point ou
+  espace final) ou qui ne diffère d'un voisin que par la casse est accepté ;
+  le tableau de bord le signale.
+- **Fichier supprimé ou remplacé pendant qu'il est ouvert** : il disparaît du
+  dossier aussitôt, mais les programmes qui l'ont ouvert continuent de le
+  lire et de l'écrire jusqu'à sa fermeture. Son contenu n'est alors plus
+  synchronisé.
+- **Nœud injoignable** : un fichier absent de l'appareil, et que le
+  [chemin de secours](#chemin-de-secours) ne peut pas fournir, donne
+  aussitôt une erreur de lecture (`EIO`), sans bloquer le gestionnaire de
+  fichiers.
+- **Partages reçus** : `.shared` est en lecture seule (`EROFS`).
+- **`fsync`, démontage** : règles de
+  [`protocols.ecriture-differee`](ecriture-differee.md).
+
 ## Mode dossier (sans pilote) {: #mode-dossier }
 
 Ajout du 2026-11-22. Installer WinFsp demande un compte administrateur. Sans
 lui, le Connecteur expose les fichiers dans un **dossier synchronisé** du
 système, sans pilote ni droit d'administration : **Cloud Files** sous
 Windows 10 1709 et plus (volume NTFS), **File Provider** sous macOS (plus
-tard ; extension d'application signée). Linux n'en a pas besoin : FUSE y
-monte sans être root.
+tard ; extension d'application signée). Linux n'en a pas besoin :
+[FUSE](#lecteur-fuse) y monte sans être root.
 
 - **Choix** : réglage « accès aux fichiers » = `lecteur` (lettre, WinFsp),
   `dossier` ou `web` ([mode web](#mode-web), 2026-12-10). L'assistant propose `dossier` par défaut, même si WinFsp

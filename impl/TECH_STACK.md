@@ -112,7 +112,7 @@ Versions relevées le 2026-12-16 dans les `Cargo.toml` (contrainte) et les
 | Application de barre des tâches (Connecteur, feature `tray`) | `tray-icon` 0.26.1, `tao` 0.37.3, `winreg`, `tauri-winrt-notification` |
 | Version, date de build et icône dans les exécutables Windows (compilation) | `embed-resource` =3.0.12 |
 | Coffre des phrases (feature `vault` de `impl/protocol`) | `argon2` 0.5.3, `chacha20poly1305`, `keyring` 3.6.3, `zeroize` |
-| Lecteur monté (Connecteur) | `winfsp` =0.13.2 (feature `mount`) ; dossier synchronisé Cloud Files par `windows` 0.61 / 0.62 (feature `folder`) ; FUSE (`fuser`) pas encore commencé. Crate WinFsp tranchée à l'implémentation (ancienne mention « à trancher ») |
+| Lecteur monté (Connecteur) | `winfsp` =0.13.2 (feature `mount`) ; dossier synchronisé Cloud Files par `windows` 0.61 / 0.62 (feature `folder`) ; FUSE sous Linux : `fuser` (MIT, sans libfuse ; relevé le 2026-12-25 : 0.23.0, version à figer à l'implémentation), à l'exécution `fusermount3` (paquet `fuse3`), pas encore commencé. Crate WinFsp tranchée à l'implémentation (ancienne mention « à trancher ») |
 | API locale HTTP / WebSocket | `axum` 0.7.9 (feature `ws`), Nœud et Connecteur ; tranché à l'implémentation (ancienne mention « à trancher ») ; contraintes : bouclage seulement (`127.0.0.1` et `::1`, servi sous `localhost`), contrôle `Origin`/`Host`, voir [`deploiement.packaging`](../docs/07-deploiement/packaging.md#api-locale) |
 
 ## Contraintes du binding `chiavdf`

@@ -1377,3 +1377,22 @@ de toute la machine. TOTP du Nœud tiré au hasard, au lieu d'être dérivé de 
 phrase, et gardé sur le Nœud seulement : un nouveau QR code est à scanner après
 une restauration, et le numéro de série disparaît. Pages créées ou complétées
 dans `docs/` ; avancement du code : `impl/status.yml`.
+
+---
+
+## protocols.acces-applicatif — Lecteur FUSE sous Linux
+
+**Constat** (2026-12-25, demande de l'utilisateur) : la page annonçait FUSE
+« sans modifier le moteur ». À la lecture du code, quatre comportements de Linux
+n'y sont pas prévus : fichier supprimé encore ouvert, droit d'exécution, date
+de modification imposée, `\` permis dans un nom.
+
+**Question** : emplacement et accès par défaut ; droits et dates à conserver ;
+liens ; noms impossibles sous Windows ; calendrier ?
+
+**Impact si non résolu** : bloquant pour le lecteur sous Linux ; aucun pour
+Windows ni pour l'accès web.
+
+**Résolution** (validée par l'utilisateur, 2026-12-25) : section « Lecteur FUSE
+(Linux) » de la page. Schéma inchangé, le champ `permissions` existant suffit.
+Accès web sous Linux pour la 0.1.0-beta.2, FUSE pour la 0.1.0-beta.3.

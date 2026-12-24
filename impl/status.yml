@@ -845,7 +845,7 @@ entries:
       (bash impl/protocol/gen.sh), lié par le Nœud et le Connecteur.
   protocols.acces-applicatif:
     kind: narrative
-    status: done
+    status: in_progress
     owner: claude-code
     tests:
       - access::paths_resolve_through_directories
@@ -878,8 +878,12 @@ entries:
       depuis le Nœud après redémarrage). Transport : protocols.echange-blocs.
       Mode dossier (2026-11-22) : folder_sync.rs (commun) et cloud_folder.rs
       (Cloud Files, feature folder), essayé sur un vrai dossier synchronisé.
-      FUSE (Linux, macOS) viendra ensuite sans modifier le moteur, comme le
-      prévoit la page.
+      Rouvert le 2026-12-25 pour #lecteur-fuse (Linux), cadré avec
+      l'utilisateur, prévu pour la 0.1.0-beta.3 ; code pas commencé. À faire :
+      backend FUSE, montage dans daemon.rs, et dans le moteur (drive.rs) droit
+      d'exécution, date imposée, nom contenant « \ », fichier supprimé encore
+      ouvert ; signalement des noms impossibles sous Windows ; tests dans un
+      conteneur Linux. macOS viendra plus tard.
   protocols.dispersion-transactionnelle:
     kind: narrative
     status: in_progress
