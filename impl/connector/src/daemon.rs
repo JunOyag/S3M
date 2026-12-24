@@ -1230,6 +1230,8 @@ fn full_status(sh: &Shared) -> Value {
     // Titre (onglet du navigateur) : pseudo de l'identité s'il est saisi.
     let pseudo = sh.names.lock().unwrap().pseudo.clone();
     let web = access_mode(&sh.config) == "web";
+    // Bas du menu (`deploiement.packaging#version`).
+    v["logiciel"] = json!({ "version": crate::BUILD.version, "date de build": crate::BUILD.unix });
     v["titre"] = json!(match (pseudo.is_empty(), web) {
         (true, false) => "Connecteur S3m".to_string(),
         (false, false) => format!("Connecteur S3m — {pseudo}"),
@@ -2881,7 +2883,8 @@ pub fn health_status(sh: &Shared) -> Value {
         "messages non lus": view.unread_messages,
         "incidents d'intégrité": h.incidents.len(),
         "processus": {
-            "version": env!("CARGO_PKG_VERSION"),
+            "version": crate::BUILD.version,
+            "date de build": crate::BUILD.unix,
             "démarré le": sh.started_at,
             "en marche depuis (min)": now.saturating_sub(sh.started_at) / 60,
         },

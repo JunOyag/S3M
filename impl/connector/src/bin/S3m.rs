@@ -805,6 +805,7 @@ fn main() {
     log("starting");
     let lang = s3m_connector::app_lang::resolve(&dir, lang_arg, ask_language);
     i18n::set_ui_lang(lang);
+    log(&format!("S3m {}", s3m_connector::BUILD));
     log(&format!("language: {}", lang.code()));
     if let Some(d) = &changing {
         match s3m_connector::setup::set_aside_config(d, clock()) {

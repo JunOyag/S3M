@@ -48,6 +48,7 @@
 ["label.given_in_error", "Donnés en erreur", "Given in error", "오류가 있는 보낸 공유"],
 ["label.folders", "Dossiers", "Folders", "폴더"],
 ["label.start", "Démarrer", "Start", "시작"],
+["label.build_date", "Date de build", "Build date", "빌드 날짜"],
 ["label.started_on", "Démarré le", "Started on", "시작일"],
 ["label.lost_emergency_deposits", "Dépôts d'urgence perdus", "Lost emergency deposits", "손실된 비상 맡김"],
 ["label.detected_on", "Détectée le", "Detected on", "감지일"],

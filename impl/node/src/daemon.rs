@@ -930,6 +930,8 @@ impl VolumesUi {
 
 /// Contexte partagé par le dashboard et les tâches.
 pub struct Shared {
+    /// Démarrage du Nœud (instant Unix).
+    pub started_at: u64,
     pub service: Arc<crate::service_lock::ServiceLock<NodeService>>,
     pub addrs: Arc<Mutex<HashMap<[u8; 32], String>>>,
     pub dispersal: tokio::sync::Mutex<DispersalState>,
@@ -1048,6 +1050,15 @@ pub fn status(sh: &Shared, now: u64) -> Value {
         "fichier": sh.config.source.as_ref().map(|p| p.display().to_string()),
         "en attente de redémarrage": if pending.is_empty() { json!("rien") } else { json!(pending) },
     });
+    let now = system_clock()();
+    v["processus"] = json!({
+        "version": crate::BUILD.version,
+        "date de build": crate::BUILD.unix,
+        "démarré le": sh.started_at,
+        "en marche depuis (min)": now.saturating_sub(sh.started_at) / 60,
+    });
+    // Bas du menu (`deploiement.packaging#version`).
+    v["logiciel"] = json!({ "version": crate::BUILD.version, "date de build": crate::BUILD.unix });
     mark_cycle(sh, &mut v);
     v["résumé"] = node_summary(&v);
     // Défaillances matérielles des volumes : alerte à l'opérateur.
@@ -1139,7 +1150,7 @@ pub fn status(sh: &Shared, now: u64) -> Value {
         { "id": "monitoring", "titre": "Monitoring", "groupe": "Système", "expert": true, "cadre": "monitoring.html", "sections": [], "actions": [] },
         { "id": "journal", "titre": "Journal", "groupe": "Système", "expert": true, "sections": ["journal"], "actions": [] },
         { "id": "diagnostic", "titre": "Diagnostic", "groupe": "Système", "expert": true, "autres": true,
-          "sections": ["configuration", "migration"], "actions": [] }
+          "sections": ["processus", "configuration", "migration"], "actions": [] }
     ]);
     node2fa_status(sh, &mut v);
     // En-tête : la page est celle du Nœud lui-même.
@@ -4519,6 +4530,7 @@ pub async fn start_with(
         History::open(&config.data_dir.join(crate::schedule::FILE), system_clock()(), clock_ok)
     };
     let shared = Arc::new(Shared {
+        started_at: system_clock()(),
         service,
         addrs: Arc::new(Mutex::new(addrs)),
         excluded: Arc::new(Mutex::new(Default::default())),
@@ -5044,7 +5056,7 @@ pub async fn start_with(
     load_journal(&shared, system_clock()());
     set_thresholds(&shared, &shared.config);
     start_monitoring(&shared);
-    note(&shared, "node started");
+    note(&shared, format!("node started, version {}", crate::BUILD));
     if let Some(m) = store_note {
         note(&shared, m);
     }

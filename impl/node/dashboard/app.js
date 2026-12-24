@@ -2274,7 +2274,7 @@ function openBrowser(start, pick, explorer = "fs_browse") {
 
 // Écrans : le moteur décrit `pages` (sections et actions de chacune) et
 // `résumé` (indicateurs de la vue d'ensemble). Sans `pages`, un seul écran.
-const RESERVED = new Set(["titre", "actions", "carte", "pages", "pages simples", "résumé", "à signaler", "bandeau", "page des réglages", "moteur", "nœud en ligne"]);
+const RESERVED = new Set(["titre", "actions", "carte", "pages", "pages simples", "résumé", "à signaler", "bandeau", "page des réglages", "moteur", "nœud en ligne", "logiciel"]);
 
 // Thème clair / foncé / système, mémorisé dans ce navigateur (aussi lu par
 // l'Explorateur et la carte).
@@ -2536,7 +2536,8 @@ function menu(pages) {
     else groups.push({ name, grouped: !!p["groupe"], pages: [p.id] });
   });
   groups.forEach((g) => g.pages.includes(page) && (lastScreen[g.name] = page));
-  const key = JSON.stringify(groups) + "#" + page;
+  const soft = lastStatus && lastStatus["logiciel"];
+  const key = JSON.stringify([groups, soft]) + "#" + page;
   if (nav.dataset.key === key) return;
   nav.dataset.key = key;
   nav.replaceChildren();
@@ -2549,6 +2550,14 @@ function menu(pages) {
     b.addEventListener("click", () => go(g.pages.includes(lastScreen[g.name]) ? lastScreen[g.name] : g.pages[0]));
     nav.appendChild(b);
   });
+  // Version et date de build (`deploiement.packaging#version`).
+  if (soft) {
+    const at = new Date(soft["date de build"] * 1000), lang = window.s3mLang || "fr";
+    const v = el("div", `S3m ${soft.version} · ${at.toLocaleDateString(lang)}`, "version");
+    v.translate = false;
+    v.title = T("version.tip", { 0: soft.version, 1: at.toLocaleString(lang) });
+    nav.appendChild(v);
+  }
 }
 const lastScreen = {};
 
