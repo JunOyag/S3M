@@ -106,7 +106,7 @@ Versions relevées le 2026-12-16 dans les `Cargo.toml` (contrainte) et les
 | Réseau / DHT | `libp2p` 0.54.1 (Kademlia, requête/réponse, QUIC, relais, DCUtR, mDNS), Nœud et Connecteur ; `tokio` 1.54.1 |
 | Stockage local (Nœud) | `rusqlite` 0.32.1 (SQLite embarqué, WAL) |
 | Alertes du Nœud ([`deploiement.packaging`](../docs/07-deploiement/packaging.md#alertes)) | courriel `lettre` 0.11.24 (SMTP, rustls), webhook `ureq` 2.12.1 |
-| Clés de sécurité ([`securite.mfa`](../docs/05-securite/mfa.md)) | **à trancher à l'implémentation** : bibliothèque WebAuthn, ou vérification des signatures par des crates auditées ; critère : compiler sous Windows, Linux et macOS sans OpenSSL à installer |
+| Clés de sécurité ([`securite.mfa`](../docs/05-securite/mfa.md)) | signatures ES256, EdDSA et RS256 vérifiées par `ring` 0.17 ; lecture CBOR par `ciborium` 0.2 (feature `webauthn` de `impl/protocol`). Seuls les contrôles de champs sont écrits ici ; pas de `webauthn-rs`, qui exige OpenSSL |
 | Mesures de la machine ([`deploiement.monitoring`](../docs/07-deploiement/monitoring.md)) | **à trancher à l'implémentation** : `sysinfo` à évaluer (débits par disque, température) |
 | Fichiers creux (Nœud) | `libc` (`fallocate`) |
 | Application de barre des tâches (Connecteur, feature `tray`) | `tray-icon` 0.26.1, `tao` 0.37.3, `winreg`, `tauri-winrt-notification`, `embed-resource` |

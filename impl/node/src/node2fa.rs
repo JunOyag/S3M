@@ -9,9 +9,12 @@ use std::path::Path;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
+use s3m_protocol::mfa::SecurityKey;
+
 /// Délai d'une action critique sans code 2FA.
 pub const DEFER_S: u64 = 72 * 3600;
-const FILE: &str = "operations-noeud.json";
+/// Fichier en clair d'une version antérieure.
+const LEGACY_FILE: &str = "operations-noeud.json";
 
 /// Actions toujours critiques ; `volume_apply` aussi, dès que la liste des
 /// modifications de volumes n'est pas vide.
@@ -23,11 +26,21 @@ pub const CRITICAL: &[&str] = &[
     "disable_node_2fa",
 ];
 
+/// État gardé dans `secrets.bin` (`crate::secrets`).
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
 pub struct State {
-    /// Série TOTP confirmée par un code ; `None` : 2FA non activé (une
-    /// régénération change la série : à réactiver).
-    pub enabled_serial: Option<u32>,
+    /// Secret TOTP (hex, 20 o), tiré au hasard ; jamais publié.
+    pub totp_secret: Option<String>,
+    /// Secret confirmé par un code : le QR code n'est plus réaffiché.
+    pub totp_on: bool,
+    /// Secret d'une version antérieure, dérivé de la phrase : à régénérer.
+    pub totp_derived: bool,
+    /// TOTP retiré par l'opérateur.
+    pub totp_disabled: bool,
+    /// Le TOTP était actif avant une restauration : à activer de nouveau.
+    pub totp_lost: bool,
+    pub keys: Vec<SecurityKey>,
     /// Dernier pas TOTP accepté (un code ne sert qu'une fois).
     pub last_step: u64,
     pub next_id: u64,
@@ -65,8 +78,37 @@ pub struct Op {
 }
 
 impl State {
-    pub fn enabled(&self, serial: u32) -> bool {
-        self.enabled_serial == Some(serial)
+    /// MFA actif : TOTP confirmé, ou clé de sécurité.
+    pub fn active(&self) -> bool {
+        self.totp_on || !self.keys.is_empty()
+    }
+
+    pub fn secret(&self) -> Option<[u8; 20]> {
+        hex::decode(self.totp_secret.as_deref()?).ok()?.try_into().ok()
+    }
+
+    /// Nouveau secret, à confirmer par un code.
+    pub fn set_totp(&mut self, secret: [u8; 20]) {
+        self.totp_secret = Some(hex::encode(secret));
+        self.totp_on = false;
+        self.totp_derived = false;
+        self.totp_disabled = false;
+        self.last_step = 0;
+    }
+
+    /// Le secret est confirmé.
+    pub fn confirm_totp(&mut self) {
+        self.totp_on = true;
+        self.totp_lost = false;
+    }
+
+    /// Retire le TOTP et oublie son secret.
+    pub fn remove_totp(&mut self) {
+        self.totp_secret = None;
+        self.totp_on = false;
+        self.totp_derived = false;
+        self.totp_disabled = true;
+        self.totp_lost = false;
     }
 
     /// Code TOTP valide (±1 pas), jamais deux fois le même pas.
@@ -142,18 +184,48 @@ impl State {
     }
 }
 
-pub fn load(dir: &Path) -> State {
-    std::fs::read(dir.join(FILE))
-        .ok()
-        .and_then(|b| serde_json::from_slice(&b).ok())
-        .unwrap_or_default()
+/// État en clair d'une version antérieure.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
+pub struct LegacyState {
+    enabled_serial: Option<u32>,
+    last_step: u64,
+    next_id: u64,
+    pending: Vec<Op>,
+    code_failures: u32,
+    code_locked_until: u64,
 }
 
-pub fn save(dir: &Path, st: &State) {
-    let tmp = dir.join(format!("{FILE}.tmp"));
-    if std::fs::write(&tmp, serde_json::to_vec_pretty(st).expect("sérialisable")).is_ok() {
-        let _ = std::fs::rename(tmp, dir.join(FILE));
+impl LegacyState {
+    /// `secret` : secret dérivé de la série courante `serial`.
+    pub fn convert(self, secret: [u8; 20], serial: u32) -> State {
+        State {
+            totp_secret: Some(hex::encode(secret)),
+            totp_on: self.enabled_serial == Some(serial),
+            totp_derived: true,
+            last_step: self.last_step,
+            next_id: self.next_id,
+            pending: self.pending,
+            code_failures: self.code_failures,
+            code_locked_until: self.code_locked_until,
+            ..Default::default()
+        }
     }
+}
+
+pub fn load_legacy(dir: &Path) -> Option<LegacyState> {
+    serde_json::from_slice(&std::fs::read(dir.join(LEGACY_FILE)).ok()?).ok()
+}
+
+pub fn remove_legacy(dir: &Path) {
+    let _ = std::fs::remove_file(dir.join(LEGACY_FILE));
+}
+
+/// Secret TOTP tiré au hasard.
+pub fn random_secret() -> Result<[u8; 20], String> {
+    let mut s = [0u8; 20];
+    getrandom::getrandom(&mut s).map_err(|e| e.to_string())?;
+    Ok(s)
 }
 
 /// Libellé lisible d'une action critique.

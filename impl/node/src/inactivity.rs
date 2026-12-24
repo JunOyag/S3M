@@ -116,6 +116,7 @@ pub fn forget_user(
     s.root_history.remove(u);
     s.undispersed.remove(u);
     s.twofa.remove(u);
+    s.twofa_unknown.remove(u);
     s.pending_ops.remove(u);
     s.devices.remove(u);
     s.device_seen.remove(u);

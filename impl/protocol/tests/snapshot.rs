@@ -109,6 +109,7 @@ fn pointer_travels_encrypted_in_the_node_entry() {
             addrs: &[],
             pub_node_announce: None,
             name: None,
+            config_ciphertext: None,
         },
         &[1; 12],
     )

@@ -29,6 +29,7 @@ impl<'a> RotateUser<'a> {
   pub const VT_NEW_SALT: flatbuffers::VOffsetT = 6;
   pub const VT_CODE: flatbuffers::VOffsetT = 8;
   pub const VT_ENVELOPES: flatbuffers::VOffsetT = 10;
+  pub const VT_ASSERTION: flatbuffers::VOffsetT = 12;
 
   #[inline]
   pub unsafe fn init_from_table(table: flatbuffers::Table<'a>) -> Self {
@@ -40,6 +41,7 @@ impl<'a> RotateUser<'a> {
     args: &'args RotateUserArgs<'args>
   ) -> flatbuffers::WIPOffset<RotateUser<'bldr>> {
     let mut builder = RotateUserBuilder::new(_fbb);
+    if let Some(x) = args.assertion { builder.add_assertion(x); }
     if let Some(x) = args.envelopes { builder.add_envelopes(x); }
     if let Some(x) = args.code { builder.add_code(x); }
     if let Some(x) = args.new_salt { builder.add_new_salt(x); }
@@ -76,6 +78,13 @@ impl<'a> RotateUser<'a> {
     // which contains a valid value in this slot
     unsafe { self._tab.get::<flatbuffers::ForwardsUOffset<flatbuffers::Vector<'a, flatbuffers::ForwardsUOffset<RotationEnvelope>>>>(RotateUser::VT_ENVELOPES, None)}
   }
+  #[inline]
+  pub fn assertion(&self) -> Option<SecurityKeyAssertion<'a>> {
+    // Safety:
+    // Created from valid Table for this object
+    // which contains a valid value in this slot
+    unsafe { self._tab.get::<flatbuffers::ForwardsUOffset<SecurityKeyAssertion>>(RotateUser::VT_ASSERTION, None)}
+  }
 }
 
 impl flatbuffers::Verifiable for RotateUser<'_> {
@@ -89,6 +98,7 @@ impl flatbuffers::Verifiable for RotateUser<'_> {
      .visit_field::<flatbuffers::ForwardsUOffset<flatbuffers::Vector<'_, u8>>>("new_salt", Self::VT_NEW_SALT, false)?
      .visit_field::<flatbuffers::ForwardsUOffset<&str>>("code", Self::VT_CODE, false)?
      .visit_field::<flatbuffers::ForwardsUOffset<flatbuffers::Vector<'_, flatbuffers::ForwardsUOffset<RotationEnvelope>>>>("envelopes", Self::VT_ENVELOPES, false)?
+     .visit_field::<flatbuffers::ForwardsUOffset<SecurityKeyAssertion>>("assertion", Self::VT_ASSERTION, false)?
      .finish();
     Ok(())
   }
@@ -98,6 +108,7 @@ pub struct RotateUserArgs<'a> {
     pub new_salt: Option<flatbuffers::WIPOffset<flatbuffers::Vector<'a, u8>>>,
     pub code: Option<flatbuffers::WIPOffset<&'a str>>,
     pub envelopes: Option<flatbuffers::WIPOffset<flatbuffers::Vector<'a, flatbuffers::ForwardsUOffset<RotationEnvelope<'a>>>>>,
+    pub assertion: Option<flatbuffers::WIPOffset<SecurityKeyAssertion<'a>>>,
 }
 impl<'a> Default for RotateUserArgs<'a> {
   #[inline]
@@ -107,6 +118,7 @@ impl<'a> Default for RotateUserArgs<'a> {
       new_salt: None,
       code: None,
       envelopes: None,
+      assertion: None,
     }
   }
 }
@@ -133,6 +145,10 @@ impl<'a: 'b, 'b> RotateUserBuilder<'a, 'b> {
     self.fbb_.push_slot_always::<flatbuffers::WIPOffset<_>>(RotateUser::VT_ENVELOPES, envelopes);
   }
   #[inline]
+  pub fn add_assertion(&mut self, assertion: flatbuffers::WIPOffset<SecurityKeyAssertion<'b >>) {
+    self.fbb_.push_slot_always::<flatbuffers::WIPOffset<SecurityKeyAssertion>>(RotateUser::VT_ASSERTION, assertion);
+  }
+  #[inline]
   pub fn new(_fbb: &'b mut flatbuffers::FlatBufferBuilder<'a>) -> RotateUserBuilder<'a, 'b> {
     let start = _fbb.start_table();
     RotateUserBuilder {
@@ -154,6 +170,7 @@ impl core::fmt::Debug for RotateUser<'_> {
       ds.field("new_salt", &self.new_salt());
       ds.field("code", &self.code());
       ds.field("envelopes", &self.envelopes());
+      ds.field("assertion", &self.assertion());
       ds.finish()
   }
 }

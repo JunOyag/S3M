@@ -39,6 +39,7 @@ impl<'a> AttachedUser<'a> {
   pub const VT_PENDING_OPS: flatbuffers::VOffsetT = 24;
   pub const VT_PREVIOUS_SALT: flatbuffers::VOffsetT = 26;
   pub const VT_SALT_ROTATED_AT: flatbuffers::VOffsetT = 28;
+  pub const VT_SECURITY_KEYS: flatbuffers::VOffsetT = 30;
 
   #[inline]
   pub unsafe fn init_from_table(table: flatbuffers::Table<'a>) -> Self {
@@ -53,6 +54,7 @@ impl<'a> AttachedUser<'a> {
     builder.add_salt_rotated_at(args.salt_rotated_at);
     builder.add_twofa_last_step(args.twofa_last_step);
     builder.add_attached_at(args.attached_at);
+    if let Some(x) = args.security_keys { builder.add_security_keys(x); }
     if let Some(x) = args.previous_salt { builder.add_previous_salt(x); }
     if let Some(x) = args.pending_ops { builder.add_pending_ops(x); }
     if let Some(x) = args.twofa_recovery { builder.add_twofa_recovery(x); }
@@ -158,6 +160,13 @@ impl<'a> AttachedUser<'a> {
     // which contains a valid value in this slot
     unsafe { self._tab.get::<u64>(AttachedUser::VT_SALT_ROTATED_AT, Some(0)).unwrap()}
   }
+  #[inline]
+  pub fn security_keys(&self) -> Option<flatbuffers::Vector<'a, flatbuffers::ForwardsUOffset<SecurityKey<'a>>>> {
+    // Safety:
+    // Created from valid Table for this object
+    // which contains a valid value in this slot
+    unsafe { self._tab.get::<flatbuffers::ForwardsUOffset<flatbuffers::Vector<'a, flatbuffers::ForwardsUOffset<SecurityKey>>>>(AttachedUser::VT_SECURITY_KEYS, None)}
+  }
 }
 
 impl flatbuffers::Verifiable for AttachedUser<'_> {
@@ -180,6 +189,7 @@ impl flatbuffers::Verifiable for AttachedUser<'_> {
      .visit_field::<flatbuffers::ForwardsUOffset<flatbuffers::Vector<'_, flatbuffers::ForwardsUOffset<PendingUserOp>>>>("pending_ops", Self::VT_PENDING_OPS, false)?
      .visit_field::<flatbuffers::ForwardsUOffset<flatbuffers::Vector<'_, u8>>>("previous_salt", Self::VT_PREVIOUS_SALT, false)?
      .visit_field::<u64>("salt_rotated_at", Self::VT_SALT_ROTATED_AT, false)?
+     .visit_field::<flatbuffers::ForwardsUOffset<flatbuffers::Vector<'_, flatbuffers::ForwardsUOffset<SecurityKey>>>>("security_keys", Self::VT_SECURITY_KEYS, false)?
      .finish();
     Ok(())
   }
@@ -198,6 +208,7 @@ pub struct AttachedUserArgs<'a> {
     pub pending_ops: Option<flatbuffers::WIPOffset<flatbuffers::Vector<'a, flatbuffers::ForwardsUOffset<PendingUserOp<'a>>>>>,
     pub previous_salt: Option<flatbuffers::WIPOffset<flatbuffers::Vector<'a, u8>>>,
     pub salt_rotated_at: u64,
+    pub security_keys: Option<flatbuffers::WIPOffset<flatbuffers::Vector<'a, flatbuffers::ForwardsUOffset<SecurityKey<'a>>>>>,
 }
 impl<'a> Default for AttachedUserArgs<'a> {
   #[inline]
@@ -216,6 +227,7 @@ impl<'a> Default for AttachedUserArgs<'a> {
       pending_ops: None,
       previous_salt: None,
       salt_rotated_at: 0,
+      security_keys: None,
     }
   }
 }
@@ -278,6 +290,10 @@ impl<'a: 'b, 'b> AttachedUserBuilder<'a, 'b> {
     self.fbb_.push_slot::<u64>(AttachedUser::VT_SALT_ROTATED_AT, salt_rotated_at, 0);
   }
   #[inline]
+  pub fn add_security_keys(&mut self, security_keys: flatbuffers::WIPOffset<flatbuffers::Vector<'b , flatbuffers::ForwardsUOffset<SecurityKey<'b >>>>) {
+    self.fbb_.push_slot_always::<flatbuffers::WIPOffset<_>>(AttachedUser::VT_SECURITY_KEYS, security_keys);
+  }
+  #[inline]
   pub fn new(_fbb: &'b mut flatbuffers::FlatBufferBuilder<'a>) -> AttachedUserBuilder<'a, 'b> {
     let start = _fbb.start_table();
     AttachedUserBuilder {
@@ -308,6 +324,7 @@ impl core::fmt::Debug for AttachedUser<'_> {
       ds.field("pending_ops", &self.pending_ops());
       ds.field("previous_salt", &self.previous_salt());
       ds.field("salt_rotated_at", &self.salt_rotated_at());
+      ds.field("security_keys", &self.security_keys());
       ds.finish()
   }
 }

@@ -42,6 +42,7 @@ fn node_entry_is_accepted_with_proof_on_tagged_pub_node() {
             addrs: &[],
             pub_node_announce: None,
             name: Some(" Nœud	de Paul "),
+            config_ciphertext: None,
         },
         &[1; 12],
     )
@@ -68,6 +69,7 @@ fn node_entry_is_accepted_with_proof_on_tagged_pub_node() {
             addrs: &relayed,
             pub_node_announce: None,
             name: None,
+            config_ciphertext: None,
         },
         &[1; 12],
     )

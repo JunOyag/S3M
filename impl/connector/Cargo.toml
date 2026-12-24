@@ -42,6 +42,7 @@ embed-resource = { version = "=3.0.12", optional = true }
 
 [dev-dependencies]
 s3m-node = { path = "../node" }
+s3m-protocol = { path = "../protocol", features = ["soft-authenticator"] }
 
 [features]
 default = []

@@ -78,6 +78,8 @@ pub struct NodeEntryParams<'a> {
     pub pub_node_announce: Option<&'a [u8; 32]>,
     /// Nom du Nœud (`deploiement.pseudos`), nettoyé à l'encodage.
     pub name: Option<&'a str>,
+    /// Configuration du Nœud, déjà chiffrée ([`crate::node_config::seal`]).
+    pub config_ciphertext: Option<&'a [u8]>,
 }
 
 /// Enveloppe signée de l'entrée Node.
@@ -109,6 +111,7 @@ pub fn node_entry_envelope(
         .map(crate::pseudo::sanitize)
         .filter(|n| !n.is_empty())
         .map(|n| b.create_string(&n));
+    let config = p.config_ciphertext.map(|c| b.create_vector(c));
     let e = fb::NodeEntry::create(
         &mut b,
         &fb::NodeEntryArgs {
@@ -122,6 +125,7 @@ pub fn node_entry_envelope(
             addrs: Some(addrs),
             pub_node_announce: announce,
             name,
+            config_ciphertext: config,
         },
     );
     fb::finish_node_entry_buffer(&mut b, e);

@@ -268,7 +268,11 @@ pages:
     section: "deploiement.configuration-noeud"
     fbs: "schemas/network/NodeEntry.fbs#NodeConfigBackup"
     refs: [deploiement.configuration-noeud, network.NodeEntry, node.SecurityKey]
-    verified_by: []
+    verified_by:
+      - node_config::the_size_reveals_only_a_multiple_of_4096
+      - node_config::a_configuration_over_the_limit_is_refused
+      - node_config::only_the_node_reads_its_published_configuration
+      - node_config::damaged_bytes_never_panic
 
   - id: network.NodeEntry
     kind: schema
@@ -517,7 +521,10 @@ pages:
     section: "securite.mfa"
     fbs: "schemas/node/SecurityKey.fbs#SecurityKey"
     refs: [securite.mfa]
-    verified_by: []
+    verified_by:
+      - webauthn::a_registered_key_answers_its_challenge
+      - webauthn::presence_is_required_and_a_copied_key_is_refused
+      - schemas::every_generated_table_builds_and_verifies
 
   - id: node.BlacklistedPartner
     kind: schema
@@ -1644,7 +1651,17 @@ pages:
     title: "Configuration du Nœud : secrets chiffrés et sauvegarde dans l'annuaire"
     section: "§7.1, §7.3"
     refs: [crypto.k-node-self, crypto.symmetric-suite, network.dht-directory, network.NodeEntry, network.NodeConfigBackup, deploiement.disaster-recovery, deploiement.packaging, securite.mfa, node.AttachedUser]
-    verified_by: []
+    verified_by:
+      - node_config::the_two_uses_of_the_key_are_separated
+      - secrets::plain_secrets_of_an_older_version_are_encrypted_then_removed
+      - secrets::an_interrupted_conversion_starts_again
+      - secrets::a_lost_file_never_means_no_mfa
+      - secrets::an_unknown_mfa_follows_the_account_until_its_delayed_removal
+      - secrets::every_setting_is_published_or_machine_specific
+      - secrets::the_published_settings_hold_alerts_and_keys_but_never_the_totp
+      - secrets::close_changes_are_published_together
+      - secrets::an_unknown_or_invalid_setting_does_not_stop_the_others
+      - secrets::a_new_installation_gets_the_published_settings_back
 
   - id: deploiement.monitoring
     kind: narrative

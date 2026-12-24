@@ -27,6 +27,8 @@ impl<'a> flatbuffers::Follow<'a> for PendingList<'a> {
 impl<'a> PendingList<'a> {
   pub const VT_TWOFA: flatbuffers::VOffsetT = 4;
   pub const VT_OPS: flatbuffers::VOffsetT = 6;
+  pub const VT_SECURITY_KEYS: flatbuffers::VOffsetT = 8;
+  pub const VT_TOTP: flatbuffers::VOffsetT = 10;
 
   #[inline]
   pub unsafe fn init_from_table(table: flatbuffers::Table<'a>) -> Self {
@@ -38,7 +40,9 @@ impl<'a> PendingList<'a> {
     args: &'args PendingListArgs<'args>
   ) -> flatbuffers::WIPOffset<PendingList<'bldr>> {
     let mut builder = PendingListBuilder::new(_fbb);
+    if let Some(x) = args.security_keys { builder.add_security_keys(x); }
     if let Some(x) = args.ops { builder.add_ops(x); }
+    builder.add_totp(args.totp);
     builder.add_twofa(args.twofa);
     builder.finish()
   }
@@ -58,6 +62,20 @@ impl<'a> PendingList<'a> {
     // which contains a valid value in this slot
     unsafe { self._tab.get::<flatbuffers::ForwardsUOffset<flatbuffers::Vector<'a, flatbuffers::ForwardsUOffset<PendingOp>>>>(PendingList::VT_OPS, None)}
   }
+  #[inline]
+  pub fn security_keys(&self) -> Option<flatbuffers::Vector<'a, flatbuffers::ForwardsUOffset<SecurityKeyInfo<'a>>>> {
+    // Safety:
+    // Created from valid Table for this object
+    // which contains a valid value in this slot
+    unsafe { self._tab.get::<flatbuffers::ForwardsUOffset<flatbuffers::Vector<'a, flatbuffers::ForwardsUOffset<SecurityKeyInfo>>>>(PendingList::VT_SECURITY_KEYS, None)}
+  }
+  #[inline]
+  pub fn totp(&self) -> bool {
+    // Safety:
+    // Created from valid Table for this object
+    // which contains a valid value in this slot
+    unsafe { self._tab.get::<bool>(PendingList::VT_TOTP, Some(false)).unwrap()}
+  }
 }
 
 impl flatbuffers::Verifiable for PendingList<'_> {
@@ -69,6 +87,8 @@ impl flatbuffers::Verifiable for PendingList<'_> {
     v.visit_table(pos)?
      .visit_field::<bool>("twofa", Self::VT_TWOFA, false)?
      .visit_field::<flatbuffers::ForwardsUOffset<flatbuffers::Vector<'_, flatbuffers::ForwardsUOffset<PendingOp>>>>("ops", Self::VT_OPS, false)?
+     .visit_field::<flatbuffers::ForwardsUOffset<flatbuffers::Vector<'_, flatbuffers::ForwardsUOffset<SecurityKeyInfo>>>>("security_keys", Self::VT_SECURITY_KEYS, false)?
+     .visit_field::<bool>("totp", Self::VT_TOTP, false)?
      .finish();
     Ok(())
   }
@@ -76,6 +96,8 @@ impl flatbuffers::Verifiable for PendingList<'_> {
 pub struct PendingListArgs<'a> {
     pub twofa: bool,
     pub ops: Option<flatbuffers::WIPOffset<flatbuffers::Vector<'a, flatbuffers::ForwardsUOffset<PendingOp<'a>>>>>,
+    pub security_keys: Option<flatbuffers::WIPOffset<flatbuffers::Vector<'a, flatbuffers::ForwardsUOffset<SecurityKeyInfo<'a>>>>>,
+    pub totp: bool,
 }
 impl<'a> Default for PendingListArgs<'a> {
   #[inline]
@@ -83,6 +105,8 @@ impl<'a> Default for PendingListArgs<'a> {
     PendingListArgs {
       twofa: false,
       ops: None,
+      security_keys: None,
+      totp: false,
     }
   }
 }
@@ -99,6 +123,14 @@ impl<'a: 'b, 'b> PendingListBuilder<'a, 'b> {
   #[inline]
   pub fn add_ops(&mut self, ops: flatbuffers::WIPOffset<flatbuffers::Vector<'b , flatbuffers::ForwardsUOffset<PendingOp<'b >>>>) {
     self.fbb_.push_slot_always::<flatbuffers::WIPOffset<_>>(PendingList::VT_OPS, ops);
+  }
+  #[inline]
+  pub fn add_security_keys(&mut self, security_keys: flatbuffers::WIPOffset<flatbuffers::Vector<'b , flatbuffers::ForwardsUOffset<SecurityKeyInfo<'b >>>>) {
+    self.fbb_.push_slot_always::<flatbuffers::WIPOffset<_>>(PendingList::VT_SECURITY_KEYS, security_keys);
+  }
+  #[inline]
+  pub fn add_totp(&mut self, totp: bool) {
+    self.fbb_.push_slot::<bool>(PendingList::VT_TOTP, totp, false);
   }
   #[inline]
   pub fn new(_fbb: &'b mut flatbuffers::FlatBufferBuilder<'a>) -> PendingListBuilder<'a, 'b> {
@@ -120,6 +152,8 @@ impl core::fmt::Debug for PendingList<'_> {
     let mut ds = f.debug_struct("PendingList");
       ds.field("twofa", &self.twofa());
       ds.field("ops", &self.ops());
+      ds.field("security_keys", &self.security_keys());
+      ds.field("totp", &self.totp());
       ds.finish()
   }
 }

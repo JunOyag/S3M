@@ -98,8 +98,8 @@ chiffré.
   la longueur d'un réglage.
 - **Limite** : 16 384 o. Au-delà, l'entrée est publiée avec la dernière
   configuration qui tenait, et le tableau de bord le signale.
-- **Rythme** : 1 min après la dernière modification, 10 min au plus après la
-  première, puis à chaque
+- **Rythme** : 1 à 2 min après la dernière modification (vérifiée chaque
+  minute), 11 min au plus après la première, puis à chaque
   [republication](../01-network-dht/dht-directory.md#expiration-et-republication)
   de l'entrée.
 - **Compatibilité** : une version antérieure ignore ce champ ; la signature
@@ -113,6 +113,8 @@ le snapshot et sans l'aide des partenaires.
 
 - Les réglages publiés remplacent ceux de l'installation neuve. Ceux propres à
   la machine sont gardés.
+- Ceux qui ne se changent pas en marche sont écrits dans `node.json` et
+  s'appliquent au prochain démarrage ; l'accueil le signale.
 - Un réglage inconnu ou invalide est ignoré et noté au journal ; les autres
   s'appliquent.
 - Les clés de sécurité de l'opérateur sont actives aussitôt. Son TOTP est à

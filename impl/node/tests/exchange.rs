@@ -130,7 +130,7 @@ fn attached_connector_reads_writes_and_commits_with_conflict_detection() {
         }
     );
     // Sans 2FA : purge différée de 72 h (`securite.incidents-compromissions#2fa`).
-    assert!(matches!(call(&mut s, Body::PurgeRoots { before: 0, code: String::new() }), Response::Deferred { .. }));
+    assert!(matches!(call(&mut s, Body::PurgeRoots { before: 0, code: String::new(), assertion: None }), Response::Deferred { .. }));
     s.run_due_ops(NOW + s3m_node::user2fa::DEFER_S);
     assert_eq!(
         call(&mut s, Body::ListRoots),
@@ -623,7 +623,7 @@ fn rotation_moves_the_account_and_revokes_the_old_identity() {
     );
     let new = [0x77; 32];
     assert!(matches!(
-        call(&mut s, Body::RotateUser { new_user_id: new.to_vec(), new_salt: vec![9; 16], code: String::new() }),
+        call(&mut s, Body::RotateUser { new_user_id: new.to_vec(), new_salt: vec![9; 16], code: String::new(), assertion: None }),
         Response::Deferred { .. }
     ));
     assert!(s.users.contains_key(&pk(&USER)), "rien avant l'échéance");
@@ -675,37 +675,37 @@ fn twofa_guards_identity_rotation_and_deferred_operations_can_be_cancelled() {
         s.handle(b"c", None, b"n", user_req(&NODE, body, b"c", b"n"), NOW)
     };
     // Sans 2FA : différé, prévenu, annulable.
-    let r = call(&mut s, Body::RotateUser { new_user_id: vec![0x61; 32], new_salt: vec![1; 16], code: String::new() });
+    let r = call(&mut s, Body::RotateUser { new_user_id: vec![0x61; 32], new_salt: vec![1; 16], code: String::new(), assertion: None });
     let Response::Deferred { id, due_at } = r else { panic!("{r:?}") };
     assert_eq!(due_at, NOW + DEFER_S);
     assert_eq!(s.channel.outbox.sent.len(), 1, "appareils prévenus");
     assert!(s3m_node::user2fa::PendingKind::Purge { before: 0 }.notice(72).starts_with("Sécurité : une purge de l'historique a été demandée pour votre compte ; elle prendra effet dans 72 h. Si ce n'est pas vous, annulez-la"));
-    let Response::PendingList { twofa, ops } = call(&mut s, Body::ListPending) else { panic!() };
+    let Response::PendingList { twofa, ops, .. } = call(&mut s, Body::ListPending) else { panic!() };
     assert!(!twofa && ops.len() == 1 && s3m_protocol::i18n::render_fr(&ops[0].kind) == "changement d'identité");
     call(&mut s, Body::CancelPending { id });
     assert_eq!(s.run_due_ops(NOW + DEFER_S), 0, "annulé");
     // Activation : le premier code doit être bon.
     let secret = [7u8; 20];
     let code = |t: u64| format!("{:06}", hotp(&secret, t / 30, 6));
-    let set = |c: String| Body::Set2fa { secret: secret.to_vec(), code: c, recovery: recovery_hash("ABCD-EFGH").to_vec(), current: String::new() };
+    let set = |c: String| Body::Set2fa { secret: secret.to_vec(), code: c, recovery: recovery_hash("ABCD-EFGH").to_vec(), current: String::new(), assertion: None };
     assert_eq!(call(&mut s, set("000000".into())), Response::Failure(Refusal::Unauthorized));
     assert_eq!(call(&mut s, set(code(NOW))), Response::Ack { freed: 0 });
     // Avec 2FA : sans code, refus (le pirate ne peut ni différer ni changer).
-    let rot = |c: &str| Body::RotateUser { new_user_id: vec![0x62; 32], new_salt: vec![2; 16], code: c.into() };
+    let rot = |c: &str| Body::RotateUser { new_user_id: vec![0x62; 32], new_salt: vec![2; 16], code: c.into(), assertion: None };
     assert_eq!(call(&mut s, rot("")), Response::Failure(Refusal::Unauthorized));
-    assert_eq!(call(&mut s, Body::PurgeRoots { before: 0, code: String::new() }), Response::Failure(Refusal::Unauthorized));
+    assert_eq!(call(&mut s, Body::PurgeRoots { before: 0, code: String::new(), assertion: None }), Response::Failure(Refusal::Unauthorized));
     // Saisies qui ne sont pas un code à 6 chiffres : refusées, pas comptées.
     for bad in ["zzz", "12345", "ABCD-EF2"] {
-        assert_eq!(call(&mut s, Body::Remove2fa { code: bad.into() }), Response::Failure(Refusal::Unauthorized));
+        assert_eq!(call(&mut s, Body::Remove2fa { code: bad.into(), assertion: None, totp_only: false }), Response::Failure(Refusal::Unauthorized));
     }
     assert_eq!(s.twofa[&pk(&USER)].failures, 0);
     // 5 codes faux (les demandes sans code ne comptent pas) : codes bloqués
     // 15 min, même justes, pour toutes les opérations.
     for _ in 0..4 {
-        assert_eq!(call(&mut s, Body::PurgeRoots { before: 0, code: "000000".into() }), Response::Failure(Refusal::Unauthorized));
+        assert_eq!(call(&mut s, Body::PurgeRoots { before: 0, code: "000000".into(), assertion: None }), Response::Failure(Refusal::Unauthorized));
     }
     assert_eq!(call(&mut s, rot("000000")), Response::Failure(Refusal::RateLimited));
-    assert_eq!(call(&mut s, Body::Remove2fa { code: code(NOW + 30) }), Response::Failure(Refusal::RateLimited));
+    assert_eq!(call(&mut s, Body::Remove2fa { code: code(NOW + 30), assertion: None, totp_only: false }), Response::Failure(Refusal::RateLimited));
     let mut later = s.twofa[&pk(&USER)].clone();
     assert!(later.verify(&code(NOW + 900), NOW + 900).is_ok(), "blocage fini");
     // Code de secours : accepté malgré le blocage, une seule fois.
@@ -756,6 +756,27 @@ fn each_device_reports_its_last_connection() {
     assert_eq!((devices[1].last_at, devices[1].ip.as_str()), (NOW - 50, ""));
 }
 
+/// MFA perdu avec les secrets du Nœud (`deploiement.configuration-noeud#disque`) :
+/// opérations protégées refusées, retrait différé de 7 jours possible.
+#[test]
+fn a_lost_mfa_refuses_what_it_protected() {
+    let mut s = service_with_user(NODE, 1 << 20);
+    let call = |s: &mut NodeService, body: Body| s.handle(b"c", None, b"n", user_req(&NODE, body, b"c", b"n"), NOW);
+    s.twofa_unknown.insert(s.users.keys().next().copied().unwrap());
+    let refused = Response::Failure(Refusal::Unauthorized);
+    let rot = Body::RotateUser { new_user_id: vec![0x61; 32], new_salt: vec![1; 16], code: String::new(), assertion: None };
+    let set = Body::Set2fa { secret: vec![9; 20], code: "123456".into(), recovery: vec![], current: String::new(), assertion: None };
+    for b in [rot, set, Body::PurgeRoots { before: 0, code: String::new(), assertion: None }] {
+        assert_eq!(call(&mut s, b), refused);
+    }
+    let remove = |c: &str| Body::Remove2fa { code: c.into(), assertion: None, totp_only: false };
+    assert_eq!(call(&mut s, remove("123456")), refused);
+    let Response::Deferred { due_at, .. } = call(&mut s, remove("")) else { panic!() };
+    assert_eq!(due_at, NOW + s3m_node::user2fa::REMOVE_DEFER_S);
+    s.run_due_ops(due_at);
+    assert!(s.twofa_unknown.is_empty());
+}
+
 /// Purge programmée : pas de seconde sans 2FA ; avec un code, purge
 /// immédiate et purge programmée retirée.
 #[test]
@@ -763,15 +784,15 @@ fn a_scheduled_purge_is_unique_and_a_2fa_code_purges_at_once() {
     use s3m_node::admin::hotp;
     let mut s = service_with_user(NODE, 1 << 20);
     let call = |s: &mut NodeService, body: Body| s.handle(b"c", None, b"n", user_req(&NODE, body, b"c", b"n"), NOW);
-    let Response::Deferred { id, .. } = call(&mut s, Body::PurgeRoots { before: 0, code: String::new() }) else { panic!() };
-    let Response::Deferred { id: again, .. } = call(&mut s, Body::PurgeRoots { before: 0, code: String::new() }) else { panic!() };
+    let Response::Deferred { id, .. } = call(&mut s, Body::PurgeRoots { before: 0, code: String::new(), assertion: None }) else { panic!() };
+    let Response::Deferred { id: again, .. } = call(&mut s, Body::PurgeRoots { before: 0, code: String::new(), assertion: None }) else { panic!() };
     assert_eq!(id, again, "même purge programmée");
     assert_eq!(s.pending_ops[&pk(&USER)].len(), 1);
     // 2FA activé (la purge programmée reste), puis code : purge immédiate.
     let secret = [7u8; 20];
     let code = |t: u64| format!("{:06}", hotp(&secret, t / 30, 6));
-    call(&mut s, Body::Set2fa { secret: secret.to_vec(), code: code(NOW - 30), recovery: Vec::new(), current: String::new() });
-    assert_eq!(call(&mut s, Body::PurgeRoots { before: 0, code: code(NOW) }), Response::Ack { freed: 0 });
+    call(&mut s, Body::Set2fa { secret: secret.to_vec(), code: code(NOW - 30), recovery: Vec::new(), current: String::new(), assertion: None });
+    assert_eq!(call(&mut s, Body::PurgeRoots { before: 0, code: code(NOW), assertion: None }), Response::Ack { freed: 0 });
     assert!(s.pending_ops.get(&pk(&USER)).is_none_or(|v| v.is_empty()), "purge programmée retirée");
 }
 

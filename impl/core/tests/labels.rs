@@ -8,7 +8,7 @@
 use std::collections::HashSet;
 
 use s3m_core::labels::{
-    AAD_CONTEXT_MASTER_KEY_WRAP, ALL_AAD_CONTEXTS, ALL_KDF_LABELS, ATTACH, ATTACHMENT_RECOVERY,
+    AAD_CONTEXT_MASTER_KEY_WRAP, ALL_AAD_CONTEXTS, ALL_KDF_LABELS, ATTACH, ATTACHMENT_RECOVERY, NODE_CONFIG,
     BLOCK, CHILD_WRAP, CONNECTOR_AUTH, DHT_LOOKUP, DHT_SIGNING, DISPERSAL_BLOCK, DISPERSAL_CONTENT,
     DISPERSAL_SIGNING, ELEMENT, EMERGENCY_CONTENT, EMERGENCY_SIGNING, KDF_PREFIX, MASTER_KEY_WRAP,
     NODE_RECOVERY, NODE_SNAPSHOT, RETIRED_LABELS, ROOT_DESCRIPTOR, SHARE_CONTENT, SHARE_INVITE, SHARE_SIGNING,
@@ -54,6 +54,7 @@ fn labels_match_the_spec_registry() {
         (MASTER_KEY_WRAP, "master-key-wrap"),
         (CONNECTOR_AUTH, "connector-auth"),
         (NODE_SNAPSHOT, "node-snapshot"),
+        (NODE_CONFIG, "node-config"),
         (ELEMENT, "element"),
         (CHILD_WRAP, "child-wrap"),
         (SHARE_CONTENT, "share-content"),
@@ -63,6 +64,6 @@ fn labels_match_the_spec_registry() {
     for (got, want) in expected {
         assert_eq!(got, want);
     }
-    assert_eq!(ALL_KDF_LABELS.len(), 21);
+    assert_eq!(ALL_KDF_LABELS.len(), 22);
     assert_eq!(AAD_CONTEXT_MASTER_KEY_WRAP, "master-key-wrap");
 }

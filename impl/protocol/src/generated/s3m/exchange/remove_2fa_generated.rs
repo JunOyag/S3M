@@ -26,6 +26,8 @@ impl<'a> flatbuffers::Follow<'a> for Remove2fa<'a> {
 
 impl<'a> Remove2fa<'a> {
   pub const VT_CODE: flatbuffers::VOffsetT = 4;
+  pub const VT_ASSERTION: flatbuffers::VOffsetT = 6;
+  pub const VT_TOTP_ONLY: flatbuffers::VOffsetT = 8;
 
   #[inline]
   pub unsafe fn init_from_table(table: flatbuffers::Table<'a>) -> Self {
@@ -37,7 +39,9 @@ impl<'a> Remove2fa<'a> {
     args: &'args Remove2faArgs<'args>
   ) -> flatbuffers::WIPOffset<Remove2fa<'bldr>> {
     let mut builder = Remove2faBuilder::new(_fbb);
+    if let Some(x) = args.assertion { builder.add_assertion(x); }
     if let Some(x) = args.code { builder.add_code(x); }
+    builder.add_totp_only(args.totp_only);
     builder.finish()
   }
 
@@ -49,6 +53,20 @@ impl<'a> Remove2fa<'a> {
     // which contains a valid value in this slot
     unsafe { self._tab.get::<flatbuffers::ForwardsUOffset<&str>>(Remove2fa::VT_CODE, None)}
   }
+  #[inline]
+  pub fn assertion(&self) -> Option<SecurityKeyAssertion<'a>> {
+    // Safety:
+    // Created from valid Table for this object
+    // which contains a valid value in this slot
+    unsafe { self._tab.get::<flatbuffers::ForwardsUOffset<SecurityKeyAssertion>>(Remove2fa::VT_ASSERTION, None)}
+  }
+  #[inline]
+  pub fn totp_only(&self) -> bool {
+    // Safety:
+    // Created from valid Table for this object
+    // which contains a valid value in this slot
+    unsafe { self._tab.get::<bool>(Remove2fa::VT_TOTP_ONLY, Some(false)).unwrap()}
+  }
 }
 
 impl flatbuffers::Verifiable for Remove2fa<'_> {
@@ -59,18 +77,24 @@ impl flatbuffers::Verifiable for Remove2fa<'_> {
     use self::flatbuffers::Verifiable;
     v.visit_table(pos)?
      .visit_field::<flatbuffers::ForwardsUOffset<&str>>("code", Self::VT_CODE, false)?
+     .visit_field::<flatbuffers::ForwardsUOffset<SecurityKeyAssertion>>("assertion", Self::VT_ASSERTION, false)?
+     .visit_field::<bool>("totp_only", Self::VT_TOTP_ONLY, false)?
      .finish();
     Ok(())
   }
 }
 pub struct Remove2faArgs<'a> {
     pub code: Option<flatbuffers::WIPOffset<&'a str>>,
+    pub assertion: Option<flatbuffers::WIPOffset<SecurityKeyAssertion<'a>>>,
+    pub totp_only: bool,
 }
 impl<'a> Default for Remove2faArgs<'a> {
   #[inline]
   fn default() -> Self {
     Remove2faArgs {
       code: None,
+      assertion: None,
+      totp_only: false,
     }
   }
 }
@@ -83,6 +107,14 @@ impl<'a: 'b, 'b> Remove2faBuilder<'a, 'b> {
   #[inline]
   pub fn add_code(&mut self, code: flatbuffers::WIPOffset<&'b  str>) {
     self.fbb_.push_slot_always::<flatbuffers::WIPOffset<_>>(Remove2fa::VT_CODE, code);
+  }
+  #[inline]
+  pub fn add_assertion(&mut self, assertion: flatbuffers::WIPOffset<SecurityKeyAssertion<'b >>) {
+    self.fbb_.push_slot_always::<flatbuffers::WIPOffset<SecurityKeyAssertion>>(Remove2fa::VT_ASSERTION, assertion);
+  }
+  #[inline]
+  pub fn add_totp_only(&mut self, totp_only: bool) {
+    self.fbb_.push_slot::<bool>(Remove2fa::VT_TOTP_ONLY, totp_only, false);
   }
   #[inline]
   pub fn new(_fbb: &'b mut flatbuffers::FlatBufferBuilder<'a>) -> Remove2faBuilder<'a, 'b> {
@@ -103,6 +135,8 @@ impl core::fmt::Debug for Remove2fa<'_> {
   fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
     let mut ds = f.debug_struct("Remove2fa");
       ds.field("code", &self.code());
+      ds.field("assertion", &self.assertion());
+      ds.field("totp_only", &self.totp_only());
       ds.finish()
   }
 }

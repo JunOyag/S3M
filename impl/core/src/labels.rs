@@ -58,9 +58,11 @@ pub const CONNECTOR_AUTH: &str = "connector-auth";
 pub const NODE_SNAPSHOT: &str = "node-snapshot";
 /// Secret TOTP de l'administration à distance — deploiement.appairage-admin.
 pub const ADMIN_TOTP: &str = "admin-totp";
+/// `K_node_config` — deploiement.configuration-noeud.
+pub const NODE_CONFIG: &str = "node-config";
 
-/// Les 21 étiquettes KDF du registre — source du test d'unicité.
-pub const ALL_KDF_LABELS: [&str; 21] = [
+/// Les 22 étiquettes KDF du registre — source du test d'unicité.
+pub const ALL_KDF_LABELS: [&str; 22] = [
     ELEMENT,
     CHILD_WRAP,
     SHARE_CONTENT,
@@ -82,6 +84,7 @@ pub const ALL_KDF_LABELS: [&str; 21] = [
     CONNECTOR_AUTH,
     NODE_SNAPSHOT,
     ADMIN_TOTP,
+    NODE_CONFIG,
 ];
 
 /// Étiquettes retirées en V3 — jamais réutilisables (test `tests/labels.rs`).

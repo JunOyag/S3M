@@ -1976,22 +1976,39 @@ entries:
     notes: "Livré le 2026-11-21 : empreinte et nettoyage (protocol/pseudo.rs), nom du Nœud publié, étiquettes locales des utilisateurs, noms des partenaires lus dans leur entrée (dashboard et carte), pseudo et nom local du Nœud du Connecteur publiés dans l'entrée User chiffrée et repris sur un nouvel appareil. Non testé en conditions réelles."
   node.SecurityKey:
     kind: schema
-    status: not_started
-    owner: null
-    tests: []
-    notes: "Schéma écrit le 2026-12-23 ; types Rust à régénérer (bash impl/protocol/gen.sh)."
+    status: done
+    owner: claude-code
+    tests:
+      - webauthn::a_registered_key_answers_its_challenge
+      - webauthn::presence_is_required_and_a_copied_key_is_refused
+      - schemas::every_generated_table_builds_and_verifies
+    notes: "Types générés par gen.sh ; protocol/src/mfa.rs (SecurityKey, 8 clés au plus)."
   network.NodeConfigBackup:
     kind: schema
-    status: not_started
-    owner: null
-    tests: []
-    notes: "Schéma écrit le 2026-12-23 ; types Rust à régénérer (bash impl/protocol/gen.sh)."
+    status: done
+    owner: claude-code
+    tests:
+      - node_config::the_size_reveals_only_a_multiple_of_4096
+      - node_config::a_configuration_over_the_limit_is_refused
+      - node_config::only_the_node_reads_its_published_configuration
+      - node_config::damaged_bytes_never_panic
+    notes: "protocol/src/node_config.rs."
   deploiement.configuration-noeud:
     kind: narrative
-    status: not_started
-    owner: null
-    tests: []
-    notes: "Spécifié le 2026-12-23. À faire en premier : le MFA y range ses clés."
+    status: done
+    owner: claude-code
+    tests:
+      - node_config::the_two_uses_of_the_key_are_separated
+      - secrets::plain_secrets_of_an_older_version_are_encrypted_then_removed
+      - secrets::an_interrupted_conversion_starts_again
+      - secrets::a_lost_file_never_means_no_mfa
+      - secrets::an_unknown_mfa_follows_the_account_until_its_delayed_removal
+      - secrets::every_setting_is_published_or_machine_specific
+      - secrets::the_published_settings_hold_alerts_and_keys_but_never_the_totp
+      - secrets::close_changes_are_published_together
+      - secrets::an_unknown_or_invalid_setting_does_not_stop_the_others
+      - secrets::a_new_installation_gets_the_published_settings_back
+    notes: "node/src/secrets.rs (secrets.bin, conversion, reprise) et node/src/config_backup.rs (réglages publiés ou propres à la machine, délai de publication). Publication relue par un annuaire local : node/tests/publish.rs ; MFA relu dans le snapshot : node/tests/recovery.rs."
   deploiement.monitoring:
     kind: narrative
     status: not_started

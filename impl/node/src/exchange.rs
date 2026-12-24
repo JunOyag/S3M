@@ -288,6 +288,9 @@ pub struct NodeService {
     /// 2FA des Utilisateurs et opérations différées
     /// (`securite.incidents-compromissions#2fa`).
     pub twofa: HashMap<Id, crate::user2fa::TwoFa>,
+    /// MFA perdu avec les secrets locaux et pas encore relu : opérations
+    /// protégées refusées (`deploiement.configuration-noeud#disque`).
+    pub twofa_unknown: std::collections::HashSet<Id>,
     pub pending_ops: HashMap<Id, Vec<crate::user2fa::Pending>>,
     /// Appareils (`PeerId` du Connecteur) déjà vus par Utilisateur, avec
     /// leur première connexion : un nouveau est signalé aux autres (U4).
@@ -432,6 +435,7 @@ impl NodeService {
             revoked_users: Default::default(),
             renamed_users: Vec::new(),
             twofa: Default::default(),
+            twofa_unknown: Default::default(),
             pending_ops: Default::default(),
             devices: Default::default(),
             device_seen: Default::default(),
@@ -1031,6 +1035,7 @@ impl NodeService {
                 new_user_id,
                 new_salt,
                 code,
+                assertion: _,
             } => {
                 let old = self.user(cred, from, local)?;
                 let new = id32(&new_user_id)?;
@@ -1039,6 +1044,9 @@ impl NodeService {
                     || self.users.contains_key(&new)
                     || self.revoked_users.contains(&new)
                 {
+                    return Err(Refusal::Unauthorized);
+                }
+                if self.twofa_unknown.contains(&old) {
                     return Err(Refusal::Unauthorized);
                 }
                 // 2FA : code exigé ; sans 2FA : différé et annulable.
@@ -1056,10 +1064,13 @@ impl NodeService {
                     )),
                 }
             }
-            Body::Set2fa { secret, code, recovery, current } => {
+            Body::Set2fa { secret, code, recovery, current, assertion: _ } => {
                 let u = self.user(cred, from, local)?;
                 if secret.len() < 16 || recovery.len() % 32 != 0 || recovery.len() > 32 * crate::user2fa::MAX_RECOVERY {
                     return Err(Refusal::Malformed);
+                }
+                if self.twofa_unknown.contains(&u) {
+                    return Err(Refusal::Unauthorized);
                 }
                 if let Some(t) = self.twofa.get_mut(&u) {
                     t.verify(&current, now)?;
@@ -1074,17 +1085,21 @@ impl NodeService {
                 });
                 Ok(Response::Ack { freed: 0 })
             }
-            Body::Remove2fa { code } => {
+            Body::Remove2fa { code, assertion: _, totp_only: _ } => {
                 let u = self.user(cred, from, local)?;
-                let Some(t) = self.twofa.get_mut(&u) else {
+                let unknown = self.twofa_unknown.contains(&u);
+                if !unknown && !self.twofa.contains_key(&u) {
                     return Ok(Response::Ack { freed: 0 });
-                };
+                }
                 if code.is_empty() {
                     return Ok(self.defer(u, crate::user2fa::PendingKind::Remove2fa, crate::user2fa::REMOVE_DEFER_S, now));
                 }
-                t.verify(&code, now)?;
+                self.twofa.get_mut(&u).ok_or(Refusal::Unauthorized)?.verify(&code, now)?;
                 self.twofa.remove(&u);
                 Ok(Response::Ack { freed: 0 })
+            }
+            Body::GetMfaChallenge { .. } | Body::AddSecurityKey { .. } | Body::RemoveSecurityKey { .. } => {
+                Err(Refusal::Malformed)
             }
             Body::ListPending => {
                 let u = self.user(cred, from, local)?;
@@ -1103,7 +1118,12 @@ impl NodeService {
                             .collect()
                     })
                     .unwrap_or_default();
-                Ok(Response::PendingList { twofa: self.twofa.contains_key(&u), ops })
+                Ok(Response::PendingList {
+                    twofa: self.twofa.contains_key(&u) || self.twofa_unknown.contains(&u),
+                    ops,
+                    keys: Vec::new(),
+                    totp: true,
+                })
             }
             Body::ListDevices => {
                 let u = self.user(cred, from, local)?;
@@ -1173,8 +1193,11 @@ impl NodeService {
                     retention_s: self.history_retention_s,
                 })
             }
-            Body::PurgeRoots { before, code } => {
+            Body::PurgeRoots { before, code, assertion: _ } => {
                 let u = self.user(cred, from, local)?;
+                if self.twofa_unknown.contains(&u) {
+                    return Err(Refusal::Unauthorized);
+                }
                 match self.twofa.get_mut(&u).map(|t| t.verify(&code, now)) {
                     Some(Ok(())) => {}
                     Some(Err(e)) => return Err(e),
@@ -1960,6 +1983,7 @@ impl NodeService {
                 crate::user2fa::PendingKind::Purge { before } => self.purge_history(u, *before),
                 crate::user2fa::PendingKind::Remove2fa => {
                     self.twofa.remove(u);
+                    self.twofa_unknown.remove(u);
                 }
             }
         }
@@ -1996,6 +2020,9 @@ impl NodeService {
         mv(&mut self.twofa, &old, new);
         mv(&mut self.devices, &old, new);
         mv(&mut self.device_seen, &old, new);
+        if self.twofa_unknown.remove(&old) {
+            self.twofa_unknown.insert(new);
+        }
         self.pending_ops.remove(&old);
         self.last_active.remove(&old);
         self.last_active.insert(new, now);
@@ -2558,6 +2585,9 @@ pub fn body_kind(b: &Body) -> &'static str {
         Body::RotateUser { .. } => "RotateUser",
         Body::Set2fa { .. } => "Set2fa",
         Body::Remove2fa { .. } => "Remove2fa",
+        Body::GetMfaChallenge { .. } => "GetMfaChallenge",
+        Body::AddSecurityKey { .. } => "AddSecurityKey",
+        Body::RemoveSecurityKey { .. } => "RemoveSecurityKey",
         Body::ListPending => "ListPending",
         Body::CancelPending { .. } => "CancelPending",
         Body::ListDevices => "ListDevices",
