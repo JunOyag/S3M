@@ -61,9 +61,11 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          if (-not (Test-Path 'C:\Program Files\LLVM\bin\libclang.dll')) {
-            choco install llvm -y --no-progress
-          }
+          # La STL de Visual Studio refuse un Clang trop ancien (erreur STL1000 :
+          # 22 au minimum avec MSVC 14.52) ; le LLVM préinstallé peut l'être.
+          choco upgrade llvm -y --no-progress
+          if ($LASTEXITCODE -ne 0) { throw "mise à jour de LLVM en échec ($LASTEXITCODE)" }
+          & 'C:\Program Files\LLVM\bin\clang.exe' --version
           'LIBCLANG_PATH=C:\Program Files\LLVM\bin' |
             Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
 
