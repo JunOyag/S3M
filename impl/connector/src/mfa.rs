@@ -291,11 +291,18 @@ pub fn status(sh: &Shared) -> Value {
         })
         .collect();
     let mut form = json!({ "nom": mfa::ADD_KEY_ACTION, "libellé": "Ajouter une clé de sécurité", "style": "secondary",
-        "register": true, "champs": [KEY_NAME_FIELD] });
+        "register": true, "champs": [KEY_NAME_FIELD], "formats": { KEY_NAME_FIELD: mfa::key_name_format() } });
     if active {
         form["champs"] = json!([KEY_NAME_FIELD, CODE_FIELD]);
-        form["formats"] = code;
+        form["formats"][CODE_FIELD] = code[CODE_FIELD].clone();
         form["aide"] = help;
+    }
+    // Les deux boutons de l'ajout, dès qu'une clé est enregistrée.
+    if !keys.is_empty() {
+        form["texte"] = json!([
+            "« Ajouter une clé de sécurité » : enregistre une nouvelle clé, avec un code de votre application ou un code de secours.",
+            "« Utiliser une clé de sécurité » : fait le même ajout, sans code. Présentez d'abord la nouvelle clé, puis une clé déjà enregistrée, qui l'autorise.",
+        ]);
     }
     let blocked = match (&state, supported) {
         (None, _) => Some(crate::daemon::shown_health(sh).1.unwrap_or("Nœud injoignable : réessayez plus tard")),

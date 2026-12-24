@@ -120,10 +120,11 @@ async fn a_user_protects_the_account_with_a_key_alone() {
         assert!(act(&s, "mfa_challenge", json!({ "action": "purge_versions", "valeurs": {} })).is_err(), "aucune clé");
         assert!(register(&s, &k, name.clone()).is_err(), "phrase non prouvée");
         let form = shown(&s)["mes clés de sécurité"]["_formulaires"][0].clone();
-        assert!(form["register"] == true && form["preuve_phrase"].is_array(), "{form}");
+        assert!(form["register"] == true && form["preuve_phrase"] == true, "{form}");
         let mut proof = name.clone();
         let words: Vec<&str> = MNEMONIC.split_whitespace().collect();
-        for p in form["preuve_phrase"].as_array().unwrap() {
+        let asked = s3m_connector::daemon::security_action(&s, "phrase_challenge", &json!({})).unwrap();
+        for p in asked["données"]["positions"].as_array().unwrap() {
             let p = p.as_u64().unwrap() as usize;
             proof[format!("mot {p}")] = words[p - 1].into();
         }
@@ -232,8 +233,10 @@ async fn a_node_is_administered_remotely_with_a_key() {
         let mut v = json!({ "nom de la clé": "USB" });
         let _ = s3m_node::daemon::status(&n, 1);
         let words: Vec<&str> = MNEMONIC.split_whitespace().collect();
-        for p in n.phrase_proof.lock().unwrap().positions.clone() {
-            v[format!("mot {p}")] = words[usize::from(p) - 1].into();
+        let asked = s3m_node::daemon::act(&n, "phrase_challenge", json!({})).unwrap();
+        for p in asked["données"]["positions"].as_array().unwrap() {
+            let p = p.as_u64().unwrap() as usize;
+            v[format!("mot {p}")] = words[p - 1].into();
         }
         let (c, nonce) = read(&s3m_node::daemon::act(&n, "key_challenge", v).unwrap()["données"]);
         let (att, cd) = k.create(&c, &format!("http://localhost:{port}"));

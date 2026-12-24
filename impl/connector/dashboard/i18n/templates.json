@@ -486,5 +486,6 @@
 ["mail.not_gmail", "{0} ne répond pas sur le port {1} : le serveur de Gmail est smtp.gmail.com:587", "{0} does not answer on port {1}: Gmail's server is smtp.gmail.com:587", "{0}이(가) 포트 {1}에서 응답하지 않습니다. Gmail 서버는 smtp.gmail.com:587입니다"],
 ["mail.no_answer", "{0} ne répond pas sur le port {1} : vérifiez le serveur SMTP", "{0} does not answer on port {1}: check the SMTP server", "{0}이(가) 포트 {1}에서 응답하지 않습니다. SMTP 서버를 확인하세요"],
 ["mail.unknown_host", "serveur {0} introuvable : vérifiez son nom", "server {0} not found: check its name", "서버 {0}을(를) 찾을 수 없습니다. 이름을 확인하세요"],
-["mail.refused", "{0} refuse l'utilisateur ou le mot de passe SMTP", "{0} rejects the SMTP user or password", "{0}이(가) SMTP 사용자 또는 비밀번호를 거부합니다"]
+["mail.refused", "{0} refuse l'utilisateur ou le mot de passe SMTP", "{0} rejects the SMTP user or password", "{0}이(가) SMTP 사용자 또는 비밀번호를 거부합니다"],
+["key.name_expected", "donnez un nom à cette clé, {0} caractères au plus (par exemple « clé USB du bureau »)", "give this key a name, {0} characters at most (for example “office USB key”)", "이 키의 이름을 입력하세요. 최대 {0}자(예: “사무실 USB 키”)"]
 ]

@@ -37,6 +37,7 @@ pub const LOCAL_ONLY: &[&str] = &[
     "planification",
     "mfa_challenge",
     "key_challenge",
+    s3m_protocol::phrase_proof::OPEN_ACTION,
     "add_security_key",
     "remove_security_key",
 ];

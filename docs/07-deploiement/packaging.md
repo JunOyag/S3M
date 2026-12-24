@@ -1040,8 +1040,9 @@ Depuis le 2026-12-23, l'opérateur peut aussi enregistrer des
 [clés de sécurité](../05-securite/mfa.md#noeud), acceptées partout où un code
 l'est.
 
-- **Activation** : section « 2FA du nœud », sur l'accueil et sur la page
-  Administration à distance, dans les deux modes. « Afficher le QR code » demande
+- **Activation** : section « 2FA du nœud », sur la page Sécurité (entre
+  Accueil et Utilisateurs, depuis le 2026-12-24 ; auparavant sur l'accueil),
+  avec les clés de sécurité, et sur la page Administration à distance, dans les deux modes. « Afficher le QR code » demande
   d'abord 4 mots de la phrase secrète du Nœud
   ([preuve de la phrase](../05-securite/incidents-compromissions.md#preuve-phrase),
   aussi avant « régénérer le 2FA »), puis montre
@@ -1079,7 +1080,7 @@ l'est.
 Ajout du 2026-11-28, révisé le 2026-12-13 (réglages sur place, menu
 regroupé).
 
-- **Menu** : cinq entrées au plus. Les écrans d'une même entrée sont ses
+- **Menu** : six entrées au plus. Les écrans d'une même entrée sont ses
   onglets (`groupe` dans la description de l'écran) ; l'entrée rouvre le
   dernier onglet consulté. Un écran garde son identifiant (`#page=<id>`)
   quelle que soit l'entrée où il est rangé.
@@ -1087,6 +1088,7 @@ regroupé).
   | Nœud | Onglets (mode expert) | Mode simple |
   |---|---|---|
   | Accueil | — | Accueil |
+  | Sécurité | — | Sécurité |
   | Utilisateurs | Utilisateurs, Messages | les mêmes |
   | Stockage | Disques, Espace de secours, Protection | Disques, Espace de secours |
   | Réseau | Partenaires, Flux et espace, Carte du monde, Géolocalisation, Connexion | tous sauf Connexion |

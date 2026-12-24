@@ -393,7 +393,11 @@ async fn a_new_identity_explains_its_setup_steps() {
     let form = |st: &serde_json::Value| st["sécurité renforcée (2FA)"]["_formulaires"][0].clone();
     for _ in 0..5 {
         assert!(form(&status(&shared)).get("preuve_phrase").is_some());
-        assert!(s3m_connector::daemon::security_action(&shared, "prepare_2fa", &serde_json::json!({ "mot 1": "zoo" })).is_err());
+        let act = |n: &str, v: serde_json::Value| s3m_connector::daemon::security_action(&shared, n, &v);
+        let r = act("phrase_challenge", serde_json::json!({})).unwrap();
+        let wrong: serde_json::Map<String, serde_json::Value> =
+            r["données"]["positions"].as_array().unwrap().iter().map(|p| (format!("mot {p}"), "zoo".into())).collect();
+        assert!(act("prepare_2fa", wrong.into()).is_err());
     }
     let f = form(&status(&shared));
     assert_eq!(f["nom"], "prepare_2fa");

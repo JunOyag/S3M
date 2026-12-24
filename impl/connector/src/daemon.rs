@@ -3916,24 +3916,13 @@ fn security_status(sh: &Shared, v: &mut Value) {
             "_note": "Si vous n'avez pas demandé une de ces opérations, quelqu'un utilise votre phrase de récupération : annulez-la, activez le 2FA, puis changez d'identité.",
         });
     }
-    let words = s3m_protocol::phrase_proof::word_count(&sh.mnemonic);
-    let (positions, locked) = {
-        let mut r = [0u8; 8];
-        let _ = getrandom::getrandom(&mut r);
-        let mut st = sh.phrase_proof.lock().unwrap();
-        let had = st.positions.len() == s3m_protocol::phrase_proof::ASKED;
-        let p = st.challenge(&r, words);
-        if !had {
-            save_proof(&sh.config.data_dir, &st);
-        }
-        (p, st.locked_minutes((sh.clock)()))
-    };
+    let locked = sh.phrase_proof.lock().unwrap().locked_minutes((sh.clock)());
     // Premier facteur seulement ; ensuite, un facteur en vigueur est exigé.
     let mut proof = vec!["fresh_node_move"];
     if !enabled {
         proof.extend(["prepare_2fa", s3m_protocol::mfa::ADD_KEY_ACTION]);
     }
-    s3m_protocol::phrase_proof::add_to_forms(v, &proof, &positions, words, locked);
+    s3m_protocol::phrase_proof::add_to_forms(v, &proof, locked);
     if has_keys {
         crate::mfa::offer_key(v);
     }
@@ -3955,6 +3944,18 @@ fn save_proof(dir: &std::path::Path, st: &s3m_protocol::phrase_proof::State) {
     }
 }
 
+/// Ouverture de la grille : nouvelles positions à chaque fois.
+fn open_phrase_proof(sh: &Shared) -> Result<Value, String> {
+    use s3m_protocol::phrase_proof::{opened, word_count};
+    let mut r = [0u8; 8];
+    getrandom::getrandom(&mut r).map_err(|e| e.to_string())?;
+    let words = word_count(&sh.mnemonic);
+    let mut st = sh.phrase_proof.lock().unwrap();
+    let p = st.open(&r, words, (sh.clock)());
+    save_proof(&sh.config.data_dir, &st);
+    Ok(opened(&p.map_err(|e| e.to_string())?, words))
+}
+
 /// Vérifie les mots de la phrase demandés par la grille
 /// (`securite.incidents-compromissions#preuve-phrase`).
 pub(crate) fn verify_phrase_proof(sh: &Shared, v: &Value) -> Result<(), String> {
@@ -3969,6 +3970,9 @@ pub(crate) fn verify_phrase_proof(sh: &Shared, v: &Value) -> Result<(), String> 
 
 /// Actions du 2FA.
 pub fn security_action(sh: &Shared, name: &str, v: &Value) -> Result<Value, String> {
+    if name == s3m_protocol::phrase_proof::OPEN_ACTION {
+        return open_phrase_proof(sh);
+    }
     let rt = tokio::runtime::Handle::try_current().map_err(|e| e.to_string())?;
     let text = |k: &str| v.get(k).and_then(|x| x.as_str()).unwrap_or("").trim().to_string();
     let refresh = |sh: &Shared| security_refresh(sh, &rt);
@@ -5455,7 +5459,7 @@ pub async fn start(
                 "set_log_retention" => set_log_retention(&sh, &v),
                 "rotate_identity" => rotate_identity(&sh, &v),
                 "rename_device" | "forget_device" => device_action(&sh, name, &v),
-                "prepare_2fa" | "cancel_2fa_setup" | "confirm_2fa" | "remove_2fa" | "cancel_pending" | "forget_2fa" | "ignore_migration" => {
+                s3m_protocol::phrase_proof::OPEN_ACTION | "prepare_2fa" | "cancel_2fa_setup" | "confirm_2fa" | "remove_2fa" | "cancel_pending" | "forget_2fa" | "ignore_migration" => {
                     security_action(&sh, name, &v)
                 }
                 n if crate::mfa::ACTIONS.contains(&n) => crate::mfa::action(&sh, name, &v),

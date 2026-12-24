@@ -19,7 +19,7 @@
 ["msg.archived_identity_deleted", "Identité archivée supprimée de cet appareil", "Archived identity deleted from this device", "보관된 신원을 이 기기에서 삭제했습니다"],
 ["msg.cache_min_size", "taille maximale du cache : au moins 0,25 Gio", "maximum cache size: at least 0.25 GiB", "최대 캐시 크기: 0.25GiB 이상"],
 ["msg.cache_path_absolute", "emplacement du cache : chemin complet attendu (ex. D:\\S3m\\cache)", "cache location: full path expected (e.g. D:\\S3m\\cache)", "캐시 위치: 전체 경로가 필요합니다(예: D:\\S3m\\cache)"],
-["msg.proof_no_question", "aucune question en cours : rafraîchissez la page", "no question in progress: refresh the page", "진행 중인 질문이 없습니다. 페이지를 새로 고치세요"],
+["msg.proof_no_question", "cette grille n'est plus valable : rouvrez-la, elle demandera d'autres mots", "this grid is no longer valid: open it again, it will ask for other words", "이 표는 더 이상 유효하지 않습니다. 다시 열면 다른 단어를 요청합니다"],
 ["msg.proof_refused_node", "preuve de la phrase refusée (2FA du Nœud)", "recovery phrase check refused (Node 2FA)", "문구 확인 거부(노드 2FA)"],
 ["label.proof_help", "Pour continuer, saisissez les mots demandés de votre phrase secrète (les autres cases restent fermées). Dès la 2e lettre, une liste propose les mots possibles ; 4 lettres suffisent.", "To continue, enter the requested words of your secret phrase (the other boxes stay closed). From the 2nd letter, a list suggests the possible words; 4 letters are enough.", "계속하려면 비밀 문구에서 요청된 단어를 입력하세요(다른 칸은 닫혀 있습니다). 두 번째 글자부터 가능한 단어 목록이 나오며, 4글자면 충분합니다."],
 ["label.import_running", "Import en cours dans « Mes fichiers » (cliquez pour y revenir)", "Import running in “My files” (click to go back)", "“내 파일”에서 가져오는 중(클릭하면 돌아갑니다)"],

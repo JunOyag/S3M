@@ -85,7 +85,7 @@ fn assert_settings_in_place(st: &serde_json::Value, optional: &[&str]) {
     let cited: Vec<&str> = pages.iter().flat_map(|p| p["sections"].as_array().unwrap()).filter_map(|s| s.as_str()).collect();
     for p in pages.iter().chain(st["pages simples"].as_array().unwrap()) {
         assert!(p["id"] != "configuration" && p["id"] != "parametres", "écran de réglages : {p}");
-        assert!(p["id"] == "accueil" || p["groupe"].is_string(), "écran hors du menu : {p}");
+        assert!(["accueil", "securite"].contains(&p["id"].as_str().unwrap()) || p["groupe"].is_string(), "écran hors du menu : {p}");
     }
     let mut groups: Vec<&str> = pages.iter().filter_map(|p| p["groupe"].as_str()).collect();
     groups.dedup();
@@ -223,7 +223,11 @@ async fn node_starts_serves_a_guarded_dashboard_and_persists_its_state() {
     let tabs = |g: &str| -> Vec<&str> { pages.iter().filter(|p| p["groupe"] == g).map(|p| p["titre"].as_str().unwrap()).collect() };
     assert_eq!(tabs("Stockage"), ["Disques", "Espace de secours", "Protection"]);
     assert_eq!(tabs("Réseau"), ["Partenaires", "Flux et espace", "Carte du monde", "Géolocalisation", "Connexion"]);
-    assert!(pages[0]["sections"].as_array().unwrap().iter().any(|s| s == "2FA du nœud"), "2FA sur l'accueil");
+    // Page « Sécurité », entre l'accueil et les utilisateurs.
+    let ids: Vec<&str> = pages.iter().take(3).map(|p| p["id"].as_str().unwrap()).collect();
+    assert_eq!(ids, ["accueil", "securite", "utilisateurs"]);
+    assert_eq!(pages[1]["sections"], serde_json::json!(["2FA du nœud", "clés de sécurité du nœud"]));
+    assert!(!pages[0]["sections"].to_string().contains("2FA du nœud"), "plus sur l'accueil");
     // Réglages de `node.json` compris (ce test n'a pas de fichier source).
     {
         let cfg = serde_json::to_value(&shared.config).unwrap();
@@ -468,8 +472,11 @@ async fn critical_actions_need_the_node_2fa_or_wait_72_hours() {
 fn with_proof(sh: &s3m_node::daemon::Shared, now: u64, mut v: serde_json::Value) -> serde_json::Value {
     let _ = status(sh, now);
     let words: Vec<&str> = MNEMONIC.split_whitespace().collect();
-    for p in sh.phrase_proof.lock().unwrap().positions.clone() {
-        v[format!("mot {p}")] = words[usize::from(p) - 1].into();
+    // Bloqué : pas de grille.
+    let Ok(r) = act(sh, "phrase_challenge", serde_json::json!({})) else { return v };
+    for p in r["données"]["positions"].as_array().unwrap() {
+        let p = p.as_u64().unwrap() as usize;
+        v[format!("mot {p}")] = words[p - 1].into();
     }
     v
 }
@@ -484,8 +491,12 @@ async fn the_2fa_qr_code_needs_four_words_of_the_node_phrase() {
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
     let st = status(&sh, now);
     s3m_protocol::i18n::assert_no_french(&st);
-    let pos = sh.phrase_proof.lock().unwrap().positions.clone();
-    assert_eq!(pos.len(), 4);
+    // Deux ouvertures de suite demandent d'autres mots (même tirage par
+    // hasard : 1 chance sur 10 626, 3 fois de suite exclue).
+    let open = || act(&sh, "phrase_challenge", serde_json::json!({})).unwrap()["données"]["positions"].clone();
+    let first = open();
+    assert_eq!(first.as_array().unwrap().len(), 4);
+    assert!((0..3).any(|_| open() != first));
     assert!(st.to_string().contains("\"preuve_phrase\""), "grille demandée dans le formulaire");
     assert!(act(&sh, "show_totp", serde_json::json!({})).is_err(), "sans les mots : refusé");
     assert!(sh.admin_reveal_until.lock().unwrap().is_none());
@@ -494,8 +505,9 @@ async fn the_2fa_qr_code_needs_four_words_of_the_node_phrase() {
     assert!(sh.admin_reveal_until.lock().unwrap().is_some());
     // 5 échecs (le premier ci-dessus compte déjà… puis remis à zéro par la réussite).
     for _ in 0..5 {
-        let _ = status(&sh, now);
-        assert!(act(&sh, "show_totp", serde_json::json!({ "mot 1": "zoo" })).is_err());
+        let mut wrong = with_proof(&sh, now, serde_json::json!({}));
+        wrong.as_object_mut().unwrap().values_mut().for_each(|w| *w = "zoo".into());
+        assert!(act(&sh, "show_totp", wrong).is_err());
     }
     let locked = s3m_node::node2fa::load_proof(&dir.join("data"));
     assert!(locked.locked_until > now, "blocage gardé sur le disque");
