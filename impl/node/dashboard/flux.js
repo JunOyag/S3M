@@ -60,6 +60,11 @@ function pct(a, b) {
 function short(hex) {
   return hex ? hex.slice(0, 12) + "…" : "";
 }
+// « pseudo · empreinte », ou l'empreinte seule (`deploiement.pseudos`).
+function named(label, fingerprint, hex) {
+  const fp = fingerprint || short(hex);
+  return label ? label + " · " + fp : fp;
+}
 function el(tag, cls, text) {
   const e = document.createElement(tag);
   if (cls) e.className = cls;
@@ -126,10 +131,11 @@ function nodeModel(d) {
       const key = "device:" + x.peer;
       m.devices.push({
         key,
-        title: x.label || short(x.user),
-        badge: short(x.peer),
+        title: x.label || x.user_fingerprint || short(x.user),
+        fp: x.label ? x.user_fingerprint || short(x.user) : "",
+        badge: tr("Appareil") + " " + (x.fingerprint || short(x.peer)),
         lines: [(x.ip || "—") + (x.country ? " · " + x.country : ""), tr("dernière requête") + " " + when(x.last_at)],
-        details: [[tr("Appareil"), x.peer], [tr("Adresse IP"), x.ip || "—"], [tr("Pays"), x.country || "—"], [tr("Latence"), ms(x.latency_ms)]],
+        details: [[tr("Appareil"), x.peer], [tr("Empreinte"), x.fingerprint || "—"], [tr("Adresse IP"), x.ip || "—"], [tr("Pays"), x.country || "—"], [tr("Latence"), ms(x.latency_ms)]],
         charts: [],
       });
       m.links.push({ from: key, to: "host:self", flow: x.flow, latency_ms: x.latency_ms, key: "link:" + key, chip: m.devices.length <= 3 });
@@ -836,7 +842,7 @@ function selector() {
   if (!model.selector) return;
   const s = el("select");
   s.append(new Option(tr("Tous les utilisateurs"), ""));
-  for (const u of model.selector.users) s.append(new Option(u.label ? u.label + " — " + short(u.id) : short(u.id), u.id));
+  for (const u of model.selector.users) s.append(new Option(named(u.label, u.fingerprint, u.id), u.id));
   s.value = model.selector.current || "";
   s.addEventListener("change", () => choose(s.value || null));
   box.append(el("span", null, tr("Afficher pour") + " "), s);
@@ -867,14 +873,17 @@ function table() {
   }
   for (const [u, list] of by) {
     const g = el("tr", "group");
-    const td = el("td", null, (list[0].label || "") + " " + short(u));
+    const td = el("td", null, named(list[0].label, list[0].user_fingerprint, u));
+    td.title = u;
     td.colSpan = 6;
     g.append(td);
     t.append(g);
     for (const d of list) {
       const r = el("tr", "row");
+      const device = el("td", null, tr("Appareil") + " " + (d.fingerprint || short(d.peer)));
+      device.title = d.peer;
       r.append(
-        el("td", null, short(d.peer)),
+        device,
         el("td", null, (d.ip || "—") + (d.country ? " / " + d.country : "")),
         el("td", "num", ms(d.latency_ms)),
         el("td", "num", "↑ " + rate(d.flow.rate_up) + " ↓ " + rate(d.flow.rate_down)),
