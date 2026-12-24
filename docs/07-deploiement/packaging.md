@@ -979,9 +979,10 @@ résultat, raison), jamais déduit du [Journal](#journal).
   l'horloge est douteuse, le relevé n'est pas purgé selon l'âge ; la limite de
   taille reste appliquée.
 - Le relevé contient des identifiants abrégés de Nœuds et d'Utilisateurs, des
-  nombres et des erreurs ; ni clé, ni nom de fichier, ni contenu. Il ne quitte
-  pas le Nœud : il est servi par l'[API locale](#api-locale) seulement, hors
-  de l'administration à distance.
+  nombres et des erreurs ; ni clé, ni nom de fichier, ni contenu. Il n'est
+  jamais publié. L'écran est servi par l'[API locale](#api-locale) et, depuis
+  le 2026-12-24, par l'[administration à distance](appairage-admin.md#administration),
+  session authentifiée seulement, comme le Journal et le Monitoring.
 
 ## API locale {: #api-locale }
 
@@ -1042,7 +1043,7 @@ l'est.
 
 - **Activation** : section « 2FA du nœud », sur la page Sécurité (entre
   Accueil et Utilisateurs, depuis le 2026-12-24 ; auparavant sur l'accueil),
-  avec les clés de sécurité, et sur la page Administration à distance, dans les deux modes. « Afficher le QR code » demande
+  avec les clés de sécurité, et nulle part ailleurs, dans les deux modes. « Afficher le QR code » demande
   d'abord 4 mots de la phrase secrète du Nœud
   ([preuve de la phrase](../05-securite/incidents-compromissions.md#preuve-phrase),
   aussi avant « régénérer le 2FA »), puis montre

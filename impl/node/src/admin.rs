@@ -34,7 +34,6 @@ pub const LOCAL_ONLY: &[&str] = &[
     "show_totp",
     "regenerate_totp",
     "vault_plain",
-    "planification",
     "mfa_challenge",
     "key_challenge",
     s3m_protocol::phrase_proof::OPEN_ACTION,
@@ -44,8 +43,6 @@ pub const LOCAL_ONLY: &[&str] = &[
 /// Actions qui exigent un nouveau facteur (code 2FA ou clé de sécurité) par ce
 /// canal, session ouverte ou non ; le tableau de bord local ne le demande pas.
 pub const REMOTE_CODE: &[&str] = &["restart_node"];
-/// Écrans servis seulement par le tableau de bord local.
-const LOCAL_PAGES: &[&str] = &["planification"];
 
 /// Facteur obligatoire des actions de [`REMOTE_CODE`], dans l'état envoyé à
 /// distance : code (`code`), clé de sécurité (`key`), l'un ou l'autre.
@@ -447,9 +444,6 @@ impl Auth {
                             if let Some(o) = v.as_object_mut() {
                                 o.remove("carte");
                             }
-                        }
-                        if let Some(p) = v.get_mut("pages").and_then(serde_json::Value::as_array_mut) {
-                            p.retain(|p| !p["id"].as_str().is_some_and(|i| LOCAL_PAGES.contains(&i)));
                         }
                         if !setup {
                             add_remote_code(&mut v, self.current_secret().is_some(), self.keys().is_some());

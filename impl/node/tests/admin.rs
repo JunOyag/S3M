@@ -253,10 +253,10 @@ fn a_locked_node_only_accepts_its_passphrase_with_limited_tries() {
     assert!(matches!(r, AdminResponse::Error(_)));
 }
 
-/// L'historique des traitements ne quitte pas le Nœud
+/// L'écran Planification est servi à distance, session ouverte seulement
 /// (`deploiement.packaging#planification`).
 #[test]
-fn the_schedule_is_refused_remotely() {
+fn the_schedule_is_served_remotely_to_an_open_session_only() {
     let (node, client) = (PeerId::random(), PeerId::random());
     let f: SecretFn = Arc::new(|| Some([3u8; 20]));
     let mut auth = Auth::new(Mode::Node { secret: f, keys: None, unlock: None }, node);
@@ -267,15 +267,15 @@ fn the_schedule_is_refused_remotely() {
     let AdminResponse::Session { token, .. } = auth.handle(client, AdminRequest::Login { totp, assertion: None }, now, unix, &st, &act) else {
         panic!("session attendue")
     };
-    let AdminResponse::Error(e) = auth.handle(client, call(&token, "action", Some("planification")), now, unix, &st, &act) else {
-        panic!("refus attendu")
-    };
-    assert_eq!(e, "action réservée au tableau de bord local du Nœud");
+    let r = auth.handle(client, call(&token, "action", Some("planification")), now, unix, &st, &act);
+    assert!(matches!(r, AdminResponse::Result(_)), "{r:?}");
+    let r = auth.handle(client, call("00", "action", Some("planification")), now, unix, &st, &act);
+    assert!(matches!(r, AdminResponse::Error(_)), "sans session : {r:?}");
     let AdminResponse::Result(v) = auth.handle(client, call(&token, "status", None), now, unix, &st, &act) else {
         panic!("état attendu")
     };
     let ids: Vec<&str> = v["pages"].as_array().unwrap().iter().filter_map(|p| p["id"].as_str()).collect();
-    assert_eq!(ids, ["alertes", "journal"], "écran absent à distance");
+    assert_eq!(ids, ["alertes", "planification", "journal"]);
 }
 
 /// Redémarrage à distance (`deploiement.appairage-admin#administration`) :

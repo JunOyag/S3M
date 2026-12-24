@@ -227,7 +227,8 @@ async fn node_starts_serves_a_guarded_dashboard_and_persists_its_state() {
     let ids: Vec<&str> = pages.iter().take(3).map(|p| p["id"].as_str().unwrap()).collect();
     assert_eq!(ids, ["accueil", "securite", "utilisateurs"]);
     assert_eq!(pages[1]["sections"], serde_json::json!(["2FA du nœud", "clés de sécurité du nœud"]));
-    assert!(!pages[0]["sections"].to_string().contains("2FA du nœud"), "plus sur l'accueil");
+    let shown = pages.iter().filter(|p| p["sections"].as_array().unwrap().iter().any(|s| s == "2FA du nœud" || s == "clés de sécurité du nœud"));
+    assert_eq!(shown.count(), 1, "sur cette page seulement");
     // Réglages de `node.json` compris (ce test n'a pas de fichier source).
     {
         let cfg = serde_json::to_value(&shared.config).unwrap();

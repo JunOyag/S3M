@@ -310,7 +310,7 @@ entries:
       - schedule::the_store_check_follows_the_turns
       - daemon::the_schedule_answers_during_a_turn
       - daemon::the_schedule_page_is_expert_only
-      - admin::the_schedule_is_refused_remotely
+      - admin::the_schedule_is_served_remotely_to_an_open_session_only
       - clock_guard::a_jump_of_more_than_a_day_is_detected
       - identities::an_identity_can_be_unmounted_and_mounted_again
       - vault::a_passphrase_vault_locks_unlocks_rewrites_and_returns_to_plain

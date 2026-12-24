@@ -1133,7 +1133,7 @@ pub fn status(sh: &Shared, now: u64) -> Value {
         { "id": "reseau", "titre": "Connexion", "groupe": "Réseau", "expert": true,
           "sections": ["adresses et ports", "traversée de NAT", "annuaire (entrée Node)", "republication DHT"], "actions": [] },
         { "id": "distance", "titre": "Administration à distance", "groupe": "Système",
-          "sections": ["2FA du nœud", "clés de sécurité du nœud", "opérations critiques en attente", "administration à distance", "phrase secrète du Nœud"], "actions": [] },
+          "sections": ["opérations critiques en attente", "administration à distance", "phrase secrète du Nœud"], "actions": [] },
         { "id": "alertes", "titre": "Alertes", "groupe": "Système", "sections": ["alertes"], "actions": [] },
         { "id": "planification", "titre": "Planification", "groupe": "Système", "expert": true, "cadre": "planification.html", "sections": [], "actions": [] },
         { "id": "monitoring", "titre": "Monitoring", "groupe": "Système", "expert": true, "cadre": "monitoring.html", "sections": [], "actions": [] },
