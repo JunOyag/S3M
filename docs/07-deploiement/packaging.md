@@ -929,6 +929,10 @@ depuis le 2026-12-14). Sur le Connecteur (Mon Nœud), il n'existe qu'en
   - **tableau « Liens Connecteurs »** sous le schéma : une ligne par
     appareil, regroupée par Utilisateur (Pseudo / Empreinte, adresse IP /
     pays, latence, débit actuel, volumes montant et descendant sur 24 h).
+    L'Utilisateur est nommé `pseudo · empreinte`
+    ([pseudos](pseudos.md)) et l'appareil par son empreinte, celle de la
+    liste « Mes appareils » du Connecteur ; l'identifiant complet est dans
+    l'infobulle. Même règle pour le sélecteur et les cartes d'appareil.
 
 ### Planification : écran {: #planification }
 

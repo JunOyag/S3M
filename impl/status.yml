@@ -273,6 +273,7 @@ entries:
     status: in_progress
     owner: claude-code
     tests:
+      - usage::dashboard_names_users_and_devices_by_fingerprint
       - version::the_executable_gives_its_version_and_build_date
       - build_info::the_build_date_is_a_readable_utc_date
       - alerts::every_alert_is_sent_in_the_language_of_the_node

@@ -466,13 +466,15 @@ impl UsageBook {
                     let (ip, country) = view.device_ip.get(&(uk.to_string(), peer.clone())).cloned().unwrap_or_default();
                     json!({
                         "user": uk, "label": view.labels.get(uk).cloned().unwrap_or_default(),
-                        "peer": peer, "ip": ip, "country": country,
+                        "user_fingerprint": fp_of(uk), "peer": peer,
+                        "fingerprint": hex::decode(peer).map(|p| s3m_protocol::pseudo::fingerprint(&p)).unwrap_or_default(),
+                        "ip": ip, "country": country,
                         "latency_ms": d.latency.ms, "last_at": d.last_at, "flow": flow(&d.flow),
                     })
                 })
                 .collect()
         };
-        let users = self.users.keys().map(|k| json!({ "id": k, "label": view.labels.get(k).cloned().unwrap_or_default() })).collect::<Vec<_>>();
+        let users = self.users.keys().map(|k| json!({ "id": k, "label": view.labels.get(k).cloned().unwrap_or_default(), "fingerprint": fp_of(k) })).collect::<Vec<_>>();
         match user {
             Some(u) => {
                 let k = hx(u);
@@ -712,6 +714,32 @@ mod tests {
         assert!(rep.rescue[0].fetching);
         assert_eq!(rep.rescue[0].pending_blocks, 1);
         assert_eq!(rep.rescue[0].down_24h, BLOCK_BYTES);
+    }
+
+    /// `deploiement.packaging#flux` : Utilisateurs et appareils portent leur
+    /// empreinte, celle que l'Utilisateur lit dans « Mes appareils ».
+    #[test]
+    fn dashboard_names_users_and_devices_by_fingerprint() {
+        use s3m_protocol::pseudo::fingerprint;
+        let mut b = UsageBook::default();
+        b.device(&U, b"dev", 1_000, 1, 2);
+        let ctx = DashboardContext {
+            names: HashMap::new(),
+            labels: HashMap::from([(hx(&U), "Alice".to_string())]),
+            locate: &|_| String::new(),
+            device_ip: HashMap::new(),
+            quota_blocks: HashMap::new(),
+            undispersed: HashMap::new(),
+            migration: HashMap::new(),
+            users_room_blocks: 0,
+        };
+        for user in [None, Some(&U)] {
+            let v = b.dashboard(1_000, user, &ctx);
+            assert_eq!(v["users"][0]["fingerprint"], fingerprint(&U));
+            assert_eq!(v["devices"][0]["label"], "Alice");
+            assert_eq!(v["devices"][0]["user_fingerprint"], fingerprint(&U));
+            assert_eq!(v["devices"][0]["fingerprint"], fingerprint(b"dev"));
+        }
     }
 
     #[test]
