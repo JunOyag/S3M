@@ -34,6 +34,9 @@ sysinfo = { version = "0.40", default-features = false, features = ["system", "d
 [target.'cfg(windows)'.dependencies]
 windows = { version = "=0.62.2", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging"] }
 
+[target.'cfg(windows)'.build-dependencies]
+embed-resource = "=3.0.12"
+
 [dev-dependencies]
 s3m-protocol = { path = "../protocol", features = ["soft-authenticator"] }
 

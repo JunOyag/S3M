@@ -375,6 +375,29 @@ blocs, par exemple « 320 Mio (5 120 blocs) ».
   ne demande rien à installer. Sous Windows, l'assistant propose le mode
   dossier par défaut, même si WinFsp est installé (2026-11-23).
 
+### Version et date de build {: #version }
+
+Ajout du 2026-12-24. Chaque exécutable (`s3m-node`, `s3m-connector`,
+`S3m`) porte son numéro de version (celui du paquet Cargo) et la date de sa
+compilation, en UTC à la minute.
+
+- **Date** : celle de la dernière compilation où les sources ont changé ;
+  relancer la compilation sans changement la garde. `SOURCE_DATE_EPOCH`
+  (secondes depuis 1970) l'impose, pour une compilation reproductible.
+- **Console** : première ligne au démarrage de `s3m-node` et de
+  `s3m-connector`, par exemple `s3m-node 0.1.0 (build 2026-12-24 15:30 UTC)`.
+  Avec `--version` ou `-V`, ils n'affichent que cette ligne et s'arrêtent.
+- **Journal** : version notée à chaque démarrage (Nœud et `S3m`).
+- **Windows** : propriétés du fichier, onglet Détails (version du fichier,
+  version du produit avec la date).
+- **Tableaux de bord** : en bas du menu, sur chaque écran et dans les deux
+  modes, « S3m 0.1.0 · 24/12/2026 » (heure locale au survol) ; en détail
+  dans Système > Diagnostic (Nœud) et Système > État de santé
+  (Connecteur), section « Processus », avec la date de démarrage. Le
+  tableau de bord d'un Nœud administré à distance montre la version de ce
+  Nœud. La date de build n'est donnée qu'à une session ouverte ; sur le
+  réseau, un Nœud n'annonce que son numéro de version, comme avant.
+
 ### Application de la barre des tâches (Connecteur, Windows) {: #barre-des-taches }
 
 Ajout du 2026-11-20. Le Connecteur s'utilise comme les applications de
@@ -778,6 +801,10 @@ rangement ; supprimer une identité archivée la retire du coffre. Limite :
 le coffre protège contre la lecture du disque, pas contre un programme
 malveillant qui s'exécute sous le compte de l'utilisateur.
 
+Sur le Nœud, ce rangement se règle dans la section « Phrase secrète du
+Nœud » de la page Sécurité (depuis le 2026-12-24 ; auparavant sur
+« Administration à distance »).
+
 ### Accès web {: #acces-web }
 
 Ajout du 2026-12-10. Accès aux fichiers « Web » : ni lecteur ni dossier
@@ -1043,7 +1070,9 @@ l'est.
 
 - **Activation** : section « 2FA du nœud », sur la page Sécurité (entre
   Accueil et Utilisateurs, depuis le 2026-12-24 ; auparavant sur l'accueil),
-  avec les clés de sécurité, et nulle part ailleurs, dans les deux modes. « Afficher le QR code » demande
+  avec les clés de sécurité, la [phrase secrète du Nœud](#coffre-local) et
+  les opérations critiques en attente, et nulle part ailleurs (les
+  opérations en attente restent aussi sur l'accueil), dans les deux modes. « Afficher le QR code » demande
   d'abord 4 mots de la phrase secrète du Nœud
   ([preuve de la phrase](../05-securite/incidents-compromissions.md#preuve-phrase),
   aussi avant « régénérer le 2FA »), puis montre

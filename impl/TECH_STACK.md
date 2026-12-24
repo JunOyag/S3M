@@ -109,7 +109,8 @@ Versions relevées le 2026-12-16 dans les `Cargo.toml` (contrainte) et les
 | Clés de sécurité ([`securite.mfa`](../docs/05-securite/mfa.md)) | signatures ES256, EdDSA et RS256 vérifiées par `ring` 0.17 ; lecture CBOR par `ciborium` 0.2 (feature `webauthn` de `impl/protocol`). Seuls les contrôles de champs sont écrits ici ; pas de `webauthn-rs`, qui exige OpenSSL |
 | Mesures de la machine ([`deploiement.monitoring`](../docs/07-deploiement/monitoring.md)) | `sysinfo` 0.40 : processeur, mémoire, disques (débits compris), réseau et capteurs, sans droit d'administrateur ; la température manque sous Windows |
 | Fichiers creux (Nœud) | `libc` (`fallocate`) |
-| Application de barre des tâches (Connecteur, feature `tray`) | `tray-icon` 0.26.1, `tao` 0.37.3, `winreg`, `tauri-winrt-notification`, `embed-resource` |
+| Application de barre des tâches (Connecteur, feature `tray`) | `tray-icon` 0.26.1, `tao` 0.37.3, `winreg`, `tauri-winrt-notification` |
+| Version, date de build et icône dans les exécutables Windows (compilation) | `embed-resource` =3.0.12 |
 | Coffre des phrases (feature `vault` de `impl/protocol`) | `argon2` 0.5.3, `chacha20poly1305`, `keyring` 3.6.3, `zeroize` |
 | Lecteur monté (Connecteur) | `winfsp` =0.13.2 (feature `mount`) ; dossier synchronisé Cloud Files par `windows` 0.61 / 0.62 (feature `folder`) ; FUSE (`fuser`) pas encore commencé. Crate WinFsp tranchée à l'implémentation (ancienne mention « à trancher ») |
 | API locale HTTP / WebSocket | `axum` 0.7.9 (feature `ws`), Nœud et Connecteur ; tranché à l'implémentation (ancienne mention « à trancher ») ; contraintes : bouclage seulement (`127.0.0.1` et `::1`, servi sous `localhost`), contrôle `Origin`/`Host`, voir [`deploiement.packaging`](../docs/07-deploiement/packaging.md#api-locale) |

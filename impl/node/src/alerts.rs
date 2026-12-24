@@ -129,10 +129,14 @@ fn reach(host: &str, port: u16) -> Result<(), String> {
     let limit = std::time::Duration::from_secs(SMTP_CONNECT_S);
     let (tx, rx) = std::sync::mpsc::channel();
     let name = host.to_string();
+    let resolved = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let done = resolved.clone();
     std::thread::spawn(move || {
         let addrs: Vec<_> = (name.as_str(), port).to_socket_addrs().map(|a| a.collect()).unwrap_or_default();
         if addrs.is_empty() {
             let _ = tx.send(None);
+        } else {
+            done.store(true, std::sync::atomic::Ordering::Relaxed);
         }
         for a in addrs {
             let tx = tx.clone();
@@ -149,6 +153,11 @@ fn reach(host: &str, port: u16) -> Result<(), String> {
             Err(format!("{host} ne répond pas sur le port {port} : le serveur de Gmail est smtp.gmail.com:587"))
         }
         Ok(None) => Err(format!("serveur {host} introuvable : vérifiez son nom")),
+        // Nom toujours pas résolu au bout du délai (DNS lent) : le port n'a
+        // pas été essayé.
+        Err(_) if !resolved.load(std::sync::atomic::Ordering::Relaxed) => {
+            Err(format!("serveur {host} introuvable : vérifiez son nom"))
+        }
         Err(_) => Err(format!("{host} ne répond pas sur le port {port} : vérifiez le serveur SMTP")),
     }
 }

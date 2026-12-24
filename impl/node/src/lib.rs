@@ -5,6 +5,9 @@
 //! append-only mutation log is compacted into a SQLite snapshot at the same
 //! thresholds used by the NodeManifest mutation cycle.
 
+/// Version et date de compilation (`deploiement.packaging#version`).
+pub const BUILD: s3m_protocol::build_info::BuildInfo = s3m_protocol::build_info!();
+
 pub mod admin;
 pub mod node2fa;
 pub mod alerts;

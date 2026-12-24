@@ -146,6 +146,12 @@ async fn stop_signal() {
 #[tokio::main]
 async fn main() {
     let mut args: Vec<String> = std::env::args().skip(1).collect();
+    // Version (`deploiement.packaging#version`) : première ligne, ou seule
+    // avec `--version`.
+    println!("s3m-connector {}", s3m_connector::BUILD);
+    if args.iter().any(|a| a == "--version" || a == "-V") {
+        return;
+    }
     // Langue de la console (`deploiement.packaging#langue-console`) :
     // `--lang <fr|en|ko>`, anglais par défaut.
     match s3m_protocol::i18n::take_lang_arg(&mut args) {

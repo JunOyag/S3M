@@ -419,6 +419,14 @@ Chaque ligne en rouge dit quoi faire. Ici « Réseau » est rouge, car la démo 
 
 ---
 
+### A.1 Sécurité : phrase secrète du Nœud
+
+![Rangement de la phrase : coffre du système ou phrase de passe](assets/noeud-securite-phrase.png)
+
+Le choix : **redémarrer seul** (coffre du système) ou **résister au vol de la machine** (phrase de passe, 8 caractères au moins). Avec une phrase de passe, le Nœud attend d'être déverrouillé après chaque coupure.
+
+---
+
 ### A.2 Utilisateurs
 
 ![Utilisateurs rattachés, rattachement automatique, historique](assets/noeud-expert-utilisateurs.png)
@@ -700,14 +708,6 @@ Lecture seule. Surveillez **Identité peut-être dupliquée** : jamais deux Nœu
 
 ---
 
-### A.12 Phrase secrète du Nœud
-
-![Rangement de la phrase : coffre du système ou phrase de passe](assets/noeud-expert-distance-phrase.png)
-
-Le choix : **redémarrer seul** (coffre du système) ou **résister au vol de la machine** (phrase de passe, 8 caractères au moins). Avec une phrase de passe, le Nœud attend d'être déverrouillé après chaque coupure.
-
----
-
 ### A.13 Alertes
 
 ![Canaux d'alerte : fenêtre, webhook, SMTP](assets/noeud-expert-alertes.png)
@@ -770,9 +770,9 @@ Toujours en anglais, dans toutes les langues de l'interface.
 
 ### A.17 Diagnostic
 
-![Fichier de configuration, redémarrage en attente, migration](assets/noeud-expert-diagnostic.png)
+![Version, date de build, fichier de configuration, migration](assets/noeud-expert-diagnostic.png)
 
-Lecture seule. Deux réflexes : où est `node.json`, et un réglage attend-il un redémarrage ?
+Lecture seule. Trois réflexes : quelle version tourne (rappelée en bas du menu), où est `node.json`, et un réglage attend-il un redémarrage ?
 
 ---
 

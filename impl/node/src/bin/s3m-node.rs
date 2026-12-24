@@ -408,6 +408,12 @@ fn reconcile(root: &Path) -> Result<(), Box<dyn std::error::Error>> {
 #[tokio::main]
 async fn main() {
     let mut args: Vec<String> = std::env::args().skip(1).collect();
+    // Version (`deploiement.packaging#version`) : première ligne, ou seule
+    // avec `--version`.
+    println!("s3m-node {}", s3m_node::BUILD);
+    if args.iter().any(|a| a == "--version" || a == "-V") {
+        return;
+    }
     // Langue de la sortie console (`deploiement.packaging#langue-console`) :
     // anglais par défaut.
     match s3m_protocol::i18n::take_lang_arg(&mut args) {

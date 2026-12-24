@@ -223,11 +223,16 @@ async fn node_starts_serves_a_guarded_dashboard_and_persists_its_state() {
     let tabs = |g: &str| -> Vec<&str> { pages.iter().filter(|p| p["groupe"] == g).map(|p| p["titre"].as_str().unwrap()).collect() };
     assert_eq!(tabs("Stockage"), ["Disques", "Espace de secours", "Protection"]);
     assert_eq!(tabs("Réseau"), ["Partenaires", "Flux et espace", "Carte du monde", "Géolocalisation", "Connexion"]);
+    // Version et date de build : bas du menu et écran Diagnostic
+    // (`deploiement.packaging#version`).
+    assert_eq!(body["logiciel"], serde_json::json!({ "version": s3m_node::BUILD.version, "date de build": s3m_node::BUILD.unix }));
+    assert_eq!(body["processus"]["date de build"], s3m_node::BUILD.unix);
+    assert!(pages.last().unwrap()["sections"].to_string().contains("processus"));
     // Page « Sécurité », entre l'accueil et les utilisateurs.
     let ids: Vec<&str> = pages.iter().take(3).map(|p| p["id"].as_str().unwrap()).collect();
     assert_eq!(ids, ["accueil", "securite", "utilisateurs"]);
-    assert_eq!(pages[1]["sections"], serde_json::json!(["2FA du nœud", "clés de sécurité du nœud"]));
-    let shown = pages.iter().filter(|p| p["sections"].as_array().unwrap().iter().any(|s| s == "2FA du nœud" || s == "clés de sécurité du nœud"));
+    assert_eq!(pages[1]["sections"], serde_json::json!(["opérations critiques en attente", "2FA du nœud", "clés de sécurité du nœud", "phrase secrète du Nœud"]));
+    let shown = pages.iter().filter(|p| p["sections"].as_array().unwrap().iter().any(|s| s == "2FA du nœud" || s == "clés de sécurité du nœud" || s == "phrase secrète du Nœud"));
     assert_eq!(shown.count(), 1, "sur cette page seulement");
     // Réglages de `node.json` compris (ce test n'a pas de fichier source).
     {

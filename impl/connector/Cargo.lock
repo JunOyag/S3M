@@ -4275,6 +4275,7 @@ dependencies = [
  "axum",
  "bip39",
  "ed25519-dalek",
+ "embed-resource",
  "flatbuffers",
  "flate2",
  "futures",

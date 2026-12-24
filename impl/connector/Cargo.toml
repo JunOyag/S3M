@@ -38,7 +38,7 @@ windows = { version = "=0.62.2", optional = true, features = ["Win32_Foundation"
 
 [target.'cfg(windows)'.build-dependencies]
 winfsp = { version = "=0.13.2", optional = true, default-features = false, features = ["delayload"] }
-embed-resource = { version = "=3.0.12", optional = true }
+embed-resource = "=3.0.12"
 
 [dev-dependencies]
 s3m-node = { path = "../node" }
@@ -52,7 +52,7 @@ mount = ["dep:winfsp", "dep:widestring"]
 # Mode dossier Windows (Cloud Files), sans WinFsp ni droit d'administration.
 folder = ["dep:windows"]
 # Application de la barre des tâches S3m.exe (Windows).
-tray = ["mount", "folder", "dep:tray-icon", "dep:tao", "dep:winreg", "dep:tauri-winrt-notification", "dep:embed-resource"]
+tray = ["mount", "folder", "dep:tray-icon", "dep:tao", "dep:winreg", "dep:tauri-winrt-notification"]
 
 [[bin]]
 name = "S3m"

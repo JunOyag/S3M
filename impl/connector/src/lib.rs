@@ -3,6 +3,9 @@
 //!
 //! Un module = un id `component: connector` de `impl/layers.yml`.
 
+/// Version et date de compilation (`deploiement.packaging#version`).
+pub const BUILD: s3m_protocol::build_info::BuildInfo = s3m_protocol::build_info!();
+
 pub mod access;
 pub mod app_lang;
 pub mod audit;
