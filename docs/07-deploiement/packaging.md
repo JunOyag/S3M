@@ -122,7 +122,10 @@ canaux de l'écran « Alertes » (Système) : fenêtre sur le bureau
 de la machine du Nœud (Windows, activée par défaut), appel HTTP POST
 `{"node", "alert", "detail"}` (webhook), courriel (serveur SMTP, STARTTLS
 ou TLS, destinataires séparés par des virgules). Un envoi en échec est
-noté au journal ; « Envoyer une alerte d'essai » vérifie les canaux.
+noté au journal ; « Envoyer une alerte d'essai » vérifie les canaux. Un
+serveur de courriel muet est abandonné après 8 s, et le message dit quoi
+corriger : serveur introuvable ou muet, utilisateur ou mot de passe refusé
+(Gmail : mot de passe d'application) (2026-12-24).
 Dans la fenêtre et le courriel, titre et texte, alerte d'essai comprise, sont
 dans la langue du Nœud ([`--lang`](#langue-console), anglais par défaut), et
 non dans celle choisie dans un navigateur. Le JSON du webhook est

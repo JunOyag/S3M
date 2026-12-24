@@ -392,7 +392,7 @@ pub const FIELDS: &[Field] = &[
         "alerts.smtp_server",
         Kind::Text,
         true,
-        "Envoi des alertes par courriel : STARTTLS sur 587, TLS sur 465 ; vide : aucun courriel.",
+        "Envoi des alertes par courriel : STARTTLS sur 587, TLS sur 465 ; vide : aucun courriel. Gmail : smtp.gmail.com:587.",
     ),
     f(
         "Alertes",
@@ -408,7 +408,7 @@ pub const FIELDS: &[Field] = &[
         "alerts.smtp_password",
         Kind::Secret,
         true,
-        "Chiffré sur le disque et dans l'annuaire, mais lisible par qui possède la phrase du Nœud : utilisez un mot de passe d'application dédié aux alertes, facile à révoquer.",
+        "Chiffré sur le disque et dans l'annuaire, mais lisible par qui possède la phrase du Nœud : utilisez un mot de passe d'application dédié aux alertes, facile à révoquer (obligatoire avec Gmail).",
     ),
     f(
         "Alertes",

@@ -718,7 +718,7 @@ Trois canaux cumulables. Un tableau de bord que personne ne regarde ne prévient
 |---|---|---|
 | Fenêtre sur cette machine | oui | Windows seulement. Inutile sur un serveur sans écran. |
 | Webhook | vide | POST JSON `{node, alert, detail}`, toujours en anglais. À relier à une passerelle de notification. |
-| Serveur, utilisateur, mot de passe SMTP | vide | Chiffrés sur le disque et dans l'annuaire, mais lisibles par qui détient les 24 mots du Nœud : créez un mot de passe d'application dédié. |
+| Serveur, utilisateur, mot de passe SMTP | vide | Chiffrés sur le disque et dans l'annuaire, mais lisibles par qui détient les 24 mots du Nœud : créez un mot de passe d'application dédié. Gmail l'exige : `smtp.gmail.com:587`. |
 | Destinataires | vide | Séparés par des virgules. |
 | Envoyer une alerte d'essai | action | À lancer après chaque changement. Un échec est écrit au journal. |
 

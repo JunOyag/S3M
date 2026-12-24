@@ -103,6 +103,44 @@ fn every_alert_is_sent_in_the_language_of_the_node() {
 }
 
 #[test]
+fn mail_failures_say_what_to_fix() {
+    use s3m_protocol::i18n::{french_leftovers, localize, Lang};
+    let send = |server: &str| {
+        let cfg = AlertConfig {
+            popup: false,
+            smtp_server: Some(server.into()),
+            email_to: Some("a@exemple.fr".into()),
+            smtp_user: Some("moi@exemple.fr".into()),
+            ..Default::default()
+        };
+        let t = std::time::Instant::now();
+        let e = dispatch(&cfg, "n", "t", "x").remove(0);
+        assert!(t.elapsed().as_secs() < 12, "{server} : trop long");
+        e
+    };
+    let closed = send("127.0.0.1:1");
+    assert!(closed.contains("127.0.0.1 ne répond pas sur le port 1 :"), "{closed}");
+    let unknown = send("smtp.exemple.invalid:587");
+    assert!(unknown.contains("introuvable"), "{unknown}");
+    // Port 1 : aucune réponse, avec ou sans accès à Internet.
+    let google = send("smtp.google.com:1");
+    assert!(google.contains("smtp.gmail.com:587"), "{google}");
+    let gmail = mail_refusal("smtp.gmail.com", Some(535), "brut".into());
+    assert!(gmail.contains("mot de passe d'application"), "{gmail}");
+    let other = mail_refusal("smtp.exemple.fr", Some(535), "brut".into());
+    assert!(other.contains("smtp.exemple.fr refuse"), "{other}");
+    assert_eq!(mail_refusal("smtp.gmail.com", Some(550), "brut".into()), "brut");
+    for m in [closed, unknown, google, format!("courriel : {gmail}"), format!("courriel : {other}")] {
+        for lang in [Lang::En, Lang::Ko] {
+            let t = localize(&m, lang);
+            assert!(!t.contains("courriel") && !t.contains("ne répond") && !t.contains("refuse ") && !t.contains("introuvable"), "{t}");
+        }
+        let v = serde_json::json!({ "e": s3m_protocol::i18n::keyed(&m) });
+        assert!(french_leftovers(&v).is_empty(), "{v}");
+    }
+}
+
+#[test]
 fn a_bad_smtp_configuration_is_reported() {
     let cfg = AlertConfig {
         popup: false,

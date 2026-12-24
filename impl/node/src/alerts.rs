@@ -115,6 +115,55 @@ pub fn dispatch(cfg: &AlertConfig, node: &str, title: &str, text: &str) -> Vec<S
     errors
 }
 
+/// Attente maximale de la connexion au serveur de courriel, toutes adresses
+/// confondues (un mauvais nom de serveur ne répond souvent jamais).
+const SMTP_CONNECT_S: u64 = 8;
+
+/// Serveurs saisis par erreur pour Gmail.
+const NOT_GMAIL: [&str; 4] = ["smtp.google.com", "google.com", "gmail.com", "mail.google.com"];
+
+/// Le serveur accepte-t-il une connexion ? Adresses (IPv6, IPv4) essayées
+/// ensemble : une seule muette ne consomme pas toute l'attente.
+fn reach(host: &str, port: u16) -> Result<(), String> {
+    use std::net::{TcpStream, ToSocketAddrs};
+    let limit = std::time::Duration::from_secs(SMTP_CONNECT_S);
+    let (tx, rx) = std::sync::mpsc::channel();
+    let name = host.to_string();
+    std::thread::spawn(move || {
+        let addrs: Vec<_> = (name.as_str(), port).to_socket_addrs().map(|a| a.collect()).unwrap_or_default();
+        if addrs.is_empty() {
+            let _ = tx.send(None);
+        }
+        for a in addrs {
+            let tx = tx.clone();
+            std::thread::spawn(move || {
+                if TcpStream::connect_timeout(&a, limit).is_ok() {
+                    let _ = tx.send(Some(()));
+                }
+            });
+        }
+    });
+    match rx.recv_timeout(limit) {
+        Ok(Some(())) => Ok(()),
+        _ if NOT_GMAIL.contains(&host.to_lowercase().as_str()) => {
+            Err(format!("{host} ne répond pas sur le port {port} : le serveur de Gmail est smtp.gmail.com:587"))
+        }
+        Ok(None) => Err(format!("serveur {host} introuvable : vérifiez son nom")),
+        Err(_) => Err(format!("{host} ne répond pas sur le port {port} : vérifiez le serveur SMTP")),
+    }
+}
+
+/// Refus du serveur (`code` SMTP) expliqué ; `raw` sinon.
+pub fn mail_refusal(host: &str, code: Option<u16>, raw: String) -> String {
+    match code {
+        Some(534 | 535) if host.eq_ignore_ascii_case("smtp.gmail.com") => {
+            "Gmail refuse ce mot de passe : créez un mot de passe d'application (myaccount.google.com/apppasswords) et saisissez-le à la place de celui du compte".into()
+        }
+        Some(534 | 535) => format!("{host} refuse l'utilisateur ou le mot de passe SMTP"),
+        _ => raw,
+    }
+}
+
 fn send_mail(cfg: &AlertConfig, server: &str, to: &str, subject: &str, text: &str) -> Result<(), String> {
     use lettre::transport::smtp::authentication::Credentials;
     use lettre::{Message, SmtpTransport, Transport};
@@ -135,6 +184,7 @@ fn send_mail(cfg: &AlertConfig, server: &str, to: &str, subject: &str, text: &st
         m = m.to(t.parse().map_err(|e| format!("destinataire {t} : {e}"))?);
     }
     let email = m.body(text.to_string()).map_err(|e| e.to_string())?;
+    reach(host, port)?;
     let builder = if port == 465 {
         SmtpTransport::relay(host)
     } else {
@@ -147,7 +197,11 @@ fn send_mail(cfg: &AlertConfig, server: &str, to: &str, subject: &str, text: &st
         (Some(u), Some(p)) if !u.is_empty() => builder.credentials(Credentials::new(u.clone(), p.clone())),
         _ => builder,
     };
-    builder.build().send(&email).map(|_| ()).map_err(|e| e.to_string())
+    builder
+        .build()
+        .send(&email)
+        .map(|_| ())
+        .map_err(|e| mail_refusal(host, e.status().map(u16::from), e.to_string()))
 }
 
 /// Fenêtre d'alerte non bloquante sur le bureau (Windows).
