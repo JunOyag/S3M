@@ -35,6 +35,18 @@ if (-not (Test-Path (Join-Path $env:LIBCLANG_PATH 'libclang.dll'))) {
 $winfsp = Join-Path ${env:ProgramFiles(x86)} 'WinFsp\bin\winfsp-x64.dll'
 if (-not (Test-Path $winfsp)) { Write-Warning "WinFsp absent sur cette machine de compilation : les tests du lecteur sont ignores ; S3m utilisera le mode dossier la ou WinFsp manque." }
 
+# Chemins de cette machine masques dans les binaires (messages de panique) :
+# sans cela, le nom du compte Windows y figure. La derniere regle applicable
+# l'emporte : de la plus generale a la plus precise.
+$cargoHome = if ($env:CARGO_HOME) { $env:CARGO_HOME } else { Join-Path $env:USERPROFILE '.cargo' }
+$flags = @()
+if ($env:CARGO_ENCODED_RUSTFLAGS) { $flags += $env:CARGO_ENCODED_RUSTFLAGS -split [char]0x1f }
+elseif ($env:RUSTFLAGS) { $flags += $env:RUSTFLAGS -split ' ' | Where-Object { $_ } }
+$flags += "--remap-path-prefix=$env:USERPROFILE=/home"
+$flags += "--remap-path-prefix=$(Split-Path -Parent $here)=/s3m"
+$flags += "--remap-path-prefix=$cargoHome=/cargo"
+$env:CARGO_ENCODED_RUSTFLAGS = $flags -join [char]0x1f
+
 function Build-Bin([string]$crate, [string]$features, [string]$bin) {
     Write-Host "== $bin ($features)"
     Push-Location (Join-Path $here $crate)
@@ -64,6 +76,20 @@ $meta = (cargo metadata --format-version 1 --manifest-path (Join-Path $here 'con
 if ($meta -notmatch '"manifest_path":"([^"]*[\\/]chiavdf-[^"\\/]*)[\\/]+Cargo\.toml"') { throw 'chiavdf introuvable dans les dependances' }
 $mpir = Join-Path ($Matches[1] -replace '\\\\', '\') 'mpir_gc_x64'
 Copy-Item (Join-Path $mpir '*.dll') $dist
+
+# Aucun binaire distribue ne doit contenir le nom du compte Windows (ASCII ou UTF-16).
+$latin1 = [Text.Encoding]::GetEncoding(28591)
+$names = @($env:USERNAME, (Split-Path -Leaf $env:USERPROFILE)) | Where-Object { $_ } | Select-Object -Unique
+foreach ($f in Get-ChildItem $dist -File) {
+    $text = $latin1.GetString([IO.File]::ReadAllBytes($f.FullName))
+    foreach ($n in $names) {
+        foreach ($enc in [Text.Encoding]::UTF8, [Text.Encoding]::Unicode) {
+            if ($text.IndexOf($latin1.GetString($enc.GetBytes($n)), [StringComparison]::OrdinalIgnoreCase) -ge 0) {
+                throw "$($f.Name) contient le nom du compte Windows : ne pas distribuer."
+            }
+        }
+    }
+}
 
 Write-Host ""
 Write-Host "Executables et DLL dans $dist :"
