@@ -1475,7 +1475,10 @@ function render(value, key) {
         cols.forEach((c) => {
           const text = fmt(c, o[c]);
           // Valeur longue (chemin, identifiant) : largeur minimale lisible.
-          const td = el("td", undefined, text.length > 40 ? "long" : text.length <= 16 ? "short" : undefined);
+          // Mesurée sur le texte affiché : les moteurs envoient une clé
+          // (`⟦wait.step⟧`), souvent bien plus courte que sa phrase.
+          const size = (window.s3mT ? window.s3mT(text) : text).length;
+          const td = el("td", undefined, size > 40 ? "long" : size <= 16 ? "short" : undefined);
           // Badge ou code à copier : rendu riche ; sinon texte.
           const v = o[c];
           if ((v !== null && typeof v === "object" && "_badge" in v) || copyable(c, v)) td.appendChild(valueNode(v, c));
