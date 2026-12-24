@@ -23,6 +23,8 @@ use s3m_core::symmetric_suite::hash_sha256;
 use s3m_protocol::dht::verify_migration_pointer;
 use s3m_protocol::exchange::*;
 use s3m_protocol::fb::dht as fbd;
+use s3m_protocol::mfa::{self, MfaOperation};
+use s3m_protocol::webauthn;
 use std::net::IpAddr;
 use tokio::sync::{mpsc, oneshot};
 
@@ -292,6 +294,8 @@ pub struct NodeService {
     /// protégées refusées (`deploiement.configuration-noeud#disque`).
     pub twofa_unknown: std::collections::HashSet<Id>,
     pub pending_ops: HashMap<Id, Vec<crate::user2fa::Pending>>,
+    /// Défis des clés de sécurité en cours (`securite.mfa#verification`).
+    pub mfa_challenges: crate::mfa::Challenges,
     /// Appareils (`PeerId` du Connecteur) déjà vus par Utilisateur, avec
     /// leur première connexion : un nouveau est signalé aux autres (U4).
     pub devices: HashMap<Id, Vec<(String, u64)>>,
@@ -396,6 +400,10 @@ fn store_refusal(e: StoreError) -> Refusal {
     }
 }
 
+fn mfa_scope(from: &[u8], user: &Id, op: MfaOperation, binding: [u8; 32]) -> crate::mfa::Scope {
+    crate::mfa::Scope { peer: from.to_vec(), user: user.to_vec(), operation: op.name().into(), binding, context: Vec::new() }
+}
+
 fn id32(v: &[u8]) -> Result<Id, Refusal> {
     v.try_into().map_err(|_| Refusal::Malformed)
 }
@@ -435,6 +443,7 @@ impl NodeService {
             revoked_users: Default::default(),
             renamed_users: Vec::new(),
             twofa: Default::default(),
+            mfa_challenges: Default::default(),
             twofa_unknown: Default::default(),
             pending_ops: Default::default(),
             devices: Default::default(),
@@ -1035,7 +1044,7 @@ impl NodeService {
                 new_user_id,
                 new_salt,
                 code,
-                assertion: _,
+                assertion,
             } => {
                 let old = self.user(cred, from, local)?;
                 let new = id32(&new_user_id)?;
@@ -1046,11 +1055,9 @@ impl NodeService {
                 {
                     return Err(Refusal::Unauthorized);
                 }
-                if self.twofa_unknown.contains(&old) {
-                    return Err(Refusal::Unauthorized);
-                }
-                // 2FA : code exigé ; sans 2FA : différé et annulable.
-                match self.twofa.get_mut(&old).map(|t| t.verify(&code, now)) {
+                // MFA : un facteur exigé ; sans MFA : différé et annulable.
+                let params = [&new[..], &new_salt[..]].concat();
+                match self.mfa_check(&old, from, MfaOperation::Rotate, &params, &code, assertion.as_ref(), now) {
                     Some(Ok(())) => {
                         self.rotate_user(old, new, new_salt, now);
                         Ok(Response::Ack { freed: 0 })
@@ -1064,42 +1071,97 @@ impl NodeService {
                     )),
                 }
             }
-            Body::Set2fa { secret, code, recovery, current, assertion: _ } => {
+            Body::Set2fa { secret, code, recovery, current, assertion } => {
                 let u = self.user(cred, from, local)?;
                 if secret.len() < 16 || recovery.len() % 32 != 0 || recovery.len() > 32 * crate::user2fa::MAX_RECOVERY {
                     return Err(Refusal::Malformed);
                 }
-                if self.twofa_unknown.contains(&u) {
-                    return Err(Refusal::Unauthorized);
-                }
-                if let Some(t) = self.twofa.get_mut(&u) {
-                    t.verify(&current, now)?;
+                if let Some(r) = self.mfa_check(&u, from, MfaOperation::SetTotp, &secret, &current, assertion.as_ref(), now) {
+                    r?;
                 }
                 // Le premier code prouve que l'application est configurée.
                 let step = crate::user2fa::totp_step(&secret, &code, 0, now).ok_or(Refusal::Unauthorized)?;
-                self.twofa.insert(u, crate::user2fa::TwoFa {
-                    secret: hex::encode(&secret),
-                    recovery: recovery.chunks(32).map(hex::encode).collect(),
-                    last_step: step,
-                    ..Default::default()
-                });
+                let t = self.twofa.entry(u).or_default();
+                t.secret = hex::encode(&secret);
+                t.last_step = step;
+                t.unlock();
+                t.replace_recovery(&recovery);
                 Ok(Response::Ack { freed: 0 })
             }
-            Body::Remove2fa { code, assertion: _, totp_only: _ } => {
+            Body::Remove2fa { code, assertion, totp_only } => {
                 let u = self.user(cred, from, local)?;
                 let unknown = self.twofa_unknown.contains(&u);
                 if !unknown && !self.twofa.contains_key(&u) {
                     return Ok(Response::Ack { freed: 0 });
                 }
-                if code.is_empty() {
+                if code.is_empty() && assertion.is_none() && !totp_only {
                     return Ok(self.defer(u, crate::user2fa::PendingKind::Remove2fa, crate::user2fa::REMOVE_DEFER_S, now));
                 }
-                self.twofa.get_mut(&u).ok_or(Refusal::Unauthorized)?.verify(&code, now)?;
-                self.twofa.remove(&u);
+                self.mfa_check(&u, from, MfaOperation::RemoveMfa, &[u8::from(totp_only)], &code, assertion.as_ref(), now)
+                    .ok_or(Refusal::Unauthorized)??;
+                match self.twofa.get_mut(&u) {
+                    Some(t) if totp_only => {
+                        // Dernier facteur : c'est le MFA entier qu'il faut retirer.
+                        if t.keys.is_empty() {
+                            return Err(Refusal::Malformed);
+                        }
+                        t.secret.clear();
+                        t.last_step = 0;
+                    }
+                    _ => {
+                        self.twofa.remove(&u);
+                    }
+                }
                 Ok(Response::Ack { freed: 0 })
             }
-            Body::GetMfaChallenge { .. } | Body::AddSecurityKey { .. } | Body::RemoveSecurityKey { .. } => {
-                Err(Refusal::Malformed)
+            Body::GetMfaChallenge { operation, binding } => {
+                let u = self.user(cred, from, local)?;
+                let scope = mfa_scope(from, &u, operation, binding);
+                let (nonce, expires_at) = self.mfa_challenges.issue(scope, now).map_err(|_| Refusal::Maintenance)?;
+                Ok(Response::MfaChallenge { nonce: nonce.to_vec(), expires_at })
+            }
+            Body::AddSecurityKey { nonce, attestation_object, client_data_json, name, recovery, code, assertion } => {
+                let u = self.user(cred, from, local)?;
+                if recovery.len() % 32 != 0 || recovery.len() > 32 * crate::user2fa::MAX_RECOVERY {
+                    return Err(Refusal::Malformed);
+                }
+                // La clé d'abord, sans rien changer : une réponse illisible ne
+                // consomme pas un code de secours.
+                let params = name.as_bytes();
+                let node = self.node_id();
+                let scope = mfa_scope(from, &u, MfaOperation::AddKey, mfa::binding(params));
+                let challenge = self.mfa_challenges.take(&node, &scope, &nonce, now).map_err(|_| Refusal::Unauthorized)?;
+                let mut key = webauthn::register(&attestation_object, &client_data_json, &challenge, webauthn::Port::Any)
+                    .map_err(|_| Refusal::Malformed)?;
+                if let Some(r) = self.mfa_check(&u, from, MfaOperation::AddKey, params, &code, assertion.as_ref(), now) {
+                    r?;
+                }
+                let t = self.twofa.get(&u);
+                let known = t.is_some_and(|t| t.keys.iter().any(|k| k.credential_id == key.credential_id));
+                if known || t.is_some_and(|t| t.keys.len() >= mfa::MAX_KEYS) {
+                    return Err(Refusal::QuotaExceeded);
+                }
+                key.name = s3m_protocol::pseudo::sanitize(&name);
+                key.added_at = now;
+                let t = self.twofa.entry(u).or_default();
+                t.keys.push(key);
+                t.replace_recovery(&recovery);
+                Ok(Response::Ack { freed: 0 })
+            }
+            Body::RemoveSecurityKey { credential_id, code, assertion } => {
+                let u = self.user(cred, from, local)?;
+                if !self.twofa.get(&u).is_some_and(|t| t.keys.iter().any(|k| k.credential_id == credential_id)) {
+                    return Err(Refusal::NotFound);
+                }
+                self.mfa_check(&u, from, MfaOperation::RemoveKey, &credential_id, &code, assertion.as_ref(), now)
+                    .ok_or(Refusal::Unauthorized)??;
+                if let Some(t) = self.twofa.get_mut(&u) {
+                    t.keys.retain(|k| k.credential_id != credential_id);
+                    if !t.active() {
+                        self.twofa.remove(&u);
+                    }
+                }
+                Ok(Response::Ack { freed: 0 })
             }
             Body::ListPending => {
                 let u = self.user(cred, from, local)?;
@@ -1121,8 +1183,8 @@ impl NodeService {
                 Ok(Response::PendingList {
                     twofa: self.twofa.contains_key(&u) || self.twofa_unknown.contains(&u),
                     ops,
-                    keys: Vec::new(),
-                    totp: true,
+                    keys: self.twofa.get(&u).map(|t| t.keys.iter().map(Into::into).collect()).unwrap_or_default(),
+                    totp: self.twofa.get(&u).is_some_and(|t| t.has_totp()),
                 })
             }
             Body::ListDevices => {
@@ -1193,12 +1255,9 @@ impl NodeService {
                     retention_s: self.history_retention_s,
                 })
             }
-            Body::PurgeRoots { before, code, assertion: _ } => {
+            Body::PurgeRoots { before, code, assertion } => {
                 let u = self.user(cred, from, local)?;
-                if self.twofa_unknown.contains(&u) {
-                    return Err(Refusal::Unauthorized);
-                }
-                match self.twofa.get_mut(&u).map(|t| t.verify(&code, now)) {
+                match self.mfa_check(&u, from, MfaOperation::Purge, &before.to_be_bytes(), &code, assertion.as_ref(), now) {
                     Some(Ok(())) => {}
                     Some(Err(e)) => return Err(e),
                     None => {
@@ -1938,6 +1997,43 @@ impl NodeService {
         match self.store.get(Space::Fragment, &id32(hash)?) {
             Some((o, d)) if o == *owner => Ok(d),
             _ => Err(self.missing()),
+        }
+    }
+
+    /// Facteur d'authentification présenté pour `op` : clé de sécurité, ou
+    /// code. `None` : pas de MFA. MFA perdu et pas encore relu : refusé.
+    #[allow(clippy::too_many_arguments)]
+    fn mfa_check(
+        &mut self,
+        u: &Id,
+        from: &[u8],
+        op: MfaOperation,
+        params: &[u8],
+        code: &str,
+        assertion: Option<&mfa::Assertion>,
+        now: u64,
+    ) -> Option<Result<(), Refusal>> {
+        if self.twofa_unknown.contains(u) {
+            return Some(Err(Refusal::Unauthorized));
+        }
+        let node = self.node_id();
+        let t = self.twofa.get_mut(u)?;
+        let Some(a) = assertion else {
+            return Some(t.verify(code, now));
+        };
+        let scope = mfa_scope(from, u, op, mfa::binding(params));
+        match self.mfa_challenges.verify(&node, &scope, &mut t.keys, a, webauthn::Port::Any, now) {
+            Ok(()) => {
+                t.unlock();
+                Some(Ok(()))
+            }
+            Err(e) => {
+                if e == webauthn::WebauthnError::Cloned {
+                    let priv_node = self.priv_node();
+                    let _ = self.channel.post_info_to(&priv_node, u, crate::mfa::CLONED_NOTICE, now);
+                }
+                Some(Err(Refusal::Unauthorized))
+            }
         }
     }
 

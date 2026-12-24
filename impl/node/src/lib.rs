@@ -26,6 +26,7 @@ pub mod exchange;
 pub mod geo;
 pub mod incidents;
 pub mod local_http;
+pub mod mfa;
 pub mod migration;
 pub mod monitoring;
 pub mod net;

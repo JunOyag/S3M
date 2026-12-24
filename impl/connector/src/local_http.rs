@@ -8,16 +8,17 @@
 //! `POST /api/action/<nom>` (JSON), `GET /api/ws` (état poussé toutes les
 //! 5 s après le jeton du premier message).
 
+use std::future::IntoFuture;
 use std::sync::Arc;
 use std::time::Duration;
 
 use axum::extract::ws::{Message, WebSocketUpgrade};
 use axum::extract::{Path, State};
 use axum::http::{header, HeaderMap, StatusCode};
-use axum::response::{IntoResponse, Response};
+use axum::response::{IntoResponse, Redirect, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
-use s3m_protocol::local_api::{ApiRejection, LocalApiGuard};
+use s3m_protocol::local_api::{bind_loopback, ApiRejection, LocalApiGuard};
 use serde_json::Value;
 
 /// État courant, sérialisé pour le dashboard.
@@ -46,10 +47,10 @@ struct AppState {
 pub const DASHBOARD_LANG_FILE: &str = "langue-tableau-de-bord";
 
 /// Contenus admis dans les pages servies.
-const CSP: &str = "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; connect-src 'self' ws://127.0.0.1:*";
+const CSP: &str = "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; connect-src 'self' ws://localhost:*";
 /// Explorateur : affiche aussi un fichier lu en mémoire (`blob:`) comme image,
 /// son, vidéo ou PDF, jamais comme script.
-const EXPLORER_CSP: &str = "default-src 'self'; img-src 'self' data: blob:; media-src blob:; frame-src blob:; style-src 'self' 'unsafe-inline'; connect-src 'self' ws://127.0.0.1:*";
+const EXPLORER_CSP: &str = "default-src 'self'; img-src 'self' data: blob:; media-src blob:; frame-src blob:; style-src 'self' 'unsafe-inline'; connect-src 'self' ws://localhost:*";
 
 /// Langue par défaut d'un tableau de bord : celle choisie dans l'assistant
 /// pour cette identité, sinon celle du processus (langue de S3m).
@@ -80,6 +81,10 @@ fn check(st: &AppState, h: &HeaderMap) -> Result<(), Response> {
 }
 
 async fn asset(State(st): State<AppState>, h: HeaderMap, path: Option<Path<String>>) -> Response {
+    let want = path.map(|p| p.0).unwrap_or_default();
+    if let Some(to) = st.guard.moved(hdr(&h, header::HOST), &want) {
+        return ([(header::CACHE_CONTROL, "no-store")], Redirect::temporary(&to)).into_response();
+    }
     // Les fichiers statiques ne portent aucun secret : seuls Origin/Host
     // sont contrôlés (le jeton arrive par le fragment d'URL).
     if let Err(e) = st
@@ -88,7 +93,7 @@ async fn asset(State(st): State<AppState>, h: HeaderMap, path: Option<Path<Strin
     {
         return reject(e);
     }
-    let want = path.map(|p| p.0).unwrap_or_else(|| "index.html".into());
+    let want = if want.is_empty() { "index.html".into() } else { want };
     // Langue par défaut du tableau de bord, faute de choix dans le
     // navigateur (`deploiement.packaging#langue-tableau-de-bord`).
     if want == "lang.js" {
@@ -181,7 +186,7 @@ async fn ws(State(st): State<AppState>, h: HeaderMap, upgrade: WebSocketUpgrade)
     })
 }
 
-/// Lie `127.0.0.1:<port>` (0 : port libre), tire un jeton de 256 bits
+/// Lie `localhost:<port>` (0 : port libre), tire un jeton de 256 bits
 /// (conservé dans `keep` s'il est donné) et sert le dashboard. Rend l'URL
 /// d'ouverture (jeton dans le fragment).
 pub async fn serve(
@@ -214,10 +219,10 @@ async fn map(State(st): State<AppState>, h: HeaderMap) -> Response {
 /// que l'adresse reste la même d'un démarrage à l'autre (favoris). Le
 /// port configuré l'emporte ; à défaut, le port conservé, ou un port libre
 /// s'il est pris.
-async fn bind_kept(
+fn bind_kept(
     port: u16,
     keep: Option<&std::path::Path>,
-) -> std::io::Result<(tokio::net::TcpListener, [u8; 32])> {
+) -> std::io::Result<(Vec<tokio::net::TcpListener>, [u8; 32])> {
     let file = keep.map(|d| d.join("dashboard.json"));
     let saved: Option<Value> = file
         .as_ref()
@@ -229,11 +234,18 @@ async fn bind_kept(
         .and_then(|p| u16::try_from(p).ok())
         .unwrap_or(0);
     let want = if port != 0 { port } else { saved_port };
-    let listener = match tokio::net::TcpListener::bind(("127.0.0.1", want)).await {
-        Ok(l) => l,
-        Err(_) if port == 0 && want != 0 => tokio::net::TcpListener::bind(("127.0.0.1", 0)).await?,
-        Err(e) => return Err(e),
+    let bound = match bind_loopback(want) {
+        Err(_) if port == 0 && want != 0 => bind_loopback(0)?,
+        r => r?,
     };
+    let bound_port = bound[0].local_addr()?.port();
+    let listeners = bound
+        .into_iter()
+        .map(|l| {
+            l.set_nonblocking(true)?;
+            tokio::net::TcpListener::from_std(l)
+        })
+        .collect::<std::io::Result<Vec<_>>>()?;
     let kept: Option<[u8; 32]> = saved
         .as_ref()
         .and_then(|v| v.get("token")?.as_str().map(str::to_owned))
@@ -247,12 +259,12 @@ async fn bind_kept(
         }
     };
     if let Some(f) = &file {
-        let v = serde_json::json!({ "port": listener.local_addr()?.port(), "token": hex::encode(token) });
+        let v = serde_json::json!({ "port": bound_port, "token": hex::encode(token) });
         let tmp = f.with_extension("json.tmp");
         std::fs::write(&tmp, serde_json::to_vec_pretty(&v).expect("sérialisable"))?;
         std::fs::rename(&tmp, f)?;
     }
-    Ok((listener, token))
+    Ok((listeners, token))
 }
 
 /// Comme [`serve`], avec la carte du monde (`GET /api/map`).
@@ -264,8 +276,8 @@ pub async fn serve_with_map(
     assets: &'static [Asset],
     keep: Option<&std::path::Path>,
 ) -> std::io::Result<(String, tokio::task::AbortHandle)> {
-    let (listener, token) = bind_kept(port, keep).await?;
-    let guard = LocalApiGuard::new(token, listener.local_addr()?).map_err(std::io::Error::other)?;
+    let (listeners, token) = bind_kept(port, keep)?;
+    let guard = LocalApiGuard::new(token, listeners[0].local_addr()?).map_err(std::io::Error::other)?;
     let url = guard.dashboard_url();
     let st = AppState {
         guard,
@@ -284,7 +296,7 @@ pub async fn serve_with_map(
         .route("/:file", get(asset))
         .with_state(st);
     let server = tokio::spawn(async move {
-        let _ = axum::serve(listener, app).await;
+        futures::future::join_all(listeners.into_iter().map(|l| axum::serve(l, app.clone()).into_future())).await;
     });
     // Arrêter le serveur libère le port (identité arrêtée sans quitter S3m).
     Ok((url, server.abort_handle()))

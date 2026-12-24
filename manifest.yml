@@ -1445,7 +1445,28 @@ pages:
     title: "Authentification multifacteur (MFA) et clés de sécurité"
     section: "§5.2, §7.3"
     refs: [securite.incidents-compromissions, deploiement.packaging, deploiement.appairage-admin, deploiement.configuration-noeud, protocols.echange-blocs, node.SecurityKey, node.AttachedUser, crypto.symmetric-suite]
-    verified_by: []
+    verified_by:
+      - webauthn::a_registered_key_answers_its_challenge
+      - webauthn::only_localhost_on_the_expected_port_is_accepted
+      - webauthn::presence_is_required_and_a_copied_key_is_refused
+      - webauthn::a_registration_is_not_an_assertion_and_garbage_never_panics
+      - webauthn::an_rs256_signature_made_by_openssl_is_accepted
+      - local_api::binding_must_be_loopback
+      - local_api::the_former_address_only_redirects
+      - local_api::both_loopback_addresses_are_bound_on_one_port
+      - exchange::a_key_alone_turns_the_mfa_on_and_authorises_at_once
+      - exchange::an_answer_only_fits_its_operation_parameters_peer_and_time
+      - exchange::an_active_mfa_guards_every_change_of_factor
+      - exchange::the_last_factor_is_not_removed_as_a_mere_totp
+      - exchange::a_key_ends_the_lock_of_the_codes_and_a_recovery_code_replaces_it
+      - exchange::a_copied_key_is_refused_and_reported
+      - exchange::an_unreadable_registration_costs_no_recovery_code
+      - operator_keys::a_key_replaces_the_code_on_the_local_dashboard
+      - operator_keys::a_volume_draft_changed_after_the_challenge_is_not_authorised
+      - operator_keys::a_key_opens_and_guards_the_remote_channel
+      - operator_keys::a_copied_key_is_refused_and_logged
+      - security_keys::a_user_protects_the_account_with_a_key_alone
+      - security_keys::a_node_is_administered_remotely_with_a_key
 
   - id: securite.blacklist-fraude
     kind: narrative
@@ -1593,7 +1614,7 @@ pages:
       - alerts::the_webhook_receives_the_alert_as_json
       - alerts::a_bad_smtp_configuration_is_reported
       - clock_guard::a_frozen_clock_deletes_nothing_until_confirmed
-      - local_api::binding_must_be_loopback_ipv4
+      - local_api::binding_must_be_loopback
       - local_api::token_is_handed_over_in_the_url_fragment
       - local_api::http_requests_require_bearer_token_host_and_matching_origin
       - local_api::websocket_checks_handshake_then_first_message_token

@@ -27,6 +27,7 @@ use crate::drive::{BlockIo, Drive, DriveError, KEY_VERSION};
 use crate::exchange::{BlockClient, ExchangeError, GrantKeeper, NodeSession};
 use crate::fs::BlockHash;
 use crate::local_http::{self, ActionFn, Asset, StatusFn};
+use crate::mfa::Factor;
 use crate::publish::{ensure_user_proof, publish_if_changed, read_user_entry, UserEntryState};
 use crate::write_back::{Scheduler, WriteBackConfig};
 use crate::write_queue::WriteQueue;
@@ -803,8 +804,8 @@ pub struct Shared {
     /// Copies des blocs pas encore dispersés par le Nœud.
     pub unsent: Option<Arc<crate::unsent::Unsent>>,
     /// 2FA (`securite.incidents-compromissions#2fa`) : activation en cours
-    /// `(secret, codes de secours)` ; état lu chez le Nœud `(actif,
-    /// opérations différées)`.
+    /// `(secret, codes de secours)`, sans codes si le MFA est déjà actif ;
+    /// état lu chez le Nœud : `security`.
     pub twofa_setup: Mutex<Option<(Vec<u8>, Vec<String>)>>,
     /// Stockage local (`deploiement.packaging#stockage-local`).
     pub local_storage: Mutex<crate::local_storage::State>,
@@ -815,7 +816,9 @@ pub struct Shared {
     /// Preuve de la phrase avant l'activation du 2FA
     /// (`securite.incidents-compromissions#preuve-phrase`).
     pub phrase_proof: Mutex<s3m_protocol::phrase_proof::State>,
-    pub security: Mutex<Option<(bool, Vec<s3m_protocol::exchange::PendingOp>)>>,
+    pub security: Mutex<Option<crate::exchange::Security>>,
+    /// Défis de clés de sécurité en cours.
+    pub mfa: crate::mfa::Pending,
     /// Dernière connexion de chaque appareil vue par le Nœud (`PeerId` →).
     pub device_seen: Mutex<std::collections::HashMap<Vec<u8>, s3m_protocol::exchange::DeviceSeen>>,
     /// Remplaçant annoncé par le Nœud (pointeur de migration vérifié),
@@ -1268,7 +1271,7 @@ fn full_status(sh: &Shared) -> Value {
           "sections": ["écriture d'urgence"], "actions": [] },
         { "id": "flux", "titre": "Flux et espace", "groupe": "Mon Nœud", "cadre": "flux.html?source=connector", "sections": [], "actions": [] },
         { "id": "securite", "titre": "Mon compte", "groupe": "Mon compte",
-          "sections": ["opérations de sécurité en attente", "2FA à réactiver", "utilisateur", "mes appareils", "sécurité renforcée (2FA)", "clé d'attachement"], "actions": ["rotate_identity"], "titre des actions": "Identité compromise" },
+          "sections": ["opérations de sécurité en attente", "2FA à réactiver", "utilisateur", "mes appareils", "sécurité renforcée (2FA)", "mes clés de sécurité", "clé d'attachement"], "actions": ["rotate_identity"], "titre des actions": "Identité compromise" },
         { "id": "stockage-local", "titre": "Stockage local", "groupe": "Mon compte", "sections": ["stockage local"], "actions": [] },
         { "id": "diagnostic", "titre": "État de santé", "groupe": "Système", "autres": true,
           "sections": ["santé", "incidents d'intégrité", "autorisation de secours", "annuaire (entrée User)", "configuration"], "actions": [] },
@@ -1389,7 +1392,7 @@ fn simple_pages(sh: &Shared, v: &mut Value, new_phrase: bool, setup: bool) {
         json!({ "id": "changer-noeud", "titre": "Changer de Nœud", "groupe": "Mon Nœud", "sections": ["migration", "nœuds de destination"],
                 "actions": ["start_node_move", "cancel_node_move", "dismiss_node_move", "wait_node_move", "fresh_node_move"] }),
         json!({ "id": "compte", "titre": "Mon compte", "groupe": "Mon compte",
-                "sections": ["opérations de sécurité en attente", "2FA à réactiver", "utilisateur", "mes appareils", "sécurité renforcée (2FA)", "clé d'attachement"],
+                "sections": ["opérations de sécurité en attente", "2FA à réactiver", "utilisateur", "mes appareils", "sécurité renforcée (2FA)", "mes clés de sécurité", "clé d'attachement"],
                 "actions": ["rotate_identity"], "titre des actions": "Identité compromise" }),
         json!({ "id": "stockage-local", "titre": "Stockage local", "groupe": "Mon compte", "sections": ["stockage local"], "actions": [] }),
     ]);
@@ -2221,6 +2224,7 @@ fn status_base(sh: &Shared) -> Value {
             { "nom": "sync_now", "libellé": "Synchroniser maintenant", "champs": [] },
             { "nom": "admin_node", "titre": "Administrer mon Nœud à distance",
               "libellé": "Ouvrir son tableau de bord", "champs": ["code 2FA", "adresse d'administration", "phrase de passe"],
+              "mfa": { "key": true },
               "types": { "phrase de passe": "secret" },
               // Vide : seulement avec la phrase de passe (vérifié à l'envoi).
               "formats": { "code 2FA": s3m_protocol::code_2fa::format(false, true) },
@@ -2230,7 +2234,7 @@ fn status_base(sh: &Shared) -> Value {
             { "nom": "rotate_identity", "titre": "Ma phrase de récupération a été compromise",
               "libellé": "Changer d'identité", "style": "danger", "champs": ["je confirme", "code 2FA"], "types": { "je confirme": "bool" },
               "formats": { "code 2FA": s3m_protocol::code_2fa::format(true, true) },
-              "aide": { "code 2FA": "Si le 2FA est activé : code de votre application (ou de secours). Sans 2FA : le changement prend effet dans 72 h, annulable." },
+              "aide": { "code 2FA": "Si le 2FA est activé : code de votre application (ou de secours), ou clé de sécurité. Sans 2FA : le changement prend effet dans 72 h, annulable." },
               "texte": "Une nouvelle phrase de récupération est créée et votre Nœud transfère votre compte (fichiers, quota, historique) à la nouvelle identité ; l'ancienne phrase ne donne plus accès à votre Nœud. Vos fichiers restent lisibles ; rechiffrez-les ensuite avec la nouvelle clé depuis l'Explorateur. Agissez vite : la personne qui détient l'ancienne phrase pourrait le faire avant vous.",
               "confirmer": "Changer d'identité maintenant ? Vous devrez noter la nouvelle phrase de 24 mots qui va s'afficher : l'ancienne ne servira plus." }
         ]
@@ -2590,16 +2594,6 @@ pub fn sync_now(sh: &Arc<Shared>) {
             }
         }
     });
-}
-
-/// Code 2FA saisi (application ou secours), vide s'il n'y en a pas. Une
-/// saisie qui ne peut pas être un code est refusée sans être envoyée.
-fn code_2fa_of(v: &Value) -> Result<String, String> {
-    use s3m_protocol::code_2fa::{any, ANY_EXPECTED};
-    match v.get("code 2FA").and_then(Value::as_str).unwrap_or("").trim() {
-        "" => Ok(String::new()),
-        t => any(t).ok_or_else(|| ANY_EXPECTED.into()),
-    }
 }
 
 /// Espace local depuis du code asynchrone : toujours hors des fils du
@@ -3060,7 +3054,7 @@ pub fn tray_view(sh: &Shared) -> TrayView {
             .lock()
             .unwrap()
             .as_ref()
-            .map(|s| !s.0 && sh.twofa_setup.lock().unwrap().is_none()),
+            .map(|s| !s.active && sh.twofa_setup.lock().unwrap().is_none()),
         audit_alert: crate::audit::alert(sh).is_some(),
     }
 }
@@ -3601,17 +3595,10 @@ pub fn ensure_keys(sh: &Shared) {
 /// par le Nœud, ancienne révoquée ; anciennes clés gardées dans le
 /// trousseau (`securite.incidents-compromissions#rotation-user`).
 pub fn rotate_identity(sh: &Arc<Shared>, v: &Value) -> Result<Value, String> {
-    let ok = v
-        .get("je confirme")
-        .is_some_and(|x| x.as_bool() == Some(true) || x.as_str() == Some("true"));
-    if !ok {
-        return Err("cochez « je confirme »".into());
-    }
-    let code = code_2fa_of(v)?;
-    let new_words = generate_mnemonic().map_err(|e| e.to_string())?;
+    rotation_confirmed(v)?;
+    let factor = Factor::of(v)?;
+    let crate::mfa::Rotation { words: new_words, salt, .. } = sh.mfa.rotation(&factor)?;
     let (_, new_pub) = user_keys(&new_words, 0).map_err(|e| e.to_string())?;
-    let mut salt = [0u8; 16];
-    getrandom::getrandom(&mut salt).map_err(|e| e.to_string())?;
     let (cur_keys, cur_version) = match &sh.drive {
         Some(d) => {
             let d = d.lock().unwrap();
@@ -3658,20 +3645,15 @@ pub fn rotate_identity(sh: &Arc<Shared>, v: &Value) -> Result<Value, String> {
             return Err(format!("trousseau : {e}"));
         }
     }
-    match rt.block_on(sh.session.rotate_user(&new_pub, &salt, &code)) {
+    match rt.block_on(sh.session.rotate_user(&new_pub, &salt, &factor)) {
         Err(e) => {
             restore_keys(sh);
-            return Err(match e {
-                crate::exchange::ExchangeError::Refused(s3m_protocol::exchange::Refusal::RateLimited) => TWOFA_LOCKED.into(),
-                crate::exchange::ExchangeError::Refused(s3m_protocol::exchange::Refusal::Unauthorized) if !code.is_empty() => "code 2FA refusé".into(),
-                crate::exchange::ExchangeError::Refused(s3m_protocol::exchange::Refusal::Unauthorized) => "le 2FA est actif : saisissez un code de votre application (ou un code de secours)".into(),
-                e => format!("Nœud : {e}"),
-            });
+            return Err(factor.refused(e));
         }
         Ok(Some((id, due))) => {
             // Sans 2FA : programmé ; appliqué ici quand le Nœud l'exécute.
             if let Ok(rt) = tokio::runtime::Handle::try_current() {
-                refresh_security(sh, &rt);
+                security_refresh(sh, &rt);
             }
             restore_keys(sh);
             let p = PendingRotation { words: new_words.clone(), salt: hex::encode(salt), id, due };
@@ -3748,12 +3730,26 @@ fn migration_status(sh: &Shared, v: &mut Value) {
     });
 }
 
+/// Case « je confirme » d'un changement d'identité.
+pub(crate) fn rotation_confirmed(v: &Value) -> Result<(), String> {
+    let ok = v
+        .get("je confirme")
+        .is_some_and(|x| x.as_bool() == Some(true) || x.as_str() == Some("true"));
+    ok.then_some(()).ok_or_else(|| "cochez « je confirme »".into())
+}
+
 /// Le 2FA a été actif sur un Nœud de cette identité (aucun secret).
 pub const TWOFA_FLAG_FILE: &str = "2fa-actif";
 
+/// Retient, ou oublie, que le 2FA est actif.
+pub(crate) fn twofa_flag(sh: &Shared, on: bool) {
+    let p = sh.config.data_dir.join(TWOFA_FLAG_FILE);
+    let _ = if on { std::fs::write(p, "1") } else { std::fs::remove_file(p) };
+}
+
 /// Relit les opérations différées chez le Nœud (bouton « Annuler » visible
 /// aussitôt).
-fn refresh_security(sh: &Shared, rt: &tokio::runtime::Handle) {
+pub(crate) fn security_refresh(sh: &Shared, rt: &tokio::runtime::Handle) {
     if let Ok(st) = rt.block_on(sh.session.list_pending()) {
         *sh.security.lock().unwrap() = Some(st);
     }
@@ -3762,14 +3758,14 @@ fn refresh_security(sh: &Shared, rt: &tokio::runtime::Handle) {
 /// Échéance d'une purge de l'historique programmée chez le Nœud.
 fn scheduled_purge(sh: &Shared) -> Option<u64> {
     let sec = sh.security.lock().unwrap().clone()?;
-    sec.1.iter().find(|o| o.kind.contains("purge")).map(|o| o.due_at)
+    sec.ops.iter().find(|o| o.kind.contains("purge")).map(|o| o.due_at)
 }
 
 /// Boutons « Annuler » des opérations différées dont le libellé figure
 /// dans `text` (tous si `text` est vide).
 fn cancel_forms(sh: &Shared, text: &str) -> Vec<Value> {
     let sec = sh.security.lock().unwrap().clone();
-    sec.map(|s| s.1)
+    sec.map(|s| s.ops)
         .unwrap_or_default()
         .iter()
         .filter(|o| text.is_empty() || text.contains(o.kind.as_str()))
@@ -3792,7 +3788,9 @@ fn banners(v: &mut Value) -> Vec<Value> {
 fn security_status(sh: &Shared, v: &mut Value) {
     let setup = sh.twofa_setup.lock().unwrap().clone();
     let sec = sh.security.lock().unwrap().clone();
-    let enabled = sec.as_ref().is_some_and(|s| s.0);
+    let enabled = sec.as_ref().is_some_and(|s| s.active);
+    let (totp, has_keys) = sec.as_ref().map(|s| (s.totp, !s.keys.is_empty())).unwrap_or_default();
+    v["mes clés de sécurité"] = crate::mfa::status(sh);
     migration_status(sh, v);
     v["mes appareils"] = devices_status(sh);
     if sec.is_some() && !enabled && setup.is_none() {
@@ -3802,7 +3800,7 @@ fn security_status(sh: &Shared, v: &mut Value) {
             "texte": "Sécurité : votre compte n'est pas protégé par la double authentification (2FA)",
             "détail": [
                 "Aujourd'hui, vos 24 mots de récupération suffisent pour agir sur votre compte. Si quelqu'un les obtient (photo, papier trouvé, ordinateur piraté), il peut demander à changer votre identité ou effacer l'historique de vos fichiers. Vous seriez prévenu et auriez 72 heures pour annuler — à condition de voir l'alerte à temps.",
-                "Avec le 2FA, ces opérations demandent en plus un code à 6 chiffres affiché par une application de votre téléphone : sans votre téléphone, les 24 mots ne suffisent plus. L'activation prend deux minutes.",
+                "Avec le 2FA, ces opérations demandent en plus un code affiché par une application de votre téléphone, ou une clé de sécurité (clé USB, empreinte, code de l'ordinateur) : les 24 mots ne suffisent plus. L'activation prend deux minutes.",
             ],
             "page": "securite", "page simple": "compte",
             "bouton": "Activer le 2FA maintenant",
@@ -3828,42 +3826,60 @@ fn security_status(sh: &Shared, v: &mut Value) {
             let b32 = s3m_core::identity_derivation::base32_encode(&secret);
             let fp = s3m_protocol::pseudo::fingerprint(&sh.pub_user);
             let uri = format!("otpauth://totp/S3m:{fp}?secret={b32}&issuer=S3m&algorithm=SHA1&digits=6&period=30");
+            let mut content = json!({
+                "1. scanner": "Scannez ce QR code avec une application d'authentification (Aegis, 2FAS, Google Authenticator…).",
+                "QR code": qr_svg(&uri),
+                "clé à saisir à la main": b32,
+            });
+            let mut confirm = json!({ "nom": "confirm_2fa", "titre": "3. Confirmer", "libellé": "Activer le 2FA", "champs": ["code"],
+                "formats": { "code": s3m_protocol::code_2fa::format(false, false) },
+                "aide": { "code": "Code à 6 chiffres affiché par l'application" } });
+            if codes.is_empty() {
+                // MFA déjà actif : un facteur en vigueur autorise l'ajout.
+                confirm["champs"] = json!(["code", "code 2FA"]);
+                confirm["formats"]["code 2FA"] = s3m_protocol::code_2fa::format(true, true);
+                confirm["libellés"] = json!({ "code 2FA": "code de secours" });
+                confirm["aide"]["code 2FA"] = json!("Seulement sans votre clé de sécurité");
+            } else {
+                content["2. noter les codes de secours"] = json!(codes);
+                content["_note"] = json!("Chaque code de secours ne sert qu'une fois, si vous perdez votre téléphone. Notez-les sur papier, hors de cet ordinateur.");
+            }
             json!({
-                "_contenu": {
-                    "1. scanner": "Scannez ce QR code avec une application d'authentification (Aegis, 2FAS, Google Authenticator…).",
-                    "QR code": qr_svg(&uri),
-                    "clé à saisir à la main": b32,
-                    "2. noter les codes de secours": codes,
-                    "_note": "Chaque code de secours ne sert qu'une fois, si vous perdez votre téléphone. Notez-les sur papier, hors de cet ordinateur.",
-                },
-                "_formulaires": [
-                    { "nom": "confirm_2fa", "titre": "3. Confirmer", "libellé": "Activer le 2FA", "champs": ["code"],
-                      "formats": { "code": s3m_protocol::code_2fa::format(false, false) },
-                      "aide": { "code": "Code à 6 chiffres affiché par l'application" } },
-                    { "nom": "cancel_2fa_setup", "libellé": "Annuler", "style": "secondary", "champs": [] }
-                ],
+                "_contenu": content,
+                "_formulaires": [confirm,
+                    { "nom": "cancel_2fa_setup", "libellé": "Annuler", "style": "secondary", "champs": [] }],
             })
         }
         None => json!({
             "_contenu": {
                 "état": if enabled { "🔒 activé" } else if sec.is_some() { "non activé" } else { "inconnu (Nœud injoignable)" },
+                "application d'authentification": if totp { "activée" } else { "non activée" },
                 "_note": if enabled {
-                    "Changer d'identité, purger l'historique ou retirer le 2FA exige un code de votre application : une personne qui aurait volé votre phrase de récupération ne peut pas vous couper l'accès."
+                    "Changer d'identité, purger l'historique ou retirer le 2FA exige un code de votre application ou une clé de sécurité : une personne qui aurait volé votre phrase de récupération ne peut pas vous couper l'accès."
                 } else {
                     "Recommandé : sans 2FA, une personne qui volerait votre phrase de récupération pourrait demander à changer d'identité à votre place (vous seriez prévenu 72 h avant et pourriez annuler)."
                 },
             },
-            "_formulaires": if enabled { json!([
-                { "nom": "remove_2fa", "libellé": "Retirer le 2FA", "style": "secondary", "champs": ["code 2FA"],
-                  "formats": { "code 2FA": s3m_protocol::code_2fa::format(true, true) },
-                  "aide": { "code 2FA": "Code de l'application ou de secours ; vide (téléphone perdu) : retrait différé de 7 jours, annulable" },
-                  "confirmer": "Retirer le 2FA ? Votre compte sera moins protégé." }
-            ]) } else { json!([
-                { "nom": "prepare_2fa", "libellé": "Activer le 2FA", "champs": [] }
-            ]) },
+            "_formulaires": if enabled {
+                let app = if totp {
+                    has_keys.then(|| json!({ "nom": "remove_2fa", "titre": "Retirer l'application d'authentification", "libellé": "Retirer",
+                        "style": "secondary", "champs": ["code 2FA"], "fixes": { "application seule": "oui" },
+                        "formats": { "code 2FA": s3m_protocol::code_2fa::format(true, true) },
+                        "aide": { "code 2FA": "Code de votre application, ou code de secours" } }))
+                } else {
+                    Some(json!({ "nom": "prepare_2fa", "libellé": "Ajouter une application d'authentification", "style": "secondary", "champs": [] }))
+                };
+                let all = json!({ "nom": "remove_2fa", "titre": "Retirer le 2FA", "libellé": "Retirer le 2FA", "style": "secondary", "champs": ["code 2FA"],
+                    "formats": { "code 2FA": s3m_protocol::code_2fa::format(true, true) },
+                    "aide": { "code 2FA": "Code de l'application ou de secours ; vide (tout est perdu) : retrait différé de 7 jours, annulable" },
+                    "confirmer": "Retirer le 2FA, application et clés de sécurité comprises ? Votre compte sera moins protégé." });
+                app.into_iter().chain([all]).collect::<Value>()
+            } else {
+                json!([{ "nom": "prepare_2fa", "libellé": "Activer le 2FA", "champs": [] }])
+            },
         }),
     };
-    if let Some((_, ops)) = sec.filter(|s| !s.1.is_empty()) {
+    if let Some(ops) = sec.map(|s| s.ops).filter(|o| !o.is_empty()) {
         v["opérations de sécurité en attente"] = json!({
             "_contenu": ops.iter().map(|o| json!({
                 "opération": o.kind, "demandée le": format!("le {}", o.created_at), "effective le": format!("le {}", o.due_at),
@@ -3885,7 +3901,15 @@ fn security_status(sh: &Shared, v: &mut Value) {
         }
         (p, st.locked_minutes((sh.clock)()))
     };
-    s3m_protocol::phrase_proof::add_to_forms(v, &["prepare_2fa", "fresh_node_move"], &positions, words, locked);
+    // Premier facteur seulement ; ensuite, un facteur en vigueur est exigé.
+    let mut proof = vec!["fresh_node_move"];
+    if !enabled {
+        proof.extend(["prepare_2fa", s3m_protocol::mfa::ADD_KEY_ACTION]);
+    }
+    s3m_protocol::phrase_proof::add_to_forms(v, &proof, &positions, words, locked);
+    if has_keys {
+        crate::mfa::offer_key(v);
+    }
 }
 
 const PROOF_FILE: &str = "preuve-phrase.json";
@@ -3906,7 +3930,7 @@ fn save_proof(dir: &std::path::Path, st: &s3m_protocol::phrase_proof::State) {
 
 /// Vérifie les mots de la phrase demandés par la grille
 /// (`securite.incidents-compromissions#preuve-phrase`).
-fn verify_phrase_proof(sh: &Shared, v: &Value) -> Result<(), String> {
+pub(crate) fn verify_phrase_proof(sh: &Shared, v: &Value) -> Result<(), String> {
     let r = {
         let mut st = sh.phrase_proof.lock().unwrap();
         let r = st.verify(&sh.mnemonic, &|p| s3m_protocol::phrase_proof::answer_of(v, p), (sh.clock)());
@@ -3916,32 +3940,29 @@ fn verify_phrase_proof(sh: &Shared, v: &Value) -> Result<(), String> {
     r.map_err(|e| e.to_string())
 }
 
-/// Codes 2FA bloqués par le Nœud (`securite.incidents-compromissions#2fa`).
-const TWOFA_LOCKED: &str = "trop de codes 2FA faux : les codes de l'application sont refusés pendant 15 min ; un code de secours reste accepté";
-
 /// Actions du 2FA.
 pub fn security_action(sh: &Shared, name: &str, v: &Value) -> Result<Value, String> {
     let rt = tokio::runtime::Handle::try_current().map_err(|e| e.to_string())?;
     let text = |k: &str| v.get(k).and_then(|x| x.as_str()).unwrap_or("").trim().to_string();
-    let refresh = |sh: &Shared| {
-        if let Ok(st) = rt.block_on(sh.session.list_pending()) {
-            *sh.security.lock().unwrap() = Some(st);
-        }
-    };
+    let refresh = |sh: &Shared| security_refresh(sh, &rt);
+    let active = sh.security.lock().unwrap().as_ref().is_some_and(|s| s.active);
     match name {
         "prepare_2fa" => {
-            verify_phrase_proof(sh, v)?;
+            // MFA déjà actif : codes de secours gardés, facteur exigé à la
+            // confirmation.
+            let codes = if active {
+                Vec::new()
+            } else {
+                verify_phrase_proof(sh, v)?;
+                crate::mfa::recovery_codes()?
+            };
             let mut secret = vec![0u8; 20];
             getrandom::getrandom(&mut secret).map_err(|e| e.to_string())?;
-            let alphabet = b"ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
-            let mut codes = Vec::new();
-            for _ in 0..10 {
-                let mut b = [0u8; 8];
-                getrandom::getrandom(&mut b).map_err(|e| e.to_string())?;
-                let c: String = b.iter().map(|x| alphabet[(*x as usize) % alphabet.len()] as char).collect();
-                codes.push(format!("{}-{}", &c[..4], &c[4..]));
-            }
+            let first = !codes.is_empty();
             *sh.twofa_setup.lock().unwrap() = Some((secret, codes));
+            if !first {
+                return Ok(json!({ "ok": true, "message": "Scannez le QR code, puis confirmez avec un code" }));
+            }
             Ok(json!({ "ok": true, "message": "Scannez le QR code, notez les codes de secours, puis confirmez avec un code" }))
         }
         "ignore_migration" => {
@@ -3949,7 +3970,7 @@ pub fn security_action(sh: &Shared, name: &str, v: &Value) -> Result<Value, Stri
             Ok(json!({ "ok": true, "message": "Annonce ignorée" }))
         }
         "forget_2fa" => {
-            let _ = std::fs::remove_file(sh.config.data_dir.join(TWOFA_FLAG_FILE));
+            twofa_flag(sh, false);
             Ok(json!({ "ok": true, "message": "Rappel retiré" }))
         }
         "cancel_2fa_setup" => {
@@ -3959,27 +3980,31 @@ pub fn security_action(sh: &Shared, name: &str, v: &Value) -> Result<Value, Stri
         "confirm_2fa" => {
             let (secret, codes) = sh.twofa_setup.lock().unwrap().clone().ok_or("aucune activation en cours")?;
             let code = s3m_protocol::code_2fa::totp(&text("code")).ok_or(s3m_protocol::code_2fa::TOTP_EXPECTED)?;
-            let recovery: Vec<u8> = codes
-                .iter()
-                .flat_map(|c| {
-                    let norm: String = c.chars().filter(|x| x.is_ascii_alphanumeric()).flat_map(char::to_uppercase).collect();
-                    s3m_core::symmetric_suite::hash_sha256(norm.as_bytes())
-                })
-                .collect();
-            rt.block_on(sh.session.set_2fa(&secret, &code, recovery, ""))
-                .map_err(|_| "code refusé : vérifiez l'heure du téléphone et saisissez le code affiché maintenant")?;
+            let factor = Factor::of(v)?;
+            if active && factor.is_empty() {
+                return Err("utilisez votre clé de sécurité, ou saisissez un code de secours".into());
+            }
+            rt.block_on(sh.session.set_2fa(&secret, &code, crate::mfa::recovery_hashes(&codes), &factor)).map_err(|_| {
+                if active {
+                    "refusé : vérifiez le code affiché maintenant par l'application, et votre clé de sécurité ou votre code de secours"
+                } else {
+                    "code refusé : vérifiez l'heure du téléphone et saisissez le code affiché maintenant"
+                }
+            })?;
             *sh.twofa_setup.lock().unwrap() = None;
-            let _ = std::fs::write(sh.config.data_dir.join(TWOFA_FLAG_FILE), "1");
+            twofa_flag(sh, true);
             refresh(sh);
             Ok(json!({ "ok": true, "message": "2FA activé : les opérations sensibles demanderont désormais un code" }))
         }
         "remove_2fa" => {
-            let code = code_2fa_of(v)?;
-            let r = rt.block_on(sh.session.remove_2fa(&code)).map_err(|e| match e {
-                crate::exchange::ExchangeError::Refused(s3m_protocol::exchange::Refusal::RateLimited) => TWOFA_LOCKED,
-                _ => "code 2FA refusé",
-            })?;
-            let _ = std::fs::remove_file(sh.config.data_dir.join(TWOFA_FLAG_FILE));
+            let factor = Factor::of(v)?;
+            let app_only = crate::mfa::app_only(v);
+            let r = rt.block_on(sh.session.remove_2fa(&factor, app_only)).map_err(|e| factor.refused(e))?;
+            if app_only {
+                refresh(sh);
+                return Ok(json!({ "ok": true, "message": "Application retirée : vos clés de sécurité restent actives" }));
+            }
+            twofa_flag(sh, false);
             refresh(sh);
             Ok(json!({ "ok": true, "message": match r {
                 None => "2FA retiré".to_string(),
@@ -4077,7 +4102,7 @@ pub async fn rotation_tick(sh: &Shared) {
         return;
     };
     match sh.session.list_pending().await {
-        Ok((_, ops)) => {
+        Ok(crate::exchange::Security { ops, .. }) => {
             if !ops.iter().any(|o| o.id == pending.id) {
                 let _ = std::fs::remove_file(&p);
                 eprintln!("{}", s3m_protocol::i18n::tr("changement d'identité programmé annulé"));
@@ -4268,40 +4293,40 @@ fn history_tick(sh: &Shared, drive: &mut crate::drive::Drive, force: bool) {
     }
 }
 
+/// Date limite d'une purge (0 : tout).
+pub(crate) fn purge_before(v: &Value) -> u64 {
+    v.get("avant")
+        .and_then(|x| x.as_str().map(str::trim).and_then(|s| s.parse().ok()).or(x.as_u64()))
+        .unwrap_or(0)
+}
+
 /// Purge de l'historique : versions remplacées avant `before` (0 : toutes)
 /// oubliées chez le Nœud, leurs blocs libérés.
 pub fn purge_versions(sh: &Shared, v: &Value) -> Result<Value, String> {
-    let before = v
-        .get("avant")
-        .and_then(|x| x.as_str().map(str::trim).and_then(|s| s.parse().ok()).or(x.as_u64()))
-        .unwrap_or(0u64);
+    let before = purge_before(v);
     sh.drive.as_ref().ok_or("accès aux fichiers non configuré")?;
     let rt = tokio::runtime::Handle::try_current().map_err(|e| e.to_string())?;
-    let code = code_2fa_of(v)?;
+    let factor = Factor::of(v)?;
     // Purge déjà programmée : pas de seconde sans code.
-    if code.is_empty() {
+    if factor.is_empty() {
         if let Some(due) = scheduled_purge(sh) {
             return Err(format!(
-                "Une purge est déjà programmée le {} : annulez-la, ou saisissez un code 2FA pour purger tout de suite",
+                "Une purge est déjà programmée le {} : annulez-la, ou présentez un code 2FA ou une clé de sécurité pour purger tout de suite",
                 local_date(due)
             ));
         }
     }
-    match rt.block_on(sh.session.purge_roots(before, &code)) {
-        Err(crate::exchange::ExchangeError::Refused(s3m_protocol::exchange::Refusal::Unauthorized)) => {
-            return Err(if code.is_empty() { "le 2FA est actif : saisissez un code de votre application".into() } else { "code 2FA refusé".into() })
-        }
-        Err(crate::exchange::ExchangeError::Refused(s3m_protocol::exchange::Refusal::RateLimited)) => return Err(TWOFA_LOCKED.into()),
-        Err(e) => return Err(format!("Nœud : {e}")),
+    match rt.block_on(sh.session.purge_roots(before, &factor)) {
+        Err(e) => return Err(factor.refused(e)),
         Ok(Some((id, due))) => {
             let _ = std::fs::write(sh.config.data_dir.join(PENDING_PURGE_FILE), json!({ "id": id, "avant": before }).to_string());
-            refresh_security(sh, &rt);
+            security_refresh(sh, &rt);
             return Ok(json!({ "ok": true, "message": format!("Purge programmée le {} (dans 72 h) : sans 2FA, tous vos appareils sont prévenus et peuvent l'annuler (Mon compte)", local_date(due)) }))
         }
         Ok(None) => {
             // Purge faite : la purge programmée a été retirée par le Nœud.
             let _ = std::fs::remove_file(sh.config.data_dir.join(PENDING_PURGE_FILE));
-            refresh_security(sh, &rt);
+            security_refresh(sh, &rt);
         }
     }
     let n = release_purged(sh, before)?;
@@ -4376,7 +4401,7 @@ fn history_status(sh: &Shared) -> Value {
         .filter(|f| f["libellé"].as_str().is_some_and(|l| l.contains("purge")))
         .collect();
     let purge_due = scheduled_purge(sh);
-    let mut forms = vec![json!({ "nom": "purge_versions", "libellé": if purge_due.is_some() { "Purger tout l'historique maintenant (code 2FA)" } else { "Purger tout l'historique" }, "style": "danger",
+    let mut forms = vec![json!({ "nom": "purge_versions", "libellé": if purge_due.is_some() { "Purger tout l'historique maintenant" } else { "Purger tout l'historique" }, "style": "danger",
         "formats": { "code 2FA": s3m_protocol::code_2fa::format(true, true) },
         "champs": ["code 2FA"], "fixes": { "avant": "0" }, "aide": { "code 2FA": "Si le 2FA est activé ; sans 2FA, la purge prend effet dans 72 h" },
         "confirmer": "Purger définitivement toutes les versions passées ? Seule la version actuelle de vos fichiers restera." })];
@@ -4968,9 +4993,13 @@ pub async fn watch_once(sh: &Shared) {
             *sh.device_seen.lock().unwrap() = list.into_iter().map(|d| (d.peer_id.clone(), d)).collect();
         }
         if let Ok(st) = sh.session.list_pending().await {
-            purge_tick(sh, &st.1);
-            if st.0 {
-                let _ = std::fs::write(sh.config.data_dir.join(TWOFA_FLAG_FILE), "1");
+            purge_tick(sh, &st.ops);
+            if st.active {
+                twofa_flag(sh, true);
+            }
+            // Un ancien Nœud refuse les défis : demandé une fois.
+            if sh.session.keys_supported().is_none() {
+                let _ = sh.session.mfa_challenge(s3m_protocol::mfa::MfaOperation::Purge, [0; 32]).await;
             }
             *sh.security.lock().unwrap() = Some(st);
         }
@@ -5228,6 +5257,7 @@ pub async fn start(
         audit: Mutex::new(crate::audit::load(&config.data_dir, config.audit)),
         audit_wake: Default::default(),
         phrase_proof: Mutex::new(load_proof(&config.data_dir)),
+        mfa: Default::default(),
         security: Mutex::new(None),
         device_seen: Mutex::new(std::collections::HashMap::new()),
         migration_offer: Mutex::new((crate::bootstrap::Migration::None, 0)),
@@ -5341,6 +5371,7 @@ pub async fn start(
                 "prepare_2fa" | "cancel_2fa_setup" | "confirm_2fa" | "remove_2fa" | "cancel_pending" | "forget_2fa" | "ignore_migration" => {
                     security_action(&sh, name, &v)
                 }
+                n if crate::mfa::ACTIONS.contains(&n) => crate::mfa::action(&sh, name, &v),
                 "phrase_noted" => {
                     let _ = std::fs::remove_file(sh.config.data_dir.join(NEW_PHRASE_FILE));
                     Ok(json!({ "ok": true, "message": "Merci : la phrase n'est plus affichée" }))
@@ -5348,7 +5379,7 @@ pub async fn start(
                 "resume_after_mass_change" | "approve_mass_change" | "lift_space_freeze" | "discard_mass_change" | "set_mass_change_threshold" => {
                     mass_change_action(&sh, name, &v)
                 }
-                "admin_node" => admin_node(&sh.config.node.addr, &sh.config.data_dir, &v),
+                "admin_node" => admin_node(&sh, &v),
                 "configure_node" => configure_node(&sh, &v),
                 "send_node_message"
                 | "mark_message_read"
@@ -6398,24 +6429,25 @@ fn mount_drive(sh: &Arc<Shared>) {
 /// Ouvre le dashboard du Nœud à distance (code 2FA) —
 /// `deploiement.appairage-admin` § Administration à distance. Appelée
 /// depuis un fil bloquant (API locale).
-pub fn admin_node(node_addr: &str, data_dir: &std::path::Path, v: &Value) -> Result<Value, String> {
+pub fn admin_node(sh: &Shared, v: &Value) -> Result<Value, String> {
+    let assertion = s3m_protocol::mfa::assertion_of(v)?;
     let totp = v
         .get("code 2FA")
         .and_then(|x| x.as_str())
         .unwrap_or_default();
     let pass = v.get("phrase de passe").and_then(|x| x.as_str()).unwrap_or_default().to_string();
     // `PeerId` de déverrouillage du Nœud, retenu à chaque connexion.
-    let unlock_file = data_dir.join("deverrouillage-noeud.txt");
-    if pass.is_empty() && s3m_protocol::code_2fa::totp(totp).is_none() {
+    let unlock_file = sh.config.data_dir.join("deverrouillage-noeud.txt");
+    if pass.is_empty() && assertion.is_none() && s3m_protocol::code_2fa::totp(totp).is_none() {
         return Err(s3m_protocol::code_2fa::TOTP_EXPECTED.into());
     }
-    let addr = match v.get("adresse d'administration").and_then(|x| x.as_str()) {
-        Some(a) if !a.trim().is_empty() => {
-            a.trim().parse().map_err(|e| format!("adresse : {e}"))?
-        }
-        _ => crate::admin_client::default_admin_addr(node_addr)?,
-    };
+    let addr = admin_addr(&sh.config.node.addr, v)?;
     tokio::runtime::Handle::current().block_on(async move {
+        if let Some(a) = assertion {
+            let client = sh.mfa.login(&a.nonce).ok_or("défi expiré : recommencez")?;
+            let session = client.login_with_key(&addr, a).await?;
+            return open_remote(&client, &addr, session, &unlock_file).await;
+        }
         let client = crate::admin_client::AdminClient::start()?;
         if !pass.is_empty() {
             let peer = std::fs::read_to_string(&unlock_file).map_err(|_| {
@@ -6427,18 +6459,37 @@ pub fn admin_node(node_addr: &str, data_dir: &std::path::Path, v: &Value) -> Res
             return Ok(json!({ "ok": true, "message": "Nœud déverrouillé : il démarre (une minute environ), puis reconnectez-vous avec un code 2FA" }));
         }
         let session = client.login(&addr, totp).await?;
-        match client.unlock_peer(&addr).await {
-            Ok(Some(p)) => {
-                let _ = std::fs::write(&unlock_file, p);
-            }
-            Ok(None) => {
-                let _ = std::fs::remove_file(&unlock_file);
-            }
-            Err(_) => {}
-        }
-        let url = crate::remote::serve_remote(session).await?;
-        Ok(json!({ "ok": true, "message": "Connecté au Nœud : son tableau de bord s'ouvre", "ouvrir": url }))
+        open_remote(&client, &addr, session, &unlock_file).await
     })
+}
+
+/// Adresse d'administration saisie, ou déduite de celle du Nœud.
+pub(crate) fn admin_addr(node_addr: &str, v: &Value) -> Result<libp2p::Multiaddr, String> {
+    match v.get("adresse d'administration").and_then(|x| x.as_str()) {
+        Some(a) if !a.trim().is_empty() => a.trim().parse().map_err(|e| format!("adresse : {e}")),
+        _ => crate::admin_client::default_admin_addr(node_addr),
+    }
+}
+
+/// Sert le tableau de bord de la session ouverte ; retient le `PeerId` de
+/// déverrouillage du Nœud.
+async fn open_remote(
+    client: &crate::admin_client::AdminClient,
+    addr: &libp2p::Multiaddr,
+    session: crate::admin_client::RemoteSession,
+    unlock_file: &std::path::Path,
+) -> Result<Value, String> {
+    match client.unlock_peer(addr).await {
+        Ok(Some(p)) => {
+            let _ = std::fs::write(unlock_file, p);
+        }
+        Ok(None) => {
+            let _ = std::fs::remove_file(unlock_file);
+        }
+        Err(_) => {}
+    }
+    let url = crate::remote::serve_remote(session).await?;
+    Ok(json!({ "ok": true, "message": "Connecté au Nœud : son tableau de bord s'ouvre", "ouvrir": url }))
 }
 
 // ------------------------------------------------- écriture d'urgence

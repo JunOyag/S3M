@@ -8,7 +8,7 @@ use s3m_protocol::i18n::{localize, Lang};
 fn console_texts_are_english_by_default_and_follow_the_lang_option() {
     let cases = [
         ("Connecteur démarré.", "Connector started."),
-        ("Tableau de bord : http://127.0.0.1:8766/", "Dashboard: http://127.0.0.1:8766/"),
+        ("Tableau de bord : http://localhost:8766/", "Dashboard: http://localhost:8766/"),
         ("Réseau : testnet", "Network: testnet"),
         (
             "Phrase de récupération écrite dans C:\\s3m\\user.seed : copiez-la hors de cet ordinateur.",

@@ -32,6 +32,7 @@ pub mod lan;
 pub mod local_storage;
 pub mod local_http;
 pub mod mass_change;
+pub mod mfa;
 pub mod migration;
 pub mod salt_rotation;
 pub mod partner_watch;

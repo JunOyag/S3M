@@ -37,6 +37,9 @@ use s3m_protocol::exchange::*;
 use tokio::sync::{mpsc, oneshot};
 
 use crate::integrity::{BlockHash, BlockSource};
+use crate::mfa::Factor;
+use s3m_protocol::mfa::{MfaOperation, Registration};
+
 use crate::write_queue::{Op, Queued, ReplaySink};
 
 /// Erreurs du client.
@@ -335,6 +338,16 @@ type KnownRoot = (BlockHash, [u8; 16], u16);
 /// `(racine, descripteur scellé)` renvoyé par le Nœud.
 type RootSeal = (Vec<u8>, Vec<u8>);
 
+/// MFA de l'Utilisateur et opérations différées, lus chez le Nœud.
+#[derive(Debug, Clone, Default)]
+pub struct Security {
+    pub active: bool,
+    /// Application d'authentification activée.
+    pub totp: bool,
+    pub keys: Vec<s3m_protocol::mfa::KeyInfo>,
+    pub ops: Vec<s3m_protocol::exchange::PendingOp>,
+}
+
 #[derive(Clone)]
 pub struct NodeSession {
     client: BlockClient,
@@ -349,6 +362,7 @@ pub struct NodeSession {
     roots: std::sync::Arc<std::sync::Mutex<Vec<KnownRoot>>>,
     /// Dernier `(racine, descripteur)` renvoyé par le Nœud.
     last_seal: std::sync::Arc<std::sync::Mutex<Option<RootSeal>>>,
+    keys_supported: std::sync::Arc<std::sync::Mutex<Option<bool>>>,
     /// Dernier échec réseau : pendant [`DOWN_HOLD`], les requêtes échouent
     /// aussitôt au lieu d'attendre l'abandon de la connexion (Nœud arrêté) ;
     /// la sonde ([`NodeSession::probe`]) continue de tester le Nœud.
@@ -400,6 +414,7 @@ impl NodeSession {
             priv_user: *priv_user,
             roots: Default::default(),
             last_seal: Default::default(),
+            keys_supported: Default::default(),
             down: Default::default(),
             migrated: Default::default(),
             guard: Default::default(),
@@ -480,6 +495,62 @@ impl NodeSession {
         }
     }
 
+    /// Défi du Nœud pour une clé de sécurité (`securite.mfa#utilisateur`).
+    /// `Malformed` : Nœud antérieur aux clés.
+    pub async fn mfa_challenge(&self, operation: MfaOperation, binding: [u8; 32]) -> Result<Vec<u8>, ExchangeError> {
+        let r = self.call(Body::GetMfaChallenge { operation, binding }).await;
+        match r {
+            Ok(Response::MfaChallenge { nonce, .. }) => {
+                self.set_keys_supported(true);
+                Ok(nonce)
+            }
+            Ok(_) => Err(ExchangeError::Unexpected),
+            Err(e) => {
+                if matches!(e, ExchangeError::Refused(Refusal::Malformed)) {
+                    self.set_keys_supported(false);
+                }
+                Err(e)
+            }
+        }
+    }
+
+    /// Le Nœud accepte les clés de sécurité ; `None` : pas encore demandé.
+    pub fn keys_supported(&self) -> Option<bool> {
+        *self.keys_supported.lock().unwrap()
+    }
+
+    fn set_keys_supported(&self, yes: bool) {
+        *self.keys_supported.lock().unwrap() = Some(yes);
+    }
+
+    pub async fn add_security_key(&self, r: Registration, name: &str, recovery: Vec<u8>, f: &Factor) -> Result<(), ExchangeError> {
+        match self
+            .call(Body::AddSecurityKey {
+                nonce: r.nonce,
+                attestation_object: r.attestation_object,
+                client_data_json: r.client_data_json,
+                name: name.into(),
+                recovery,
+                code: f.code.clone(),
+                assertion: f.assertion.clone(),
+            })
+            .await?
+        {
+            Response::Ack { .. } => Ok(()),
+            _ => Err(ExchangeError::Unexpected),
+        }
+    }
+
+    pub async fn remove_security_key(&self, credential_id: &[u8], f: &Factor) -> Result<(), ExchangeError> {
+        match self
+            .call(Body::RemoveSecurityKey { credential_id: credential_id.to_vec(), code: f.code.clone(), assertion: f.assertion.clone() })
+            .await?
+        {
+            Response::Ack { .. } => Ok(()),
+            _ => Err(ExchangeError::Unexpected),
+        }
+    }
+
     /// Transfère le compte à une nouvelle identité et révoque celle-ci
     /// (`securite.incidents-compromissions#rotation-user`).
     /// `Ok(None)` : fait ; `Ok(Some((id, échéance)))` : différé sans 2FA.
@@ -487,14 +558,14 @@ impl NodeSession {
         &self,
         new_user: &[u8; 32],
         new_salt: &[u8],
-        code: &str,
+        f: &Factor,
     ) -> Result<Option<(u64, u64)>, ExchangeError> {
         match self
             .call(Body::RotateUser {
                 new_user_id: new_user.to_vec(),
                 new_salt: new_salt.to_vec(),
-                code: code.to_string(),
-                assertion: None,
+                code: f.code.clone(),
+                assertion: f.assertion.clone(),
             })
             .await?
         {
@@ -504,10 +575,11 @@ impl NodeSession {
         }
     }
 
-    /// Active ou remplace le 2FA (`securite.incidents-compromissions#2fa`).
-    pub async fn set_2fa(&self, secret: &[u8], code: &str, recovery: Vec<u8>, current: &str) -> Result<(), ExchangeError> {
+    /// Active ou remplace le TOTP (`securite.incidents-compromissions#2fa`) ;
+    /// `current` : facteur exigé si le MFA est déjà actif.
+    pub async fn set_2fa(&self, secret: &[u8], code: &str, recovery: Vec<u8>, current: &Factor) -> Result<(), ExchangeError> {
         match self
-            .call(Body::Set2fa { secret: secret.to_vec(), code: code.into(), recovery, current: current.into(), assertion: None })
+            .call(Body::Set2fa { secret: secret.to_vec(), code: code.into(), recovery, current: current.code.clone(), assertion: current.assertion.clone() })
             .await?
         {
             Response::Ack { .. } => Ok(()),
@@ -515,25 +587,25 @@ impl NodeSession {
         }
     }
 
-    /// Retire le 2FA : `Ok(None)` fait ; différé sans code.
-    pub async fn remove_2fa(&self, code: &str) -> Result<Option<(u64, u64)>, ExchangeError> {
-        match self.call(Body::Remove2fa { code: code.into(), assertion: None, totp_only: false }).await? {
+    /// Retire le MFA, ou le TOTP seul : `Ok(None)` fait ; différé sans facteur.
+    pub async fn remove_2fa(&self, f: &Factor, totp_only: bool) -> Result<Option<(u64, u64)>, ExchangeError> {
+        match self.call(Body::Remove2fa { code: f.code.clone(), assertion: f.assertion.clone(), totp_only }).await? {
             Response::Ack { .. } => Ok(None),
             Response::Deferred { id, due_at } => Ok(Some((id, due_at))),
             _ => Err(ExchangeError::Unexpected),
         }
     }
 
-    /// `(2FA actif, opérations différées)`.
-    pub async fn list_pending(&self) -> Result<(bool, Vec<s3m_protocol::exchange::PendingOp>), ExchangeError> {
+    /// MFA et opérations différées.
+    pub async fn list_pending(&self) -> Result<Security, ExchangeError> {
         match self.call(Body::ListPending).await? {
             // Type d'opération reçu en clé : relu en français pour la
             // logique locale (le tableau de bord le traduit à la sortie).
-            Response::PendingList { twofa, mut ops, .. } => {
+            Response::PendingList { twofa, mut ops, keys, totp } => {
                 for o in &mut ops {
                     o.kind = s3m_protocol::i18n::render_fr(&o.kind);
                 }
-                Ok((twofa, ops))
+                Ok(Security { active: twofa, totp: twofa && totp, keys, ops })
             }
             _ => Err(ExchangeError::Unexpected),
         }
@@ -556,8 +628,8 @@ impl NodeSession {
 
     /// Oublie les versions remplacées avant `before` (0 : toutes).
     /// `Ok(None)` : fait ; `Ok(Some((id, échéance)))` : différé sans 2FA.
-    pub async fn purge_roots(&self, before: u64, code: &str) -> Result<Option<(u64, u64)>, ExchangeError> {
-        match self.call(Body::PurgeRoots { before, code: code.into(), assertion: None }).await? {
+    pub async fn purge_roots(&self, before: u64, f: &Factor) -> Result<Option<(u64, u64)>, ExchangeError> {
+        match self.call(Body::PurgeRoots { before, code: f.code.clone(), assertion: f.assertion.clone() }).await? {
             Response::Ack { .. } => Ok(None),
             Response::Deferred { id, due_at } => Ok(Some((id, due_at))),
             _ => Err(ExchangeError::Unexpected),

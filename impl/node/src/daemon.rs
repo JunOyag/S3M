@@ -16,6 +16,7 @@ use s3m_core::identity_derivation::{derive_identity_seed, mnemonic_to_seed, Iden
 use s3m_protocol::exchange::{
     decode_request, encode_request, Body, Delegation, Request, SILENT_NODE_RETENTION_SECONDS,
 };
+use s3m_protocol::{mfa, webauthn};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
@@ -984,6 +985,10 @@ pub struct Shared {
     pub admin_reveal_until: Mutex<Option<u64>>,
     /// 2FA de l'opérateur et actions critiques différées (`crate::node2fa`).
     pub node2fa: Mutex<crate::node2fa::State>,
+    /// Défis des clés de sécurité de l'opérateur.
+    pub operator_challenges: Mutex<OperatorChallenges>,
+    /// Port du tableau de bord local : origine exigée des clés de sécurité.
+    pub dashboard_port: u16,
     /// Phrase secrète du Nœud, gardée en mémoire pour la preuve de la
     /// phrase avant le 2FA (`securite.incidents-compromissions#preuve-phrase`).
     pub phrase: String,
@@ -1106,7 +1111,7 @@ pub fn status(sh: &Shared, now: u64) -> Value {
     // mode simple, seule différence entre les deux modes.
     v["pages"] = json!([
         { "id": "accueil", "titre": "Accueil", "résumé": true, "carte": true,
-          "sections": ["opérations critiques en attente", "2FA du nœud", "horloge", "alertes matérielles", "maintenance", "restauration", "alertes d'intégrité signalées", "santé du nœud", "équilibre du stockage", "identité"], "actions": ["restart_node"] },
+          "sections": ["opérations critiques en attente", "2FA du nœud", "clés de sécurité du nœud", "horloge", "alertes matérielles", "maintenance", "restauration", "alertes d'intégrité signalées", "santé du nœud", "équilibre du stockage", "identité"], "actions": ["restart_node"] },
         { "id": "utilisateurs", "titre": "Utilisateurs", "groupe": "Utilisateurs",
           "sections": ["utilisateurs rattachés", "rattachement automatique", "historique des versions"], "actions": [] },
         { "id": "messages", "titre": "Messages", "groupe": "Utilisateurs",
@@ -1127,7 +1132,7 @@ pub fn status(sh: &Shared, now: u64) -> Value {
         { "id": "reseau", "titre": "Connexion", "groupe": "Réseau", "expert": true,
           "sections": ["adresses et ports", "traversée de NAT", "annuaire (entrée Node)", "republication DHT"], "actions": [] },
         { "id": "distance", "titre": "Administration à distance", "groupe": "Système",
-          "sections": ["2FA du nœud", "opérations critiques en attente", "administration à distance", "phrase secrète du Nœud"], "actions": [] },
+          "sections": ["2FA du nœud", "clés de sécurité du nœud", "opérations critiques en attente", "administration à distance", "phrase secrète du Nœud"], "actions": [] },
         { "id": "alertes", "titre": "Alertes", "groupe": "Système", "sections": ["alertes"], "actions": [] },
         { "id": "planification", "titre": "Planification", "groupe": "Système", "expert": true, "cadre": "planification.html", "sections": [], "actions": [] },
         { "id": "monitoring", "titre": "Monitoring", "groupe": "Système", "expert": true, "cadre": "monitoring.html", "sections": [], "actions": [] },
@@ -2697,6 +2702,7 @@ pub(crate) fn unix_now() -> u64 {
 /// volumes si le brouillon déclare un volume perdu ou en efface un.
 fn is_critical(sh: &Shared, name: &str) -> bool {
     crate::node2fa::CRITICAL.contains(&name)
+        || (name == "show_totp" && sh.node2fa.lock().unwrap().new_totp_is_critical())
         || (name == "volume_apply" && !sh.volumes_ui.lock().unwrap().draft.is_empty())
 }
 
@@ -2712,7 +2718,7 @@ fn twofa_save(sh: &Shared) -> Result<(), String> {
 
 /// Essai d'un code 2FA, compté et enregistré (5 échecs : 15 min).
 fn try_2fa_code(sh: &Shared, code: &str, now: u64) -> Result<(), String> {
-    let secret = admin_secret(sh).ok_or("2FA indisponible")?;
+    let secret = admin_secret(sh).ok_or("aucune application à confirmer : affichez d'abord le QR code")?;
     let r = sh.node2fa.lock().unwrap().try_code(&secret, code, now);
     let _ = twofa_save(sh);
     r.map_err(|e| {
@@ -2723,16 +2729,184 @@ fn try_2fa_code(sh: &Shared, code: &str, now: u64) -> Result<(), String> {
     })
 }
 
-/// Action critique : exécutée avec un code 2FA valide, sinon différée de
-/// 72 h (annulable), notée au journal et signalée par les alertes.
-fn twofa_gate(sh: &Shared, name: &str, v: &Value) -> Option<Result<Value, String>> {
+/// Défis des clés de l'opérateur ; ceux du canal distant, demandés avant toute
+/// connexion, ne peuvent pas chasser ceux du tableau de bord local.
+#[derive(Default)]
+pub struct OperatorChallenges {
+    local: crate::mfa::Challenges,
+    remote: crate::mfa::Challenges,
+    /// Enregistrement du premier facteur dont la phrase a été prouvée.
+    proven: Option<[u8; 32]>,
+}
+
+/// Origine d'une action : tableau de bord local, ou pair du canal
+/// d'administration.
+#[derive(Clone, Copy)]
+pub enum Caller<'a> {
+    Local,
+    Remote(&'a [u8]),
+}
+
+impl Caller<'_> {
+    fn port(&self, sh: &Shared) -> webauthn::Port {
+        match self {
+            Caller::Local => webauthn::Port::Exactly(sh.dashboard_port),
+            Caller::Remote(_) => webauthn::Port::Any,
+        }
+    }
+}
+
+impl OperatorChallenges {
+    fn of(&mut self, c: Caller) -> &mut crate::mfa::Challenges {
+        match c {
+            Caller::Local => &mut self.local,
+            Caller::Remote(_) => &mut self.remote,
+        }
+    }
+}
+
+fn operator_scope(sh: &Shared, caller: Caller, op: &str, binding: [u8; 32]) -> crate::mfa::Scope {
+    crate::mfa::Scope {
+        peer: match caller {
+            Caller::Local => Vec::new(),
+            Caller::Remote(p) => p.to_vec(),
+        },
+        user: Vec::new(),
+        operation: op.into(),
+        binding,
+        context: if op == "volume_apply" {
+            serde_json::to_vec(&sh.volumes_ui.lock().unwrap().draft).expect("sérialisable")
+        } else {
+            Vec::new()
+        },
+    }
+}
+
+fn pub_node(sh: &Shared) -> [u8; 32] {
+    ed25519_dalek::SigningKey::from_bytes(&sh.priv_node).verifying_key().to_bytes()
+}
+
+/// Nouveau défi pour `op` : `(nonce, échéance)`.
+fn operator_challenge(sh: &Shared, caller: Caller, op: &str, binding: [u8; 32], now: u64) -> Result<([u8; 32], u64), String> {
+    let scope = operator_scope(sh, caller, op, binding);
+    sh.operator_challenges.lock().unwrap().of(caller).issue(scope, now)
+}
+
+/// Réponse d'une clé de sécurité de l'opérateur : vérifiée, compteur
+/// enregistré, blocage des codes levé.
+fn check_operator_key(sh: &Shared, caller: Caller, op: &str, binding: [u8; 32], a: &mfa::Assertion, now: u64) -> Result<(), String> {
+    let scope = operator_scope(sh, caller, op, binding);
+    let r = {
+        let mut st = sh.node2fa.lock().unwrap();
+        let mut ch = sh.operator_challenges.lock().unwrap();
+        let r = ch.of(caller).verify(&pub_node(sh), &scope, &mut st.keys, a, caller.port(sh), now);
+        if r.is_ok() {
+            st.unlock_codes();
+        }
+        r
+    };
+    match r {
+        Ok(()) => twofa_save(sh),
+        Err(e) => {
+            note(sh, format!("security key refused (node 2FA): {op}"));
+            if e == webauthn::WebauthnError::Cloned {
+                alert_operator(sh, "Clé de sécurité peut-être copiée", "Une clé de sécurité du tableau de bord de votre Nœud a peut-être été copiée : sa réponse a été refusée. Retirez cette clé (section « 2FA du nœud ») et enregistrez-en une autre.".into());
+            }
+            Err(format!("clé de sécurité refusée : {e}"))
+        }
+    }
+}
+
+/// Alerte envoyée par les canaux réglés, sans attendre.
+fn alert_operator(sh: &Shared, title: &'static str, text: String) {
+    let cfg = sh.alert_cfg.lock().unwrap().clone();
+    let node = {
+        let s = sh.service.lock().unwrap();
+        s3m_protocol::pseudo::display(&[s.name.as_deref()], &s.node_id())
+    };
+    std::thread::spawn(move || {
+        let _ = crate::alerts::dispatch(&cfg, &node, title, &text);
+    });
+}
+
+/// `mfa_challenge` : défi d'une action (`action`, `valeurs`), à présenter à
+/// une clé enregistrée. `key_challenge` : défi d'enregistrement d'une clé.
+fn challenge_action(sh: &Shared, name: &str, mut v: Value) -> Result<Value, String> {
+    let now = unix_now();
+    let (keys, active) = {
+        let st = sh.node2fa.lock().unwrap();
+        (st.keys.iter().map(|k| k.credential_id.clone()).collect::<Vec<_>>(), st.active())
+    };
+    let mut proven = false;
+    let (op, binding) = if name == "key_challenge" {
+        mfa::key_name(&v)?;
+        if !active {
+            check_phrase_proof(sh, &mut v)?;
+            proven = true;
+        }
+        (mfa::ADD_KEY_ACTION.to_string(), mfa::action_binding(mfa::ADD_KEY_ACTION, &v))
+    } else {
+        if keys.is_empty() {
+            return Err("aucune clé de sécurité enregistrée sur ce Nœud".into());
+        }
+        let op = v["action"].as_str().unwrap_or("").to_string();
+        let b = mfa::action_binding(&op, &v["valeurs"]);
+        (op, b)
+    };
+    let (nonce, _) = operator_challenge(sh, Caller::Local, &op, binding, now)?;
+    if proven {
+        sh.operator_challenges.lock().unwrap().proven = Some(nonce);
+    }
+    let c = mfa::challenge(&pub_node(sh), &[], &op, &binding, &nonce);
+    Ok(json!({ "ok": true, "données": mfa::browser_challenge(&c, &nonce, &keys) }))
+}
+
+/// Clé présentée à l'enregistrement, vérifiée. Premier facteur : la phrase
+/// doit avoir été prouvée pour ce défi.
+fn new_operator_key(sh: &Shared, v: &Value) -> Result<mfa::SecurityKey, String> {
+    let (r, key_name) = mfa::Registration::of(v)?;
+    let now = unix_now();
+    let scope = operator_scope(sh, Caller::Local, mfa::ADD_KEY_ACTION, mfa::action_binding(mfa::ADD_KEY_ACTION, v));
+    let active = sh.node2fa.lock().unwrap().active();
+    let challenge = {
+        let mut ch = sh.operator_challenges.lock().unwrap();
+        if !active && ch.proven.take().map(|n| n.to_vec()).as_ref() != Some(&r.nonce) {
+            return Err("prouvez d'abord que vous détenez la phrase du Nœud".into());
+        }
+        ch.local.take(&pub_node(sh), &scope, &r.nonce, now).map_err(|e| e.to_string())?
+    };
+    let mut key = webauthn::register(&r.attestation_object, &r.client_data_json, &challenge, Caller::Local.port(sh))
+        .map_err(|e| e.to_string())?;
+    key.name = key_name;
+    key.added_at = now;
+    // Refusée tout de suite plutôt que dans 72 h.
+    sh.node2fa.lock().unwrap().clone().add_key(key.clone())?;
+    Ok(key)
+}
+
+/// Action critique : exécutée avec un code 2FA ou une clé de sécurité, sinon
+/// différée de 72 h (annulable), notée au journal et signalée par les alertes.
+fn twofa_gate(sh: &Shared, caller: Caller, name: &str, v: &Value) -> Option<Result<Value, String>> {
     if !is_critical(sh, name) {
         return None;
     }
     let now = unix_now();
     let code = v.get("code 2FA").and_then(Value::as_str).unwrap_or("").trim().to_string();
-    let enabled = sh.node2fa.lock().unwrap().active();
+    match mfa::assertion_of(v) {
+        Ok(None) => {}
+        Ok(Some(a)) => {
+            return check_operator_key(sh, caller, name, mfa::action_binding(name, v), &a, now).err().map(Err);
+        }
+        Err(e) => return Some(Err(e)),
+    }
+    let (enabled, codes) = {
+        let st = sh.node2fa.lock().unwrap();
+        (st.active(), st.code_secret().is_some())
+    };
     if !code.is_empty() {
+        if enabled && !codes {
+            return Some(Err("ce Nœud n'accepte pas de code : utilisez votre clé de sécurité".into()));
+        }
         if !enabled {
             return Some(Err("2FA du Nœud non activé : laissez le code vide (exécution dans 72 h, annulable) ou activez d'abord le 2FA".into()));
         }
@@ -2745,6 +2919,10 @@ fn twofa_gate(sh: &Shared, name: &str, v: &Value) -> Option<Result<Value, String
     if let Some(o) = values.as_object_mut() {
         o.remove("code 2FA");
     }
+    // La clé à enregistrer est vérifiée dès maintenant.
+    if name == mfa::ADD_KEY_ACTION {
+        values = json!({ "clé": v["clé"].clone() });
+    }
     if name == "volume_apply" {
         values["_brouillon"] = json!(sh.volumes_ui.lock().unwrap().draft.clone());
     }
@@ -2755,15 +2933,7 @@ fn twofa_gate(sh: &Shared, name: &str, v: &Value) -> Option<Result<Value, String
     }
     let when = format!("le {}", op.due_at);
     note(sh, format!("critical action delayed by 72 h (no 2FA code): {label}, runs {when} unless cancelled"));
-    let cfg = sh.alert_cfg.lock().unwrap().clone();
-    let node = {
-        let s = sh.service.lock().unwrap();
-        s3m_protocol::pseudo::display(&[s.name.as_deref()], &s.node_id())
-    };
-    let text = format!("Une action critique a été demandée sur le tableau de bord de votre Nœud sans code 2FA : {label}. Elle sera exécutée dans 72 h. Si ce n'est pas vous, annulez-la (tableau de bord, « Opérations critiques en attente ») et activez le 2FA du Nœud.");
-    std::thread::spawn(move || {
-        let _ = crate::alerts::dispatch(&cfg, &node, "Action critique en attente", &text);
-    });
+    alert_operator(sh, "Action critique en attente", format!("Une action critique a été demandée sur le tableau de bord de votre Nœud sans code 2FA : {label}. Elle sera exécutée dans 72 h. Si ce n'est pas vous, annulez-la (tableau de bord, « Opérations critiques en attente ») et activez le 2FA du Nœud."));
     Some(Ok(json!({ "ok": true, "message": format!(
         "Sans code 2FA : « {label} » sera exécutée dans 72 h, sauf annulation (« Opérations critiques en attente »)") })))
 }
@@ -2806,35 +2976,52 @@ pub fn run_due_node_ops(sh: &Shared, now: u64) -> schedule::Tally {
 
 /// Section « 2FA du nœud » et opérations critiques en attente ; bandeau
 /// tant que le 2FA n'est pas activé ; champ « code 2FA » des actions critiques.
+const KEYS_NOTE: &str = "Une clé USB FIDO2, ou la clé intégrée à cet ordinateur (Windows Hello, Touch ID). Une clé intégrée ne fonctionne que sur cet ordinateur : pour administrer le Nœud depuis un autre, enregistrez une clé USB. Deux clés sont conseillées, l'une gardée en lieu sûr.";
+
 fn node2fa_status(sh: &Shared, v: &mut Value) {
     let st = sh.node2fa.lock().unwrap().clone();
     let enabled = st.active();
     let reveal = sh.admin_reveal_until.lock().unwrap().is_some_and(|t| unix_now() < t);
-    let mut content = json!({ "état": if st.totp_on { "activé" } else if st.totp_lost || st.totp_secret.is_some() { "à activer : code à confirmer" } else { "non activé" } });
+    let mut content = json!({
+        "état": if enabled { "activé" } else { "non activé" },
+        "application d'authentification": if st.totp_on { "activée" } else if st.totp_lost || st.totp_secret.is_some() { "à activer : code à confirmer" } else { "non activée" },
+        "clés de sécurité": format!("{} sur {}", st.keys.len(), mfa::MAX_KEYS),
+    });
     if let (true, Some(secret)) = (reveal && !st.totp_on, admin_secret(sh)) {
         let node_id = ed25519_dalek::SigningKey::from_bytes(&sh.priv_node).verifying_key().to_bytes();
         content["QR code 2FA"] = json!(crate::admin::qr_svg(&crate::admin::otpauth_uri(&secret, &node_id)));
         content["clé 2FA"] = json!(s3m_core::identity_derivation::base32_encode(&secret));
     }
     let code_locked = st.code_locked(unix_now());
-    let mut forms = if enabled {
+    let mut forms = if st.totp_on {
         json!([
             { "nom": "regenerate_totp", "libellé": "Régénérer le 2FA (téléphone perdu)", "style": "secondary", "champs": [] },
-            { "nom": "disable_node_2fa", "titre": "Désactiver le 2FA", "libellé": "Désactiver", "style": "danger", "champs": [] }
+            { "nom": "disable_node_2fa", "titre": if st.keys.is_empty() { "Désactiver le 2FA" } else { "Retirer l'application d'authentification" },
+              "libellé": if st.keys.is_empty() { "Désactiver" } else { "Retirer" }, "style": "danger", "champs": [] }
         ])
     } else {
         json!([
             { "nom": "show_totp", "libellé": "1. Afficher le QR code (2 min)", "style": "secondary", "champs": [] },
-            { "nom": "enable_node_2fa", "titre": "2. Confirmer avec un code", "libellé": "Activer le 2FA",
+            { "nom": "enable_node_2fa", "titre": "2. Confirmer avec un code", "libellé": "Activer l'application",
               "champs": ["code"], "types": { "code": "secret" }, "formats": { "code": s3m_protocol::code_2fa::format(false, false) },
               "aide": { "code": "Code à 6 chiffres affiché par l'application (Aegis, 2FAS, Google Authenticator…) après avoir scanné le QR code" } }
         ])
     };
-    if let (false, Some(min)) = (enabled, code_locked) {
+    if let (false, Some(min)) = (st.totp_on, code_locked) {
         forms[1]["désactivé"] = json!(crate::node2fa::CodeError::Locked(min).to_string());
     }
     v["2FA du nœud"] = json!({ "_contenu": content, "_formulaires": forms,
-        "_note": "Le même 2FA sert à l'administration à distance. Sans code, les actions critiques (clé d'annonce, alerte de compromission, modifications de volumes, phrase secrète en clair, 2FA) attendent 72 h." });
+        "_note": "Une application d'authentification ou une clé de sécurité : l'une des deux suffit, ici comme pour l'administration à distance. Sans elles, les actions critiques (clé d'annonce, alerte de compromission, modifications de volumes, phrase secrète en clair, 2FA) attendent 72 h." });
+    let keys: Vec<Value> = st.keys.iter().map(|k| json!({
+        "nom": k.name, "ajoutée le": k.added_at,
+        "_actions": [{ "nom": "remove_security_key", "libellé": "Retirer", "style": "danger", "panneau": {
+            "titre": format!("Retirer la clé de sécurité « {} »", k.name),
+            "formulaires": [{ "nom": "remove_security_key", "libellé": "Retirer cette clé", "style": "danger", "champs": [],
+                "fixes": { "clé": hx(&k.credential_id) } }] } }] })).collect();
+    v["clés de sécurité du nœud"] = json!({ "_contenu": keys,
+        "_formulaires": [{ "nom": mfa::ADD_KEY_ACTION, "libellé": "Ajouter une clé de sécurité", "style": "secondary",
+            "register": true, "champs": [mfa::KEY_NAME_FIELD] }],
+        "_note": KEYS_NOTE });
     let rows: Vec<Value> = st.pending.iter().map(|o| json!({
         "opération": o.label, "demandée le": o.created_at, "exécutée le": o.due_at,
         "_actions": [{ "nom": "cancel_node_op", "libellé": "Annuler", "style": "danger", "valeurs": { "id": o.id.to_string() },
@@ -2847,7 +3034,7 @@ fn node2fa_status(sh: &Shared, v: &mut Value) {
             "texte": "Sécurité : le tableau de bord de ce Nœud n'est pas protégé par la double authentification (2FA)",
             "détail": [
                 "Toute personne qui ouvre ce tableau de bord (session laissée ouverte, ordinateur partagé ou piraté) peut, par exemple, envoyer une fausse alerte de compromission à vos utilisateurs, remplacer votre clé d'annonce ou déclarer un disque perdu. Ces actions attendent 72 h et vous êtes prévenu, mais seulement si vous voyez l'alerte à temps.",
-                "Avec le 2FA, elles demandent un code à 6 chiffres affiché par une application de votre téléphone : sans votre téléphone, personne ne peut les faire. L'activation prend deux minutes.",
+                "Avec le 2FA, elles demandent un code affiché par une application de votre téléphone, ou une clé de sécurité (clé USB, empreinte, code de l'ordinateur) : sans l'un des deux, personne ne peut les faire. L'activation prend deux minutes.",
             ],
             "page": "accueil", "bouton": "Activer le 2FA maintenant",
             "montrer": "2FA du nœud", "action": "show_totp",
@@ -2858,8 +3045,10 @@ fn node2fa_status(sh: &Shared, v: &mut Value) {
             "détail": ["Le secret actuel se déduit de la phrase de récupération : qui la vole a aussi le 2FA. Un nouveau secret, tiré au hasard, n'en dépend plus."],
             "page": "accueil", "section": "2FA du nœud", "bouton": "Régénérer le 2FA" }));
     }
-    let critical = |n: &str| is_critical(sh, n);
-    crate::node2fa::add_code_fields(v, &critical, enabled, code_locked.filter(|_| enabled));
+    // Première clé : la preuve de la phrase suffit, sans code ni délai.
+    let critical = |n: &str| is_critical(sh, n) && (enabled || n != mfa::ADD_KEY_ACTION);
+    let offered = crate::node2fa::Offered { code: st.totp_on, key: !st.keys.is_empty(), locked: code_locked.filter(|_| st.totp_on) };
+    crate::node2fa::add_code_fields(v, &critical, offered);
     let (positions, locked) = {
         let mut r = [0u8; 8];
         let _ = getrandom::getrandom(&mut r);
@@ -2871,7 +3060,7 @@ fn node2fa_status(sh: &Shared, v: &mut Value) {
         }
         (p, st.locked_minutes(unix_now()))
     };
-    crate::node2fa::add_proof_fields(v, &positions, s3m_protocol::phrase_proof::word_count(&sh.phrase), locked);
+    crate::node2fa::add_proof_fields(v, !enabled, &positions, s3m_protocol::phrase_proof::word_count(&sh.phrase), locked);
 }
 
 /// Preuve de la phrase avant d'afficher ou de régénérer le 2FA ; les
@@ -2893,6 +3082,13 @@ fn check_phrase_proof(sh: &Shared, v: &mut Value) -> Result<(), String> {
 
 /// Actions du dashboard Nœud ; les actions critiques passent par le 2FA.
 pub fn act(sh: &Shared, name: &str, v: Value) -> Result<Value, String> {
+    act_from(sh, Caller::Local, name, v)
+}
+
+fn act_from(sh: &Shared, caller: Caller, name: &str, v: Value) -> Result<Value, String> {
+    if name == "mfa_challenge" || name == "key_challenge" {
+        return challenge_action(sh, name, v);
+    }
     if name == "enable_node_2fa" {
         let code = v.get("code").and_then(Value::as_str).unwrap_or("").to_string();
         try_2fa_code(sh, &code, unix_now())?;
@@ -2900,7 +3096,7 @@ pub fn act(sh: &Shared, name: &str, v: Value) -> Result<Value, String> {
         twofa_save(sh)?;
         *sh.admin_reveal_until.lock().unwrap() = None;
         note(sh, "node 2FA enabled");
-        return Ok(json!({ "ok": true, "message": "2FA du Nœud activé : les actions critiques demandent désormais un code (ou attendent 72 h)" }));
+        return Ok(json!({ "ok": true, "message": "Application activée : les actions critiques demandent désormais un code ou une clé de sécurité (ou attendent 72 h)" }));
     }
     if name == "cancel_node_op" {
         let id: u64 = v.get("id").and_then(Value::as_str).and_then(|s| s.parse().ok()).ok_or("opération inconnue")?;
@@ -2917,11 +3113,21 @@ pub fn act(sh: &Shared, name: &str, v: Value) -> Result<Value, String> {
     if crate::node2fa::PROOF_ACTIONS.contains(&name) {
         check_phrase_proof(sh, &mut v)?;
     }
-    if let Some(r) = twofa_gate(sh, name, &v) {
+    // Premier facteur : la phrase a été prouvée, rien d'autre à exiger.
+    let first = name == mfa::ADD_KEY_ACTION && !sh.node2fa.lock().unwrap().active();
+    if name == mfa::ADD_KEY_ACTION {
+        let key = new_operator_key(sh, &v)?;
+        v["clé"] = serde_json::to_value(key).expect("sérialisable");
+        for f in ["nonce", "attestation_object", "client_data_json"] {
+            v.as_object_mut().expect("objet lu").remove(f);
+        }
+    }
+    if let Some(r) = (!first).then(|| twofa_gate(sh, caller, name, &v)).flatten() {
         return r;
     }
     if let Some(o) = v.as_object_mut() {
         o.remove("code 2FA");
+        o.remove(mfa::ASSERTION_FIELD);
     }
     act_inner(sh, name, v)
 }
@@ -2930,8 +3136,38 @@ fn act_inner(sh: &Shared, name: &str, v: Value) -> Result<Value, String> {
     if name == "disable_node_2fa" {
         sh.node2fa.lock().unwrap().remove_totp();
         twofa_save(sh)?;
+        if sh.node2fa.lock().unwrap().active() {
+            note(sh, "authenticator app removed (node 2FA)");
+            return Ok(json!({ "ok": true, "message": "Application retirée : seules vos clés de sécurité sont acceptées" }));
+        }
         note(sh, "node 2FA disabled");
         return Ok(json!({ "ok": true, "message": "2FA du Nœud désactivé" }));
+    }
+    if name == mfa::ADD_KEY_ACTION {
+        let key: mfa::SecurityKey = serde_json::from_value(v["clé"].clone()).map_err(|_| "réponse de la clé de sécurité illisible")?;
+        sh.node2fa.lock().unwrap().add_key(key)?;
+        *sh.admin_reveal_until.lock().unwrap() = None;
+        twofa_save(sh)?;
+        note(sh, "security key added (node 2FA)");
+        return Ok(json!({ "ok": true, "message": "Clé de sécurité enregistrée" }));
+    }
+    if name == "remove_security_key" {
+        let id = v["clé"].as_str().and_then(|s| hex::decode(s).ok()).ok_or("clé de sécurité inconnue")?;
+        let active = {
+            let mut st = sh.node2fa.lock().unwrap();
+            let n = st.keys.len();
+            st.keys.retain(|k| k.credential_id != id);
+            if st.keys.len() == n {
+                return Err("clé de sécurité inconnue".into());
+            }
+            st.active()
+        };
+        twofa_save(sh)?;
+        note(sh, "security key removed (node 2FA)");
+        if !active {
+            note(sh, "node 2FA disabled");
+        }
+        return Ok(json!({ "ok": true, "message": if active { "Clé de sécurité retirée" } else { "Dernière clé de sécurité retirée : 2FA du Nœud désactivé" } }));
     }
     if name == "set_config" {
         return set_config(sh, &v);
@@ -4001,6 +4237,32 @@ pub async fn start(config: Config) -> Result<(Arc<Shared>, String), DaemonError>
     Ok((sh, url))
 }
 
+/// Clés de sécurité de l'opérateur, pour le canal d'administration.
+struct RemoteOperator(Arc<Shared>);
+
+impl crate::admin::OperatorKeys for RemoteOperator {
+    fn credentials(&self) -> Vec<Vec<u8>> {
+        self.0.node2fa.lock().unwrap().keys.iter().map(|k| k.credential_id.clone()).collect()
+    }
+
+    fn challenge(&self, peer: &[u8], op: &str, binding: [u8; 32], now: u64) -> Result<([u8; 32], u64), String> {
+        operator_challenge(&self.0, Caller::Remote(peer), op, binding, now)
+    }
+
+    fn verify(&self, peer: &[u8], op: &str, binding: [u8; 32], a: &mfa::Assertion, now: u64) -> Result<(), String> {
+        check_operator_key(&self.0, Caller::Remote(peer), op, binding, a, now)
+    }
+
+    fn act(&self, peer: &[u8], name: &str, body: Value) -> Result<Value, String> {
+        act_from(&self.0, Caller::Remote(peer), name, body)
+    }
+}
+
+/// Clés de l'opérateur, telles que le canal d'administration les consulte.
+pub fn remote_operator(sh: &Arc<Shared>) -> Arc<dyn crate::admin::OperatorKeys> {
+    Arc::new(RemoteOperator(sh.clone()))
+}
+
 /// Secret TOTP courant du Nœud ; `None` : pas de TOTP.
 pub fn admin_secret(sh: &Shared) -> Option<[u8; 20]> {
     sh.node2fa.lock().unwrap().secret()
@@ -4257,6 +4519,8 @@ pub async fn start_with(
         priv_node: seed,
         admin_reveal_until: Mutex::new(None),
         node2fa: Mutex::new(secrets.get().operator.clone()),
+        operator_challenges: Default::default(),
+        dashboard_port: switch.port(),
         secrets: Mutex::new(secrets),
         config_changes: Default::default(),
         phrase: mnemonic.clone(),
@@ -4323,7 +4587,8 @@ pub async fn start_with(
     switch.set(st_fn, act_fn, Some(map_fn));
     if config.remote_admin {
         let sh = shared.clone();
-        let secret: crate::admin::SecretFn = Arc::new(move || admin_secret(&sh));
+        let keys = remote_operator(&shared);
+        let secret: crate::admin::SecretFn = Arc::new(move || sh.node2fa.lock().unwrap().login_secret());
         let key = libp2p::identity::Keypair::ed25519_from_bytes(seed).map_err(|e| start(&e))?;
         match crate::admin::serve(
             key,
@@ -4331,6 +4596,7 @@ pub async fn start_with(
             false,
             crate::admin::Mode::Node {
                 secret,
+                keys: Some(keys),
                 unlock: crate::unlock::unlock_peer(&config.seed_file).map(|p| p.to_string()),
             },
             switch.status_fn(),

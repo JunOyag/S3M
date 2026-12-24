@@ -22,8 +22,12 @@ pub const MAX_RECOVERY: usize = 16;
 /// restants, dernier pas TOTP accepté (anti-rejeu), essais faux.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TwoFa {
+    /// Secret TOTP (hex) ; vide : pas de TOTP, clés de sécurité seulement.
     pub secret: String,
     pub recovery: Vec<String>,
+    /// Clés de sécurité (`securite.mfa`).
+    #[serde(default)]
+    pub keys: Vec<s3m_protocol::mfa::SecurityKey>,
     #[serde(default)]
     pub last_step: u64,
     /// Codes faux consécutifs, et fin du blocage qu'ils ont causé.
@@ -118,6 +122,28 @@ pub fn from_snap(s: &s3m_protocol::snapshot::SnapPending) -> Option<Pending> {
 }
 
 impl TwoFa {
+    /// Au moins un facteur enregistré.
+    pub fn active(&self) -> bool {
+        self.has_totp() || !self.keys.is_empty()
+    }
+
+    pub fn has_totp(&self) -> bool {
+        !self.secret.is_empty()
+    }
+
+    /// Nouveaux codes de secours ; vide : les codes en place restent.
+    pub fn replace_recovery(&mut self, hashes: &[u8]) {
+        if !hashes.is_empty() {
+            self.recovery = hashes.chunks(32).map(hex::encode).collect();
+        }
+    }
+
+    /// Un facteur valide met fin au blocage des codes.
+    pub fn unlock(&mut self) {
+        self.failures = 0;
+        self.locked_until = 0;
+    }
+
     /// Vérifie un code TOTP ou de secours (consommé). 5 codes faux de suite
     /// bloquent les codes TOTP 15 min (`RateLimited`) ; un code de secours,
     /// trop long pour être deviné, reste accepté : un voleur de la phrase ne
@@ -135,9 +161,9 @@ impl TwoFa {
             self.recovery.remove(i);
         } else if locked {
             return Err(Refusal::RateLimited);
-        } else if let Some(s) = hex::decode(&self.secret).ok().and_then(|k| totp_step(&k, code, self.last_step, now)) {
+        } else if let Some(s) = hex::decode(&self.secret).ok().filter(|k| !k.is_empty()).and_then(|k| totp_step(&k, code, self.last_step, now)) {
             self.last_step = s;
-        } else if s3m_protocol::code_2fa::totp(code).is_none() {
+        } else if s3m_protocol::code_2fa::totp(code).is_none() || !self.has_totp() {
             return Err(Refusal::Unauthorized);
         } else {
             self.failures += 1;
@@ -148,8 +174,7 @@ impl TwoFa {
             self.locked_until = now + LOCK_S;
             return Err(Refusal::RateLimited);
         }
-        self.failures = 0;
-        self.locked_until = 0;
+        self.unlock();
         Ok(())
     }
 }

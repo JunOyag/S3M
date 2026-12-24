@@ -24,6 +24,8 @@ pub const CRITICAL: &[&str] = &[
     "regenerate_totp",
     "vault_plain",
     "disable_node_2fa",
+    "add_security_key",
+    "remove_security_key",
 ];
 
 /// État gardé dans `secrets.bin` (`crate::secrets`).
@@ -85,6 +87,46 @@ impl State {
 
     pub fn secret(&self) -> Option<[u8; 20]> {
         hex::decode(self.totp_secret.as_deref()?).ok()?.try_into().ok()
+    }
+
+    /// Secret accepté pour une action critique : confirmé seulement.
+    pub fn code_secret(&self) -> Option<[u8; 20]> {
+        self.secret().filter(|_| self.totp_on)
+    }
+
+    /// Secret accepté à la connexion à distance. Non confirmé, il ne vaut
+    /// qu'à défaut de clé de sécurité (`securite.mfa#noeud`).
+    pub fn login_secret(&self) -> Option<[u8; 20]> {
+        self.secret().filter(|_| self.totp_on || self.keys.is_empty())
+    }
+
+    /// Afficher un nouveau secret TOTP ajoute un facteur : action critique
+    /// si le MFA est actif, sauf secret déjà autorisé, à confirmer.
+    pub fn new_totp_is_critical(&self) -> bool {
+        self.active() && self.totp_secret.is_none()
+    }
+
+    /// Enregistre une clé. La première efface un secret TOTP jamais
+    /// confirmé : il avait été montré sans facteur.
+    pub fn add_key(&mut self, k: SecurityKey) -> Result<(), String> {
+        if self.keys.iter().any(|x| x.credential_id == k.credential_id) {
+            return Err("cette clé de sécurité est déjà enregistrée".into());
+        }
+        if self.keys.len() >= s3m_protocol::mfa::MAX_KEYS {
+            return Err(format!("{} clés de sécurité au plus : retirez-en une d'abord", s3m_protocol::mfa::MAX_KEYS));
+        }
+        if !self.active() {
+            self.totp_secret = None;
+            self.totp_derived = false;
+        }
+        self.keys.push(k);
+        Ok(())
+    }
+
+    /// Une clé valide met fin au blocage des codes.
+    pub fn unlock_codes(&mut self) {
+        self.code_failures = 0;
+        self.code_locked_until = 0;
     }
 
     /// Nouveau secret, à confirmer par un code.
@@ -236,29 +278,55 @@ pub fn label(name: &str) -> &'static str {
         "regenerate_totp" => "régénération du 2FA",
         "vault_plain" => "remise en clair de la phrase secrète du Nœud",
         "disable_node_2fa" => "désactivation du 2FA du Nœud",
+        "add_security_key" => "ajout d'une clé de sécurité",
+        "remove_security_key" => "retrait d'une clé de sécurité",
+        "show_totp" => "ajout d'une application d'authentification",
         "volume_apply" => "application des modifications de volumes",
         _ => "action critique",
     }
 }
 
-/// Champ « code 2FA » ajouté aux formulaires des actions critiques, partout
-/// dans l'état présenté (panneaux compris). Pendant un blocage (`locked` :
-/// minutes restantes), le champ est remplacé par une explication : l'action
-/// reste possible, différée de 72 h.
-pub fn add_code_fields(v: &mut Value, critical: &dyn Fn(&str) -> bool, enabled: bool, locked: Option<u64>) {
+/// Facteurs proposés dans les formulaires des actions critiques.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Offered {
+    /// Code TOTP accepté.
+    pub code: bool,
+    /// Au moins une clé de sécurité enregistrée.
+    pub key: bool,
+    /// Codes bloqués : minutes restantes.
+    pub locked: Option<u64>,
+}
+
+/// Facteurs (`mfa.key` : bouton « clé de sécurité », champ « code 2FA »)
+/// ajoutés aux formulaires des actions critiques, partout dans l'état présenté
+/// (panneaux compris). Pendant un blocage des codes, le champ est remplacé par
+/// une explication : l'action reste possible, différée de 72 h.
+pub fn add_code_fields(v: &mut Value, critical: &dyn Fn(&str) -> bool, offered: Offered) {
     match v {
         Value::Object(m) => {
             let is_form = m.get("nom").and_then(Value::as_str).is_some_and(critical)
                 && (m.contains_key("libellé") || m.contains_key("champs"))
                 && !m.contains_key("panneau");
-            if let (true, Some(min)) = (is_form, locked) {
+            if is_form && offered.key {
+                m.insert("mfa".into(), json!({ "key": true }));
+            }
+            let mut explain = |t: String| {
                 let mut texte = match m.remove("texte") {
                     Some(Value::Array(a)) => a,
                     Some(t) => vec![t],
                     None => vec![],
                 };
-                texte.push(json!(format!("Code 2FA bloqué après 5 essais faux : nouvel essai possible dans {min} min. D'ici là, cette action ne sera exécutée que dans 72 h, annulable.")));
+                texte.push(json!(t));
                 m.insert("texte".into(), Value::Array(texte));
+            };
+            if let (true, Some(min)) = (is_form, offered.locked) {
+                explain(if offered.key {
+                    format!("Code 2FA bloqué après 5 essais faux : nouvel essai possible dans {min} min. D'ici là, utilisez votre clé de sécurité.")
+                } else {
+                    format!("Code 2FA bloqué après 5 essais faux : nouvel essai possible dans {min} min. D'ici là, cette action ne sera exécutée que dans 72 h, annulable.")
+                });
+            } else if is_form && offered.key && !offered.code {
+                explain("Avec votre clé de sécurité : exécution immédiate. Sans elle : exécution dans 72 h, annulable.".into());
             } else if is_form {
                 let champs = m.entry("champs").or_insert_with(|| json!([]));
                 if let Some(a) = champs.as_array_mut() {
@@ -271,19 +339,19 @@ pub fn add_code_fields(v: &mut Value, critical: &dyn Fn(&str) -> bool, enabled: 
                 let formats = m.entry("formats").or_insert_with(|| json!({}));
                 formats["code 2FA"] = s3m_protocol::code_2fa::format(false, true);
                 let aide = m.entry("aide").or_insert_with(|| json!({}));
-                aide["code 2FA"] = json!(if enabled {
+                aide["code 2FA"] = json!(if offered.code {
                     "Code à 6 chiffres de votre application d'authentification : exécution immédiate. Vide : exécution dans 72 h, annulable."
                 } else {
                     "2FA du Nœud non activé : l'action sera exécutée dans 72 h, annulable (activez le 2FA pour agir aussitôt)."
                 });
             }
             for x in m.values_mut() {
-                add_code_fields(x, critical, enabled, locked);
+                add_code_fields(x, critical, offered);
             }
         }
         Value::Array(a) => {
             for x in a {
-                add_code_fields(x, critical, enabled, locked);
+                add_code_fields(x, critical, offered);
             }
         }
         _ => {}
@@ -311,7 +379,12 @@ pub fn save_proof(dir: &Path, st: &s3m_protocol::phrase_proof::State) {
 
 /// Champs des 4 mots ajoutés aux formulaires de [`PROOF_ACTIONS`], partout
 /// dans l'état présenté ; boutons grisés pendant un blocage (`locked` :
-/// minutes restantes).
-pub fn add_proof_fields(v: &mut Value, positions: &[u8], words: u8, locked: Option<u64>) {
-    s3m_protocol::phrase_proof::add_to_forms(v, PROOF_ACTIONS, positions, words, locked);
+/// minutes restantes). `first` : aucun facteur encore ; l'enregistrement d'une
+/// clé l'exige alors aussi.
+pub fn add_proof_fields(v: &mut Value, first: bool, positions: &[u8], words: u8, locked: Option<u64>) {
+    let mut actions = PROOF_ACTIONS.to_vec();
+    if first {
+        actions.push(s3m_protocol::mfa::ADD_KEY_ACTION);
+    }
+    s3m_protocol::phrase_proof::add_to_forms(v, &actions, positions, words, locked);
 }

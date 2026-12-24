@@ -16,6 +16,7 @@ use libp2p::{identity, tcp, yamux, Multiaddr, PeerId, StreamProtocol, Swarm};
 use s3m_protocol::admin::{
     confirm_mac, pake_finish, pake_start, AdminRequest, AdminResponse, Side,
 };
+use s3m_protocol::mfa::{self, Assertion};
 use serde_json::Value;
 use tokio::sync::{mpsc, oneshot};
 
@@ -167,17 +168,41 @@ impl AdminClient {
                 addr,
                 AdminRequest::Login {
                     totp: totp.trim().into(),
+                    assertion: None,
                 },
             )
             .await?
         {
-            AdminResponse::Session { token, .. } => Ok(RemoteSession {
-                client: self.clone(),
-                addr: addr.clone(),
-                token,
-            }),
+            AdminResponse::Session { token, .. } => Ok(self.session(addr, token)),
             _ => Err("réponse inattendue".into()),
         }
+    }
+
+    /// Connexion avec la réponse d'une clé de sécurité à un défi demandé par
+    /// ce même client (`securite.mfa#noeud`).
+    pub async fn login_with_key(&self, addr: &Multiaddr, a: Assertion) -> Result<RemoteSession, String> {
+        match self.request(addr, AdminRequest::Login { totp: String::new(), assertion: Some(a) }).await? {
+            AdminResponse::Session { token, .. } => Ok(self.session(addr, token)),
+            _ => Err("réponse inattendue".into()),
+        }
+    }
+
+    fn session(&self, addr: &Multiaddr, token: String) -> RemoteSession {
+        RemoteSession { client: self.clone(), addr: addr.clone(), token }
+    }
+
+    /// Défi de l'opérateur pour `op` : `(nonce, défi pour la page)`.
+    pub async fn mfa_challenge(&self, addr: &Multiaddr, op: &str, binding: [u8; 32]) -> Result<(Vec<u8>, Value), String> {
+        let node = peer_of(addr).as_ref().and_then(crate::emergency::node_of_peer).ok_or("adresse sans /p2p/<identifiant>")?;
+        let req = AdminRequest::MfaChallenge { op: op.into(), binding: hex::encode(binding) };
+        let AdminResponse::MfaChallenge { nonce, credentials, .. } = self.request(addr, req).await? else {
+            return Err("réponse inattendue".into());
+        };
+        let bytes = |s: &String| hex::decode(s).map_err(|_| "réponse inattendue".to_string());
+        let nonce = bytes(&nonce)?;
+        let keys = credentials.iter().map(bytes).collect::<Result<Vec<_>, _>>()?;
+        let c = mfa::challenge(&node, &[], op, &binding, &nonce);
+        Ok((nonce.clone(), mfa::browser_challenge(&c, &nonce, &keys)))
     }
 }
 
@@ -210,6 +235,14 @@ impl RemoteSession {
     /// Points de la carte du monde du Nœud.
     pub async fn map(&self) -> Result<Value, String> {
         self.call("map", None, Value::Null).await
+    }
+
+    /// Défi pour une action du tableau de bord (`action`, `valeurs`), à
+    /// présenter à une clé de l'opérateur.
+    pub async fn key_challenge(&self, v: &Value) -> Result<Value, String> {
+        let op = v["action"].as_str().unwrap_or("");
+        let (_, page) = self.client.mfa_challenge(&self.addr, op, mfa::action_binding(op, &v["valeurs"])).await?;
+        Ok(serde_json::json!({ "ok": true, "données": page }))
     }
 
     pub async fn action(&self, name: &str, body: Value) -> Result<Value, String> {

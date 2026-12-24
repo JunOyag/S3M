@@ -2,7 +2,7 @@
 
 Tout passe par les surfaces publiques : ligne de commande (`s3m-node init`…),
 API locale des tableaux de bord (appelée depuis le conteneur, car elle n'écoute
-que 127.0.0.1) et, pour les pannes, Docker (pause, kill, coupure du réseau) ou
+que l'adresse de bouclage) et, pour les pannes, Docker (pause, kill, coupure du réseau) ou
 le disque du conteneur (octets altérés, dossiers supprimés). Aucun module du
 projet n'est importé, aucun composant n'est simulé.
 """
@@ -200,7 +200,7 @@ class Box:
     # — API locale —
     def _token(self):
         if not self.token:
-            m = re.findall(r"Dashboard: http://127\.0\.0\.1:(\d+)/#token=([0-9a-zA-Z_-]+)", self.out())
+            m = re.findall(r"Dashboard: http://localhost:(\d+)/#token=([0-9a-zA-Z_-]+)", self.out())
             if not m:
                 raise RuntimeError(f"{self.name} : tableau de bord pas encore ouvert")
             self.port, self.token = int(m[-1][0]), m[-1][1]
@@ -219,7 +219,7 @@ class Box:
         if body is not None:
             a += ["--data-binary", "@-"]
             data = json.dumps(body).encode() if not isinstance(body, bytes) else body
-        p = self.ex(*a, f"http://127.0.0.1:{self.port}{path}", input=data, timeout=timeout + 20, ok=None)
+        p = self.ex(*a, f"http://localhost:{self.port}{path}", input=data, timeout=timeout + 20, ok=None)
         if p.returncode:
             self.token = None
             raise RuntimeError(f"{self.name} : API injoignable (curl {p.returncode})")

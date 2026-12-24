@@ -904,3 +904,213 @@ fn a_doubtful_clock_does_not_consume_the_silent_purge() {
     assert_eq!(p.purge_silent_if_due(NOW + 15_552_000), None);
     assert_eq!(p.last_silent_purge, 0);
 }
+
+/// Clés de sécurité de l'Utilisateur (`securite.mfa#utilisateur`), jouées
+/// contre le service avec un authentificateur logiciel.
+mod security_keys {
+    use super::*;
+    use s3m_node::admin::hotp;
+    use s3m_protocol::mfa::{binding, challenge, Assertion, MfaOperation as Op, MAX_KEYS};
+    use s3m_protocol::webauthn::soft::SoftKey;
+
+    const ORIGIN: &str = "http://localhost:8766";
+    const PEER: &[u8] = b"c";
+    const SECRET: [u8; 20] = [7; 20];
+
+    fn at(s: &mut NodeService, peer: &[u8], body: Body, now: u64) -> Response {
+        s.handle(peer, None, b"n", user_req(&NODE, body, peer, b"n"), now)
+    }
+    fn call(s: &mut NodeService, body: Body) -> Response {
+        at(s, PEER, body, NOW)
+    }
+    fn nonce(s: &mut NodeService, peer: &[u8], op: Op, params: &[u8], now: u64) -> Vec<u8> {
+        let Response::MfaChallenge { nonce, expires_at } = at(s, peer, Body::GetMfaChallenge { operation: op, binding: binding(params) }, now) else { panic!() };
+        assert_eq!(expires_at, now + 120);
+        nonce
+    }
+    fn defi(op: Op, params: &[u8], nonce: &[u8]) -> [u8; 32] {
+        challenge(&pk(&NODE), &pk(&USER), op.name(), &binding(params), nonce)
+    }
+    fn sign(s: &mut NodeService, k: &mut SoftKey, op: Op, params: &[u8]) -> Assertion {
+        let n = nonce(s, PEER, op, params, NOW);
+        k.get(&n, &defi(op, params, &n), ORIGIN)
+    }
+    fn add_body(s: &mut NodeService, k: &SoftKey, name: &str) -> Body {
+        let n = nonce(s, PEER, Op::AddKey, name.as_bytes(), NOW);
+        let (attestation_object, client_data_json) = k.create(&defi(Op::AddKey, name.as_bytes(), &n), ORIGIN);
+        Body::AddSecurityKey { nonce: n, attestation_object, client_data_json, name: name.into(), recovery: vec![], code: String::new(), assertion: None }
+    }
+    fn with_factor(body: Body, a: Option<Assertion>, c: &str) -> Body {
+        match body {
+            Body::AddSecurityKey { nonce, attestation_object, client_data_json, name, recovery, .. } =>
+                Body::AddSecurityKey { nonce, attestation_object, client_data_json, name, recovery, code: c.into(), assertion: a },
+            b => b,
+        }
+    }
+    fn purge(a: Option<Assertion>, code: &str) -> Body {
+        Body::PurgeRoots { before: 5, code: code.into(), assertion: a }
+    }
+    fn code(t: u64) -> String {
+        format!("{:06}", hotp(&SECRET, t / 30, 6))
+    }
+    const ACK: Response = Response::Ack { freed: 0 };
+    const NO: Response = Response::Failure(Refusal::Unauthorized);
+
+    fn with_key() -> (NodeService, SoftKey) {
+        let mut s = service_with_user(NODE, 1 << 20);
+        let k = SoftKey::es256();
+        let b = add_body(&mut s, &k, "Bureau");
+        assert_eq!(call(&mut s, b), ACK);
+        (s, k)
+    }
+
+    #[test]
+    fn a_key_alone_turns_the_mfa_on_and_authorises_at_once() {
+        let (mut s, mut k) = with_key();
+        let Response::PendingList { twofa, keys, totp, .. } = call(&mut s, Body::ListPending) else { panic!() };
+        assert!(twofa && !totp);
+        assert_eq!((keys.len(), keys[0].name.as_str(), keys[0].added_at), (1, "Bureau", NOW));
+        // Sans facteur, ni avec un code : le secret vide n'en accepte aucun.
+        assert_eq!(call(&mut s, purge(None, "")), NO);
+        let empty = format!("{:06}", hotp(&[], NOW / 30, 6));
+        assert_eq!(call(&mut s, purge(None, &empty)), NO);
+        let p = 5u64.to_be_bytes();
+        let a = sign(&mut s, &mut k, Op::Purge, &p);
+        assert_eq!(call(&mut s, purge(Some(a.clone()), "")), ACK);
+        assert_eq!(call(&mut s, purge(Some(a), "")), NO, "rejeu");
+        // Changement d'identité : la clé suit le compte.
+        let (new, salt) = (pk(&[0x66; 32]), vec![1u8; 16]);
+        let a = sign(&mut s, &mut k, Op::Rotate, &[&new[..], &salt[..]].concat());
+        let r = Body::RotateUser { new_user_id: new.to_vec(), new_salt: salt, code: String::new(), assertion: Some(a) };
+        assert_eq!(call(&mut s, r), ACK);
+        assert_eq!(s.twofa[&new].keys.len(), 1);
+    }
+
+    #[test]
+    fn an_answer_only_fits_its_operation_parameters_peer_and_time() {
+        let (mut s, mut k) = with_key();
+        let p = 5u64.to_be_bytes();
+        let a = sign(&mut s, &mut k, Op::Purge, &0u64.to_be_bytes());
+        assert_eq!(call(&mut s, purge(Some(a), "")), NO, "autres paramètres");
+        let a = sign(&mut s, &mut k, Op::RemoveMfa, &[0]);
+        assert_eq!(call(&mut s, purge(Some(a), "")), NO, "autre opération");
+        let a = sign(&mut s, &mut k, Op::Purge, &p);
+        assert_eq!(at(&mut s, b"autre", purge(Some(a), ""), NOW), NO, "autre pair");
+        let a = sign(&mut s, &mut k, Op::Purge, &p);
+        assert_eq!(at(&mut s, PEER, purge(Some(a), ""), NOW + 120), NO, "expiré");
+        let n = nonce(&mut s, PEER, Op::Purge, &p, NOW);
+        let a = k.get(&n, &defi(Op::Purge, &p, &n), "http://pirate.example");
+        assert_eq!(call(&mut s, purge(Some(a), "")), NO, "autre site");
+        let mut other = SoftKey::ed25519();
+        let a = sign(&mut s, &mut other, Op::Purge, &p);
+        assert_eq!(call(&mut s, purge(Some(a), "")), NO, "clé inconnue");
+        // Quatre défis par pair : le plus ancien est oublié, pas celui d'un autre.
+        let elsewhere = nonce(&mut s, b"d", Op::Purge, &p, NOW);
+        let first = nonce(&mut s, PEER, Op::Purge, &p, NOW);
+        for _ in 0..4 {
+            nonce(&mut s, PEER, Op::Purge, &p, NOW);
+        }
+        let a = k.get(&first, &defi(Op::Purge, &p, &first), ORIGIN);
+        assert_eq!(call(&mut s, purge(Some(a), "")), NO, "défi oublié");
+        let a = k.get(&elsewhere, &defi(Op::Purge, &p, &elsewhere), ORIGIN);
+        assert_eq!(at(&mut s, b"d", purge(Some(a), ""), NOW), ACK);
+    }
+
+    #[test]
+    fn an_active_mfa_guards_every_change_of_factor() {
+        let (mut s, mut k) = with_key();
+        let second = SoftKey::ed25519();
+        let b = add_body(&mut s, &second, "Coffre");
+        assert_eq!(call(&mut s, b), NO, "clé ajoutée sans facteur");
+        let b = add_body(&mut s, &second, "Coffre");
+        let a = sign(&mut s, &mut k, Op::AddKey, b"Coffre");
+        assert_eq!(call(&mut s, with_factor(b, Some(a), "")), ACK);
+        // Même clé une seconde fois, puis plus de 8.
+        let b = add_body(&mut s, &second, "Coffre");
+        let a = sign(&mut s, &mut k, Op::AddKey, b"Coffre");
+        assert_eq!(call(&mut s, with_factor(b, Some(a), "")), Response::Failure(Refusal::QuotaExceeded));
+        for i in 2..=MAX_KEYS {
+            let b = add_body(&mut s, &SoftKey::es256(), "x");
+            let a = sign(&mut s, &mut k, Op::AddKey, b"x");
+            let want = if i < MAX_KEYS { ACK } else { Response::Failure(Refusal::QuotaExceeded) };
+            assert_eq!(call(&mut s, with_factor(b, Some(a), "")), want, "{i}");
+        }
+        // TOTP ajouté à côté : facteur exigé, clés gardées.
+        let set = |a| Body::Set2fa { secret: SECRET.to_vec(), code: code(NOW - 30), recovery: vec![], current: String::new(), assertion: a };
+        assert_eq!(call(&mut s, set(None)), NO);
+        let a = sign(&mut s, &mut k, Op::SetTotp, &SECRET);
+        assert_eq!(call(&mut s, set(Some(a))), ACK);
+        let t = &s.twofa[&pk(&USER)];
+        assert!(t.has_totp() && t.keys.len() == MAX_KEYS);
+        // TOTP retiré seul, avec un code ; la clé reste.
+        let only = |a, c: &str| Body::Remove2fa { code: c.into(), assertion: a, totp_only: true };
+        assert_eq!(call(&mut s, only(None, &code(NOW))), ACK);
+        let t = &s.twofa[&pk(&USER)];
+        assert!(!t.has_totp() && t.active());
+        // Retrait des clés une à une : la dernière retire le MFA.
+        let ids: Vec<Vec<u8>> = t.keys.iter().map(|k| k.credential_id.clone()).rev().collect();
+        let rm = |id: &[u8], a| Body::RemoveSecurityKey { credential_id: id.to_vec(), code: String::new(), assertion: a };
+        assert_eq!(call(&mut s, rm(&ids[0], None)), NO);
+        assert_eq!(call(&mut s, rm(b"inconnue", None)), Response::Failure(Refusal::NotFound));
+        for id in &ids {
+            assert!(s.twofa.contains_key(&pk(&USER)));
+            let a = sign(&mut s, &mut k, Op::RemoveKey, id);
+            assert_eq!(call(&mut s, rm(id, Some(a))), ACK);
+        }
+        assert!(s.twofa.is_empty());
+    }
+
+    #[test]
+    fn the_last_factor_is_not_removed_as_a_mere_totp() {
+        let mut s = service_with_user(NODE, 1 << 20);
+        assert_eq!(call(&mut s, Body::Set2fa { secret: SECRET.to_vec(), code: code(NOW - 30), recovery: vec![], current: String::new(), assertion: None }), ACK);
+        let only = Body::Remove2fa { code: code(NOW), assertion: None, totp_only: true };
+        assert_eq!(call(&mut s, only), Response::Failure(Refusal::Malformed));
+        assert!(s.twofa[&pk(&USER)].has_totp());
+        // Tout perdu : retrait différé de 7 jours.
+        let all = Body::Remove2fa { code: String::new(), assertion: None, totp_only: false };
+        assert!(matches!(call(&mut s, all), Response::Deferred { due_at, .. } if due_at == NOW + 7 * 86_400));
+    }
+
+    #[test]
+    fn a_key_ends_the_lock_of_the_codes_and_a_recovery_code_replaces_it() {
+        let (mut s, mut k) = with_key();
+        let a = sign(&mut s, &mut k, Op::SetTotp, &SECRET);
+        let rec = s3m_core::symmetric_suite::hash_sha256(b"ABCDEFGH").to_vec();
+        assert_eq!(call(&mut s, Body::Set2fa { secret: SECRET.to_vec(), code: code(NOW - 30), recovery: rec, current: String::new(), assertion: Some(a) }), ACK);
+        for _ in 0..5 {
+            call(&mut s, purge(None, "000000"));
+        }
+        assert_eq!(call(&mut s, purge(None, &code(NOW))), Response::Failure(Refusal::RateLimited));
+        let a = sign(&mut s, &mut k, Op::Purge, &5u64.to_be_bytes());
+        assert_eq!(call(&mut s, purge(Some(a), "")), ACK);
+        assert_eq!(call(&mut s, purge(None, &code(NOW))), ACK, "blocage levé par la clé");
+        assert_eq!(call(&mut s, purge(None, "ABCD-EFGH")), ACK);
+        assert_eq!(call(&mut s, purge(None, "ABCD-EFGH")), NO, "une seule fois");
+    }
+
+    #[test]
+    fn a_copied_key_is_refused_and_reported() {
+        let (mut s, mut k) = with_key();
+        let p = 5u64.to_be_bytes();
+        k.count = 10;
+        let a = sign(&mut s, &mut k, Op::Purge, &p);
+        assert_eq!(call(&mut s, purge(Some(a), "")), ACK);
+        assert!(s.channel.read(&pk(&USER), 0, 0).is_empty());
+        k.count = 3;
+        let a = sign(&mut s, &mut k, Op::Purge, &p);
+        assert_eq!(call(&mut s, purge(Some(a), "")), NO);
+        assert!(s.channel.read(&pk(&USER), 0, 0).len() == 1, "Utilisateur prévenu");
+    }
+
+    #[test]
+    fn an_unreadable_registration_costs_no_recovery_code() {
+        let (mut s, _k) = with_key();
+        s.twofa.get_mut(&pk(&USER)).unwrap().recovery = vec![hex::encode(s3m_core::symmetric_suite::hash_sha256(b"ABCDEFGH"))];
+        let b = add_body(&mut s, &SoftKey::es256(), "x");
+        let Body::AddSecurityKey { nonce, client_data_json, name, .. } = b else { panic!() };
+        let bad = Body::AddSecurityKey { nonce, attestation_object: vec![0; 8], client_data_json, name, recovery: vec![], code: "ABCD-EFGH".into(), assertion: None };
+        assert_eq!(call(&mut s, bad), Response::Failure(Refusal::Malformed));
+        assert_eq!(s.twofa[&pk(&USER)].recovery.len(), 1);
+    }
+}

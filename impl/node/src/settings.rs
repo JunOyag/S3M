@@ -136,7 +136,7 @@ pub const FIELDS: &[Field] = &[
         "api_port",
         Kind::Number,
         false,
-        "Port local du tableau de bord (127.0.0.1 uniquement).",
+        "Port local du tableau de bord (cet ordinateur uniquement).",
     ),
     f(
         "Relais",

@@ -345,7 +345,12 @@ const LABELS = {
   "activée": ["Activée", ""],
 
   // ---- Administration, configuration, diagnostic
-  "administration à distance": ["Administration à distance", "Accès au tableau de bord de ce Nœud depuis le connecteur, protégé par un code 2FA."],
+  "administration à distance": ["Administration à distance", "Accès au tableau de bord de ce Nœud depuis le connecteur, protégé par un code 2FA ou une clé de sécurité."],
+  "clés de sécurité du nœud": ["Clés de sécurité", "Clés USB ou clés intégrées acceptées à la place du code."],
+  "mes clés de sécurité": ["Clés de sécurité", "Clés USB ou clés intégrées acceptées à la place du code."],
+  "nom de la clé": ["Nom de la clé", "Pour la reconnaître, par exemple « clé USB du bureau »."],
+  "application d'authentification": ["Application d'authentification", "Affiche un code à 6 chiffres sur votre téléphone."],
+  "clés de sécurité": ["Clés de sécurité"],
   "QR code 2FA": ["QR code 2FA", "À scanner avec votre application d'authentification."],
   "série du 2FA": ["Série du 2FA", "Augmente à chaque régénération du 2FA."],
   "clé": ["Clé", ""],
@@ -552,6 +557,7 @@ function toast(message, kind = "ok", href) {
     if (e.target.tagName !== "A") close();
   });
   setTimeout(close, 15000);
+  return close;
 }
 
 // ---------------------------------------------------------------- actions
@@ -1110,6 +1116,85 @@ function askProof(a) {
   });
 }
 
+// ------------------------------------------------------- clés de sécurité
+// WebAuthn (`securite.mfa`) : le Nœud donne le défi et vérifie la réponse ;
+// la page ne fait que la demander à la clé.
+
+const fromB64 = (s) => Uint8Array.from(atob(s.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0));
+const toHex = (b) => Array.from(new Uint8Array(b), (x) => x.toString(16).padStart(2, "0")).join("");
+const credentialList = (ids) => ids.map((id) => ({ type: "public-key", id: fromB64(id) }));
+// Un peu moins que la validité du défi (2 min).
+const KEY_TIMEOUT = 110000;
+
+// Présente un défi à une clé : `ask(défi)` appelle le navigateur. Rend sa
+// réponse, ou null après avoir expliqué l'échec.
+async function withSecurityKey(nom, body, button, ask) {
+  if (!window.PublicKeyCredential || !navigator.credentials) {
+    toast("Ce navigateur ne prend pas en charge les clés de sécurité : utilisez un code, ou un autre navigateur.", "error");
+    return null;
+  }
+  if (button) button.disabled = true;
+  let hint = () => {};
+  try {
+    const c = (await callAction(nom, body))["données"];
+    hint = toast("Touchez votre clé de sécurité, ou suivez la demande de votre ordinateur…", "ok");
+    return await ask(c);
+  } catch (e) {
+    if (e instanceof DOMException) {
+      toast(e.name === "InvalidStateError" ? "Cette clé de sécurité est déjà enregistrée." : "Clé de sécurité non présentée : demande annulée ou expirée.", "error");
+    } else {
+      toast(e instanceof TypeError ? "Connexion au moteur impossible" : e.message, "error");
+    }
+    refresh();
+    return null;
+  } finally {
+    hint();
+    if (button) button.disabled = false;
+  }
+}
+
+// Réponse d'une clé enregistrée, pour l'action `nom` et ses valeurs.
+const askKey = (nom, valeurs, button) =>
+  withSecurityKey("mfa_challenge", { action: nom, valeurs }, button, async (c) => {
+    const r = await navigator.credentials.get({
+      publicKey: {
+        challenge: fromB64(c.challenge), rpId: "localhost", timeout: KEY_TIMEOUT,
+        userVerification: "preferred", allowCredentials: credentialList(c.credentials),
+      },
+    });
+    return {
+      nonce: c.nonce, credential_id: toHex(r.rawId), authenticator_data: toHex(r.response.authenticatorData),
+      client_data_json: toHex(r.response.clientDataJSON), signature: toHex(r.response.signature),
+    };
+  });
+
+// Nouvelle clé : ce que le moteur doit vérifier et enregistrer.
+const registerKey = (body, button) =>
+  withSecurityKey("key_challenge", body, button, async (c) => {
+    const name = body["nom de la clé"];
+    const r = await navigator.credentials.create({
+      publicKey: {
+        challenge: fromB64(c.challenge), rp: { id: "localhost", name: "S3m" },
+        user: { id: crypto.getRandomValues(new Uint8Array(32)), name, displayName: name },
+        // ES256, EdDSA, RS256.
+        pubKeyCredParams: [-7, -8, -257].map((alg) => ({ type: "public-key", alg })),
+        excludeCredentials: credentialList(c.credentials), timeout: KEY_TIMEOUT, attestation: "none",
+        authenticatorSelection: { residentKey: "discouraged", userVerification: "preferred" },
+      },
+    });
+    return { nonce: c.nonce, attestation_object: toHex(r.response.attestationObject), client_data_json: toHex(r.response.clientDataJSON) };
+  });
+
+// `mfa` : { key, only } — une clé de sécurité peut remplacer le code
+// (second bouton), ou est exigée (`only` : le bouton de l'action la demande).
+function keyButton(a, cls) {
+  const m = a["mfa"];
+  if (!m || !m.key || m.only) return null;
+  const b = el("button", "Utiliser une clé de sécurité", cls);
+  b.type = "button";
+  return b;
+}
+
 // `formats` : { champ: { regexp, erreur, vide } } — saisie contrôlée avant
 // l'envoi (ex. code 2FA : une saisie qui n'en est pas un ne doit pas coûter
 // un essai). Signale le premier champ refusé ; vrai si tout convient.
@@ -1143,10 +1228,10 @@ function rowActions(list) {
     b.type = "button";
     // `panneau` : le bouton ouvre un panneau (formulaires) ; `confirmer` :
     // confirmation avant l'envoi.
-    b.addEventListener("click", async (ev) => {
+    const send = async (ev, key) => {
       ev.stopPropagation();
       if (a["panneau"]) return openPanel(a["panneau"]);
-      if (!checkFormats(a["formats"], inputs)) return;
+      if (!checkFormats(a["formats"], inputs.filter((i) => !key || i.name !== "code 2FA"))) return;
       if (a["confirmer"] && !(await askConfirm(a["confirmer"]))) return;
       const v = Object.assign({}, a["valeurs"] || {});
       inputs.forEach((i) => (v[i.name] = i.value));
@@ -1155,9 +1240,20 @@ function rowActions(list) {
         if (!words) return;
         Object.assign(v, words);
       }
+      if (key) {
+        delete v["code 2FA"];
+        v["assertion"] = await askKey(a["nom"], v, b);
+        if (!v["assertion"]) return;
+      }
       runAction(a["nom"], v, b, a["libellé"]);
-    });
+    };
+    b.addEventListener("click", (ev) => send(ev, Boolean(a["mfa"] && a["mfa"].only)));
     td.appendChild(b);
+    const k = keyButton(a, "small secondary");
+    if (k) {
+      k.addEventListener("click", (ev) => send(ev, true));
+      td.appendChild(k);
+    }
   }
   return td;
 }
@@ -1742,7 +1838,10 @@ function actionForm(a, done) {
   // Tous les champs inactifs : rien à envoyer.
   if (inputs.length && inputs.every((x) => x.disabled)) b.disabled = true;
   f.appendChild(b);
-  const submit = async () => {
+  const kb = keyButton(a, "secondary");
+  if (kb) f.appendChild(kb);
+  const submit = async (withKey) => {
+    const key = withKey === true || Boolean(a["mfa"] && a["mfa"].only);
     const body = Object.assign({}, a["fixes"] || {}, a["valeurs"] && !plainFields.length ? a["valeurs"] : {});
     inputs
       .filter((i) => !(labelsOf[i.name] && labelsOf[i.name].hidden))
@@ -1781,7 +1880,7 @@ function actionForm(a, done) {
       nan.focus();
       return false;
     }
-    if (!checkFormats(a["formats"], inputs.filter((i) => !(labelsOf[i.name] && labelsOf[i.name].hidden)))) return false;
+    if (!checkFormats(a["formats"], inputs.filter((i) => !(labelsOf[i.name] && labelsOf[i.name].hidden) && !(key && i.name === "code 2FA")))) return false;
     // `confirmer` : fenêtre de confirmation avant l'envoi.
     if (a["confirmer"] && !(await askConfirm(a["confirmer"]))) return false;
     // `preuve_phrase` : mots demandés dans la grille, dans une fenêtre.
@@ -1789,6 +1888,20 @@ function actionForm(a, done) {
       const words = await askProof(a);
       if (!words) return false;
       Object.assign(body, words);
+    }
+    if (key) delete body["code 2FA"];
+    // `register` : la nouvelle clé est présentée d'abord, puis, au besoin,
+    // une clé déjà enregistrée.
+    if (a["register"]) {
+      const r = await registerKey(body, b);
+      if (!r) return false;
+      Object.assign(body, r);
+    }
+    if (key) {
+      if (a["register"] && !(await askConfirm("Nouvelle clé lue. Présentez maintenant une clé déjà enregistrée, pour autoriser l'ajout.", "Continuer"))) return false;
+      const r = await askKey(a["nom"], body, kb || b);
+      if (!r) return false;
+      body["assertion"] = r;
     }
     const send = () =>
       runAction(a["nom"], body, b, a["libellé"]).then((ok) => {
@@ -1835,6 +1948,7 @@ function actionForm(a, done) {
     ev.preventDefault();
     submit();
   });
+  if (kb) kb.addEventListener("click", () => submit(true));
   // Édition sur place (`editSection`) : champs, envoi, changement depuis
   // l'ouverture.
   const snapshot = () => JSON.stringify(inputs.map((i) => (i.type === "checkbox" ? i.checked : i.value)));

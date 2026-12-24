@@ -36,6 +36,8 @@ pub struct SnapUser {
     pub twofa_secret: Vec<u8>,
     pub twofa_recovery: Vec<u8>,
     pub twofa_last_step: u64,
+    /// Clés de sécurité (`securite.mfa`).
+    pub security_keys: Vec<crate::mfa::SecurityKey>,
     pub pending: Vec<SnapPending>,
     /// Sel remplacé par une rotation, encore reconnu pendant la transition,
     /// et l'heure de la rotation (`securite.rotation-attachement`) ; vide, 0 :
@@ -144,6 +146,8 @@ pub fn encode_manifest(s: &SnapshotDesc) -> Vec<u8> {
             let seal = (!u.root_seal.is_empty()).then(|| b.create_vector(&u.root_seal));
             let tf = (!u.twofa_secret.is_empty()).then(|| b.create_vector(&u.twofa_secret));
             let tr = (!u.twofa_recovery.is_empty()).then(|| b.create_vector(&u.twofa_recovery));
+            let keys: Vec<_> = u.security_keys.iter().map(|k| k.to_fb(&mut b)).collect();
+            let keys = (!keys.is_empty()).then(|| b.create_vector(&keys));
             let ops: Vec<_> = u
                 .pending
                 .iter()
@@ -177,6 +181,7 @@ pub fn encode_manifest(s: &SnapshotDesc) -> Vec<u8> {
                     twofa_secret: tf,
                     twofa_recovery: tr,
                     twofa_last_step: u.twofa_last_step,
+                    security_keys: keys,
                     pending_ops: ops,
                     previous_salt: prev,
                     salt_rotated_at: u.salt_rotated_at,
@@ -251,6 +256,10 @@ pub fn decode_manifest(buf: &[u8]) -> Result<SnapshotDesc, CatalogError> {
                         twofa_secret: u.twofa_secret().map(|s| s.bytes().to_vec()).unwrap_or_default(),
                         twofa_recovery: u.twofa_recovery().map(|s| s.bytes().to_vec()).unwrap_or_default(),
                         twofa_last_step: u.twofa_last_step(),
+                        security_keys: u
+                            .security_keys()
+                            .map(|v| v.iter().filter_map(|k| crate::mfa::SecurityKey::from_fb(&k)).take(crate::mfa::MAX_KEYS).collect())
+                            .unwrap_or_default(),
                         previous_salt: u.previous_salt().map(|s| s.bytes().to_vec()).unwrap_or_default(),
                         salt_rotated_at: u.salt_rotated_at(),
                         pending: u

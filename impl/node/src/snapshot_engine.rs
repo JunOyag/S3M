@@ -55,6 +55,7 @@ pub fn current_desc(
                 .get(id)
                 .map(|t| t.recovery.iter().flat_map(|r| hex::decode(r).unwrap_or_default()).collect())
                 .unwrap_or_default(),
+            security_keys: s.twofa.get(id).map(|t| t.keys.clone()).unwrap_or_default(),
             twofa_last_step: s.twofa.get(id).map_or(0, |t| t.last_step),
             previous_salt: s.salts.previous.get(&hex::encode(id)).and_then(|p| hex::decode(&p.salt).ok()).unwrap_or_default(),
             salt_rotated_at: s.salts.previous.get(&hex::encode(id)).map_or(0, |p| p.at),

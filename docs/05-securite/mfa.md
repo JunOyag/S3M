@@ -66,10 +66,14 @@ défi = SHA-256( L("s3m/<réseau>/mfa/challenge/v1") ‖ L(pub_node) ‖ L(pub_u
 
 - `L(·)` : encodage de longueur de la
   [convention KDF](../03-crypto/symmetric-suite.md#kdf-hkdf-sha256). `pub_user`
-  est vide pour l'opérateur.
+  est vide pour l'opérateur. `opération` est son nom en UTF-8 : colonne
+  « Opération » du [tableau](#utilisateur) pour un Utilisateur, nom de l'action
+  du tableau de bord pour l'opérateur, `login` pour la connexion à distance.
 - `nonce` : 32 octets aléatoires tirés par le Nœud, valables 2 min, utilisables
   **une fois**, liés au pair et à l'opération demandée. Un pair a 4 défis en
   cours au plus ; le plus ancien est oublié.
+- **Ajout d'une clé avec un MFA déjà actif** : deux défis distincts, l'un pour
+  la nouvelle clé, l'autre pour la clé qui autorise l'ajout.
 - Le défi couvre l'opération et ses paramètres : une réponse obtenue pour une
   purge ne peut pas autoriser un changement d'identité.
 
@@ -151,6 +155,15 @@ Connecteur → son Nœud, avec `UserCredential`.
   un facteur, différées de 72 h sans. La phrase seule ne permet donc pas
   d'ajouter aussitôt son propre facteur.
 - **Actions critiques** : le formulaire propose « code » ou « clé de sécurité ».
+- **Paramètres couverts par le défi** : le JSON des valeurs du formulaire, clés
+  triées, sans espace, sans le facteur ni les mots de la preuve de la phrase ;
+  pour l'ajout d'une clé, son nom seul ; pour la connexion, une chaîne vide.
+  L'application des volumes est aussi refusée si leur liste de modifications a
+  changé depuis le défi : le Nœud la compare lui-même.
+- **Secret TOTP affiché mais jamais confirmé** : oublié à l'enregistrement de la
+  première clé. Ajouter ensuite une application est une action critique.
+- **Session à distance** : fermée dès que le facteur qui l'a ouverte est retiré
+  ou remplacé.
 - **Administration à distance** : messages ajoutés au
   [canal](../07-deploiement/appairage-admin.md#canal).
 

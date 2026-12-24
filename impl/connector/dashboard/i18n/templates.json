@@ -473,5 +473,11 @@
 ["mon.text_disk", "Disque {id} occupé à {v} % (seuil : {n} %).", "Disk {id} is {v}% full (limit: {n}%).", "디스크 {id} 사용률 {v}%(임계값: {n}%)."],
 ["mon.text_share", "Part de S3m sur ce disque : {g} Gio.", "S3m's share of this disk: {g} GiB.", "이 디스크에서 S3m이 차지하는 용량: {g} GiB."],
 ["mon.write_error", "enregistrement du monitoring : {e}", "saving the monitoring: {e}", "모니터링 저장: {e}"],
-["mon.start_error", "monitoring indisponible : {e}", "monitoring unavailable: {e}", "모니터링 사용 불가: {e}"]
+["mon.start_error", "monitoring indisponible : {e}", "monitoring unavailable: {e}", "모니터링 사용 불가: {e}"],
+["key.refused_why", "clé de sécurité refusée : {0}", "security key refused: {0}", "보안 키 거부: {0}"],
+["key.remove_title", "Retirer la clé de sécurité « {name} »", "Remove the security key “{name}”", "보안 키 “{name}” 제거"],
+["key.too_many", "{n} clés de sécurité au plus : retirez-en une d'abord", "{n} security keys at most: remove one first", "보안 키는 최대 {n}개입니다. 먼저 하나를 제거하세요"],
+["key.known_or_full", "cette clé est déjà enregistrée, ou vous en avez déjà {n}", "this key is already registered, or you already have {n}", "이 키가 이미 등록되어 있거나 이미 {n}개가 있습니다"],
+["key.codes_locked", "Code 2FA bloqué après 5 essais faux : nouvel essai possible dans {n} min. D'ici là, utilisez votre clé de sécurité.", "2FA code locked after 5 wrong attempts: try again in {n} min. Until then, use your security key.", "5회 오류로 2단계 인증 코드가 잠겼습니다. {n}분 후 다시 시도할 수 있습니다. 그동안 보안 키를 사용하세요."],
+["key.purge_scheduled", "Une purge est déjà programmée le {date} : annulez-la, ou présentez un code 2FA ou une clé de sécurité pour purger tout de suite", "A purge is already scheduled for {date}: cancel it, or present a 2FA code or a security key to purge now", "{date}에 삭제가 이미 예약되어 있습니다. 취소하거나, 지금 삭제하려면 2단계 인증 코드 또는 보안 키를 제시하세요"]
 ]

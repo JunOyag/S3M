@@ -122,7 +122,7 @@ async fn a_compromised_phrase_is_replaced_without_losing_files() {
         let secret = s.twofa_setup.lock().unwrap().clone().unwrap().0;
         let code = |step: u64| format!("{:06}", s3m_node::admin::hotp(&secret, step, 6));
         security_action(&s, "confirm_2fa", &json!({ "code": code(1_000_000 / 30) })).unwrap();
-        assert_eq!(s.security.lock().unwrap().as_ref().map(|x| x.0), Some(true));
+        assert_eq!(s.security.lock().unwrap().as_ref().map(|x| x.active), Some(true));
         assert!(rotate_identity(&s, &json!({ "je confirme": true })).is_err(), "sans code : refusé");
         let r = rotate_identity(&s, &json!({ "je confirme": true, "code 2FA": code(1_000_000 / 30 + 1) })).unwrap();
         r["24 mots"].as_str().unwrap().to_string()
@@ -188,7 +188,7 @@ async fn a_compromised_phrase_is_replaced_without_losing_files() {
         // Nœud qui ne connaît plus le 2FA (changement de Nœud, Nœud
         // reconstruit) : rappel de réactivation, en tête de l'accueil.
         assert!(st.get("2FA à réactiver").is_none());
-        *s.security.lock().unwrap() = Some((false, Vec::new()));
+        *s.security.lock().unwrap() = Some(Default::default());
         let st = status(&s);
         s3m_protocol::i18n::assert_no_french(&st);
         assert!(st.get("2FA à réactiver").is_some());

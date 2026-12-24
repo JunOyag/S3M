@@ -1,6 +1,7 @@
 //! Serveur du canal d'administration — id `deploiement.appairage-admin`.
 //! Réf. spec : docs/07-deploiement/appairage-admin.md. Mode temporaire :
-//! appairage SPAKE2 par code ; mode définitif : TOTP (RFC 6238). Les
+//! appairage SPAKE2 par code ; mode définitif : TOTP (RFC 6238) ou clé de
+//! sécurité (`securite.mfa#noeud`). Les
 //! opérations `status` et `action` sont celles du dashboard local.
 
 use std::collections::HashMap;
@@ -17,6 +18,7 @@ use s3m_protocol::admin::{
     confirm_mac, pake_finish, pake_start, AdminRequest, AdminResponse, Side, MODE_LOCKED, MODE_NODE, MODE_SETUP,
     VERSION,
 };
+use s3m_protocol::mfa::{action_binding, assertion_of, binding, Assertion, ASSERTION_FIELD, CODE_FIELD, LOGIN};
 use sha1::Sha1;
 
 use crate::local_http::{ActionFn, StatusFn};
@@ -28,23 +30,36 @@ pub const SESSION_IDLE: Duration = Duration::from_secs(30 * 60);
 /// Échecs tolérés avant blocage.
 pub const MAX_FAILURES: u32 = 5;
 /// Actions réservées au dashboard local.
-pub const LOCAL_ONLY: &[&str] = &["show_totp", "regenerate_totp", "vault_plain", "planification"];
-/// Actions qui exigent un nouveau code 2FA par ce canal, session ouverte ou
-/// non ; le tableau de bord local ne le demande pas.
+pub const LOCAL_ONLY: &[&str] = &[
+    "show_totp",
+    "regenerate_totp",
+    "vault_plain",
+    "planification",
+    "mfa_challenge",
+    "key_challenge",
+    "add_security_key",
+    "remove_security_key",
+];
+/// Actions qui exigent un nouveau facteur (code 2FA ou clé de sécurité) par ce
+/// canal, session ouverte ou non ; le tableau de bord local ne le demande pas.
 pub const REMOTE_CODE: &[&str] = &["restart_node"];
 /// Écrans servis seulement par le tableau de bord local.
 const LOCAL_PAGES: &[&str] = &["planification"];
 
-const CODE_FIELD: &str = "code 2FA";
-
-/// Champ « code 2FA » obligatoire des actions de [`REMOTE_CODE`], dans l'état
-/// envoyé à distance.
-fn add_remote_code(status: &mut serde_json::Value) {
+/// Facteur obligatoire des actions de [`REMOTE_CODE`], dans l'état envoyé à
+/// distance : code (`code`), clé de sécurité (`key`), l'un ou l'autre.
+fn add_remote_code(status: &mut serde_json::Value, code: bool, key: bool) {
     let Some(actions) = status.get_mut("actions").and_then(serde_json::Value::as_array_mut) else {
         return;
     };
     for a in actions {
         if !a["nom"].as_str().is_some_and(|n| REMOTE_CODE.contains(&n)) {
+            continue;
+        }
+        if key {
+            a["mfa"] = serde_json::json!({ "key": true, "only": !code });
+        }
+        if !code {
             continue;
         }
         a["champs"] = serde_json::json!([CODE_FIELD]);
@@ -86,6 +101,9 @@ pub fn qr_svg(text: &str) -> String {
     }
 }
 
+const NO_KEY: &str = "aucune clé de sécurité enregistrée sur ce Nœud";
+const KEY_ONLY: &str = "ce Nœud n'accepte pas de code : utilisez votre clé de sécurité";
+
 fn now_s() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -98,24 +116,43 @@ pub type SecretFn = Arc<dyn Fn() -> Option<[u8; 20]> + Send + Sync>;
 /// Essai de la phrase de passe ; `Err(None)` : phrase incorrecte.
 pub type UnlockFn = Arc<dyn Fn(&str) -> Result<(), Option<String>> + Send + Sync>;
 
+/// Clés de sécurité de l'opérateur, tenues par le Nœud ; `peer` : client du
+/// canal.
+pub trait OperatorKeys: Send + Sync {
+    /// Identifiants des clés enregistrées.
+    fn credentials(&self) -> Vec<Vec<u8>>;
+    /// Nouveau défi : `(nonce, échéance)`.
+    fn challenge(&self, peer: &[u8], op: &str, binding: [u8; 32], now: u64) -> Result<([u8; 32], u64), String>;
+    /// Vérifie la réponse d'une clé et consomme le défi.
+    fn verify(&self, peer: &[u8], op: &str, binding: [u8; 32], a: &Assertion, now: u64) -> Result<(), String>;
+    /// Action critique autorisée par la réponse d'une clé, dans `body`.
+    fn act(&self, peer: &[u8], name: &str, body: serde_json::Value) -> Result<serde_json::Value, String>;
+}
+
 /// Mode du serveur.
 #[derive(Clone)]
 pub enum Mode {
     /// Identité temporaire : appairage par code.
     Setup { code: String },
-    /// Identité définitive : TOTP ; `unlock` : `PeerId` de déverrouillage
-    /// annoncé au client.
-    Node { secret: SecretFn, unlock: Option<String> },
+    /// Identité définitive : TOTP ou clé de sécurité ; `unlock` : `PeerId`
+    /// de déverrouillage annoncé au client.
+    Node { secret: SecretFn, keys: Option<Arc<dyn OperatorKeys>>, unlock: Option<String> },
     /// Nœud verrouillé, sous sa clé de déverrouillage : seule la phrase de
     /// passe est acceptée (`deploiement.packaging#coffre-local`).
     Locked { unlock: UnlockFn },
 }
 
+/// Facteur qui a ouvert une session ; retiré ou remplacé, elle se ferme.
+enum Opened {
+    Pairing,
+    Code([u8; 20]),
+    Key(Vec<u8>),
+}
+
 struct Session {
     peer: PeerId,
     last: Instant,
-    /// Secret TOTP en vigueur à l'ouverture (changement de série : fermée).
-    secret: Option<[u8; 20]>,
+    by: Opened,
 }
 
 /// Règles d'authentification, indépendantes du transport (testables).
@@ -165,7 +202,7 @@ impl Auth {
         AdminResponse::Error("authentification refusée".into())
     }
 
-    fn open(&mut self, peer: PeerId, secret: Option<[u8; 20]>, now: Instant) -> String {
+    fn open(&mut self, peer: PeerId, by: Opened, now: Instant) -> String {
         self.failures = 0;
         self.locked_until = None;
         let mut t = [0u8; 32];
@@ -176,7 +213,7 @@ impl Auth {
             Session {
                 peer,
                 last: now,
-                secret,
+                by,
             },
         );
         token
@@ -200,9 +237,13 @@ impl Auth {
         }
     }
 
-    /// Nouveau code exigé par une action de [`REMOTE_CODE`] ; essais comptés
-    /// avec ceux de la connexion.
-    fn check_action_code(&mut self, body: &serde_json::Value, now: Instant, unix: u64) -> Result<(), String> {
+    /// Nouveau facteur exigé par une action de [`REMOTE_CODE`] ; les codes
+    /// essayés comptent avec ceux de la connexion.
+    fn check_action_code(&mut self, peer: &PeerId, name: &str, body: &serde_json::Value, now: Instant, unix: u64) -> Result<(), String> {
+        if let Some(a) = assertion_of(body)? {
+            let keys = self.keys().ok_or(NO_KEY)?;
+            return keys.verify(&peer.to_bytes(), name, action_binding(name, body), &a, unix);
+        }
         if self.locked(now) {
             return Err("trop d'essais : réessayez plus tard".into());
         }
@@ -211,7 +252,7 @@ impl Auth {
         if s3m_protocol::code_2fa::totp(code).is_none() {
             return Err(s3m_protocol::code_2fa::TOTP_EXPECTED.into());
         }
-        let secret = self.current_secret().ok_or("administration à distance indisponible")?;
+        let secret = self.current_secret().ok_or(KEY_ONLY)?;
         if !self.totp_ok(&secret, code, unix) {
             self.fail(now);
             return Err("code 2FA invalide ou déjà utilisé".into());
@@ -225,6 +266,22 @@ impl Auth {
         match &self.mode {
             Mode::Node { secret, .. } => secret(),
             _ => None,
+        }
+    }
+
+    fn keys(&self) -> Option<Arc<dyn OperatorKeys>> {
+        match &self.mode {
+            Mode::Node { keys, .. } => keys.clone().filter(|k| !k.credentials().is_empty()),
+            _ => None,
+        }
+    }
+
+    /// Le facteur qui a ouvert la session est toujours en vigueur.
+    fn still_open(&self, by: &Opened) -> bool {
+        match by {
+            Opened::Pairing => matches!(self.mode, Mode::Setup { .. }),
+            Opened::Code(s) => self.current_secret().as_ref() == Some(s),
+            Opened::Key(id) => self.keys().is_some_and(|k| k.credentials().contains(id)),
         }
     }
 
@@ -303,13 +360,42 @@ impl Auth {
                 if hex::decode(mac).ok().as_deref() != Some(&want[..]) {
                     return self.fail(now);
                 }
-                let token = self.open(peer, None, now);
+                let token = self.open(peer, Opened::Pairing, now);
                 AdminResponse::Session {
                     token,
                     mac: Some(hex::encode(confirm_mac(&k, Side::Node, &np, &cp))),
                 }
             }
-            AdminRequest::Login { totp } => {
+            AdminRequest::MfaChallenge { op, binding } => {
+                let Some(keys) = self.keys() else {
+                    return AdminResponse::Error(NO_KEY.into());
+                };
+                let Some(binding) = hex::decode(binding).ok().and_then(|b| b.try_into().ok()) else {
+                    return AdminResponse::Error("message invalide".into());
+                };
+                match keys.challenge(&peer.to_bytes(), &op, binding, unix) {
+                    Ok((nonce, expires_at)) => AdminResponse::MfaChallenge {
+                        nonce: hex::encode(nonce),
+                        expires_at,
+                        credentials: keys.credentials().iter().map(hex::encode).collect(),
+                    },
+                    Err(e) => AdminResponse::Error(e),
+                }
+            }
+            // Une signature ne se devine pas : ni compteur ni blocage.
+            AdminRequest::Login { assertion: Some(a), .. } => {
+                let Some(keys) = self.keys() else {
+                    return AdminResponse::Error(NO_KEY.into());
+                };
+                match keys.verify(&peer.to_bytes(), LOGIN, binding(&[]), &a, unix) {
+                    Ok(()) => AdminResponse::Session {
+                        token: self.open(peer, Opened::Key(a.credential_id), now),
+                        mac: None,
+                    },
+                    Err(e) => AdminResponse::Error(e),
+                }
+            }
+            AdminRequest::Login { totp, assertion: None } => {
                 if setup {
                     return AdminResponse::Error(
                         "Nœud à configurer : code d'appairage attendu".into(),
@@ -323,11 +409,12 @@ impl Auth {
                     return AdminResponse::Error(s3m_protocol::code_2fa::TOTP_EXPECTED.into());
                 }
                 let Some(secret) = self.current_secret() else {
-                    return AdminResponse::Error("administration à distance indisponible".into());
+                    let e = if self.keys().is_some() { KEY_ONLY } else { "administration à distance indisponible" };
+                    return AdminResponse::Error(e.into());
                 };
                 if self.totp_ok(&secret, &totp, unix) {
                     AdminResponse::Session {
-                        token: self.open(peer, Some(secret), now),
+                        token: self.open(peer, Opened::Code(secret), now),
                         mac: None,
                     }
                 } else {
@@ -340,19 +427,12 @@ impl Auth {
                 name,
                 body,
             } => {
-                let secret = self.current_secret();
-                let valid = match self.sessions.get_mut(&token) {
-                    Some(s)
-                        if s.peer == peer
-                            && now.duration_since(s.last) < SESSION_IDLE
-                            && s.secret == secret =>
-                    {
-                        s.last = now;
-                        true
-                    }
-                    _ => false,
-                };
-                if !valid {
+                let valid = self.sessions.get(&token).is_some_and(|s| {
+                    s.peer == peer && now.duration_since(s.last) < SESSION_IDLE && self.still_open(&s.by)
+                });
+                if let Some(s) = self.sessions.get_mut(&token).filter(|_| valid) {
+                    s.last = now;
+                } else {
                     // Session expirée de ce pair : oubliée ; jamais celle d'un autre.
                     if self.sessions.get(&token).is_some_and(|s| s.peer == peer) {
                         self.sessions.remove(&token);
@@ -371,7 +451,7 @@ impl Auth {
                             p.retain(|p| !p["id"].as_str().is_some_and(|i| LOCAL_PAGES.contains(&i)));
                         }
                         if !setup {
-                            add_remote_code(&mut v);
+                            add_remote_code(&mut v, self.current_secret().is_some(), self.keys().is_some());
                         }
                         AdminResponse::Result(v)
                     }
@@ -388,14 +468,19 @@ impl Auth {
                         }
                         let mut body = body;
                         if !setup && REMOTE_CODE.contains(&name.as_str()) {
-                            if let Err(e) = self.check_action_code(&body, now, unix) {
+                            if let Err(e) = self.check_action_code(&peer, &name, &body, now, unix) {
                                 return AdminResponse::Error(e);
                             }
                             if let Some(o) = body.as_object_mut() {
                                 o.remove(CODE_FIELD);
+                                o.remove(ASSERTION_FIELD);
                             }
                         }
-                        match action(&name, body) {
+                        let r = match self.keys().filter(|_| body.get(ASSERTION_FIELD).is_some()) {
+                            Some(k) => k.act(&peer.to_bytes(), &name, body),
+                            None => action(&name, body),
+                        };
+                        match r {
                             Ok(v) => AdminResponse::Result(v),
                             Err(e) => AdminResponse::Error(e),
                         }

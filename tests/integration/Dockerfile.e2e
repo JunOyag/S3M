@@ -13,7 +13,7 @@ RUN cd connector && cargo build --release --locked --features vdf --bin s3m-conn
 
 FROM s3m-node:e2e
 USER root
-# curl : appels à l'API locale (127.0.0.1 du conteneur, comme un navigateur).
+# curl : appels à l'API locale (localhost du conteneur, comme un navigateur).
 # libfaketime : saut d'horloge. python3 : lecture de la base et sonde TCP.
 RUN apt-get update -qq && apt-get install -y -qq --no-install-recommends curl faketime procps python3 >/dev/null \
     && rm -rf /var/lib/apt/lists/*
