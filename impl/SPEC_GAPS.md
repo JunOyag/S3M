@@ -31,9 +31,10 @@ Connecteur ; scénario de bout en bout 5/5).
 Arbitré et fait le 2026-12-23 : **`network.reseaux` — PeerId du Nœud
 d'amorçage testnet** (`PeerId` mainnet fourni, testnet confirmé).
 
-Arbitrés le 2026-12-23, travail à faire : **`deploiement.configuration-noeud`,
-`deploiement.monitoring`, `securite.mfa` — Trois ajouts** (spec écrite, code à
-faire).
+Arbitrés le 2026-12-23 et faits (2026-12-24) :
+**`deploiement.configuration-noeud`, `deploiement.monitoring`, `securite.mfa`
+— Trois ajouts**. Restent à essayer sur du matériel réel : Safari et Firefox,
+une clé USB FIDO2, température et limite de conteneur sous Linux.
 
 Encore ouvertes : aucune.
 

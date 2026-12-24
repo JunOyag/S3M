@@ -30,9 +30,7 @@ machine de votre choix (le **Nœud**), puis dispersés chez des Nœuds partenair
 
 Le détail est dans [Threat model et limites](docs/PRESENTATION.md#annexe-f).
 
-## Prochaines évolutions
-
-Spécifiées, pas encore développées :
+## Nouveautés
 
 - **Configuration du Nœud** : secrets [chiffrés sur le disque](docs/07-deploiement/configuration-noeud.md)
   (SMTP, webhook, MFA) et configuration sauvegardée, chiffrée, dans l'annuaire.
@@ -40,6 +38,11 @@ Spécifiées, pas encore développées :
   24 h, avec des seuils d'alerte.
 - **MFA** : [clés de sécurité FIDO2](docs/05-securite/mfa.md) en plus du code à 6 chiffres, ou à sa place,
   sur le Nœud et le Connecteur ; code du Nœud indépendant de sa phrase de 24 mots.
+
+Les tableaux de bord sont servis sous `http://localhost:<port>` et non plus `http://127.0.0.1:<port>` :
+rouvrez-les une fois depuis S3m ou l'URL de la console, puis refaites vos favoris.
+
+Reste à développer : la cryptographie post-quantique, spécifiée mais optionnelle.
 
 ## Par où commencer
 
