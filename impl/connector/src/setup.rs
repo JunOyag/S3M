@@ -673,6 +673,9 @@ pub async fn serve_setup(dir: PathBuf) -> Result<(String, oneshot::Receiver<Path
                 // Tout ce qui est saisi : adresse (sinon le Nœud choisi) et accès.
                 "start" => {
                     let access = parse_access(&v)?;
+                    if let Some(f) = &access.folder {
+                        crate::daemon::check_folder_free(&config_path(&dir), f)?;
+                    }
                     let typed = v
                         .get("adresse du nœud")
                         .and_then(|x| x.as_str())

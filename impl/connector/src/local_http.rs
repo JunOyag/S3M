@@ -39,6 +39,8 @@ struct AppState {
     /// Langue choisie dans l'assistant pour cette identité
     /// ([`DASHBOARD_LANG_FILE`] du dossier de données), s'il y en a une.
     lang_file: Option<std::path::PathBuf>,
+    /// Passe à `true` à l'arrêt du serveur ([`ServerStop`]).
+    stop: tokio::sync::watch::Receiver<bool>,
 }
 
 /// Langue du tableau de bord choisie dans l'assistant de premier lancement
@@ -173,15 +175,21 @@ async fn ws(State(st): State<AppState>, h: HeaderMap, upgrade: WebSocketUpgrade)
             let _ = socket.close().await;
             return;
         }
-        loop {
-            let Ok(v) = status_value(&st).await else {
-                return;
-            };
-            let msg = Message::Text(v.to_string());
-            if socket.send(msg).await.is_err() {
-                return;
+        let push = async {
+            loop {
+                let Ok(v) = status_value(&st).await else {
+                    return;
+                };
+                let msg = Message::Text(v.to_string());
+                if socket.send(msg).await.is_err() {
+                    return;
+                }
+                tokio::time::sleep(Duration::from_secs(5)).await;
             }
-            tokio::time::sleep(Duration::from_secs(5)).await;
+        };
+        tokio::select! {
+            _ = push => {}
+            _ = stopped(st.stop.clone()) => {}
         }
     })
 }
@@ -267,6 +275,25 @@ fn bind_kept(
     Ok((listeners, token))
 }
 
+/// Arrêt du serveur (identité arrêtée ou redémarrée sans quitter S3m) :
+/// libère le port **et ferme les connexions déjà ouvertes**. Sinon une page
+/// ouverte resterait servie par l'instance arrêtée, avec ses anciens
+/// réglages, au lieu de se rebrancher sur la nouvelle.
+pub struct ServerStop(tokio::sync::watch::Sender<bool>);
+
+impl ServerStop {
+    pub fn stop(&self) {
+        self.0.send_replace(true);
+    }
+}
+
+/// Attend [`ServerStop::stop`] ; sans fin si l'arrêt n'est plus possible.
+async fn stopped(mut rx: tokio::sync::watch::Receiver<bool>) {
+    if rx.wait_for(|s| *s).await.is_err() {
+        std::future::pending::<()>().await;
+    }
+}
+
 /// Comme [`serve`], avec la carte du monde (`GET /api/map`).
 pub async fn serve_with_map(
     port: u16,
@@ -275,10 +302,11 @@ pub async fn serve_with_map(
     map_fn: Option<StatusFn>,
     assets: &'static [Asset],
     keep: Option<&std::path::Path>,
-) -> std::io::Result<(String, tokio::task::AbortHandle)> {
+) -> std::io::Result<(String, ServerStop)> {
     let (listeners, token) = bind_kept(port, keep)?;
     let guard = LocalApiGuard::new(token, listeners[0].local_addr()?).map_err(std::io::Error::other)?;
     let url = guard.dashboard_url();
+    let (stop_tx, stop) = tokio::sync::watch::channel(false);
     let st = AppState {
         guard,
         status: status_fn,
@@ -286,6 +314,7 @@ pub async fn serve_with_map(
         map: map_fn,
         assets,
         lang_file: keep.map(|d| d.join(DASHBOARD_LANG_FILE)),
+        stop: stop.clone(),
     };
     let app = Router::new()
         .route("/", get(asset))
@@ -295,11 +324,15 @@ pub async fn serve_with_map(
         .route("/api/ws", get(ws))
         .route("/:file", get(asset))
         .with_state(st);
-    let server = tokio::spawn(async move {
-        futures::future::join_all(listeners.into_iter().map(|l| axum::serve(l, app.clone()).into_future())).await;
+    tokio::spawn(async move {
+        futures::future::join_all(listeners.into_iter().map(|l| {
+            axum::serve(l, app.clone())
+                .with_graceful_shutdown(stopped(stop.clone()))
+                .into_future()
+        }))
+        .await;
     });
-    // Arrêter le serveur libère le port (identité arrêtée sans quitter S3m).
-    Ok((url, server.abort_handle()))
+    Ok((url, ServerStop(stop_tx)))
 }
 
 /// Aucun texte français en sortie : clés du catalogue (`s3m_protocol::i18n`).

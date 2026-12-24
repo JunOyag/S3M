@@ -5510,7 +5510,7 @@ pub async fn start(
         .stoppers
         .lock()
         .unwrap()
-        .push(Box::new(move || server.abort()));
+        .push(Box::new(move || server.stop()));
     if !config.dht_bootstrap.is_empty() {
         spawn_user_entry(shared.clone(), priv_user, pub_node, salt.clone());
     }
@@ -5835,6 +5835,9 @@ fn current_access(sh: &Shared) -> crate::setup::AccessChoice {
 /// la lettre d'un lecteur déjà monté change sans relancer S3m.
 fn set_access(sh: &Shared, v: &Value) -> Result<Value, String> {
     let c = crate::setup::parse_access(v)?;
+    if let (Some(f), Some(src)) = (&c.folder, sh.config.source.as_deref()) {
+        check_folder_free(src, f)?;
+    }
     let now = current_access(sh);
     if c == now {
         return Ok(json!({ "ok": true, "message": "Rien à changer" }));
@@ -5924,6 +5927,51 @@ pub fn stale_folders(config_dir: &Path, current: &[PathBuf]) -> Vec<PathBuf> {
     out
 }
 
+/// Fichiers de configuration des autres identités de ce poste que celle de
+/// `config_file` (dont celle d'origine, encore à la racine ou non).
+fn other_configs(config_file: &Path) -> Vec<PathBuf> {
+    let Some(dir) = config_file.parent() else {
+        return vec![];
+    };
+    let base = match identity_number(config_file) {
+        Some(_) => dir.parent().and_then(Path::parent).unwrap_or(dir),
+        None => dir,
+    };
+    let mut cfgs = vec![base.join("connector.json")];
+    if let Ok(rd) = std::fs::read_dir(base.join("identites")) {
+        // `<n>.retiree-…` : identité archivée, son dossier est libre.
+        cfgs.extend(rd.flatten().map(|e| e.path().join("connector.json")).filter(|p| identity_number(p).is_some()));
+    }
+    cfgs.retain(|p| p != config_file);
+    cfgs
+}
+
+/// Refuse un dossier synchronisé déjà pris par une autre identité de ce
+/// poste, ou imbriqué avec le sien : Windows n'accepte qu'un Connecteur par
+/// dossier (`deploiement.packaging#plusieurs-identites`).
+pub fn check_folder_free(config_file: &Path, folder: &Path) -> Result<(), String> {
+    // Casse et séparateurs indifférents ; « \ » final contre `ID1` / `ID10`.
+    let norm = |p: &Path| {
+        let s = p.to_string_lossy().replace('/', "\\").to_lowercase();
+        format!("{}\\", s.trim_end_matches('\\'))
+    };
+    let want = norm(folder);
+    for c in other_configs(config_file).iter().filter_map(|p| Config::load(p).ok()) {
+        if access_mode(&c) != "dossier" {
+            continue;
+        }
+        let used = folder_path(&c);
+        let u = norm(&used);
+        if u == want {
+            return Err(format!("Dossier déjà utilisé par une autre identité de S3m ({}) : choisissez-en un autre", used.display()));
+        }
+        if u.starts_with(&want) || want.starts_with(&u) {
+            return Err(format!("Dossier imbriqué avec celui d'une autre identité de S3m ({}) : choisissez-en un autre", used.display()));
+        }
+    }
+    Ok(())
+}
+
 /// Dossiers synchronisés en usage par toutes les identités de ce poste.
 #[cfg_attr(not(all(windows, feature = "folder")), allow(dead_code))]
 fn folders_in_use(c: &Config) -> Vec<PathBuf> {
@@ -5934,16 +5982,7 @@ fn folders_in_use(c: &Config) -> Vec<PathBuf> {
     let Some(src) = c.source.as_deref() else {
         return out;
     };
-    let Some(dir) = src.parent() else { return out };
-    let base = match identity_number(src) {
-        Some(_) => dir.parent().and_then(Path::parent).unwrap_or(dir),
-        None => dir,
-    };
-    let mut cfgs = vec![base.join("connector.json")];
-    if let Ok(rd) = std::fs::read_dir(base.join("identites")) {
-        cfgs.extend(rd.flatten().map(|e| e.path().join("connector.json")));
-    }
-    for p in cfgs.into_iter().filter(|p| p.as_path() != src) {
+    for p in other_configs(src) {
         if let Some(f) = std::fs::read(&p)
             .ok()
             .and_then(|b| serde_json::from_slice::<Value>(&b).ok())

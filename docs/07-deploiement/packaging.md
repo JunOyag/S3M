@@ -650,6 +650,11 @@ identités Utilisateur, chacune comme un Connecteur complet et indépendant.
   `%USERPROFILE%\S3m` pour l'identité d'origine, `%USERPROFILE%\S3m <n>`
   pour les autres (Windows refuse un dossier synchronisé dans un autre) ;
   ou l'[accès web](#acces-web), qui n'occupe ni l'un ni l'autre.
+  Un dossier déjà pris par une autre identité du poste, même démontée, ou
+  imbriqué avec le sien, est refusé dès la saisie (assistant et tableau de
+  bord), en nommant ce dossier. Un changement d'accès redémarre l'identité
+  seule : son serveur local ferme les pages ouvertes, qui se rebranchent
+  sur la nouvelle instance et affichent l'accès enregistré (2026-12-24).
 - **Une icône** : sa couleur suit l'identité dans le pire état ; le menu a
   un sous-menu par identité, nommé `pseudo · empreinte` (ouvrir les
   fichiers, le tableau de bord — un par identité, sur son propre port —,

@@ -26,6 +26,42 @@ fn access_choice_is_validated_and_the_form_fits_the_platform() {
 
 /// Le dossier proposé par défaut existe toujours, sinon le champ est vide.
 #[test]
+fn a_folder_of_another_identity_is_refused() {
+    use s3m_connector::daemon::check_folder_free;
+    use s3m_connector::setup::{prepare, write_config};
+    let app = std::env::temp_dir().join(format!("s3m-folder-taken-{}", std::process::id()));
+    let (one, two) = (app.join("identites").join("1"), app.join("identites").join("2"));
+    let used = app.join("Cloud").join("ID1");
+    let node = "/ip4/127.0.0.1/tcp/9/p2p/12D3KooWDpJ7As7BWAwRMfu1VU2WCqNjvq387JEYKDBj4kx6nXTN";
+    let configure = |dir: &std::path::Path, access: &str, folder: &std::path::Path| {
+        let p = prepare(dir).unwrap();
+        let c = AccessChoice { access: Some(access.into()), folder: Some(folder.into()), mount: None };
+        write_config(dir, &p, node, &c).unwrap()
+    };
+    configure(&one, "dossier", &used);
+    // Assistant de l'identité 2 : pas encore de configuration.
+    let mine = two.join("connector.json");
+    let shouted = std::path::PathBuf::from(used.display().to_string().to_uppercase() + "/");
+    for f in [&used, &shouted] {
+        let e = check_folder_free(&mine, f).unwrap_err();
+        assert!(e.contains("déjà utilisé") && e.contains("ID1"), "{e}");
+    }
+    for f in [used.join("sous"), app.join("Cloud")] {
+        assert!(check_folder_free(&mine, &f).unwrap_err().contains("imbriqué"));
+    }
+    assert!(check_folder_free(&mine, &app.join("Cloud").join("ID10")).is_ok(), "nom voisin");
+    // Son propre dossier n'est pas « pris ».
+    assert!(check_folder_free(&one.join("connector.json"), &used).is_ok());
+    // Identité passée en web, ou archivée : dossier libre.
+    configure(&one, "web", &used);
+    assert!(check_folder_free(&mine, &used).is_ok());
+    configure(&one, "dossier", &used);
+    std::fs::rename(&one, app.join("identites").join("1.retiree-5")).unwrap();
+    assert!(check_folder_free(&mine, &used).is_ok());
+    let _ = std::fs::remove_dir_all(app);
+}
+
+#[test]
 fn default_folder_is_never_a_missing_path() {
     let dir = std::env::temp_dir().join(format!("p2p-access-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
