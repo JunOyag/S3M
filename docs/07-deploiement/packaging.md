@@ -801,6 +801,10 @@ rangement ; supprimer une identité archivée la retire du coffre. Limite :
 le coffre protège contre la lecture du disque, pas contre un programme
 malveillant qui s'exécute sous le compte de l'utilisateur.
 
+Sur le Nœud, ce rangement se règle dans la section « Phrase secrète du
+Nœud » de la page Sécurité (depuis le 2026-12-24 ; auparavant sur
+« Administration à distance »).
+
 ### Accès web {: #acces-web }
 
 Ajout du 2026-12-10. Accès aux fichiers « Web » : ni lecteur ni dossier
@@ -1066,7 +1070,9 @@ l'est.
 
 - **Activation** : section « 2FA du nœud », sur la page Sécurité (entre
   Accueil et Utilisateurs, depuis le 2026-12-24 ; auparavant sur l'accueil),
-  avec les clés de sécurité, et nulle part ailleurs, dans les deux modes. « Afficher le QR code » demande
+  avec les clés de sécurité, la [phrase secrète du Nœud](#coffre-local) et
+  les opérations critiques en attente, et nulle part ailleurs (les
+  opérations en attente restent aussi sur l'accueil), dans les deux modes. « Afficher le QR code » demande
   d'abord 4 mots de la phrase secrète du Nœud
   ([preuve de la phrase](../05-securite/incidents-compromissions.md#preuve-phrase),
   aussi avant « régénérer le 2FA »), puis montre
