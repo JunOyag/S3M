@@ -1,7 +1,7 @@
 # Cahier de tests — fiabilité de S3m
 
 Version initiale du 2026-11-25 ; mise à jour du 2026-12-16 (commit source
-`19dd34a`, branche `docs/resync-implementation`). Objectif : démontrer la fiabilité du système sur un
+`6b02a5c`, branche `docs/resync-implementation`). Objectif : démontrer la fiabilité du système sur un
 réseau réel (30 Nœuds locaux au minimum, puis plusieurs machines et sites)
 et faire apparaître les améliorations importantes ou critiques à cadrer.
 
@@ -19,7 +19,7 @@ et faire apparaître les améliorations importantes ou critiques à cadrer.
   (`cargo test`) · `E2E ✅ CAS-NN` = essai de bout en bout automatisé
   (`tests/integration/`, Docker, un seul hôte), campagne du 2026-12-09
   menée **avec `correctifs-proposes.patch`**, intégré à `main` le
-  2026-12-16 (`b9b8957`) puis campagne rejouée (voir « Campagne de bout en
+  2026-12-16 (`1f106a3`) puis campagne rejouée (voir « Campagne de bout en
   bout de décembre ») · « réel » = essai sur réseau
   réel (plusieurs machines ; 🟡 réel = pas encore fait).
 - **Constat** à consigner pour chaque essai : date, version, topologie,
@@ -39,13 +39,13 @@ et faire apparaître les améliorations importantes ou critiques à cadrer.
 |---|---|---|---|---|
 | VOL-01 | P0 | Supprimer le dossier d'un volume pendant que le Nœud tourne | Maintenance sous 30 s, Utilisateurs prévenus, blocs reconstruits depuis la parité, fin de maintenance annoncée, aucune donnée perdue si tout était dispersé | ✅ `maintenance::a_deleted_volume_is_rebuilt_from_the_network` · E2E ✅ ADM-05, ADM-07 · 🟡 réel |
 | VOL-02 | P0 | Même suppression, Nœud arrêté, puis redémarrage | Le Nœud démarre, détecte la perte, même suite que VOL-01 | ✅ `disk_faults::a_deleted_volume_folder_does_not_prevent_startup` · 🟡 réel |
-| VOL-03 | P0 | « Ransomware » côté Nœud : chiffrer/écraser le contenu de tous les fichiers conteneurs (tailles inchangées) | Scrubbing : blocs altérés détectés, alerte « Blocs altérés / remplacer le disque », reconstruction depuis la parité, lectures du Connecteur toujours justes (hash vérifié) | ✅ `maintenance::a_burst_of_corrupted_blocks_triggers_a_full_repair` (2026-11-25, `32cda6c`) · E2E ✅ COR-01, COR-03 · 🟡 réel |
+| VOL-03 | P0 | « Ransomware » côté Nœud : chiffrer/écraser le contenu de tous les fichiers conteneurs (tailles inchangées) | Scrubbing : blocs altérés détectés, alerte « Blocs altérés / remplacer le disque », reconstruction depuis la parité, lectures du Connecteur toujours justes (hash vérifié) | ✅ `maintenance::a_burst_of_corrupted_blocks_triggers_a_full_repair` (2026-11-25, `62cc5be`) · E2E ✅ COR-01, COR-03 · 🟡 réel |
 | VOL-04 | P0 | Altérer quelques octets d'un bloc précis | Le Connecteur rejette le bloc (hash), lit la version reconstruite, signale l'incident ; le Nœud répare sa copie | ✅ `integrity::*`, `self_repair::*` (module non appelé par les binaires, voir SPEC_GAPS) · E2E ✅ COR-01 à COR-03 · 🟡 réel |
 | VOL-05 | P0 | Perte simultanée du volume et de plus de `coef × k` partenaires d'un même stripe | Blocs déclarés irrécupérables, nombre exact annoncé aux Utilisateurs ; aucun bloc faux servi | ❌ |
 | VOL-06 | P1 | Débrancher le disque d'un volume (ou changer sa lettre) | Alerte « Volume introuvable », rien n'est oublié ni reconstruit, aucune allocation sur ce volume ; rebrancher efface l'alerte | ✅ `disk_faults::an_unplugged_disk_is_reported_without_forgetting_its_blocks` · 🟡 réel |
 | VOL-07 | P1 | Disque plein (remplir le disque hors S3m) | Alerte « Disque plein », refus propres des écritures, aucune corruption de la base | ❌ |
 | VOL-08 | P1 | Droits retirés sur le dossier du volume | Alerte « Accès refusé » avec conduite à tenir | ❌ |
-| VOL-09 | P1 | Supprimer ou corrompre la base SQLite (`store.sqlite`) en gardant les conteneurs | Démarrage refusé avec message clair, ou reconstruction de l'index depuis les conteneurs ; jamais de perte silencieuse | ✅ `disk_faults::a_lost_or_corrupted_*` (2026-11-25, `731a497`) · 🟡 réel |
+| VOL-09 | P1 | Supprimer ou corrompre la base SQLite (`store.sqlite`) en gardant les conteneurs | Démarrage refusé avec message clair, ou reconstruction de l'index depuis les conteneurs ; jamais de perte silencieuse | ✅ `disk_faults::a_lost_or_corrupted_*` (2026-11-25, `079963a`) · 🟡 réel |
 | VOL-10 | P1 | Coupure de courant pendant des écritures (tuer le processus en boucle pendant un envoi massif) | Base et conteneurs cohérents au redémarrage, blocs en attente repris (`reconcile`) | E2E ✅ CHA-01 (Nœud tué trois fois pendant une rafale d'écritures) · 🟡 réel |
 | VOL-11 | P1 | Erreurs de lecture intermittentes (disque défaillant simulé) | Alerte « Erreurs de lecture » avec compteur, lectures servies par reconstruction | ❌ (difficile à simuler : prévoir un volume sur disque virtuel défaillant) |
 | VOL-12 | P2 | Ajout, vidage, retrait, déclaration « perdu » d'un volume en charge | Blocs déplacés ou reconstruits, aucune interruption de service | ✅ `volumes::*` · 🟡 réel |
@@ -63,7 +63,7 @@ et faire apparaître les améliorations importantes ou critiques à cadrer.
 | NOD-04 | P1 | Nœud arrêté 7 mois puis redémarré | Aucun Utilisateur supprimé (temps d'arrêt rendu), partenariats repris ou remplacés | ✅ `inactivity::a_stopped_node_gives_its_downtime_back` · ❌ réel |
 | NOD-05 | P1 | Coupure réseau d'un Nœud 1 h, 24 h, 8 jours | Connecteurs en mode hors ligne puis resynchronisés ; partenaires : manquements comptés sans exclusion abusive | 🟡 |
 | NOD-06 | P1 | Changement d'adresse IP / NAT du Nœud | Connecteurs le retrouvent via l'annuaire ou le réseau local | ✅ `node_moved`, `nat` |
-| NOD-07 | P2 | Horloge du Nœud décalée (±1 h, +1 an) | Aucune suppression ni expiration en masse ; signatures et avis rejoués refusés | ✅ `clock_guard::*` (2026-11-25, `b406dd5`) · ❌ réel |
+| NOD-07 | P2 | Horloge du Nœud décalée (±1 h, +1 an) | Aucune suppression ni expiration en masse ; signatures et avis rejoués refusés | ✅ `clock_guard::*` (2026-11-25, `f466f77`) · ❌ réel |
 
 ### 2.2 Compromission et implémentations pirates
 
@@ -72,11 +72,11 @@ et faire apparaître les améliorations importantes ou critiques à cadrer.
 | NOD-10 | P0 | Partenaire qui jette les fragments reçus et répond « introuvable » | Manquements, retrait après 3, fragments replacés | ✅ `upkeep::*`, `exchange` · E2E ✅ FRA-04 |
 | NOD-11 | P0 | Partenaire qui renvoie des données fausses aux contrôles (PoS) | Fraude détectée, liste noire, réparation immédiate | ✅ · E2E ✅ FRA-01 à FRA-03 |
 | NOD-12 | P0 | Partenaire qui garde seulement les hash et recalcule les réponses | Impossible : le contrôle porte sur un nonce frais ; fraude détectée | ✅ |
-| NOD-13 | P0 | Nœud principal malveillant servant une **ancienne** racine (retour arrière) | Risque assumé (§3.12) : documenter ce que voit l'Utilisateur ; le Connecteur qui connaît une racine plus récente doit le signaler | ✅ `rollback::*` (2026-11-25, `b2a0a38`) · ❌ réel |
+| NOD-13 | P0 | Nœud principal malveillant servant une **ancienne** racine (retour arrière) | Risque assumé (§3.12) : documenter ce que voit l'Utilisateur ; le Connecteur qui connaît une racine plus récente doit le signaler | ✅ `rollback::*` (2026-11-25, `0da3d3d`) · ❌ réel |
 | NOD-14 | P0 | Nœud principal qui lit les données de ses Utilisateurs | Impossible : blocs chiffrés de bout en bout, descripteur de racine illisible | ✅ (cryptographie) · ❌ audit externe |
 | NOD-15 | P1 | Nœud Sybil : 20 identités de partenaires sur une même machine | Limite par sous-réseau (si activée), coût VDF par identité | ✅ `partnering` (sous-réseau) |
 | NOD-16 | P1 | Partenaire qui promet de l'espace puis refuse (quota négocié non tenu) | Manquements, confiance réinitialisée, remplissage révélant la tricherie | ✅ |
-| NOD-17 | P1 | Partenaire qui s'annonce « en maintenance » en permanence pour échapper aux manquements | Doit finir par être traité comme défaillant | ✅ `exchange::a_partner_maintenance_is_tolerated_once_a_week_for_a_day` (2026-11-25, `94bba0f`) |
+| NOD-17 | P1 | Partenaire qui s'annonce « en maintenance » en permanence pour échapper aux manquements | Doit finir par être traité comme défaillant | ✅ `exchange::a_partner_maintenance_is_tolerated_once_a_week_for_a_day` (2026-11-25, `ca9c3b1`) |
 | NOD-18 | P1 | Virus sur la machine d'un Nœud : vol de `node.seed` | Usurpation possible ; alerte de compromission et migration vers un Nœud de remplacement | 🟡 `canal-noeud` (alerte) |
 | NOD-19 | P2 | Messages malformés / géants / en rafale (fuzzing du protocole) | Refus propres, pas de panne ni de fuite mémoire | ❌ |
 
@@ -86,7 +86,7 @@ et faire apparaître les améliorations importantes ou critiques à cadrer.
 |---|---|---|---|---|
 | RED-01 | P0 | Arrêt simultané de `coef × k` partenaires d'un stripe (limite tolérée) | Lecture et reconstruction toujours possibles | ✅ `erasure` · E2E ✅ ABS-02, ABS-03 · 🟡 réel |
 | RED-02 | P0 | Un partenaire de plus que la limite | Blocs signalés irrécupérables, sans donnée fausse | E2E ✅ CHA-04 (moins de k fragments : échec explicite, jamais de contenu faux) · ❌ réel |
-| RED-03 | P0 | Délai entre réception d'un bloc et sa dispersion (bloc seul chez le Nœud) | Mesurer la fenêtre ; une perte du Nœud pendant cette fenêtre perd le bloc sauf si le Connecteur en a une copie | ✅ `unsent::*` (2026-11-25, `8724f82`) ; reste la P2 « copie locale abandonnée au-delà de Q_max » ci-dessous |
+| RED-03 | P0 | Délai entre réception d'un bloc et sa dispersion (bloc seul chez le Nœud) | Mesurer la fenêtre ; une perte du Nœud pendant cette fenêtre perd le bloc sauf si le Connecteur en a une copie | ✅ `unsent::*` (2026-11-25, `b69bb10`) ; reste la P2 « copie locale abandonnée au-delà de Q_max » ci-dessous |
 | RED-04 | P1 | Disparition lente de partenaires (10 % par jour) | Replacement continu, redondance maintenue | 🟡 |
 | RED-05 | P1 | Réseau trop petit (moins de `k × (1 + coef)` partenaires joignables) | Confirmations insuffisantes signalées clairement, aucune perte | 🟡 |
 | RED-06 | P2 | Mesure : délai de dispersion d'un fichier de 1 Gio, de 10 000 petits fichiers | Valeurs de référence consignées | ❌ |
@@ -107,8 +107,8 @@ et faire apparaître les améliorations importantes ou critiques à cadrer.
 | ID | Priorité | Scénario | Résultat attendu | Couverture |
 |---|---|---|---|---|
 | CON-01 | P0 | Nœud injoignable pendant des écritures | Modifications gardées localement, écriture d'urgence chez les partenaires de secours, renvoi au retour du Nœud | ✅ `emergency`, `write_queue` · E2E ✅ IND-02 à IND-04, URG-01 à URG-03 · 🟡 réel |
-| CON-02 | P0 | Ransomware côté utilisateur : chiffrer tout le dossier synchronisé | Les versions chiffrées sont envoyées ; il doit être possible de **revenir à une version antérieure** | ✅ `history::*`, `rollback::*` (2026-11-25, `0818df7`, `b2a0a38`) · E2E ✅ VER-01, MAS-01 |
-| CON-03 | P0 | Suppression accidentelle d'un dossier entier par l'utilisateur | Récupération possible pendant un délai (corbeille, versions) | ✅ `history::*` (versions, 30 j ; 2026-11-25, `0818df7`) · E2E ✅ VER-01 |
+| CON-02 | P0 | Ransomware côté utilisateur : chiffrer tout le dossier synchronisé | Les versions chiffrées sont envoyées ; il doit être possible de **revenir à une version antérieure** | ✅ `history::*`, `rollback::*` (2026-11-25, `5a9f6fe`, `0da3d3d`) · E2E ✅ VER-01, MAS-01 |
+| CON-03 | P0 | Suppression accidentelle d'un dossier entier par l'utilisateur | Récupération possible pendant un délai (corbeille, versions) | ✅ `history::*` (versions, 30 j ; 2026-11-25, `5a9f6fe`) · E2E ✅ VER-01 |
 | CON-04 | P0 | Lecture de secours, Nœud arrêté | Fichiers lisibles depuis la parité des partenaires | ✅ · E2E ✅ IND-01, URG-02 |
 | CON-05 | P1 | Arrêt brutal du PC pendant un envoi | File d'écriture rejouée, aucun fichier tronqué côté Nœud | ✅ `write_queue` · E2E ✅ IND-03 (Connecteur tué) · 🟡 réel |
 | CON-06 | P1 | Nœud recréé vide (sans restauration) | Message « fichiers introuvables chez votre Nœud », racine non transmise | ✅ `files_missing` |
@@ -141,7 +141,7 @@ et faire apparaître les améliorations importantes ou critiques à cadrer.
 |---|---|---|---|---|
 | IDE-01 | P0 | Appareil neuf, phrase de récupération seule, entrée User présente | Nœud trouvé automatiquement, fichiers lisibles | E2E ✅ DEV-00, FIC-08 · 🟡 réel |
 | IDE-02 | P0 | Appareil neuf, phrase seule, entrée User expirée | Nœud saisi, sel et racine rendus par le Nœud, fichiers lisibles | ✅ unitaires · ❌ bout en bout |
-| IDE-03 | P0 | Vol de la phrase de récupération | Le voleur lit tout ; il faut pouvoir **changer d'identité** en conservant ses fichiers | ✅ `rotation::*` (2026-11-25, `5c1821f`) · E2E ✅ ROT-01 |
+| IDE-03 | P0 | Vol de la phrase de récupération | Le voleur lit tout ; il faut pouvoir **changer d'identité** en conservant ses fichiers | ✅ `rotation::*` (2026-11-25, `a1393dc`) · E2E ✅ ROT-01 |
 | IDE-04 | P0 | Perte de la phrase et de tous les appareils | Données irrécupérables (assumé) : vérifier que l'utilisateur en est clairement prévenu à la création | 🟡 |
 | IDE-05 | P1 | Utilisateur inactif au-delà de sa durée | Supprimé avec ses fragments ; éternel jamais supprimé | ✅ `inactivity::*` · ❌ réel |
 | IDE-06 | P1 | Plusieurs identités sur un même PC, archivage, réactivation, suppression | Aucune fuite entre identités, lecteurs distincts | 🟡 |
@@ -153,7 +153,7 @@ et faire apparaître les améliorations importantes ou critiques à cadrer.
 |---|---|---|---|---|
 | ADM-01 | P0 | Accès au tableau de bord du Nœud depuis le réseau sans 2FA | Refusé | ✅ · E2E ✅ API-C3, API-N3 (API injoignable depuis le réseau) |
 | ADM-02 | P1 | Mise à jour d'un Nœud sur 30 avec une version plus récente | Compatibilité des messages (champs ajoutés ignorés par les anciens) | 🟡 |
-| ADM-03 | P1 | Alerte disque, maintenance, messages : l'opérateur absent du tableau de bord les reçoit-il ? | Notification hors tableau de bord (courriel, barre des tâches) | ✅ `alerts::*` (fenêtre, webhook, courriel ; 2026-11-25, `5c44c89`) · ❌ réel |
+| ADM-03 | P1 | Alerte disque, maintenance, messages : l'opérateur absent du tableau de bord les reçoit-il ? | Notification hors tableau de bord (courriel, barre des tâches) | ✅ `alerts::*` (fenêtre, webhook, courriel ; 2026-11-25, `a0b9796`) · ❌ réel |
 | ADM-04 | P2 | Montée en charge : 100 Utilisateurs, 1 To par Nœud | Temps de cycle, mémoire, taille de l'annuaire consignés | ❌ |
 | ADM-05 | P0 | Clé de sécurité à la place du code (Nœud, compte Utilisateur, administration à distance) : enregistrement, action critique, retrait, clé copiée, réponse rejouée ou d'une autre page | Action immédiate avec la bonne clé, refus sinon, 72 h ou 7 jours sans facteur | ✅ `webauthn::*`, `operator_keys::*`, `security_keys::*`, `exchange::*` · essai dans Chrome avec un authentificateur virtuel (2026-12-24) · ❌ réel (clé USB, Windows Hello, Touch ID ; Safari, Firefox) |
 | ADM-06 | P0 | Copie du dossier de données d'un Nœud sans sa phrase | Aucun secret lisible (SMTP, webhook, MFA) | ✅ `secrets::*` |
@@ -243,7 +243,7 @@ Machine de développement (Windows), 32 Mio, blocs de 64 Kio :
 | Priorité | Constat | Piste |
 |---|---|---|
 | P1 | L'écriture sur le stockage physique plafonne à 6,6 Mio/s : chaque bloc est synchronisé sur le disque un par un (données, en-tête, journal SQLite) ; un envoi de 1 Gio prend environ 2 min 30 côté Nœud | Écritures groupées : un `sync` et une transaction par lot de blocs reçus, réponse `Stored` après le lot. **Non corrigé au 2026-12-16** : aucune écriture groupée dans `impl/node/src/lib.rs` (`PRAGMA synchronous=FULL`, synchronisation par bloc) ; mesure non relancée |
-| P2 | Les scénarios Docker de `tests/integration/` sont des squelettes (pas de Dockerfile) | Images Nœud / Connecteur et scénarios NOD-01, VOL-01, CON-01 automatisés. **Fait** (2026-12-08/09, commits `1b6a93f`, `e11a2f5`) : 14 scénarios, 88 cas, voir « Campagne de bout en bout de décembre » |
+| P2 | Les scénarios Docker de `tests/integration/` sont des squelettes (pas de Dockerfile) | Images Nœud / Connecteur et scénarios NOD-01, VOL-01, CON-01 automatisés. **Fait** (2026-12-08/09, commits `a02c4dc`, `3cdd369`) : 14 scénarios, 88 cas, voir « Campagne de bout en bout de décembre » |
 | P2 | Bloc non dispersé perdu alors que sa copie locale a été abandonnée (au-delà de Q_max) | Signaler l'abandon de copie à l'Utilisateur, ou ralentir l'envoi plutôt qu'abandonner |
 
 ## Campagne de bout en bout de décembre 2026 (essais automatisés)
@@ -253,16 +253,16 @@ même hôte, sans Internet ; voir `INTEGRATION_TEST_MANIFEST.md`). 25
 exécutions du 2026-12-08 21:09 au 2026-12-09 22:35 ; résultats dans
 `tests/integration/resultats/` (dossier ignoré par git : preuve locale
 seulement). Dernière exécution complète `20261209-223543` : **88 cas sur
-88 PASS, 14 scénarios sur 14** (le « 84/84 » du commit `1b6a93f` porte sur
+88 PASS, 14 scénarios sur 14** (le « 84/84 » du commit `a02c4dc` porte sur
 les 13 scénarios d'avant `rotation_attachement`).
 
 **Réserve** : la campagne a été menée avec
-`tests/integration/correctifs-proposes.patch` (commit `1b6a93f` : « 84/84
+`tests/integration/correctifs-proposes.patch` (commit `a02c4dc` : « 84/84
 verts avec correctifs-proposes.patch »), **non intégré à `main`** au
 2026-12-16 (SPEC_GAPS « Banc de bout en bout — Campagne du 2026-12-09 verte
 avec des correctifs non intégrés »). Ces résultats ne valent donc pas pour
 `main` seul ; ils ne valent pas non plus pour un réseau réel. Correctif
-intégré à `main` le 2026-12-16 (`b9b8957`) : voir « Campagne rejouée le
+intégré à `main` le 2026-12-16 (`1f106a3`) : voir « Campagne rejouée le
 2026-12-16 ».
 
 Les identifiants du banc (`ADM-0x`, `PAR-0x`…) sont ceux de
@@ -275,94 +275,94 @@ détail) ; correctif ; commit qui porte le scénario.
 
 | Cas | Scénario | Titre | Résultat | Défaut trouvé | Correctif | Commit |
 |---|---|---|---|---|---|---|
-| ADM-00 | administration_noeud | Fichiers écrits et dispersés | PASS (8/8) | aucun | — | `1b6a93f` |
-| ADM-01 | administration_noeud | Entrées invalides refusées | PASS (8/8) | aucun | — | `1b6a93f` |
-| ADM-02 | administration_noeud | Action critique sans 2FA : différée de 72 h, annulable, pas exécutée aussitôt | PASS (8/8) | aucun | — | `1b6a93f` |
-| ADM-03 | administration_noeud | 2FA activé : code faux refusé, volume ajouté avec le bon code | PASS (8/8) | aucun | — | `1b6a93f` |
-| ADM-04 | administration_noeud | Retrait du premier volume : blocs déplacés, fichiers intacts | PASS (8/8) | aucun | — | `1b6a93f` |
-| ADM-05 | administration_noeud | Disque vidé sous le Nœud : les lectures continuent pendant la maintenance | PASS (6/8) | 20261208 21:38 ERREUR : ApiError: explorer_read → 400 bloc introuvable | `1b6a93f` ou `correctifs-proposes.patch` (attribution non vérifiée) | `1b6a93f` |
-| ADM-06 | administration_noeud | Coffre par phrase de passe : verrouillé au redémarrage, ouvert par la bonne phrase | PASS (8/8) | aucun | — | `1b6a93f` |
-| ADM-07 | administration_noeud | Disque vidé sous le Nœud : blocs reconstruits depuis le réseau | PASS (7/7) | aucun | — | `1b6a93f` |
-| DOC-01 | administration_noeud | `docker stop` : arrêt propre et rapide | PASS (6/8) | 20261208 21:38 FAIL : arrêt en 10.4 s, code de sortie 137 (137 = tué de force) | `correctifs-proposes.patch` (arrêt sur SIGTERM ; absent de `main`) | `1b6a93f` |
-| DOC-02 | administration_noeud | « Redémarrer le Nœud » depuis le tableau de bord, dans un conteneur | PASS (6/8) | 20261208 21:38 FAIL : délai dépassé (90 s) : Nœud de nouveau en service dans son conteneur — dernier état : False | `1b6a93f` ou `correctifs-proposes.patch` (attribution non vérifiée) | `1b6a93f` |
-| API-00 | api_et_cli | Connecteur rattaché | PASS (7/7) | aucun | — | `1b6a93f` |
-| API-C1 | api_et_cli | Connecteur : sans jeton, jeton faux, hôte ou origine étrangers refusés | PASS (7/7) | aucun | — | `1b6a93f` |
-| API-C2 | api_et_cli | Connecteur : entrées malformées, sans plantage | PASS (7/7) | aucun | — | `1b6a93f` |
-| API-C3 | api_et_cli | Connecteur : API injoignable depuis le réseau | PASS (7/7) | aucun | — | `1b6a93f` |
-| API-N1 | api_et_cli | Nœud : sans jeton, jeton faux, hôte ou origine étrangers refusés | PASS (7/7) | aucun | — | `1b6a93f` |
-| API-N2 | api_et_cli | Nœud : entrées malformées, sans plantage | PASS (7/7) | aucun | — | `1b6a93f` |
-| API-N3 | api_et_cli | Nœud : API injoignable depuis le réseau | PASS (7/7) | aucun | — | `1b6a93f` |
-| CLI-01 | api_et_cli | Erreurs d'usage : message et code de sortie non nul | PASS (7/7) | aucun | — | `1b6a93f` |
-| CLI-02 | api_et_cli | `init` n'écrase jamais une identité existante | PASS (7/7) | aucun | — | `1b6a93f` |
-| CLI-03 | api_et_cli | Phrase de récupération écrite par `init` lisible du seul propriétaire | PASS (5/7) | 20261208 21:10 FAIL : droits des phrases de récupération : {'/data/i-s3m-node/node.seed': '644', '/data/i-s3m-connector/user.seed': … | `1b6a93f` ou `correctifs-proposes.patch` (attribution non vérifiée) | `1b6a93f` |
-| PRE-01 | api_et_cli | Premier démarrage : assistant, phrase invalide refusée, identité créée puis confirmée | PASS (7/7) | aucun | — | `1b6a93f` |
-| RES-01 | api_et_cli | Réseaux étanches : un Nœud mainnet ne devient pas partenaire du testnet | PASS (7/7) | aucun | — | `1b6a93f` |
-| CHA-00 | chaos | Fichiers écrits et dispersés | PASS (13/13) | aucun | — | `1b6a93f` |
-| CHA-01 | chaos | Nœud tué trois fois pendant une rafale d'écritures : rien de perdu | PASS (9/13) | 20261209 15:19 FAIL : explorer_read → 400 introuvable | `1b6a93f` ou `correctifs-proposes.patch` (attribution non vérifiée) | `1b6a93f` |
-| CHA-02 | chaos | Partition : six partenaires isolés puis revenus, sans liste noire | PASS (13/13) | aucun | — | `1b6a93f` |
-| CHA-03 | chaos | Extinction brutale de tout le réseau, redémarrage : tout est relu | PASS (10/13) | 20261209 15:19 FAIL : explorer_read → 400 introuvable | `1b6a93f` ou `correctifs-proposes.patch` (attribution non vérifiée) | `1b6a93f` |
-| CHA-04 | chaos | Nœud perdu et moins de k = 4 fragments : échec explicite, jamais de contenu faux | PASS (13/13) | aucun | — | `1b6a93f` |
-| 2FA-01 | compte | Activation : mots faux refusés, code faux refusé, vrai code accepté | PASS (11/11) | aucun | — | `1b6a93f` |
-| 2FA-02 | compte | Purge immédiate avec code ; sans code, code faux ou code rejoué : refus | PASS (11/11) | aucun | — | `1b6a93f` |
-| CPT-00 | compte | Utilisateur rattaché | PASS (11/11) | aucun | — | `1b6a93f` |
-| DEV-00 | compte | Second appareil ajouté avec la seule phrase : espace repris | PASS (10/10) | aucun | — | `1b6a93f` |
-| DEV-01 | compte | Second appareil au repos : voit les nouveaux fichiers du premier | PASS (7/11) | 20261208 21:38 FAIL : délai dépassé (180 s) : visible sur le second appareil — dernier état : False | `1b6a93f` ou `correctifs-proposes.patch` (attribution non vérifiée) | `1b6a93f` |
-| DEV-02 | compte | Même fichier modifié sur les deux appareils : aucun contenu perdu | PASS (10/10) | aucun | — | `1b6a93f` |
-| MAS-01 | compte | Plus de 100 fichiers modifiés d'un coup : synchronisation suspendue puis reprise | PASS (8/11) | 20261208 21:38 ERREUR : ApiError: explorer_write → 400 bloc introuvable | `1b6a93f` ou `correctifs-proposes.patch` (attribution non vérifiée) | `1b6a93f` |
-| PUR-01 | compte | Purge sans 2FA : différée, versions gardées, annulable | PASS (11/11) | aucun | — | `1b6a93f` |
-| ROT-01 | compte | Changement d'identité avec 2FA : nouvel identifiant, fichiers intacts | PASS (10/11) | 20261209 17:54 FAIL : délai dépassé (120 s) : connector : modifications envoyées au Nœud — dernier état : False | `1b6a93f` ou `correctifs-proposes.patch` (attribution non vérifiée) | `1b6a93f` |
-| VER-01 | compte | Versions : ancien contenu relu, fichier restauré, fichier supprimé restauré | PASS (11/11) | aucun | — | `1b6a93f` |
-| COR-00 | corrupted_block_detected | Fichiers écrits et dispersés | PASS (7/7) | aucun | — | `1b6a93f` |
-| COR-01 | corrupted_block_detected | Tous les blocs de l'utilisateur altérés sur le disque : lecture exacte | PASS (5/7) | 20261208 21:25 ERREUR : ApiError: explorer_read → 400 bloc introuvable | `1b6a93f` ou `correctifs-proposes.patch` (attribution non vérifiée) | `1b6a93f` |
-| COR-02 | corrupted_block_detected | Incident visible côté Connecteur | PASS (5/7) | 20261208 21:25 NON EXÉCUTÉ : dépend de COR-01 | `1b6a93f` ou `correctifs-proposes.patch` (attribution non vérifiée) | `1b6a93f` |
-| COR-03 | corrupted_block_detected | Copie locale du Nœud réparée par le scrubbing | PASS (7/7) | aucun | — | `1b6a93f` |
-| ALR-01 | echanges | Alerte de compromission : phrase fausse refusée, vraie alerte reçue et acquittée | PASS (6/8) | 20261208 21:38 FAIL : délai dépassé (240 s) : clé d'annonce retenue par Alice — dernier état : None | `1b6a93f` ou `correctifs-proposes.patch` (attribution non vérifiée) | `1b6a93f` |
-| CNT-01 | echanges | Contacts : ajout, doublon, identifiant invalide, export, import, suppression | PASS (7/8) | 20261209 02:05 NON EXÉCUTÉ : dépend de ECH-00 | `1b6a93f` ou `correctifs-proposes.patch` (attribution non vérifiée) | `1b6a93f` |
-| ECH-00 | echanges | Alice et Eve sur un Nœud, Bob sur un autre | PASS (7/8) | 20261209 02:05 FAIL : délai dépassé (120 s) : connector : modifications envoyées au Nœud — dernier état : False | `1b6a93f` ou `correctifs-proposes.patch` (attribution non vérifiée) | `1b6a93f` |
-| MSG-01 | echanges | Messages dans les deux sens, par utilisateur et à tous ; vide et surnombre refusés | PASS (7/8) | 20261209 02:05 NON EXÉCUTÉ : dépend de ECH-00 | `1b6a93f` ou `correctifs-proposes.patch` (attribution non vérifiée) | `1b6a93f` |
-| PAR-01 | echanges | Dossier partagé avec Bob (autre Nœud) : lu à l'identique, en lecture seule | PASS (7/8) | 20261209 02:05 NON EXÉCUTÉ : dépend de CNT-01 | `1b6a93f` ou `correctifs-proposes.patch` (attribution non vérifiée) | `1b6a93f` |
-| PAR-02 | echanges | Invitation nominative inutilisable par Eve ; texte altéré refusé | PASS (7/8) | 20261209 02:05 NON EXÉCUTÉ : dépend de PAR-01 | `1b6a93f` ou `correctifs-proposes.patch` (attribution non vérifiée) | `1b6a93f` |
-| PAR-03 | echanges | Lien public lu par Eve | PASS (7/8) | 20261209 02:05 NON EXÉCUTÉ : dépend de ECH-00 | `1b6a93f` ou `correctifs-proposes.patch` (attribution non vérifiée) | `1b6a93f` |
-| PAR-04 | echanges | Retrait du partage : Bob ne peut plus rien lire | PASS (6/8) | 20261208 23:33 FAIL : aucune lecture servie après le retrait (servies : 22) ; réponse en 118 s : explorer_read → 400 introuvable | `1b6a93f` ou `correctifs-proposes.patch` (attribution non vérifiée) | `1b6a93f` |
-| FIC-00 | fichiers | Rattachement automatique d'un nouvel utilisateur (identité VDF incluse) | PASS (7/7) | aucun | — | `1b6a93f` |
-| FIC-01 | fichiers | Écriture puis relecture depuis le réseau, aux tailles limites | PASS (7/7) | aucun | — | `1b6a93f` |
-| FIC-02 | fichiers | Remplacement, dossier, déplacement, suppression | PASS (7/7) | aucun | — | `1b6a93f` |
-| FIC-03 | fichiers | Entrées invalides refusées proprement | PASS (7/7) | aucun | — | `1b6a93f` |
-| FIC-04 | fichiers | Dispersion : 12 parités chez 12 partenaires distincts, vérifiées sur leurs disques | PASS (7/7) | aucun | — | `1b6a93f` |
-| FIC-05 | fichiers | Aucun contenu en clair sur les disques du Nœud et des partenaires | PASS (6/7) | 20261208 21:25 ERREUR : TimeoutExpired: Command '('docker', 'exec', '-i', '-u', '0', 's3m-e2e-node-host', 'sh', '-c', "grep -rla 'MARQ… | `1b6a93f` ou `correctifs-proposes.patch` (attribution non vérifiée) | `1b6a93f` |
-| FIC-06 | fichiers | Quota : dépassement refusé, espace rendu utilisable après suppression | PASS (6/7) | 20261208 21:25 ERREUR : TypeError: string indices must be integers, not 'str' | `1b6a93f` ou `correctifs-proposes.patch` (attribution non vérifiée) | `1b6a93f` |
-| FIC-07 | fichiers | Redémarrage du Connecteur : rien de perdu | PASS (7/7) | aucun | — | `1b6a93f` |
-| FIC-08 | fichiers | Second appareil (même phrase) : tout l'espace est relu à l'identique | PASS (7/7) | aucun | — | `1b6a93f` |
-| FIC-09 | fichiers | Occupation facturée conforme à la taille des fichiers (aucun bloc orphelin) | PASS (5/7) | 20261208 21:25 FAIL : 9 Mio écrits : 505 blocs décomptés du quota (au plus 159 attendus) | `1b6a93f` ou `correctifs-proposes.patch` (attribution non vérifiée) | `1b6a93f` |
-| PER-00 | node_lost_no_compromise | Fichiers écrits et dispersés, snapshot du Nœud publié | PASS (7/7) | aucun | — | `1b6a93f` |
-| PER-01 | node_lost_no_compromise | Conteneur et disque détruits, machine neuve avec la seule phrase : restauration | PASS (5/7) | 20261208 21:38 FAIL : quota retrouvé : 10737418240 | `correctifs-proposes.patch` (`recovery.rs`, quota rétabli ; absent de `main`) | `1b6a93f` |
-| PER-02 | node_lost_no_compromise | Le Connecteur reprend seul ; fichiers exacts ; écriture possible | PASS (5/7) | 20261208 21:38 NON EXÉCUTÉ : dépend de PER-01 | `1b6a93f` ou `correctifs-proposes.patch` (attribution non vérifiée) | `1b6a93f` |
-| IND-00 | node_temporarily_unavailable | Fichiers écrits et dispersés | PASS (7/7) | aucun | — | `1b6a93f` |
-| IND-01 | node_temporarily_unavailable | Nœud gelé, cache vidé : lecture reconstruite chez les partenaires | PASS (6/7) | 20261208 21:38 ERREUR : ApiError: explorer_read → 400 Votre Nœud et ses partenaires sont injoignables, et ce fichier n'est pas sur cet… | `1b6a93f` ou `correctifs-proposes.patch` (attribution non vérifiée) | `1b6a93f` |
-| IND-02 | node_temporarily_unavailable | Écritures pendant la panne acceptées et gardées localement | PASS (6/7) | 20261208 21:38 NON EXÉCUTÉ : dépend de IND-01 | `1b6a93f` ou `correctifs-proposes.patch` (attribution non vérifiée) | `1b6a93f` |
-| IND-03 | node_temporarily_unavailable | Connecteur tué pendant la panne : les écritures en attente survivent | PASS (6/7) | 20261208 21:38 NON EXÉCUTÉ : dépend de IND-02 | `1b6a93f` ou `correctifs-proposes.patch` (attribution non vérifiée) | `1b6a93f` |
-| IND-04 | node_temporarily_unavailable | Retour du Nœud : envoi automatique, lecture exacte depuis le réseau | PASS (5/7) | 20261208 21:38 NON EXÉCUTÉ : dépend de IND-02 | `1b6a93f` ou `correctifs-proposes.patch` (attribution non vérifiée) | `1b6a93f` |
-| URG-00 | node_unreachable_emergency_write | Fichiers écrits et dispersés | PASS (7/7) | aucun | — | `1b6a93f` |
-| URG-01 | node_unreachable_emergency_write | Nœud débranché : dépôt d'urgence après 5 minutes, pas avant | PASS (7/7) | aucun | — | `1b6a93f` |
-| URG-02 | node_unreachable_emergency_write | Second appareil déjà rattaché : lit les fichiers dispersés, Nœud toujours absent | PASS (6/7) | 20261208 21:38 FAIL : délai dépassé (300 s) : fichiers d'urgence visibles — dernier état : explorer_list → 400 bloc introuvable | `1b6a93f` ou `correctifs-proposes.patch` (attribution non vérifiée) | `1b6a93f` |
-| URG-03 | node_unreachable_emergency_write | Retour du Nœud : réintégration puis libération du secours | PASS (7/7) | aucun | — | `1b6a93f` |
-| FRA-00 | partner_fraud_pos | Fichiers écrits et dispersés | PASS (7/7) | aucun | — | `1b6a93f` |
-| FRA-01 | partner_fraud_pos | Fragments altérés chez un partenaire : challenge en échec, fragments replacés | PASS (7/7) | aucun | — | `1b6a93f` |
-| FRA-02 | partner_fraud_pos | Rupture : données gardées pour le fraudeur détruites, partenariat terminé | PASS (6/7) | 20261208 21:38 FAIL : délai dépassé (400 s) : fragments replacés ailleurs — dernier état : False | `1b6a93f` ou `correctifs-proposes.patch` (attribution non vérifiée) | `1b6a93f` |
-| FRA-03 | partner_fraud_pos | La liste noire survit à un arrêt brutal du Nœud | PASS (7/7) | aucun | — | `1b6a93f` |
-| FRA-04 | partner_fraud_pos | Fragments effacés chez un autre partenaire : perte, pas fraude | PASS (7/7) | aucun | — | `1b6a93f` |
-| ABS-00 | partner_offline_timeout | Fichiers écrits et dispersés | PASS (8/8) | aucun | — | `1b6a93f` |
-| ABS-01 | partner_offline_timeout | Un partenaire absent : ni liste noire, ni perte | PASS (8/8) | aucun | — | `1b6a93f` |
-| ABS-02 | partner_offline_timeout | Neuf partenaires absents sur quinze : réparation chez ceux qui restent | PASS (8/8) | aucun | — | `1b6a93f` |
-| ABS-03 | partner_offline_timeout | Nœud hôte gelé en plus : lecture depuis les seuls partenaires restants | PASS (6/8) | 20261208 23:33 FAIL : délai dépassé (400 s) : lecture possible par les partenaires restants — dernier état : explorer_read → 400 Vot… | `1b6a93f` ou `correctifs-proposes.patch` (attribution non vérifiée) | `1b6a93f` |
-| RAT-00 | rotation_attachement | Fichiers dispersés, second appareil de la même identité | PASS (2/2) | aucun | — | `e11a2f5` |
-| RAT-01 | rotation_attachement | Renouvellement depuis l'écran « Identité et sécurité » : nouveau sel, fichiers intacts | PASS (2/2) | aucun | — | `e11a2f5` |
-| RAT-02 | rotation_attachement | Second appareil : suit seul (SaltRotated), voit les nouveaux fichiers | PASS (2/2) | aucun | — | `e11a2f5` |
-| RAT-03 | rotation_attachement | Message du Nœud « Clé d'attachement renouvelée » sur les appareils | PASS (2/2) | aucun | — | `e11a2f5` |
-| MIG-00 | voluntary_node_migration | Fichiers écrits et dispersés sur le premier Nœud | PASS (11/11) | aucun | — | `1b6a93f` |
-| MIG-01 | voluntary_node_migration | Page « Changer de Nœud » : migration lancée puis annulée, identité restée sur l'ancien Nœud | PASS (9/11) | 20261209 19:24 FAIL : délai dépassé (300 s) : compte libéré chez le Nœud abandonné — dernier état : False | `1b6a93f` ou `correctifs-proposes.patch` (attribution non vérifiée) | `1b6a93f` |
-| MIG-02 | voluntary_node_migration | Migration par la page : transfert, bascule automatique, fichiers retrouvés chez le nouveau Nœud | PASS (6/11) | 20261208 21:38 FAIL : délai dépassé (300 s) : connector rattaché à son Nœud — dernier état : False | `1b6a93f` ou `correctifs-proposes.patch` (attribution non vérifiée) | `1b6a93f` |
-| MIG-03 | voluntary_node_migration | Ancien Nœud détruit : le nouveau détient réellement tout l'espace | PASS (6/11) | 20261208 21:38 NON EXÉCUTÉ : dépend de MIG-02 | `1b6a93f` ou `correctifs-proposes.patch` (attribution non vérifiée) | `1b6a93f` |
+| ADM-00 | administration_noeud | Fichiers écrits et dispersés | PASS (8/8) | aucun | — | `a02c4dc` |
+| ADM-01 | administration_noeud | Entrées invalides refusées | PASS (8/8) | aucun | — | `a02c4dc` |
+| ADM-02 | administration_noeud | Action critique sans 2FA : différée de 72 h, annulable, pas exécutée aussitôt | PASS (8/8) | aucun | — | `a02c4dc` |
+| ADM-03 | administration_noeud | 2FA activé : code faux refusé, volume ajouté avec le bon code | PASS (8/8) | aucun | — | `a02c4dc` |
+| ADM-04 | administration_noeud | Retrait du premier volume : blocs déplacés, fichiers intacts | PASS (8/8) | aucun | — | `a02c4dc` |
+| ADM-05 | administration_noeud | Disque vidé sous le Nœud : les lectures continuent pendant la maintenance | PASS (6/8) | 20261208 21:38 ERREUR : ApiError: explorer_read → 400 bloc introuvable | `a02c4dc` ou `correctifs-proposes.patch` (attribution non vérifiée) | `a02c4dc` |
+| ADM-06 | administration_noeud | Coffre par phrase de passe : verrouillé au redémarrage, ouvert par la bonne phrase | PASS (8/8) | aucun | — | `a02c4dc` |
+| ADM-07 | administration_noeud | Disque vidé sous le Nœud : blocs reconstruits depuis le réseau | PASS (7/7) | aucun | — | `a02c4dc` |
+| DOC-01 | administration_noeud | `docker stop` : arrêt propre et rapide | PASS (6/8) | 20261208 21:38 FAIL : arrêt en 10.4 s, code de sortie 137 (137 = tué de force) | `correctifs-proposes.patch` (arrêt sur SIGTERM ; absent de `main`) | `a02c4dc` |
+| DOC-02 | administration_noeud | « Redémarrer le Nœud » depuis le tableau de bord, dans un conteneur | PASS (6/8) | 20261208 21:38 FAIL : délai dépassé (90 s) : Nœud de nouveau en service dans son conteneur — dernier état : False | `a02c4dc` ou `correctifs-proposes.patch` (attribution non vérifiée) | `a02c4dc` |
+| API-00 | api_et_cli | Connecteur rattaché | PASS (7/7) | aucun | — | `a02c4dc` |
+| API-C1 | api_et_cli | Connecteur : sans jeton, jeton faux, hôte ou origine étrangers refusés | PASS (7/7) | aucun | — | `a02c4dc` |
+| API-C2 | api_et_cli | Connecteur : entrées malformées, sans plantage | PASS (7/7) | aucun | — | `a02c4dc` |
+| API-C3 | api_et_cli | Connecteur : API injoignable depuis le réseau | PASS (7/7) | aucun | — | `a02c4dc` |
+| API-N1 | api_et_cli | Nœud : sans jeton, jeton faux, hôte ou origine étrangers refusés | PASS (7/7) | aucun | — | `a02c4dc` |
+| API-N2 | api_et_cli | Nœud : entrées malformées, sans plantage | PASS (7/7) | aucun | — | `a02c4dc` |
+| API-N3 | api_et_cli | Nœud : API injoignable depuis le réseau | PASS (7/7) | aucun | — | `a02c4dc` |
+| CLI-01 | api_et_cli | Erreurs d'usage : message et code de sortie non nul | PASS (7/7) | aucun | — | `a02c4dc` |
+| CLI-02 | api_et_cli | `init` n'écrase jamais une identité existante | PASS (7/7) | aucun | — | `a02c4dc` |
+| CLI-03 | api_et_cli | Phrase de récupération écrite par `init` lisible du seul propriétaire | PASS (5/7) | 20261208 21:10 FAIL : droits des phrases de récupération : {'/data/i-s3m-node/node.seed': '644', '/data/i-s3m-connector/user.seed': … | `a02c4dc` ou `correctifs-proposes.patch` (attribution non vérifiée) | `a02c4dc` |
+| PRE-01 | api_et_cli | Premier démarrage : assistant, phrase invalide refusée, identité créée puis confirmée | PASS (7/7) | aucun | — | `a02c4dc` |
+| RES-01 | api_et_cli | Réseaux étanches : un Nœud mainnet ne devient pas partenaire du testnet | PASS (7/7) | aucun | — | `a02c4dc` |
+| CHA-00 | chaos | Fichiers écrits et dispersés | PASS (13/13) | aucun | — | `a02c4dc` |
+| CHA-01 | chaos | Nœud tué trois fois pendant une rafale d'écritures : rien de perdu | PASS (9/13) | 20261209 15:19 FAIL : explorer_read → 400 introuvable | `a02c4dc` ou `correctifs-proposes.patch` (attribution non vérifiée) | `a02c4dc` |
+| CHA-02 | chaos | Partition : six partenaires isolés puis revenus, sans liste noire | PASS (13/13) | aucun | — | `a02c4dc` |
+| CHA-03 | chaos | Extinction brutale de tout le réseau, redémarrage : tout est relu | PASS (10/13) | 20261209 15:19 FAIL : explorer_read → 400 introuvable | `a02c4dc` ou `correctifs-proposes.patch` (attribution non vérifiée) | `a02c4dc` |
+| CHA-04 | chaos | Nœud perdu et moins de k = 4 fragments : échec explicite, jamais de contenu faux | PASS (13/13) | aucun | — | `a02c4dc` |
+| 2FA-01 | compte | Activation : mots faux refusés, code faux refusé, vrai code accepté | PASS (11/11) | aucun | — | `a02c4dc` |
+| 2FA-02 | compte | Purge immédiate avec code ; sans code, code faux ou code rejoué : refus | PASS (11/11) | aucun | — | `a02c4dc` |
+| CPT-00 | compte | Utilisateur rattaché | PASS (11/11) | aucun | — | `a02c4dc` |
+| DEV-00 | compte | Second appareil ajouté avec la seule phrase : espace repris | PASS (10/10) | aucun | — | `a02c4dc` |
+| DEV-01 | compte | Second appareil au repos : voit les nouveaux fichiers du premier | PASS (7/11) | 20261208 21:38 FAIL : délai dépassé (180 s) : visible sur le second appareil — dernier état : False | `a02c4dc` ou `correctifs-proposes.patch` (attribution non vérifiée) | `a02c4dc` |
+| DEV-02 | compte | Même fichier modifié sur les deux appareils : aucun contenu perdu | PASS (10/10) | aucun | — | `a02c4dc` |
+| MAS-01 | compte | Plus de 100 fichiers modifiés d'un coup : synchronisation suspendue puis reprise | PASS (8/11) | 20261208 21:38 ERREUR : ApiError: explorer_write → 400 bloc introuvable | `a02c4dc` ou `correctifs-proposes.patch` (attribution non vérifiée) | `a02c4dc` |
+| PUR-01 | compte | Purge sans 2FA : différée, versions gardées, annulable | PASS (11/11) | aucun | — | `a02c4dc` |
+| ROT-01 | compte | Changement d'identité avec 2FA : nouvel identifiant, fichiers intacts | PASS (10/11) | 20261209 17:54 FAIL : délai dépassé (120 s) : connector : modifications envoyées au Nœud — dernier état : False | `a02c4dc` ou `correctifs-proposes.patch` (attribution non vérifiée) | `a02c4dc` |
+| VER-01 | compte | Versions : ancien contenu relu, fichier restauré, fichier supprimé restauré | PASS (11/11) | aucun | — | `a02c4dc` |
+| COR-00 | corrupted_block_detected | Fichiers écrits et dispersés | PASS (7/7) | aucun | — | `a02c4dc` |
+| COR-01 | corrupted_block_detected | Tous les blocs de l'utilisateur altérés sur le disque : lecture exacte | PASS (5/7) | 20261208 21:25 ERREUR : ApiError: explorer_read → 400 bloc introuvable | `a02c4dc` ou `correctifs-proposes.patch` (attribution non vérifiée) | `a02c4dc` |
+| COR-02 | corrupted_block_detected | Incident visible côté Connecteur | PASS (5/7) | 20261208 21:25 NON EXÉCUTÉ : dépend de COR-01 | `a02c4dc` ou `correctifs-proposes.patch` (attribution non vérifiée) | `a02c4dc` |
+| COR-03 | corrupted_block_detected | Copie locale du Nœud réparée par le scrubbing | PASS (7/7) | aucun | — | `a02c4dc` |
+| ALR-01 | echanges | Alerte de compromission : phrase fausse refusée, vraie alerte reçue et acquittée | PASS (6/8) | 20261208 21:38 FAIL : délai dépassé (240 s) : clé d'annonce retenue par Alice — dernier état : None | `a02c4dc` ou `correctifs-proposes.patch` (attribution non vérifiée) | `a02c4dc` |
+| CNT-01 | echanges | Contacts : ajout, doublon, identifiant invalide, export, import, suppression | PASS (7/8) | 20261209 02:05 NON EXÉCUTÉ : dépend de ECH-00 | `a02c4dc` ou `correctifs-proposes.patch` (attribution non vérifiée) | `a02c4dc` |
+| ECH-00 | echanges | Alice et Eve sur un Nœud, Bob sur un autre | PASS (7/8) | 20261209 02:05 FAIL : délai dépassé (120 s) : connector : modifications envoyées au Nœud — dernier état : False | `a02c4dc` ou `correctifs-proposes.patch` (attribution non vérifiée) | `a02c4dc` |
+| MSG-01 | echanges | Messages dans les deux sens, par utilisateur et à tous ; vide et surnombre refusés | PASS (7/8) | 20261209 02:05 NON EXÉCUTÉ : dépend de ECH-00 | `a02c4dc` ou `correctifs-proposes.patch` (attribution non vérifiée) | `a02c4dc` |
+| PAR-01 | echanges | Dossier partagé avec Bob (autre Nœud) : lu à l'identique, en lecture seule | PASS (7/8) | 20261209 02:05 NON EXÉCUTÉ : dépend de CNT-01 | `a02c4dc` ou `correctifs-proposes.patch` (attribution non vérifiée) | `a02c4dc` |
+| PAR-02 | echanges | Invitation nominative inutilisable par Eve ; texte altéré refusé | PASS (7/8) | 20261209 02:05 NON EXÉCUTÉ : dépend de PAR-01 | `a02c4dc` ou `correctifs-proposes.patch` (attribution non vérifiée) | `a02c4dc` |
+| PAR-03 | echanges | Lien public lu par Eve | PASS (7/8) | 20261209 02:05 NON EXÉCUTÉ : dépend de ECH-00 | `a02c4dc` ou `correctifs-proposes.patch` (attribution non vérifiée) | `a02c4dc` |
+| PAR-04 | echanges | Retrait du partage : Bob ne peut plus rien lire | PASS (6/8) | 20261208 23:33 FAIL : aucune lecture servie après le retrait (servies : 22) ; réponse en 118 s : explorer_read → 400 introuvable | `a02c4dc` ou `correctifs-proposes.patch` (attribution non vérifiée) | `a02c4dc` |
+| FIC-00 | fichiers | Rattachement automatique d'un nouvel utilisateur (identité VDF incluse) | PASS (7/7) | aucun | — | `a02c4dc` |
+| FIC-01 | fichiers | Écriture puis relecture depuis le réseau, aux tailles limites | PASS (7/7) | aucun | — | `a02c4dc` |
+| FIC-02 | fichiers | Remplacement, dossier, déplacement, suppression | PASS (7/7) | aucun | — | `a02c4dc` |
+| FIC-03 | fichiers | Entrées invalides refusées proprement | PASS (7/7) | aucun | — | `a02c4dc` |
+| FIC-04 | fichiers | Dispersion : 12 parités chez 12 partenaires distincts, vérifiées sur leurs disques | PASS (7/7) | aucun | — | `a02c4dc` |
+| FIC-05 | fichiers | Aucun contenu en clair sur les disques du Nœud et des partenaires | PASS (6/7) | 20261208 21:25 ERREUR : TimeoutExpired: Command '('docker', 'exec', '-i', '-u', '0', 's3m-e2e-node-host', 'sh', '-c', "grep -rla 'MARQ… | `a02c4dc` ou `correctifs-proposes.patch` (attribution non vérifiée) | `a02c4dc` |
+| FIC-06 | fichiers | Quota : dépassement refusé, espace rendu utilisable après suppression | PASS (6/7) | 20261208 21:25 ERREUR : TypeError: string indices must be integers, not 'str' | `a02c4dc` ou `correctifs-proposes.patch` (attribution non vérifiée) | `a02c4dc` |
+| FIC-07 | fichiers | Redémarrage du Connecteur : rien de perdu | PASS (7/7) | aucun | — | `a02c4dc` |
+| FIC-08 | fichiers | Second appareil (même phrase) : tout l'espace est relu à l'identique | PASS (7/7) | aucun | — | `a02c4dc` |
+| FIC-09 | fichiers | Occupation facturée conforme à la taille des fichiers (aucun bloc orphelin) | PASS (5/7) | 20261208 21:25 FAIL : 9 Mio écrits : 505 blocs décomptés du quota (au plus 159 attendus) | `a02c4dc` ou `correctifs-proposes.patch` (attribution non vérifiée) | `a02c4dc` |
+| PER-00 | node_lost_no_compromise | Fichiers écrits et dispersés, snapshot du Nœud publié | PASS (7/7) | aucun | — | `a02c4dc` |
+| PER-01 | node_lost_no_compromise | Conteneur et disque détruits, machine neuve avec la seule phrase : restauration | PASS (5/7) | 20261208 21:38 FAIL : quota retrouvé : 10737418240 | `correctifs-proposes.patch` (`recovery.rs`, quota rétabli ; absent de `main`) | `a02c4dc` |
+| PER-02 | node_lost_no_compromise | Le Connecteur reprend seul ; fichiers exacts ; écriture possible | PASS (5/7) | 20261208 21:38 NON EXÉCUTÉ : dépend de PER-01 | `a02c4dc` ou `correctifs-proposes.patch` (attribution non vérifiée) | `a02c4dc` |
+| IND-00 | node_temporarily_unavailable | Fichiers écrits et dispersés | PASS (7/7) | aucun | — | `a02c4dc` |
+| IND-01 | node_temporarily_unavailable | Nœud gelé, cache vidé : lecture reconstruite chez les partenaires | PASS (6/7) | 20261208 21:38 ERREUR : ApiError: explorer_read → 400 Votre Nœud et ses partenaires sont injoignables, et ce fichier n'est pas sur cet… | `a02c4dc` ou `correctifs-proposes.patch` (attribution non vérifiée) | `a02c4dc` |
+| IND-02 | node_temporarily_unavailable | Écritures pendant la panne acceptées et gardées localement | PASS (6/7) | 20261208 21:38 NON EXÉCUTÉ : dépend de IND-01 | `a02c4dc` ou `correctifs-proposes.patch` (attribution non vérifiée) | `a02c4dc` |
+| IND-03 | node_temporarily_unavailable | Connecteur tué pendant la panne : les écritures en attente survivent | PASS (6/7) | 20261208 21:38 NON EXÉCUTÉ : dépend de IND-02 | `a02c4dc` ou `correctifs-proposes.patch` (attribution non vérifiée) | `a02c4dc` |
+| IND-04 | node_temporarily_unavailable | Retour du Nœud : envoi automatique, lecture exacte depuis le réseau | PASS (5/7) | 20261208 21:38 NON EXÉCUTÉ : dépend de IND-02 | `a02c4dc` ou `correctifs-proposes.patch` (attribution non vérifiée) | `a02c4dc` |
+| URG-00 | node_unreachable_emergency_write | Fichiers écrits et dispersés | PASS (7/7) | aucun | — | `a02c4dc` |
+| URG-01 | node_unreachable_emergency_write | Nœud débranché : dépôt d'urgence après 5 minutes, pas avant | PASS (7/7) | aucun | — | `a02c4dc` |
+| URG-02 | node_unreachable_emergency_write | Second appareil déjà rattaché : lit les fichiers dispersés, Nœud toujours absent | PASS (6/7) | 20261208 21:38 FAIL : délai dépassé (300 s) : fichiers d'urgence visibles — dernier état : explorer_list → 400 bloc introuvable | `a02c4dc` ou `correctifs-proposes.patch` (attribution non vérifiée) | `a02c4dc` |
+| URG-03 | node_unreachable_emergency_write | Retour du Nœud : réintégration puis libération du secours | PASS (7/7) | aucun | — | `a02c4dc` |
+| FRA-00 | partner_fraud_pos | Fichiers écrits et dispersés | PASS (7/7) | aucun | — | `a02c4dc` |
+| FRA-01 | partner_fraud_pos | Fragments altérés chez un partenaire : challenge en échec, fragments replacés | PASS (7/7) | aucun | — | `a02c4dc` |
+| FRA-02 | partner_fraud_pos | Rupture : données gardées pour le fraudeur détruites, partenariat terminé | PASS (6/7) | 20261208 21:38 FAIL : délai dépassé (400 s) : fragments replacés ailleurs — dernier état : False | `a02c4dc` ou `correctifs-proposes.patch` (attribution non vérifiée) | `a02c4dc` |
+| FRA-03 | partner_fraud_pos | La liste noire survit à un arrêt brutal du Nœud | PASS (7/7) | aucun | — | `a02c4dc` |
+| FRA-04 | partner_fraud_pos | Fragments effacés chez un autre partenaire : perte, pas fraude | PASS (7/7) | aucun | — | `a02c4dc` |
+| ABS-00 | partner_offline_timeout | Fichiers écrits et dispersés | PASS (8/8) | aucun | — | `a02c4dc` |
+| ABS-01 | partner_offline_timeout | Un partenaire absent : ni liste noire, ni perte | PASS (8/8) | aucun | — | `a02c4dc` |
+| ABS-02 | partner_offline_timeout | Neuf partenaires absents sur quinze : réparation chez ceux qui restent | PASS (8/8) | aucun | — | `a02c4dc` |
+| ABS-03 | partner_offline_timeout | Nœud hôte gelé en plus : lecture depuis les seuls partenaires restants | PASS (6/8) | 20261208 23:33 FAIL : délai dépassé (400 s) : lecture possible par les partenaires restants — dernier état : explorer_read → 400 Vot… | `a02c4dc` ou `correctifs-proposes.patch` (attribution non vérifiée) | `a02c4dc` |
+| RAT-00 | rotation_attachement | Fichiers dispersés, second appareil de la même identité | PASS (2/2) | aucun | — | `3cdd369` |
+| RAT-01 | rotation_attachement | Renouvellement depuis l'écran « Identité et sécurité » : nouveau sel, fichiers intacts | PASS (2/2) | aucun | — | `3cdd369` |
+| RAT-02 | rotation_attachement | Second appareil : suit seul (SaltRotated), voit les nouveaux fichiers | PASS (2/2) | aucun | — | `3cdd369` |
+| RAT-03 | rotation_attachement | Message du Nœud « Clé d'attachement renouvelée » sur les appareils | PASS (2/2) | aucun | — | `3cdd369` |
+| MIG-00 | voluntary_node_migration | Fichiers écrits et dispersés sur le premier Nœud | PASS (11/11) | aucun | — | `a02c4dc` |
+| MIG-01 | voluntary_node_migration | Page « Changer de Nœud » : migration lancée puis annulée, identité restée sur l'ancien Nœud | PASS (9/11) | 20261209 19:24 FAIL : délai dépassé (300 s) : compte libéré chez le Nœud abandonné — dernier état : False | `a02c4dc` ou `correctifs-proposes.patch` (attribution non vérifiée) | `a02c4dc` |
+| MIG-02 | voluntary_node_migration | Migration par la page : transfert, bascule automatique, fichiers retrouvés chez le nouveau Nœud | PASS (6/11) | 20261208 21:38 FAIL : délai dépassé (300 s) : connector rattaché à son Nœud — dernier état : False | `a02c4dc` ou `correctifs-proposes.patch` (attribution non vérifiée) | `a02c4dc` |
+| MIG-03 | voluntary_node_migration | Ancien Nœud détruit : le nouveau détient réellement tout l'espace | PASS (6/11) | 20261208 21:38 NON EXÉCUTÉ : dépend de MIG-02 | `a02c4dc` ou `correctifs-proposes.patch` (attribution non vérifiée) | `a02c4dc` |
 
 Non couvert par le banc : lecteur WinFsp et dossier synchronisé,
 application de barre des tâches, navigateur, NAT réel et relais, saut
@@ -370,8 +370,8 @@ d'horloge, longue durée et gros volumes (`INTEGRATION_TEST_MANIFEST.md`).
 
 ### Campagne rejouée le 2026-12-16 (`main` + correctif intégré)
 
-Correctif intégré sur la branche `fix/correctifs-campagne-e2e` (`0de706e`,
-`b090768`, banc `e77052a`), fusionnée dans `main` le 2026-12-16 (`b9b8957`). Images construites
+Correctif intégré sur la branche `fix/correctifs-campagne-e2e` (`ea3ed2d`,
+`c24d6ac`, banc `0a7124b`), fusionnée dans `main` le 2026-12-16 (`1f106a3`). Images construites
 depuis cette branche (`s3m-e2e:correctifs`) ; `main` seul : image
 `s3m-e2e:main`. Preuve locale seulement (`tests/integration/resultats/`).
 
@@ -382,13 +382,13 @@ depuis cette branche (`s3m-e2e:correctifs`) ; `main` seul : image
 | `20261216-182634` | `main` seul | IND | 4/5 : **IND-04 FAIL** (« modifications envoyées au Nœud », délai 300 s) |
 | `20261216-184036` | `main` + correctif sans la lecture parallèle de `rescue.rs` (diagnostic) | IND | 1/5 : même échec d'IND-01 qu'avec le correctif complet |
 | `20261216-184449` | `main` + correctif, banc IND corrigé | IND | 5/5 |
-| `20261216-184900` | `main` + correctif, banc corrigé (`e77052a`) | campagne complète | **13 scénarios sur 14** ; ABS-03 FAIL (« lecture possible par les partenaires restants », délai 400 s) |
+| `20261216-184900` | `main` + correctif, banc corrigé (`0a7124b`) | campagne complète | **13 scénarios sur 14** ; ABS-03 FAIL (« lecture possible par les partenaires restants », délai 400 s) |
 | `20261216-201756`, `20261216-202658` | idem, plus une attente « catalogue réparé republié » en fin d'ABS-02 (retirée ensuite) | `partner_offline_timeout` | 4/4 deux fois ; l'attente était déjà satisfaite (0 s) |
 
 Défauts trouvés, tous du banc et non du produit :
 
 - **FIC-00** : clés « total (octets) » et « utilisé (octets) » renommées en
-  « … (octets, blocs) » par `53d5fe9` (2026-12-11) ; banc mis à jour.
+  « … (octets, blocs) » par `9d7ff0f` (2026-12-11) ; banc mis à jour.
 - **IND-01** : le témoin `/b.txt` pouvait rester en copie locale non
   dispersée, donc lisible tout de suite ; le test n'attendait plus que le
   Connecteur ait sondé les partenaires, et `/a.bin` était refusé. Témoin
@@ -430,7 +430,7 @@ système Windows « Nom d'objet déjà existant. (0xD0000035) » en transit
 
 Cause établie le même jour : montages réels et parallèles de `Z:` par les
 tests (0xD0000035 = `STATUS_OBJECT_NAME_COLLISION`). Après les correctifs de
-la branche `fix/montage-lecteur-erreurs` (fusionnée, `9073710`) : `impl/connector`
+la branche `fix/montage-lecteur-erreurs` (fusionnée, `613bf95`) : `impl/connector`
 163 réussis sans feature, 165 réussis et 0 échec avec `tray` ;
 `impl/protocol` 114 réussis.
 
