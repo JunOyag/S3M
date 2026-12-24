@@ -61,16 +61,18 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          if (-not (Test-Path 'C:\Program Files\LLVM\bin\libclang.dll')) {
-            choco install llvm -y --no-progress
-          }
+          # La STL de Visual Studio refuse un Clang trop ancien (erreur STL1000 :
+          # 22 au minimum avec MSVC 14.52) ; le LLVM préinstallé peut l'être.
+          choco upgrade llvm -y --no-progress
+          if ($LASTEXITCODE -ne 0) { throw "mise à jour de LLVM en échec ($LASTEXITCODE)" }
+          & 'C:\Program Files\LLVM\bin\clang.exe' --version
           'LIBCLANG_PATH=C:\Program Files\LLVM\bin' |
             Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
 
       - name: Compiler les tests (feature vdf)
         run: cargo test --features vdf --no-run
 
-      - name: Windows — DLL MPIR à côté des binaires de test
+      - name: Windows — DLL MPIR dans le PATH
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
@@ -80,14 +82,10 @@ jobs:
                  Where-Object { $_.Parent.Name -like 'chiavdf-*' } |
                  Select-Object -First 1
           if (-not $dir) { throw "mpir_gc_x64 introuvable dans $reg" }
-          $target = (cargo metadata --format-version 1 --no-deps | ConvertFrom-Json).target_directory
-          foreach ($sub in 'debug', 'debug\deps') {
-            $dest = Join-Path $target $sub
-            if (-not (Test-Path $dest -PathType Container)) { throw "Dossier absent : $dest" }
-            Get-ChildItem -Path $dir.FullName -Filter '*.dll' |
-              Copy-Item -Destination $dest -Force
-          }
-          Write-Host ("DLL MPIR copiées depuis {0} vers {1}" -f $dir.FullName, $target)
+          if (-not (Test-Path (Join-Path $dir.FullName 'mpir.dll'))) { throw "mpir.dll absent de $($dir.FullName)" }
+          # Par le PATH plutôt qu'une copie : l'organisation de target/ dépend
+          # de la version de Cargo.
+          $dir.FullName | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
       
       - name: "Tests (feature vdf — arbitrage SPEC_GAPS : la VDF se teste en CI)"
         run: cargo test --features vdf
