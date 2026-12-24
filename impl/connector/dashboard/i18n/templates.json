@@ -482,5 +482,9 @@
 ["key.purge_scheduled", "Une purge est déjà programmée le {date} : annulez-la, ou présentez un code 2FA ou une clé de sécurité pour purger tout de suite", "A purge is already scheduled for {date}: cancel it, or present a 2FA code or a security key to purge now", "{date}에 삭제가 이미 예약되어 있습니다. 취소하거나, 지금 삭제하려면 2단계 인증 코드 또는 보안 키를 제시하세요"],
 ["folder.taken", "Dossier déjà utilisé par une autre identité de S3m ({0}) : choisissez-en un autre", "Folder already used by another S3m identity ({0}): choose another one", "다른 S3m 신원이 이미 사용 중인 폴더입니다({0}). 다른 폴더를 선택하세요"],
 ["folder.nested", "Dossier imbriqué avec celui d'une autre identité de S3m ({0}) : choisissez-en un autre", "Folder nested with the one of another S3m identity ({0}): choose another one", "다른 S3m 신원의 폴더와 겹치는 폴더입니다({0}). 다른 폴더를 선택하세요"],
-["folder.connect", "connexion du dossier synchronisé : {0}", "connecting the synced folder: {0}", "동기화 폴더 연결: {0}"]
+["folder.connect", "connexion du dossier synchronisé : {0}", "connecting the synced folder: {0}", "동기화 폴더 연결: {0}"],
+["mail.not_gmail", "{0} ne répond pas sur le port {1} : le serveur de Gmail est smtp.gmail.com:587", "{0} does not answer on port {1}: Gmail's server is smtp.gmail.com:587", "{0}이(가) 포트 {1}에서 응답하지 않습니다. Gmail 서버는 smtp.gmail.com:587입니다"],
+["mail.no_answer", "{0} ne répond pas sur le port {1} : vérifiez le serveur SMTP", "{0} does not answer on port {1}: check the SMTP server", "{0}이(가) 포트 {1}에서 응답하지 않습니다. SMTP 서버를 확인하세요"],
+["mail.unknown_host", "serveur {0} introuvable : vérifiez son nom", "server {0} not found: check its name", "서버 {0}을(를) 찾을 수 없습니다. 이름을 확인하세요"],
+["mail.refused", "{0} refuse l'utilisateur ou le mot de passe SMTP", "{0} rejects the SMTP user or password", "{0}이(가) SMTP 사용자 또는 비밀번호를 거부합니다"]
 ]
