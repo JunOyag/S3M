@@ -30,6 +30,17 @@ machine de votre choix (le **Nœud**), puis dispersés chez des Nœuds partenair
 
 Le détail est dans [Threat model et limites](docs/PRESENTATION.md#annexe-f).
 
+## Prochaines évolutions
+
+Spécifiées, pas encore développées :
+
+- **Configuration du Nœud** : secrets [chiffrés sur le disque](docs/07-deploiement/configuration-noeud.md)
+  (SMTP, webhook, MFA) et configuration sauvegardée, chiffrée, dans l'annuaire.
+- **Monitoring du Nœud** : [processeur, mémoire, disques et réseau](docs/07-deploiement/monitoring.md) sur
+  24 h, avec des seuils d'alerte.
+- **MFA** : [clés de sécurité FIDO2](docs/05-securite/mfa.md) en plus du code à 6 chiffres, ou à sa place,
+  sur le Nœud et le Connecteur ; code du Nœud indépendant de sa phrase de 24 mots.
+
 ## Par où commencer
 
 | Vous voulez… | Lisez |

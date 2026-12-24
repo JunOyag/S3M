@@ -155,9 +155,22 @@ table PendingOp {
   created_at: uint64;
   due_at: uint64;
 }
+// Ajouts du 2026-12-23 (securite.mfa).
+table SecurityKeyInfo {
+  credential_id: [ubyte];
+  name: string;
+  added_at: uint64;
+}
+// GetMfaChallenge
+table MfaChallenge {
+  nonce: [ubyte];            // 32 o, à usage unique
+  expires_at: uint64;        // secondes Unix
+}
 table PendingList {
-  twofa: bool;
+  twofa: bool;               // MFA actif : au moins un facteur (TOTP ou clé)
   ops: [PendingOp];
+  security_keys: [SecurityKeyInfo]; // ajout du 2026-12-23
+  totp: bool = false;        // ajout du 2026-12-23 : TOTP actif (faux avec twofa et sans clé : Nœud antérieur, TOTP)
 }
 // Ajout du 2026-11-27 : dernière connexion d'un appareil vue par le Nœud.
 table DeviceSeen {
@@ -265,7 +278,8 @@ union ResponseBody {
   DeviceList,
   MigrationProgress,
   RotationEnvelope,
-  UsageReport
+  UsageReport,
+  MfaChallenge
 }
 
 table BlockResponse {

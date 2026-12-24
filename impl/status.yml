@@ -1974,3 +1974,33 @@ entries:
       - pseudos::node_name_and_user_labels_survive_a_restart
       - pseudos::local_node_label_wins_over_the_published_name_and_fingerprint_always_shows
     notes: "Livré le 2026-11-21 : empreinte et nettoyage (protocol/pseudo.rs), nom du Nœud publié, étiquettes locales des utilisateurs, noms des partenaires lus dans leur entrée (dashboard et carte), pseudo et nom local du Nœud du Connecteur publiés dans l'entrée User chiffrée et repris sur un nouvel appareil. Non testé en conditions réelles."
+  node.SecurityKey:
+    kind: schema
+    status: not_started
+    owner: null
+    tests: []
+    notes: "Schéma écrit le 2026-12-23 ; types Rust à régénérer (bash impl/protocol/gen.sh)."
+  network.NodeConfigBackup:
+    kind: schema
+    status: not_started
+    owner: null
+    tests: []
+    notes: "Schéma écrit le 2026-12-23 ; types Rust à régénérer (bash impl/protocol/gen.sh)."
+  deploiement.configuration-noeud:
+    kind: narrative
+    status: not_started
+    owner: null
+    tests: []
+    notes: "Spécifié le 2026-12-23. À faire en premier : le MFA y range ses clés."
+  deploiement.monitoring:
+    kind: narrative
+    status: not_started
+    owner: null
+    tests: []
+    notes: "Spécifié le 2026-12-23. Indépendant des deux autres ids du même jour."
+  securite.mfa:
+    kind: narrative
+    status: not_started
+    owner: null
+    tests: []
+    notes: "Spécifié le 2026-12-23. Comprend le passage des tableaux de bord à http://localhost (deploiement.packaging#api-locale), préalable à WebAuthn. Safari à essayer. Comprend aussi le TOTP du Nœud tiré au hasard (deploiement.appairage-admin#administration) : remplace la dérivation admin-totp et son numéro de série, dont les tests actuels sont à revoir."

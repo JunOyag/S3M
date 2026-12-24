@@ -245,11 +245,22 @@ table ListBlocks {
 table ListRoots {
 }
 // Oublie les versions remplacées avant `before` (Unix) ; 0 : toutes.
+// Ajout du 2026-12-23 (securite.mfa) : réponse d'une clé de sécurité au défi
+// du Nœud, telle que rendue par WebAuthn.
+table SecurityKeyAssertion {
+  nonce: [ubyte];             // aléa du défi, reçu dans MfaChallenge (32 o)
+  credential_id: [ubyte];
+  authenticator_data: [ubyte];
+  client_data_json: [ubyte];
+  signature: [ubyte];
+}
 table PurgeRoots {
   before: uint64;
   // Ajout du 2026-11-26 : code 2FA ou de secours (securite.incidents-compromissions#2fa) ;
   // vide sans 2FA : purge différée de 72 h.
   code: string;
+  // Ajout du 2026-12-23 (securite.mfa) : clé de sécurité, à la place du code.
+  assertion: SecurityKeyAssertion;
 }
 
 // Ajout du 2026-11-25 (protocols.dispersion-transactionnelle#copie-locale) :
@@ -272,6 +283,8 @@ table RotateUser {
   // Ajout du 2026-12-09 (securite.incidents-compromissions#autres-appareils) :
   // nouvelle identité chiffrée pour chacun des autres appareils retenus.
   envelopes: [RotationEnvelope];
+  // Ajout du 2026-12-23 (securite.mfa) : clé de sécurité, à la place du code.
+  assertion: SecurityKeyAssertion;
 }
 
 // Ajout du 2026-12-09 : nouvelle identité chiffrée pour un appareil, gardée
@@ -312,11 +325,16 @@ table Set2fa {
   code: string;
   recovery: [ubyte];
   current: string;
+  // Ajout du 2026-12-23 (securite.mfa) : clé de sécurité, à la place de `current`.
+  assertion: SecurityKeyAssertion;
 }
 // Retire le 2FA : immédiat avec un code, différé de 7 jours sans. Réponse :
 // Ack ou Deferred.
 table Remove2fa {
   code: string;
+  // Ajout du 2026-12-23 (securite.mfa) : clé de sécurité, à la place du code.
+  assertion: SecurityKeyAssertion;
+  totp_only: bool = false;    // retire le TOTP seul ; exige un facteur et une clé de sécurité restante
 }
 // Opérations différées en cours et présence du 2FA. Réponse : PendingList.
 table ListPending {
@@ -407,6 +425,38 @@ table UnfreezeSpace {
   approve: bool = false;
 }
 
+// Ajouts du 2026-12-23 (securite.mfa) : Connecteur → son Nœud (UserCredential).
+enum MfaOperation : ubyte {
+  AddKey = 0,
+  RemoveKey = 1,
+  SetTotp = 2,
+  RemoveMfa = 3,
+  Rotate = 4,
+  Purge = 5
+}
+// Demande un défi pour une opération. Réponse : MfaChallenge.
+table GetMfaChallenge {
+  operation: MfaOperation;
+  binding: [ubyte];           // empreinte des paramètres de l'opération (32 o)
+}
+// Enregistre une clé de sécurité. MFA déjà actif : `code` ou `assertion`
+// exigé. Réponse : Ack.
+table AddSecurityKey {
+  nonce: [ubyte];             // aléa du défi d'enregistrement (32 o)
+  attestation_object: [ubyte];
+  client_data_json: [ubyte];
+  name: string;               // 64 o au plus
+  recovery: [ubyte];          // premier facteur : empreintes SHA-256 des codes de secours (n × 32 o)
+  code: string;
+  assertion: SecurityKeyAssertion;
+}
+// Retire une clé ; un facteur valide est toujours exigé. Réponse : Ack.
+table RemoveSecurityKey {
+  credential_id: [ubyte];
+  code: string;
+  assertion: SecurityKeyAssertion;
+}
+
 union RequestBody {
   GetBlock, PutBlock, CommitRoot, ReportIncident, RenewGrant, Delegate,
   StoreFragment, Challenge, FetchFragment, Tombstone,
@@ -420,7 +470,8 @@ union RequestBody {
   FreezeForMigration, ConcludeMigration,
   RotateAttachment, FetchRotation,
   GetUsage,
-  FreezeSpace, UnfreezeSpace
+  FreezeSpace, UnfreezeSpace,
+  GetMfaChallenge, AddSecurityKey, RemoveSecurityKey
 }
 
 // Requête : une par flux libp2p request-response.

@@ -32,7 +32,9 @@ L'assistant propose deux choix :
   QR code 2FA ; elle n'est écrite
   qu'après confirmation de l'opérateur, puis le Nœud démarre normalement
   (VDF, publication).
-- **Identité existante** : saisie des 24 mots ;
+- **Identité existante** : saisie des 24 mots, puis QR code d'un **nouveau**
+  2FA (ajout du 2026-12-23 ; peut être passé si une clé de sécurité est
+  enregistrée) ;
   le Nœud démarre et se restaure depuis son snapshot
   ([`deploiement.disaster-recovery`](disaster-recovery.md#snapshot)).
 
@@ -76,7 +78,7 @@ définitive. Messages (une clé par message) :
 Toute erreur : `{"error":"…"}`. `status`, `action` et `map` sont exactement ceux de
 l'[API locale](packaging.md#api-locale). Le
 Connecteur présente le résultat dans un dashboard servi sur son propre
-`127.0.0.1`, protégé par les mêmes règles que l'API locale.
+`localhost`, protégé par les mêmes règles que l'API locale.
 
 **Sessions** : jeton aléatoire de 32 octets, lié au `PeerId` du client
 (une requête d'un autre pair est refusée), expiré après 30 min
@@ -109,21 +111,31 @@ Le code cesse d'être valable dès que l'identité définitive est choisie.
 
 ## Administration à distance (identité définitive) {: #administration }
 
-Active si `remote_admin` (par défaut `true`). Seule authentification : un
+Active si `remote_admin` (par défaut `true`). Authentification : une
+[clé de sécurité](../05-securite/mfa.md#noeud) (ajout du 2026-12-23) ou un
 code **TOTP** (RFC 6238 : HMAC-SHA1, pas de 30 s, 6 chiffres), dont le
-secret est
-[dérivé de `priv_node`](../03-crypto/symmetric-suite.md)
-(`"admin-totp"`, numéro de série) — retrouvé après une restauration sans
-nouvel enrôlement, mais **pas indépendant** de la phrase de récupération :
-qui détient celle-ci détient aussi le 2FA. Le Nœud ne le stocke pas : il le
-redérive de la clé qu'il détient déjà.
+secret est **tiré au hasard** (20 octets ; révisé le 2026-12-23) :
+
+- **Indépendant de la phrase** : qui détient les 24 mots n'a pas ce facteur. Le
+  secret est gardé dans les [secrets chiffrés](configuration-noeud.md#disque)
+  du Nœud et nulle part ailleurs. Il n'est **jamais publié**, même chiffré : la
+  clé de la configuration publiée vient de la phrase.
+- **Après une restauration** : il est perdu, un nouveau QR code est à scanner.
+  Sans TOTP ni clé de sécurité, l'administration à distance est refusée ;
+  l'enregistrement se fait dans l'assistant, ou depuis le dashboard local.
+- **Nœuds existants** : leur secret était dérivé de `priv_node`
+  ([`"admin-totp"`](../03-crypto/symmetric-suite.md), numéro de série). Il est
+  copié tel quel dans les secrets chiffrés : l'ancien code reste valable, et un
+  bandeau conseille de le régénérer.
+
+Règles communes :
 
 - Le QR code 2FA (URI `otpauth://totp/S3m:<8 premiers hex de node_id>?secret=<base32>&issuer=S3m&algorithm=SHA1&digits=6&period=30`)
   est le seul QR code de l'assistant : la phrase de récupération ne s'affiche
   qu'en mots.
 - Fenêtre d'acceptation ±1 pas ; un même pas n'est accepté qu'une fois.
-- Téléphone perdu : « régénérer le 2FA » incrémente le numéro de série
-  (`admin_totp_serial` de `node.json`) et ferme toutes les sessions.
+- Téléphone perdu : « régénérer le 2FA » tire un nouveau secret et ferme
+  toutes les sessions. L'ancien code cesse aussitôt d'être valable.
   L'affichage du QR code 2FA et sa régénération ne sont possibles que
   depuis le dashboard local, jamais par le canal distant.
 - **Redémarrage** (décision du 2026-12-23) : par le canal distant,
@@ -147,8 +159,8 @@ redérive de la clé qu'il détient déjà.
 | Faux Nœud « à configurer » | `mac_nœud` invérifiable sans le code |
 | Vol d'un code TOTP en transit | Noise vers le `PeerId` attendu ; pas à usage unique |
 | Session distante laissée ouverte, redémarrage du Nœud | nouveau code TOTP exigé |
-| Téléphone 2FA perdu | régénération locale (numéro de série) |
-| Phrase de récupération compromise | hors périmètre : 2FA compromis aussi ([`securite.incidents-compromissions`](../05-securite/incidents-compromissions.md)) |
+| Téléphone 2FA perdu | régénération locale (nouveau secret) |
+| Phrase de récupération compromise | TOTP et clés de sécurité restent hors d'atteinte : pas d'accès distant au Nœud en marche. L'identité du Nœud, elle, est compromise ([`securite.incidents-compromissions`](../05-securite/incidents-compromissions.md)) |
 
 <!-- GENERATED:BACKLINKS:START (ne pas éditer, voir gen_docs.py) -->
 

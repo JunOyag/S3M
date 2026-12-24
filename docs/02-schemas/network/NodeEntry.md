@@ -23,7 +23,9 @@ Entrée DHT d'un Nœud, indexée par `pub_node`, transportée dans une
 vie 15 552 000 s, republiée toutes les 2 592 000 s avec un `timestamp` à
 jour. `file_identifier` : `"NODE"`.
 
-`pub_node_recovery` est immuable ; `migration_pointer` est optionnel.
+`pub_node_recovery` est immuable ; `migration_pointer` est optionnel, comme
+`config_ciphertext` (ajout du 2026-12-23,
+[`deploiement.configuration-noeud`](../../07-deploiement/configuration-noeud.md#publication)).
 Régimes d'expiration et lissage : [`network.dht-directory`](../../01-network-dht/dht-directory.md).
 
 <!-- GENERATED:BACKLINKS:START (ne pas éditer, voir gen_docs.py) -->

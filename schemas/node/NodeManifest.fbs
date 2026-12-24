@@ -1,6 +1,7 @@
 // ---- NodeManifest.fbs ----
 // Source: ST-S3M-2026-V2.md §3.3 / §3.11
 include "ContainerFile.fbs";
+include "SecurityKey.fbs";
 namespace S3m.Node;
 
 // Un volume physique monté par le Nœud.
@@ -61,6 +62,9 @@ table AttachedUser {
   // encore accepté pendant la période de transition ; vides : aucune rotation.
   previous_salt: [ubyte];
   salt_rotated_at: uint64;
+  // Ajout du 2026-12-23 (securite.mfa) : clés de sécurité, 8 au plus.
+  // twofa_secret et security_keys vides : pas de MFA.
+  security_keys: [SecurityKey];
 }
 
 // Opération sensible différée (securite.incidents-compromissions#2fa).

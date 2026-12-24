@@ -4,6 +4,7 @@
 // Source: ST-S3M-2026-V3-modifications.md §5.1 (V3, intégré 2026-11-19)
 include "DhtEnvelope.fbs";
 include "../dispersal/DispersalManifest.fbs";
+include "../node/SecurityKey.fbs";
 namespace S3m.Dht;
 
 // Clair chiffré sous K_node_self (§3.9) : point d'entrée de la cartographie de dispersion du Nœud.
@@ -12,6 +13,14 @@ table NodeSnapshotPointer {
   node_snapshot_root_partners: [S3m.Dispersal.Partner];
   node_snapshot_root_salt: [ubyte];                    // ajout 2026-11-20 : 16 o, sel de K_node_snapshot
   node_snapshot_root_stripe: S3m.Dispersal.Stripe; // ajout 2026-11-20 : hash et partenaire de chaque fragment
+}
+
+/// Clair chiffré sous K_node_config (deploiement.configuration-noeud) : configuration du Nœud, relue à la restauration. Ajout du 2026-12-23.
+table NodeConfigBackup {
+  settings_json: string;           // réglages publiés de node.json (objet JSON), sans ceux propres à la machine
+  updated_at: uint64;              // secondes Unix de la dernière modification
+  totp_disabled: bool = false;     // TOTP retiré par l'opérateur : clés de sécurité seulement. Le secret TOTP n'est jamais publié
+  security_keys: [S3m.Node.SecurityKey]; // clés de sécurité de l'opérateur, 8 au plus
 }
 
 /// Entrée DHT Node (§3.9). TTL 15 552 000 s, republiée toutes les 2 592 000 s.
@@ -26,6 +35,7 @@ table NodeEntry {
   addrs: [string];                // ajout 2026-11-20 (network.traversee-nat) : multiaddrs joignables, directes d'abord puis via relais
   pub_node_announce: [ubyte];     // ajout 2026-11-21 (protocols.canal-noeud) : clé d'annonce, hors seed (32 o) ; retenue par le Connecteur au premier rattachement
   name: string;                   // ajout 2026-11-21 (deploiement.pseudos) : nom choisi par l'opérateur, 64 o au plus, jamais une preuve
+  config_ciphertext: [ubyte];     // ajout 2026-12-23 (deploiement.configuration-noeud) : nonce ‖ chiffré ‖ tag de NodeConfigBackup sous K_node_config
 }
 
 root_type NodeEntry;

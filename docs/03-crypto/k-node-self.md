@@ -36,6 +36,10 @@ restauration complète
 puisque la clé est dérivable depuis la seed seule, sans dépendre d'un état
 local préservé.
 
+La configuration du Nœud, publiée dans la même entrée, est chiffrée sous une
+autre clé :
+[`deploiement.configuration-noeud`](../07-deploiement/configuration-noeud.md#cle).
+
 ## Liste noire — même protection au repos
 
 La liste noire ([`node.BlacklistedPartner`](../02-schemas/node/BlacklistedPartner.md),

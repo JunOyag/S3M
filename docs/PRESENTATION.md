@@ -38,7 +38,7 @@ Une alternative décentralisée à AWS S3, pour ceux qui ont déjà un NAS, un V
    - [D. Compromission, messagerie et MFA](#annexe-d)
    - [E. Diagnostic, monitoring, dépannage](#annexe-e)
    - [F. Threat model et limites](#annexe-f)
-   - [G. Conclusion et checklist de test](#annexe-g)
+   - [G. Prochaines évolutions, conclusion et checklist de test](#annexe-g)
 
 > Les captures viennent d'un réseau de démonstration jetable : 17 Nœuds testnet sur un seul PC. Les phrases, clés et QR codes visibles n'ont aucune valeur.
 
@@ -348,7 +348,7 @@ Mon compte > Sécurité renforcée. Notez les 10 codes de secours. **Second appa
 - [D. Compromission, messagerie et MFA](#annexe-d)
 - [E. Diagnostic, monitoring, dépannage](#annexe-e)
 - [F. Threat model et limites](#annexe-f)
-- [G. Conclusion et checklist](#annexe-g)
+- [G. Prochaines évolutions, conclusion et checklist](#annexe-g)
 
 Dans les tableaux, « Défaut » est la valeur d'une installation neuve. Les captures peuvent en différer : la démo accueille des utilisateurs, utilise d'autres ports et tourne sur une seule machine.
 
@@ -694,7 +694,7 @@ Trois canaux cumulables. Un tableau de bord que personne ne regarde ne prévient
 |---|---|---|
 | Fenêtre sur cette machine | oui | Windows seulement. Inutile sur un serveur sans écran. |
 | Webhook | vide | POST JSON `{node, alert, detail}`, toujours en anglais. À relier à une passerelle de notification. |
-| Serveur, utilisateur, mot de passe SMTP | vide | Le mot de passe est **en clair** dans `node.json` : créez un mot de passe d'application dédié. |
+| Serveur, utilisateur, mot de passe SMTP | vide | Le mot de passe est **en clair** dans `node.json` : créez un mot de passe d'application dédié. Chiffrement [prévu](#evolutions). |
 | Destinataires | vide | Séparés par des virgules. |
 | Envoyer une alerte d'essai | action | À lancer après chaque changement. Un échec est écrit au journal. |
 
@@ -1048,7 +1048,7 @@ Sans elle, 24 mots volés suffisent pour vous **évincer** de votre compte.
 | Volumes, clé d'annonce, alerte (Nœud) | Immédiat | 72 h, annulable |
 | Administrer le Nœud à distance | Possible | **Impossible** |
 
-5 codes faux : blocage de 15 min.
+5 codes faux : blocage de 15 min. Clés de sécurité (YubiKey, Windows Hello, Touch ID) : [prévues](#evolutions).
 
 **Ce qu'elle ne fait pas** : elle ne chiffre rien. Un voleur de phrase peut toujours **lire** vos fichiers. Côté utilisateur, elle est contrôlée par votre Nœud seulement : un Nœud malveillant peut l'ignorer.
 
@@ -1129,6 +1129,7 @@ Aucune rotation régulière n'est utile : tournez une clé sur **événement**, 
 | Hebdomadaire | Protection | Redondance proche de 300 %, 0 fraude |
 | Mensuel | Équilibre du stockage | 3 ou plus |
 | Mensuel | Planification, anomalies seulement | Liste vide |
+| Mensuel | Processeur, mémoire, disques : avec l'outil de votre système, en attendant l'écran [Monitoring](#evolutions) | Pas de disque au-dessus de 90 % |
 | Semestriel | Restauration sur une machine de test | **Nœud d'origine éteint** pendant l'essai |
 
 ---
@@ -1250,7 +1251,27 @@ L'en-tête versionné permet de changer d'algorithme sans rendre illisibles les 
 
 <a id="annexe-g"></a>
 
-## G. Conclusion
+## G. Prochaines évolutions et conclusion
+
+<a id="evolutions"></a>
+
+### G.1 Spécifié, pas encore disponible
+
+| Évolution | Ce qu'elle apportera |
+|---|---|
+| **Secrets du Nœud chiffrés** | Alertes (SMTP, webhook) et secrets MFA chiffrés sur le disque. Configuration sauvegardée, chiffrée, dans l'annuaire et retrouvée avec les 24 mots. |
+| **Écran Monitoring** (Nœud, mode expert) | Processeur, température, mémoire, disques et réseau sur 24 h, par tranches de 1 h à 5 s, avec zoom. |
+| **Seuils d'alerte** | Processeur, mémoire ou disque trop chargés : prévenu par les canaux déjà réglés. |
+| **Clés de sécurité** (Nœud et Connecteur) | La 2FA devient un MFA : clé USB FIDO2, Windows Hello ou Touch ID, en plus du code ou à sa place. Un seul facteur suffit. |
+| **Code 2FA du Nœud indépendant des 24 mots** | Secret tiré au hasard, jamais publié : voler la phrase ne donnera plus le code. Nouveau QR code à scanner après une restauration. |
+
+**À savoir** : la configuration publiée contiendra le mot de passe SMTP, lisible par qui détient les 24 mots du Nœud. Utilisez un mot de passe dédié aux alertes. Les tableaux de bord passeront de `127.0.0.1` à `localhost` : favoris à refaire.
+
+Règles détaillées : [configuration](07-deploiement/configuration-noeud.md), [monitoring](07-deploiement/monitoring.md), [MFA](05-securite/mfa.md).
+
+---
+
+### G.2 Conclusion
 
 - S3M remplace un **contrat** par du **troc** et un support client par **vous**.
 - Le contenu est protégé par conception. Les métadonnées et votre poste, non.
