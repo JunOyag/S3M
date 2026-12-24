@@ -261,6 +261,8 @@ pub fn write_config(
 #[derive(Default)]
 struct SetupState {
     found: Vec<FoundNode>,
+    /// Recherches consécutives sans réponse d'un Nœud du réseau local.
+    missed: std::collections::HashMap<[u8; 32], u8>,
     scanning: bool,
     /// Accès aux fichiers choisi, sinon automatique.
     access: AccessChoice,
@@ -312,24 +314,70 @@ const SETUP_RESCAN_S: u64 = 30;
 /// Période de la découverte par l'annuaire pendant l'assistant.
 const SETUP_DISCOVERY_S: u64 = 120;
 
-fn rescan(state: Arc<Mutex<SetupState>>) {
-    state.lock().unwrap().scanning = true;
-    tokio::spawn(async move {
-        let found = scan(Duration::from_secs(4)).await.unwrap_or_default();
-        {
-            let mut s = state.lock().unwrap();
-            // Les Nœuds proposés par l'annuaire restent jusqu'à la
-            // prochaine découverte.
-            let kept: Vec<FoundNode> = s
-                .found
-                .iter()
-                .filter(|n| n.origin != Origin::Lan && !found.iter().any(|f| f.node_id == n.node_id))
-                .cloned()
-                .collect();
-            s.found = found.clone();
-            s.found.extend(kept);
-            s.scanning = false;
+/// Un Nœud du réseau local quitte la liste après autant de recherches
+/// consécutives sans réponse : une annonce peut se perdre.
+const LAN_MISSES: u8 = 2;
+
+impl SetupState {
+    /// Lignes mises à jour sur place, nouveaux Nœuds ajoutés à la fin : la
+    /// liste ne se vide ni ne se réordonne pendant une recherche.
+    fn update(&mut self, fresh: &[FoundNode]) {
+        for n in fresh {
+            match self.found.iter_mut().find(|f| f.node_id == n.node_id) {
+                Some(f) => {
+                    // Nœud choisi dont l'adresse a changé : il le reste.
+                    if self.selected.as_deref() == Some(f.addr.as_str()) {
+                        self.selected = Some(n.addr.clone());
+                    }
+                    *f = n.clone();
+                }
+                None => self.found.push(n.clone()),
+            }
         }
+    }
+
+    /// Résultat d'une recherche locale. Les Nœuds proposés par l'annuaire
+    /// restent jusqu'à la prochaine découverte.
+    fn lan_result(&mut self, fresh: &[FoundNode]) {
+        self.update(fresh);
+        let missed = &mut self.missed;
+        self.found.retain(|n| {
+            if n.origin != Origin::Lan || fresh.iter().any(|f| f.node_id == n.node_id) {
+                missed.remove(&n.node_id);
+                return true;
+            }
+            let m = missed.entry(n.node_id).or_default();
+            *m += 1;
+            *m < LAN_MISSES
+        });
+        let found = &self.found;
+        missed.retain(|id, _| found.iter().any(|n| n.node_id == *id));
+    }
+
+    /// Nœuds proposés par l'annuaire ; ceux du réseau local priment.
+    fn directory_result(&mut self, proposed: Vec<FoundNode>) {
+        let lan = |s: &Self, n: &FoundNode| s.found.iter().any(|f| f.origin == Origin::Lan && f.node_id == n.node_id);
+        let fresh: Vec<FoundNode> = proposed.into_iter().filter(|n| n.origin != Origin::Lan && !lan(self, n)).collect();
+        self.update(&fresh);
+        self.found.retain(|n| n.origin == Origin::Lan || fresh.iter().any(|f| f.node_id == n.node_id));
+    }
+}
+
+fn rescan(state: Arc<Mutex<SetupState>>) {
+    if std::mem::replace(&mut state.lock().unwrap().scanning, true) {
+        return;
+    }
+    tokio::spawn(async move {
+        let result = scan(Duration::from_secs(4)).await;
+        let found = {
+            let mut s = state.lock().unwrap();
+            // Recherche en échec : rien n'est appris, la liste reste.
+            if let Ok(found) = &result {
+                s.lan_result(found);
+            }
+            s.scanning = false;
+            result.unwrap_or_default()
+        };
         // Nœuds proposés (`network.decouverte-noeuds`) : même IP publique,
         // 20 plus proches de l'identité.
         let (dir, prepared, due) = {
@@ -351,14 +399,12 @@ fn rescan(state: Arc<Mutex<SetupState>>) {
         let dht = crate::find_node::client(crate::find_node::entry_points(&dir, &lan))
             .await
             .ok();
-        let proposed = crate::discovery::discover(dht.as_ref(), &pub_user, &found).await;
-        let mut s = state.lock().unwrap();
-        s.found.retain(|n| n.origin == Origin::Lan);
-        for n in proposed {
-            if !s.found.iter().any(|f| f.node_id == n.node_id) {
-                s.found.push(n);
-            }
+        // Annuaire injoignable : les Nœuds déjà proposés restent.
+        if dht.is_none() {
+            return;
         }
+        let proposed = crate::discovery::discover(dht.as_ref(), &pub_user, &found).await;
+        state.lock().unwrap().directory_result(proposed);
     });
 }
 
@@ -497,7 +543,7 @@ pub async fn serve_setup(dir: PathBuf) -> Result<(String, oneshot::Receiver<Path
                             "état": "à configurer (code d'appairage)",
                             "_actions": [{ "nom": "configure_node", "libellé": "Ouvrir son assistant",
                                            "champs": ["code d'appairage"],
-                                           "valeurs": { "numéro ou adresse": (i + 1).to_string() } }],
+                                           "valeurs": { "numéro ou adresse": n.addr } }],
                         });
                     }
                     let chosen = s.selected.as_deref() == Some(n.addr.as_str());
@@ -515,8 +561,9 @@ pub async fn serve_setup(dir: PathBuf) -> Result<(String, oneshot::Receiver<Path
                         "_gras": chosen,
                     });
                     if !chosen {
+                        // Par identifiant : la liste peut changer avant le clic.
                         row["_actions"] = json!([{ "nom": "choose", "libellé": "Choisir",
-                                       "valeurs": { "numéro": (i + 1).to_string() } }]);
+                                       "valeurs": { "node_id": hex::encode(n.node_id) } }]);
                     }
                     row
                 })
@@ -543,7 +590,7 @@ pub async fn serve_setup(dir: PathBuf) -> Result<(String, oneshot::Receiver<Path
                     ],
                 },
                 "nœuds trouvés sur le réseau local": {
-                    "_contenu": if s.scanning { json!("recherche en cours…") } else if found.is_empty() { json!("aucun (le Nœud est-il allumé, sur le même réseau, annonce locale active ?)") } else { json!(found) },
+                    "_contenu": if !found.is_empty() { json!(found) } else if s.scanning { json!("recherche en cours…") } else { json!("aucun (le Nœud est-il allumé, sur le même réseau, annonce locale active ?)") },
                     "_note": format!("Votre Nœud garde vos fichiers et les protège en les répartissant chez ses partenaires. Choisissez de préférence un Nœud qui « accepte de nouveaux utilisateurs » : son opérateur a ouvert le rattachement automatique et il lui reste de la place, vous êtes rattaché tout de suite.{} Un Nœud « Fermé au rattachement automatique » peut quand même vous accueillir sur invitation : transmettez à son opérateur l'identifiant et le sel affichés plus bas. Un Nœud « à configurer » vient d'être installé : son propriétaire l'ouvre avec son code d'appairage.",
                         if closed > 0 { format!(" {closed} Nœud(s) trouvé(s) sont fermés au rattachement automatique.") } else { String::new() }),
                     "_formulaires": [
@@ -645,16 +692,13 @@ pub async fn serve_setup(dir: PathBuf) -> Result<(String, oneshot::Receiver<Path
                     );
                 }
                 "choose" => {
-                    let n: usize = v
-                        .get("numéro")
-                        .and_then(|x| x.as_str())
-                        .and_then(|x| x.trim().parse().ok())
-                        .ok_or("numéro invalide")?;
+                    let id = v.get("node_id").and_then(|x| x.as_str()).unwrap_or_default();
                     let mut s = state.lock().unwrap();
                     let f = s
                         .found
-                        .get(n.wrapping_sub(1))
-                        .ok_or("numéro hors de la liste")?;
+                        .iter()
+                        .find(|n| hex::encode(n.node_id) == id)
+                        .ok_or("ce Nœud n'est plus dans la liste : il ne répond plus")?;
                     if f.to_configure {
                         return Err(
                             "Nœud à configurer : configurez-le d'abord avec son code d'appairage"
@@ -780,5 +824,34 @@ pub fn access_summary(c: &AccessChoice, dir: &Path) -> Value {
         _ => {
             json!({ "accès choisi": "par défaut : dossier synchronisé", "dossier": default_folder(dir).display().to_string() })
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn node(id: u8, addr: &str, origin: Origin) -> FoundNode {
+        FoundNode { node_id: [id; 32], addr: addr.into(), accepting_partners: true, accepting_users: true, name: None, to_configure: false, origin }
+    }
+    fn ids(s: &SetupState) -> Vec<u8> {
+        s.found.iter().map(|n| n.node_id[0]).collect()
+    }
+
+    #[test]
+    fn a_new_search_updates_the_rows_in_place() {
+        let mut s = SetupState::default();
+        s.lan_result(&[node(1, "a", Origin::Lan), node(2, "b", Origin::Lan)]);
+        s.directory_result(vec![node(3, "c", Origin::Near), node(1, "z", Origin::Near)]);
+        assert_eq!((ids(&s), s.found[0].addr.as_str()), (vec![1, 2, 3], "a"), "le réseau local prime");
+        s.selected = Some("b".into());
+        // Autre ordre, adresse changée, un nouveau, un silencieux.
+        s.lan_result(&[node(4, "d", Origin::Lan), node(2, "b2", Origin::Lan)]);
+        assert_eq!(ids(&s), vec![1, 2, 3, 4], "ordre gardé, une annonce perdue tolérée");
+        assert_eq!(s.selected.as_deref(), Some("b2"), "Nœud choisi suivi");
+        s.lan_result(&[node(2, "b2", Origin::Lan), node(4, "d", Origin::Lan)]);
+        assert_eq!(ids(&s), vec![2, 3, 4], "retiré après deux recherches sans réponse");
+        s.directory_result(vec![node(5, "e", Origin::SameIp)]);
+        assert_eq!(ids(&s), vec![2, 4, 5]);
     }
 }

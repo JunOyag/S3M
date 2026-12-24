@@ -49,7 +49,10 @@ liés au réseau ([`network.reseaux`](reseaux.md#couches)).
 
 - Assistant de premier lancement : recherche à l'ouverture puis toutes les
   30 s ; les Nœuds à configurer sont listés avec « Ouvrir son assistant »
-  (code d'appairage).
+  (code d'appairage). Une nouvelle recherche ne vide pas la liste : les
+  lignes sont mises à jour sur place, les nouveaux Nœuds ajoutés à la fin. Un
+  Nœud du réseau local en sort après deux recherches consécutives sans
+  réponse.
 - Connecteur configuré, en marche : recherche toutes les 2 min ; le tableau
   de bord (page « Mon Nœud », section « Nœuds à configurer sur le réseau
   local ») propose de même « Ouvrir son assistant ».
