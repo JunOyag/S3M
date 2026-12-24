@@ -327,8 +327,8 @@ configuration de `Q_max` (4 GiO par défaut) et de l'intervalle de
 surveillance (5 minutes par défaut), lettre du lecteur monté (lettre libre
 autre que `C:` ; le lecteur est démonté puis remonté sans redémarrer S3m,
 l'ancienne lettre est rétablie en cas d'échec, les modifications en attente
-sont conservées), accès aux fichiers (lecteur ou dossier, et
-emplacement du dossier). Dans les deux dashboards, chaque libellé est explicite et
+sont conservées ; sous Linux, dossier de montage, avec les mêmes règles),
+accès aux fichiers (lecteur ou dossier, et emplacement du dossier). Dans les deux dashboards, chaque libellé est explicite et
 porte une infobulle (marque ⓘ) qui l'explique. État de l'**espace de travail** de
 l'[écriture différée](../04-protocols/ecriture-differee.md) (occupation,
 réserve `workspace_reserve_bytes`), paramètres du délai de synchronisation
@@ -373,7 +373,10 @@ blocs, par exemple « 320 Mio (5 120 blocs) ».
   lecteur monté ([`protocols.acces-applicatif`](../04-protocols/acces-applicatif.md))
   nécessite WinFsp ou FUSE ; sans eux, le [mode dossier](../04-protocols/acces-applicatif.md#mode-dossier)
   ne demande rien à installer. Sous Windows, l'assistant propose le mode
-  dossier par défaut, même si WinFsp est installé (2026-11-23).
+  dossier par défaut, même si WinFsp est installé (2026-11-23). Sous Linux,
+  le [lecteur FUSE](../04-protocols/acces-applicatif.md#lecteur-fuse) est
+  proposé si le paquet `fuse3` est installé, sinon l'accès web
+  (2026-12-25).
 
 ### Version et date de build {: #version }
 
