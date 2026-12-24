@@ -3924,9 +3924,7 @@ fn security_status(sh: &Shared, v: &mut Value) {
         proof.extend(["prepare_2fa", s3m_protocol::mfa::ADD_KEY_ACTION]);
     }
     s3m_protocol::phrase_proof::add_to_forms(v, &proof, locked);
-    if has_keys {
-        crate::mfa::offer_key(v);
-    }
+    crate::mfa::offer_key(v, crate::mfa::no_key(sh));
 }
 
 const PROOF_FILE: &str = "preuve-phrase.json";

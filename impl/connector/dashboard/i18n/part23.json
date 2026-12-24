@@ -22,6 +22,7 @@
 ["admin.addr_to_type_help", "Dans S3m : Mon Nœud, « Administrer mon Nœud à distance ». Depuis l'extérieur, remplacez l'IP par l'adresse publique de votre box, port redirigé.", "In S3m: My Node, “Administer my Node remotely”. From outside, replace the IP with your router's public address, with the port forwarded.", "S3m에서: 내 노드, “내 노드 원격 관리”. 외부에서는 IP를 공유기의 공인 주소로 바꾸고 포트를 포워딩하세요."],
 ["admin.addr_expected", "adresse d'administration attendue : IP et port du Nœud, par exemple 192.168.1.20:4003", "administration address expected: the Node's IP and port, for example 192.168.1.20:4003", "관리 주소가 필요합니다: 노드의 IP와 포트, 예: 192.168.1.20:4003"],
 ["admin.other_node", "cette adresse désigne un autre Nœud que le vôtre : rien ne lui a été envoyé", "this address belongs to a Node other than yours: nothing was sent to it", "이 주소는 회원님의 노드가 아닌 다른 노드의 주소입니다. 아무것도 전송되지 않았습니다"],
+["key.none_on_account", "Aucune clé de sécurité n'est enregistrée sur votre compte. Ajoutez-en une ici ; une clé enregistrée sur le tableau de bord du Nœud ne sert qu'à administrer le Nœud.", "No security key is registered on your account. Add one here; a key registered on the Node's dashboard only serves to administer the Node.", "계정에 등록된 보안 키가 없습니다. 여기에서 추가하세요. 노드 대시보드에 등록된 키는 노드 관리에만 사용됩니다."],
 ["label.security_page", "Sécurité", "Security", "보안"],
 ["key.use_tip", "Autorise cette action avec une clé déjà enregistrée, à la place d'un code 2FA", "Authorises this action with an already registered key, instead of a 2FA code", "2단계 인증 코드 대신 이미 등록된 키로 이 작업을 승인합니다"]
 ]

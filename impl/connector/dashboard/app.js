@@ -1213,6 +1213,18 @@ function keyButton(a, cls) {
   const b = el("button", "Utiliser une clé de sécurité", cls);
   b.title = "Autorise cette action avec une clé déjà enregistrée, à la place d'un code 2FA";
   b.type = "button";
+  // Aucune clé utilisable : le bouton dit pourquoi et mène à l'ajout, au lieu
+  // d'envoyer l'action.
+  if (m["absente"]) {
+    b.addEventListener("click", (ev) => {
+      ev.stopImmediatePropagation();
+      toast(m["absente"], "error");
+      const to = (!expert && m["page simple"]) || m["page"];
+      if (!to) return;
+      document.querySelectorAll("dialog[open]").forEach((d) => d.close());
+      go(to, { section: m["montrer"] });
+    });
+  }
   return b;
 }
 

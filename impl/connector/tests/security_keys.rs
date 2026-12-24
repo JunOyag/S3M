@@ -103,6 +103,19 @@ async fn blocking<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> 
     tokio::task::spawn_blocking(f).await.unwrap()
 }
 
+/// Tout formulaire qui demande un code 2FA propose aussi une clé.
+fn assert_codes_offer_a_key(v: &Value) {
+    match v {
+        Value::Object(m) => {
+            let code = m.get("champs").and_then(Value::as_array).is_some_and(|c| c.iter().any(|x| x == "code 2FA"));
+            assert!(!code || m.get("mfa").is_some_and(|k| k["key"] == true), "code sans clé : {v}");
+            m.values().for_each(assert_codes_offer_a_key);
+        }
+        Value::Array(a) => a.iter().for_each(assert_codes_offer_a_key),
+        _ => {}
+    }
+}
+
 /// Attend que le Connecteur ait lu l'état du MFA chez le Nœud.
 async fn joined(sh: &Arc<Shared>) {
     for _ in 0..100 {
@@ -124,6 +137,13 @@ async fn a_user_protects_the_account_with_a_key_alone() {
         let mut k = SoftKey::es256();
         let name = json!({ "nom de la clé": "Bureau" });
         assert!(act(&s, "mfa_challenge", json!({ "action": "purge_versions", "valeurs": {} })).is_err(), "aucune clé");
+        // Bouton « clé » partout où un code est demandé, même sans clé : il
+        // mène alors à l'ajout.
+        let rotate = |st: &Value| st["actions"].as_array().unwrap().iter().find(|a| a["nom"] == "rotate_identity").unwrap()["mfa"].clone();
+        let none = shown(&s);
+        assert_eq!(rotate(&none)["montrer"], "mes clés de sécurité");
+        assert!(rotate(&none)["absente"].is_string());
+        assert_codes_offer_a_key(&none);
         assert!(register(&s, &k, name.clone()).is_err(), "phrase non prouvée");
         let form = shown(&s)["mes clés de sécurité"]["_formulaires"][0].clone();
         assert!(form["register"] == true && form["preuve_phrase"] == true, "{form}");
@@ -141,6 +161,8 @@ async fn a_user_protects_the_account_with_a_key_alone() {
         assert_eq!(codes.len(), 10);
         let st = shown(&s);
         assert_eq!(st["mes clés de sécurité"]["_contenu"][0]["nom"], "Bureau");
+        assert_eq!(rotate(&st), json!({ "key": true }));
+        assert_codes_offer_a_key(&st);
         assert!(!st["bandeau"].to_string().contains("page simple"), "plus d'invitation : {}", st["bandeau"]);
         assert!(!st["mes clés de sécurité"]["_formulaires"][0].to_string().contains("preuve_phrase"));
         assert!(st["sécurité renforcée (2FA)"]["_formulaires"][0].get("mfa").is_none(), "ajout de l'application : sans facteur à ce stade");
