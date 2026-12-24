@@ -21,8 +21,8 @@ si le Nœud redémarre chaque jour**.
 
 Arbitrés le 2026-12-16 et faits (fusionnés dans `main` le même jour) :
 **Campagne de bout en bout du 2026-12-09 : correctifs non intégrés**
-(`b9b8957` ; campagne rejouée, ABS-03 et ROT-01 intermittents) ; **Texte
-système Windows en transit** (`9073710`).
+(`1f106a3` ; campagne rejouée, ABS-03 et ROT-01 intermittents) ; **Texte
+système Windows en transit** (`613bf95`).
 
 Arbitré et fait le 2026-12-17 : **`protocols.migration-noeud` —
 Changement de Nœud sans aucune donnée récupérable** (spec, Nœud et
@@ -333,11 +333,11 @@ code ensuite*.
    cryptographe** avant gel (mention également portée dans
    `crypto.symmetric-suite`).
 
-**Commit doc** : `e13b2e7` (branche `docs/symmetric-suite`, doc seule —
+**Commit doc** : `d9f3c2d` (branche `docs/symmetric-suite`, doc seule —
 code `impl/core` et cette entrée SPEC_GAPS traités séparément, règle
 « une branche, un id »).
 
-**Clôture** (2026-11-19) : la résolution ci-dessus (commit doc `e13b2e7`)
+**Clôture** (2026-11-19) : la résolution ci-dessus (commit doc `d9f3c2d`)
 est **remplacée par la spec V3** — `K_block` par sel et par position, nonce
 aléatoire, plus de nonce synthétique ni de revue cryptographique associée.
 Voir l'entrée « Spec V3 » en tête de fichier.
@@ -414,7 +414,7 @@ usage unique → nonce nul, trame `chiffré ‖ tag`, `wrapped_key = 48 o` (32 o
 chiffrés ‖ 16 o tag). `AAD = en-tête (2 o) ‖ "master-key-wrap" ‖
 u16(version_wrappée) ‖ u16(version_courante)` — un wrap ne se transplante
 pas d'une version à une autre. `crypto.master-key-chain` renvoie à cette
-règle pour l'étape « déchiffrer `wrapped_key` ». Commit doc : `dd08775`
+règle pour l'étape « déchiffrer `wrapped_key` ». Commit doc : `4fbc611`
 (branche `docs/symmetric-suite`).
 
 
@@ -455,7 +455,7 @@ patch maison ») serait un choix de protocole improvisé (AGENTS.md §5).
 - `docs/01-network-dht/vdf-identity.md`, § « Setup » : remplacer « λ = 2048 bits » et « plus petit nombre premier `p > 2^λ` » par la procédure effective de chiavdf : `p` est le premier candidat, dans la chaîne SHA-256 du seed incrémenté, qui passe le test de primalité, avec masque de bits {0, 1, 2, λ−1} (donc `p ≡ 7 mod 8`, donc `p ≡ 3 mod 4`, et `p ≥ 2^(λ−1)`). `Δ = −p`.
 - Hash de la dérivation : SHA-256 (d'après l'analyse de `create_discriminant.h` faite par l'agent). Validation empirique : `create_discriminant` reproduit le vecteur Python de référence de la crate (seed `6c3b9aa7…`, 512 bits), et un discriminant de 1024 bits se calcule en ~10 ms.
 - `DISCRIMINANT_BITS = 1024` devient une constante de protocole.
-- Référence commit docs : `c9f5047`.
+- Référence commit docs : `8d1a703`.
 
 
 ## network.vdf-identity — Mapping `x = H(pub_key)` → forme réduite `g ∈ Cl(Δ)`
@@ -496,7 +496,7 @@ une construction non documentée revient à improviser une primitive de groupe
 - Vérification : le vérificateur **recalcule Δ lui-même** à partir de `pub_key` et ne reçoit jamais Δ du prouveur. Le tuple publié devient `(pub_key, y ‖ π)`.
 - `docs/…/vdf-identity.md` : retirer « Δ global, pas un module N par identité » et « Δ n'a pas besoin d'être porté par le tuple » (révision du 05 Sept). Ajouter une ligne d'addendum à l'en-tête de ST-S3M-2026-V2.
 - Propriétés validées en CI (vdf-smoke) : preuve rejetée avec une autre identité, octet altéré, mauvais T.
-- Référence commit docs : `c9f5047`.
+- Référence commit docs : `8d1a703`.
 
 
 ## network.vdf-identity — Valeur de T (durée de la VDF) non fixée
@@ -528,7 +528,7 @@ de protocole improvisé.
 - Le texte « ~1 minute sur une machine de référence » devient : « de l'ordre de 30 s à 1,5 min selon la plateforme (mesures ci-dessus) ». Aucune machine unique n'est désignée comme référence : les durées sont données par plateforme.
 - Limites documentées dans la page : une seule série de mesures par plateforme, sur des runners cloud partagés ; écart Windows ≈ 2× non isolé (MPIR/MSVC contre GMP) ; Raspberry Pi non mesuré.
 - Critères de réexamen : mesure sur un vrai Raspberry Pi, ou écart Windows élucidé, ou variation importante lors de runs ultérieurs. Tout changement de T invalide les identités déjà générées (le vérificateur utilise la valeur de protocole), donc il passe par une version de spécification.
-- Référence commit docs : `c9f5047`.
+- Référence commit docs : `8d1a703`.
 
 
 ## network.vdf-identity — Vérification WASM promise par TECH_STACK et outillage de build du binding
@@ -566,7 +566,7 @@ restant le seul chemin autorisé (CLAUDE.md règle 5).
 - Exécution sous Windows : copier à côté du binaire `mpir.dll` **et** ses variantes CPU (`mpir_*.dll`), et exiger le runtime Visual C++ (MSVCP140, VCRUNTIME140, VCRUNTIME140_1). Licence de MPIR : LGPL-3.0 ou ultérieure, voir `LICENCES.md`.
 - Garde-fous du wrapper Rust : `verify_n_wesolowski` transmet `x_s` sans sa longueur à la couche C++. Le wrapper doit imposer `x_s.len() == 100`, `proof.len() == 200`, `discriminant.len() == 128` avant tout appel.
 - À ajouter aux tests : preuve vide ou tronquée, octets aléatoires, `T = 0`, `T = u64::MAX`, `recursion ≠ 0`, avec borne de temps. Les négatifs actuels (octet altéré, mauvais T, autre identité) passent tous.
-- Référence commit docs : `c9f5047`.
+- Référence commit docs : `8d1a703`.
 
 ---
 
@@ -841,7 +841,7 @@ testnet), inscrit dans `boot_testnet.rs`. Mainnet : `PeerId` encore à fournir
 **Mise à jour** (utilisateur, 2026-12-16) : le `PeerId` mainnet sera fourni
 plus tard.
 **Mise à jour** (2026-12-23) : le `PeerId` testnet a changé le 2026-12-11
-(`1abfcf9`) : `12D3KooWT2HJdHinj8k6yQb4k62tTmCGErYCv79WYfmCF9srEpWN`. La page
+(`2843598`) : `12D3KooWT2HJdHinj8k6yQb4k62tTmCGErYCv79WYfmCF9srEpWN`. La page
 `network.reseaux`, restée sur l'ancien, est alignée sur `boot_testnet.rs`.
 **Résolution** (utilisateur, 2026-12-23) : mainnet —
 `12D3KooWEZBK2i3RmuB4RnbVxz6mHYVNcXNjMVDdavUqSpbxVY8D`, inscrit dans
@@ -1144,8 +1144,8 @@ pointeur de migration signé), une tâche de code par id. Statuts inchangés
 
 **Constat** (2026-12-16) : la campagne `tests/integration` du 2026-12-09
 (`resultats/20261209-223543`, 88 cas sur 88 PASS ; le « 84/84 » du
-commit `1b6a93f` porte sur les 13 scénarios d'avant `rotation_attachement`) a été menée avec
-`tests/integration/correctifs-proposes.patch` (message du commit `1b6a93f` :
+commit `a02c4dc` porte sur les 13 scénarios d'avant `rotation_attachement`) a été menée avec
+`tests/integration/correctifs-proposes.patch` (message du commit `a02c4dc` :
 « 84/84 verts avec correctifs-proposes.patch »). Ce correctif n'est pas dans
 `main` : `git apply --check` l'accepte encore pour `connector/src/audit.rs`,
 `drive.rs`, `local_http.rs`, `rescue.rs` et `node/src/recovery.rs` ; les
@@ -1166,8 +1166,8 @@ pour `main` + correctif ; `impl/CAHIER_DE_TESTS.md` les présente ainsi.
 le résultat dans `impl/CAHIER_DE_TESTS.md`.
 
 **Suite** (2026-12-16) : correctif intégré sur la branche
-`fix/correctifs-campagne-e2e` (commits `0de706e` Connecteur, `b090768`
-Nœud, `e77052a` banc), fusionnée dans `main` le 2026-12-16 (`b9b8957`). Campagne rejouée sur
+`fix/correctifs-campagne-e2e` (commits `ea3ed2d` Connecteur, `c24d6ac`
+Nœud, `0a7124b` banc), fusionnée dans `main` le 2026-12-16 (`1f106a3`). Campagne rejouée sur
 `main` + ce correctif : 13 scénarios sur 14 PASS, détail et défauts du banc
 corrigés dans `impl/CAHIER_DE_TESTS.md` (section « Campagne rejouée le
 2026-12-16 »). Sans le correctif, IND-04 échoue (« modifications envoyées
@@ -1204,8 +1204,8 @@ binaire montaient réellement `Z:` en parallèle, d'où
 `STATUS_OBJECT_NAME_COLLISION` (0xD0000035) ; avec `--test-threads=1` ils
 passent. Défaut du produit associé : l'erreur de montage était le message
 système de Windows, rangé tel quel dans l'état. Correctifs approuvés par
-l'utilisateur, branche `fix/montage-lecteur-erreurs` fusionnée dans `main` le 2026-12-16 (`9073710`) :
-`7aca04a` (tests en accès web, rien de monté), `ed136a7` et `ad9440a`
+l'utilisateur, branche `fix/montage-lecteur-erreurs` fusionnée dans `main` le 2026-12-16 (`613bf95`) :
+`6b7f983` (tests en accès web, rien de monté), `c98549a` et `0113a3b`
 (texte du catalogue avec marche à suivre ; code hexadécimal pour un code
 inconnu ; jamais le message système). `cargo test --features tray` :
 165 réussis, 0 échec.
@@ -1288,11 +1288,11 @@ Travail : spec `protocols.migration-noeud` (cadrage `new-feature`), puis
 implémentation Nœud et Connecteur en tâches séparées ; preuve de bout en
 bout : `tests/integration/scenarios/migration_lost_old_node.py`.
 
-**Suite** (2026-12-17) : fait. Spec `2b96184` ; protocol `5d5dbe3`,
-`ded5245` ; node `0f93e88` (échec avec raison) et `081f5dc` (compte gardé
+**Suite** (2026-12-17) : fait. Spec `1940ad5` ; protocol `69f17e7`,
+`0308f8f` ; node `80aa927` (échec avec raison) et `499ba35` (compte gardé
 si l'Utilisateur revient après une annulation, avant l'effacement par le
 démon : sans cela, un nouvel essai vers le même Nœud pouvait voir son
-compte effacé) ; connector `1009bf4`. Trois niveaux de preuve :
+compte effacé) ; connector `0756272`. Trois niveaux de preuve :
 tests unitaires (`impl/status.yml`, `protocols.migration-noeud`) ;
 bout en bout `migration_lost_old_node` 5/5 (`resultats/20261217-164129`,
 preuve locale : choix proposé après 1917 s, `/b.txt` relu sur l'appareil
