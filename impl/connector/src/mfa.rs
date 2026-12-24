@@ -53,6 +53,8 @@ impl Factor {
 
 /// Codes 2FA bloqués par le Nœud (`securite.incidents-compromissions#2fa`).
 const LOCKED: &str = "trop de codes 2FA faux : les codes de l'application sont refusés pendant 15 min ; un code de secours reste accepté";
+const NO_KEY: &str = "Aucune clé de sécurité n'est enregistrée sur votre compte. Ajoutez-en une ici ; une clé enregistrée sur le tableau de bord du Nœud ne sert qu'à administrer le Nœud.";
+const UNREACHABLE: &str = "Nœud injoignable : réessayez plus tard";
 const TOO_OLD: &str = "Votre Nœud n'est pas à jour : il n'accepte pas encore les clés de sécurité.";
 
 /// Codes de secours : 10, affichés une fois ; le Nœud n'en garde que
@@ -141,8 +143,8 @@ pub fn action(sh: &Shared, name: &str, v: &Value) -> Result<Value, String> {
                 return rt.block_on(login_challenge(sh, values));
             }
             let keys: Vec<Vec<u8>> = state.iter().flat_map(|s| &s.keys).map(|k| k.credential_id.clone()).collect();
-            if keys.is_empty() {
-                return Err("aucune clé de sécurité enregistrée".into());
+            if let Some(why) = no_key(sh) {
+                return Err(why.into());
             }
             let mut rotation = None;
             let (op, params) = match action {
@@ -255,20 +257,46 @@ async fn login_challenge(sh: &Shared, v: &Value) -> Result<Value, String> {
 /// Formulaires où une clé remplace le code.
 const WITH_KEY: &[&str] = &["purge_versions", "rotate_identity", "remove_2fa", "confirm_2fa", "remove_security_key", mfa::ADD_KEY_ACTION];
 
+/// Aucune clé utilisable sur ce compte : pourquoi.
+pub fn no_key(sh: &Shared) -> Option<&'static str> {
+    match sh.security.lock().unwrap().as_ref() {
+        Some(s) if !s.keys.is_empty() => None,
+        None => Some(crate::daemon::shown_health(sh).1.unwrap_or(UNREACHABLE)),
+        _ if sh.session.keys_supported() == Some(false) => Some(TOO_OLD),
+        _ => Some(NO_KEY),
+    }
+}
+
 /// Bouton « clé de sécurité » sur les formulaires de [`WITH_KEY`], partout
-/// dans l'état présenté.
-pub fn offer_key(v: &mut Value) {
+/// dans l'état présenté. `none` : aucune clé utilisable ; le bouton reste
+/// montré là où un code est demandé, et dit pourquoi (`mfa.absente`).
+pub fn offer_key(v: &mut Value, none: Option<&str>) {
     match v {
         Value::Object(m) => {
             let is_form = m.get("nom").and_then(Value::as_str).is_some_and(|n| WITH_KEY.contains(&n))
                 && !m.contains_key("panneau")
                 && !m.contains_key("désactivé");
-            if is_form {
-                m.insert("mfa".into(), json!({ "key": true }));
+            // Sans clé : ni l'ajout d'une clé, ni un formulaire sans code.
+            let asks_code = m.get("nom").and_then(Value::as_str) != Some(mfa::ADD_KEY_ACTION)
+                && m.get("champs").and_then(Value::as_array).is_some_and(|c| c.iter().any(|x| x == CODE_FIELD));
+            match none {
+                None if is_form => {
+                    m.insert("mfa".into(), json!({ "key": true }));
+                }
+                Some(why) if is_form && asks_code => {
+                    let mut k = json!({ "key": true, "absente": why });
+                    if why == NO_KEY {
+                        k["page"] = json!("securite");
+                        k["page simple"] = json!("compte");
+                        k["montrer"] = json!("mes clés de sécurité");
+                    }
+                    m.insert("mfa".into(), k);
+                }
+                _ => {}
             }
-            m.values_mut().for_each(offer_key);
+            m.values_mut().for_each(|x| offer_key(x, none));
         }
-        Value::Array(a) => a.iter_mut().for_each(offer_key),
+        Value::Array(a) => a.iter_mut().for_each(|x| offer_key(x, none)),
         _ => {}
     }
 }
@@ -305,7 +333,7 @@ pub fn status(sh: &Shared) -> Value {
         ]);
     }
     let blocked = match (&state, supported) {
-        (None, _) => Some(crate::daemon::shown_health(sh).1.unwrap_or("Nœud injoignable : réessayez plus tard")),
+        (None, _) => Some(crate::daemon::shown_health(sh).1.unwrap_or(UNREACHABLE)),
         (_, Some(false)) => Some(TOO_OLD),
         _ => None,
     };

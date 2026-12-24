@@ -141,6 +141,42 @@ async fn a_configured_node_is_administered_with_the_totp_code_only() {
     server.stop().await;
 }
 
+#[test]
+fn the_admin_address_is_short_and_always_targets_the_known_node() {
+    use s3m_connector::admin_client::*;
+    let (me, other) = (libp2p::PeerId::random(), libp2p::PeerId::random());
+    let node = format!("/ip4/192.168.0.5/tcp/4001/p2p/{me}");
+    let ok = |t: &str| typed_admin_addr(&node, t).unwrap().to_string();
+    let full = |a: &str| format!("{a}/p2p/{me}");
+    assert_eq!(ok(""), full("/ip4/192.168.0.5/tcp/4003"));
+    assert_eq!(ok(" 5101 "), full("/ip4/192.168.0.5/tcp/5101"));
+    assert_eq!(ok("10.0.0.2"), full("/ip4/10.0.0.2/tcp/4003"));
+    assert_eq!(ok("10.0.0.2:5101"), full("/ip4/10.0.0.2/tcp/5101"));
+    assert_eq!(ok("[fd00::1]:5101"), full("/ip6/fd00::1/tcp/5101"));
+    assert_eq!(ok("/ip4/10.0.0.2/tcp/5101"), full("/ip4/10.0.0.2/tcp/5101"));
+    assert_eq!(ok(&full("/ip4/10.0.0.2/tcp/5101")), full("/ip4/10.0.0.2/tcp/5101"));
+    for bad in ["abc", "10.0.0.2:0", "0", "10.0.0.2:99999", "/ip4/10.0.0.2", "/ip4/10.0.0.2/udp/5101"] {
+        assert!(typed_admin_addr(&node, bad).is_err(), "{bad}");
+    }
+    let e = typed_admin_addr(&node, &format!("/ip4/10.0.0.2/tcp/5101/p2p/{other}")).unwrap_err();
+    assert!(e.contains("autre Nœud"), "{e}");
+    let relayed = format!("/ip4/9.9.9.9/tcp/4001/p2p/{other}/p2p-circuit/p2p/{me}");
+    assert!(typed_admin_addr(&relayed, "").is_err(), "l'IP du relais n'est pas celle du Nœud");
+
+    // Mémoire de la dernière adresse : port seul si l'IP est celle du Nœud.
+    let f = std::env::temp_dir().join(format!("s3m-admin-addr-{me}"));
+    assert_eq!(suggested_admin_addr(&f, &relayed), "");
+    assert_eq!(suggested_admin_addr(&f, &node), "192.168.0.5:4003");
+    remember_admin_addr(&f, &node, &typed_admin_addr(&node, "5101").unwrap());
+    assert_eq!(suggested_admin_addr(&f, &node), "192.168.0.5:5101");
+    assert_eq!(suggested_admin_addr(&f, &node.replace("0.5", "0.77")), "192.168.0.77:5101", "IP du Nœud changée");
+    remember_admin_addr(&f, &node, &typed_admin_addr(&node, "8.8.4.4:5101").unwrap());
+    assert_eq!(suggested_admin_addr(&f, &node), "8.8.4.4:5101");
+    let replaced = format!("/ip4/192.168.0.6/tcp/4001/p2p/{other}");
+    assert_eq!(suggested_admin_addr(&f, &replaced), "192.168.0.6:4003", "autre Nœud : oubliée");
+    std::fs::remove_file(&f).unwrap();
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn the_remote_dashboard_keeps_the_world_map() {
     let key = libp2p::identity::Keypair::generate_ed25519();

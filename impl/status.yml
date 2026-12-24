@@ -1800,6 +1800,8 @@ entries:
       - appairage::a_configured_node_is_administered_with_the_totp_code_only
       - daemon::fixing_the_identity_enables_upnp_and_keeps_mdns
       - appairage::the_remote_dashboard_keeps_the_world_map
+      - appairage::the_admin_address_is_short_and_always_targets_the_known_node
+      - daemon::the_admin_address_to_type_prefers_the_lan
     notes: >-
       2026-11-30 : configuration initiale sans UPnP, avec mDNS ; identité
       fixée dans l'assistant -> upnp: true, mdns: false enregistrés [périmé :

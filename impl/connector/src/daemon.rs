@@ -2252,11 +2252,12 @@ fn status_base(sh: &Shared) -> Value {
               "libellé": "Ouvrir son tableau de bord", "champs": ["code 2FA", "adresse d'administration", "phrase de passe"],
               "mfa": { "key": true },
               "types": { "phrase de passe": "secret" },
+              "valeurs": { "adresse d'administration": crate::admin_client::suggested_admin_addr(&sh.config.data_dir.join(ADMIN_ADDR_FILE), &sh.config.node.addr) },
               // Vide : seulement avec la phrase de passe (vérifié à l'envoi).
               "formats": { "code 2FA": s3m_protocol::code_2fa::format(false, true) },
               "aide": { "code 2FA": "Code à 6 chiffres de votre application d'authentification",
                         "phrase de passe": "Seulement si le Nœud attend d'être déverrouillé (phrase rangée sous phrase de passe) : il démarre, puis reconnectez-vous avec le code 2FA",
-                        "adresse d'administration": "Facultatif : par défaut, IP du Nœud et port 4003" } },
+                        "adresse d'administration": "IP et port du Nœud, préremplis avec la dernière adresse qui a fonctionné. Vide : son IP connue et le port 4003. L'identité du Nœud est toujours vérifiée." } },
             { "nom": "rotate_identity", "titre": "Ma phrase de récupération a été compromise",
               "libellé": "Changer d'identité", "style": "danger", "champs": ["je confirme", "code 2FA"], "types": { "je confirme": "bool" },
               "formats": { "code 2FA": s3m_protocol::code_2fa::format(true, true) },
@@ -3923,9 +3924,7 @@ fn security_status(sh: &Shared, v: &mut Value) {
         proof.extend(["prepare_2fa", s3m_protocol::mfa::ADD_KEY_ACTION]);
     }
     s3m_protocol::phrase_proof::add_to_forms(v, &proof, locked);
-    if has_keys {
-        crate::mfa::offer_key(v);
-    }
+    crate::mfa::offer_key(v, crate::mfa::no_key(sh));
 }
 
 const PROOF_FILE: &str = "preuve-phrase.json";
@@ -6576,7 +6575,7 @@ pub fn admin_node(sh: &Shared, v: &Value) -> Result<Value, String> {
         if let Some(a) = assertion {
             let client = sh.mfa.login(&a.nonce).ok_or("défi expiré : recommencez")?;
             let session = client.login_with_key(&addr, a).await?;
-            return open_remote(&client, &addr, session, &unlock_file).await;
+            return open_remote(sh, &client, &addr, session, &unlock_file).await;
         }
         let client = crate::admin_client::AdminClient::start()?;
         if !pass.is_empty() {
@@ -6589,26 +6588,29 @@ pub fn admin_node(sh: &Shared, v: &Value) -> Result<Value, String> {
             return Ok(json!({ "ok": true, "message": "Nœud déverrouillé : il démarre (une minute environ), puis reconnectez-vous avec un code 2FA" }));
         }
         let session = client.login(&addr, totp).await?;
-        open_remote(&client, &addr, session, &unlock_file).await
+        open_remote(sh, &client, &addr, session, &unlock_file).await
     })
 }
 
+/// Dernière adresse d'administration qui a fonctionné.
+const ADMIN_ADDR_FILE: &str = "adresse-administration.json";
+
 /// Adresse d'administration saisie, ou déduite de celle du Nœud.
 pub(crate) fn admin_addr(node_addr: &str, v: &Value) -> Result<libp2p::Multiaddr, String> {
-    match v.get("adresse d'administration").and_then(|x| x.as_str()) {
-        Some(a) if !a.trim().is_empty() => a.trim().parse().map_err(|e| format!("adresse : {e}")),
-        _ => crate::admin_client::default_admin_addr(node_addr),
-    }
+    let typed = v.get("adresse d'administration").and_then(|x| x.as_str()).unwrap_or_default();
+    crate::admin_client::typed_admin_addr(node_addr, typed)
 }
 
-/// Sert le tableau de bord de la session ouverte ; retient le `PeerId` de
-/// déverrouillage du Nœud.
+/// Sert le tableau de bord de la session ouverte ; retient l'adresse et le
+/// `PeerId` de déverrouillage du Nœud.
 async fn open_remote(
+    sh: &Shared,
     client: &crate::admin_client::AdminClient,
     addr: &libp2p::Multiaddr,
     session: crate::admin_client::RemoteSession,
     unlock_file: &std::path::Path,
 ) -> Result<Value, String> {
+    crate::admin_client::remember_admin_addr(&sh.config.data_dir.join(ADMIN_ADDR_FILE), &sh.config.node.addr, addr);
     match client.unlock_peer(addr).await {
         Ok(Some(p)) => {
             let _ = std::fs::write(unlock_file, p);

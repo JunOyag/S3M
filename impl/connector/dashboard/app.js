@@ -130,7 +130,8 @@ const LABELS = {
   "expire le": ["Expire le", "Renouvelée automatiquement à chaque connexion au Nœud."],
   "incidents d'intégrité": ["Incidents d'intégrité", "Blocs reçus abîmés et signalés au Nœud."],
   "code 2FA": ["Code 2FA", "Code à 6 chiffres de votre application d'authentification."],
-  "adresse d'administration": ["Adresse d'administration", "Facultatif : par défaut, adresse du Nœud et port 4003."],
+  "adresse d'administration": ["Adresse d'administration", "IP et port du Nœud, par exemple 192.168.1.20:4003."],
+  "adresse à saisir dans S3m": ["Adresse à saisir dans S3m", "Dans S3m : Mon Nœud, « Administrer mon Nœud à distance ». Depuis l'extérieur, remplacez l'IP par l'adresse publique de votre box, port redirigé."],
   "je confirme": ["Je confirme", ""],
   "numéro": ["Numéro", ""],
   "numéro ou adresse": ["Numéro ou adresse", "Numéro du Nœud dans la liste, ou son adresse /ip4/…/p2p/…"],
@@ -1014,7 +1015,7 @@ function valueNode(v, k) {
 }
 
 // Identifiants, clés, sels, empreintes… : difficiles à recopier à la main.
-const COPY_KEY = /^(identifiant|clé|sel|empreinte|racine|peer_id|node_id|user_id|hash|adresse du nœud|mon identifiant|nœud de remplacement|clé publique|clé d'annonce)/i;
+const COPY_KEY = /^(identifiant|clé|sel|empreinte|racine|peer_id|node_id|user_id|hash|adresse du nœud|adresse à saisir dans S3m|mon identifiant|nœud de remplacement|clé publique|clé d'annonce)/i;
 function copyable(k, v) {
   // Phrase envoyée sous forme de clé (`⟦…⟧`, ex. « 0 sur 8 ») : rien à copier.
   if (typeof v === "string" && v.includes("⟦")) return false;
@@ -1212,6 +1213,18 @@ function keyButton(a, cls) {
   const b = el("button", "Utiliser une clé de sécurité", cls);
   b.title = "Autorise cette action avec une clé déjà enregistrée, à la place d'un code 2FA";
   b.type = "button";
+  // Aucune clé utilisable : le bouton dit pourquoi et mène à l'ajout, au lieu
+  // d'envoyer l'action.
+  if (m["absente"]) {
+    b.addEventListener("click", (ev) => {
+      ev.stopImmediatePropagation();
+      toast(m["absente"], "error");
+      const to = (!expert && m["page simple"]) || m["page"];
+      if (!to) return;
+      document.querySelectorAll("dialog[open]").forEach((d) => d.close());
+      go(to, { section: m["montrer"] });
+    });
+  }
   return b;
 }
 

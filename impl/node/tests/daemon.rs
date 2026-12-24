@@ -782,3 +782,15 @@ async fn alert_limits_apply_at_once_and_reach_the_alerts() {
     assert!(act(&sh, "set_monitoring", serde_json::json!({})).is_err());
     assert_eq!(Config::load(&file).unwrap().monitoring, kept.monitoring);
 }
+
+#[test]
+fn the_admin_address_to_type_prefers_the_lan() {
+    use s3m_node::daemon::admin_addr_to_type;
+    let l = |v: &[&str]| -> Vec<libp2p::Multiaddr> { v.iter().map(|a| a.parse().unwrap()).collect() };
+    let all = l(&["/ip4/127.0.0.1/tcp/5101", "/ip4/172.20.0.1/tcp/5101", "/ip4/192.168.0.5/tcp/5101"]);
+    let lan = Some("192.168.0.5".parse().unwrap());
+    assert_eq!(admin_addr_to_type(&all, lan).as_deref(), Some("192.168.0.5:5101"));
+    assert_eq!(admin_addr_to_type(&all, None).as_deref(), Some("172.20.0.1:5101"));
+    assert_eq!(admin_addr_to_type(&all[..1], lan).as_deref(), Some("127.0.0.1:5101"));
+    assert_eq!(admin_addr_to_type(&[], lan), None);
+}
