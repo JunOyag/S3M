@@ -298,7 +298,7 @@ pub fn status(sh: &Shared) -> Value {
         form["aide"] = help;
     }
     let blocked = match (&state, supported) {
-        (None, _) => Some("Nœud injoignable : réessayez plus tard"),
+        (None, _) => Some(crate::daemon::shown_health(sh).1.unwrap_or("Nœud injoignable : réessayez plus tard")),
         (_, Some(false)) => Some(TOO_OLD),
         _ => None,
     };

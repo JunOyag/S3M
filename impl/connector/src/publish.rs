@@ -33,6 +33,18 @@ pub struct UserEntryState {
     pub last_error: Option<String>,
 }
 
+/// Preuve VDF en cache, valable pour cette identité seulement (une rotation
+/// d'identité en exige une nouvelle). Sans étiquette, l'identité de la preuve
+/// est inconnue : à recalculer.
+pub fn cached_user_proof(cache: &Path, priv_user: &[u8; 32], pub_user: &[u8; 32]) -> Option<VdfProof> {
+    let identity = user_identity(priv_user, pub_user).ok()?;
+    let tag = std::fs::read_to_string(cache.with_extension("id")).ok()?;
+    if tag.trim() != hex::encode(identity) {
+        return None;
+    }
+    decode_proof(&std::fs::read(cache).ok()?)
+}
+
 /// Preuve VDF de l'identité User, en cache ou calculée puis enregistrée.
 pub async fn ensure_user_proof(
     cache: &Path,
@@ -40,16 +52,8 @@ pub async fn ensure_user_proof(
     pub_user: &[u8; 32],
 ) -> Result<VdfProof, String> {
     let identity = user_identity(priv_user, pub_user).map_err(|e| e.to_string())?;
-    // Preuve en cache valable pour cette identité seulement (une rotation
-    // d'identité en exige une nouvelle). Sans étiquette, l'identité de la
-    // preuve est inconnue : recalculée.
-    let tag = cache.with_extension("id");
-    let same = std::fs::read_to_string(&tag).is_ok_and(|t| t.trim() == hex::encode(identity));
-    if same {
-        if let Some(p) = std::fs::read(cache).ok().and_then(|b| decode_proof(&b)) {
-            let _ = std::fs::write(&tag, hex::encode(identity));
-            return Ok(p);
-        }
+    if let Some(p) = cached_user_proof(cache, priv_user, pub_user) {
+        return Ok(p);
     }
     let proof = tokio::task::spawn_blocking(move || generate_identity_proof(&identity))
         .await
@@ -58,7 +62,7 @@ pub async fn ensure_user_proof(
     let tmp = cache.with_extension("tmp");
     std::fs::write(&tmp, encode_proof(&proof)).map_err(|e| e.to_string())?;
     std::fs::rename(&tmp, cache).map_err(|e| e.to_string())?;
-    let _ = std::fs::write(&tag, hex::encode(identity));
+    let _ = std::fs::write(cache.with_extension("id"), hex::encode(identity));
     Ok(proof)
 }
 

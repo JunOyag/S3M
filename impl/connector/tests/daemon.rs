@@ -295,6 +295,29 @@ async fn a_new_identity_explains_its_setup_steps() {
     assert_eq!(steps[0]["état"], "fait");
     assert_eq!(steps[1]["état"], "à faire");
     assert_eq!(steps[2]["état"], "en attente");
+    assert_eq!(st["nœud en ligne"], false, "ni preuve en cours, ni réponse : hors ligne");
+    // Preuve en cours de calcul : connexion en attente, Nœud pas « hors ligne ».
+    shared.proof_computing.store(true, std::sync::atomic::Ordering::SeqCst);
+    watch_once(&shared).await;
+    let wait = status(&shared);
+    let steps = &wait["mise en route"]["étapes"];
+    assert_eq!(steps[1]["état"], "en cours");
+    assert_eq!(steps[2]["état"], "en attente");
+    assert!(steps[2]["détail"].as_str().unwrap().contains("authentifier"), "{steps}");
+    assert!(wait["nœud en ligne"].is_null() && wait["connexion au nœud en attente"] == true);
+    assert_eq!(wait["nœud rattaché"]["état"], AWAITING_PROOF);
+    assert!(wait["nœud rattaché"]["indisponible depuis (s)"].is_null());
+    let shown = wait.to_string();
+    for wrong in ["Nœud est hors ligne", "Nœud hors ligne", "Nœud injoignable", "ne répond pas"] {
+        assert!(!shown.contains(wrong), "« {wrong} » affiché : {shown}");
+    }
+    assert_eq!(tray_view(&shared).state, TrayState::Starting);
+    {
+        let mut k = wait.clone();
+        s3m_protocol::i18n::keyify(&mut k);
+        assert_eq!(s3m_protocol::i18n::french_leftovers(&k), Vec::<String>::new());
+    }
+    shared.proof_computing.store(false, std::sync::atomic::Ordering::SeqCst);
     assert_eq!(st["résumé"][0]["libellé"], "Mise en route");
     assert_eq!(st["résumé"][0]["valeur"], "1 étape(s) sur 4");
     assert_eq!(st["pages"][0]["sections"][0], "mise en route");

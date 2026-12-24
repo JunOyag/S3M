@@ -28,7 +28,7 @@ use crate::exchange::{BlockClient, ExchangeError, GrantKeeper, NodeSession};
 use crate::fs::BlockHash;
 use crate::local_http::{self, ActionFn, Asset, StatusFn};
 use crate::mfa::Factor;
-use crate::publish::{ensure_user_proof, publish_if_changed, read_user_entry, UserEntryState};
+use crate::publish::{cached_user_proof, ensure_user_proof, publish_if_changed, read_user_entry, UserEntryState};
 use crate::write_back::{Scheduler, WriteBackConfig};
 use crate::write_queue::WriteQueue;
 use s3m_protocol::entries::{Attachment, UserPlain};
@@ -703,6 +703,9 @@ pub struct Health {
     /// Début de l'indisponibilité courante du Nœud.
     pub inactivity_detected_at: Option<u64>,
     pub last_error: Option<String>,
+    /// Le Nœud a répondu à la dernière sonde, mais refuse cette identité
+    /// (pas ou plus rattachée).
+    pub refused: bool,
     pub incidents: Vec<String>,
     /// Nœud hors ligne : partenaires en ligne `(en ligne, total)` ; `None`
     /// si l'annuaire est injoignable (hors réseau).
@@ -854,6 +857,10 @@ pub struct Shared {
     pub partner_watch: crate::partner_watch::Watch,
     pub user_entry: Mutex<UserEntryState>,
     pub attach: Mutex<AttachState>,
+    /// Un seul calcul de la preuve d'identité à la fois.
+    proof_lock: tokio::sync::Mutex<()>,
+    /// Preuve d'identité en cours de calcul.
+    pub proof_computing: std::sync::atomic::AtomicBool,
     /// Client DHT (si `dht_bootstrap`), pour relire l'entrée du Nœud.
     pub dht: std::sync::OnceLock<DhtClient>,
     /// Écriture d'urgence (`protocols.espace-secours`).
@@ -1069,7 +1076,10 @@ pub fn sync_since(sh: &Shared) -> Option<u64> {
 fn mark_running(sh: &Shared, v: &mut Value) {
     let sync = sync_since(sh).map(|at| (SYNCING, Some(at)));
     let cleanup = sh.cleanup.lock().unwrap().started_at.map(|at| (CLEANING, Some(at)));
-    let down = (sh.health.lock().unwrap().reachable == Some(false)).then_some((CLEANUP_NODE_DOWN, None));
+    let down = match shown_health(sh) {
+        (_, Some(why)) => Some((why, None)),
+        (h, _) => (h.reachable == Some(false)).then_some((CLEANUP_NODE_DOWN, None)),
+    };
     let Some(list) = v.get_mut("actions").and_then(|a| a.as_array_mut()) else { return };
     for a in list {
         let why = match a["nom"].as_str() {
@@ -1418,12 +1428,11 @@ pub(crate) fn human_bytes(n: u64) -> String {
 /// Étapes d'une identité nouvelle avant de pouvoir l'utiliser pleinement ;
 /// `None` une fois le Nœud joint et l'accès aux fichiers prêt.
 fn onboarding(sh: &Shared) -> Option<Value> {
-    let h = sh.health.lock().unwrap().clone();
+    let (h, blocked) = shown_health(sh);
     let a = sh.attach.lock().unwrap().clone();
     let ds = sh.drive_status.lock().unwrap().clone();
-    // Rattachement prouvé une fois pour toutes par l'autorisation de
-    // secours reçue du Nœud (un Nœud seulement hors ligne n'y revient pas).
-    let attached = h.reachable == Some(true) || sh.config.data_dir.join("grant.bin").exists();
+    let attached = attached(sh, &h);
+    let computing = sh.proof_computing.load(std::sync::atomic::Ordering::SeqCst);
     let access = sh.drive.is_some();
     if attached && (ds.mounted || !access) {
         return None;
@@ -1431,17 +1440,23 @@ fn onboarding(sh: &Shared) -> Option<Value> {
     let step = |n: u32, label: &str, state: &str, detail: String| {
         json!({ "étape": n, "description": label, "état": state, "détail": detail })
     };
-    let proof = if attached || sh.config.data_dir.join("vdf_proof.bin").exists() {
+    let proof = if attached {
         "fait"
-    } else if a.in_progress {
+    } else if computing {
         "en cours"
+    } else if sh.config.data_dir.join("vdf_proof.bin").exists() {
+        "fait"
     } else {
         "à faire"
     };
     let (attach, attach_detail) = if attached {
         ("fait", "Votre Nœud a vérifié la preuve et vous a attribué un espace.".to_string())
-    } else if let Some(e) = &a.last_error {
+    } else if computing {
+        ("en attente", "Votre preuve d'identité est en cours de calcul. Votre Nœud en a besoin pour vous authentifier : la connexion se fera toute seule ensuite.".to_string())
+    } else if let (false, Some(e)) = (a.in_progress, &a.last_error) {
         ("erreur", format!("Refusé : {e}. Nouvel essai automatique toutes les 10 minutes ; si le refus persiste, demandez à l'opérateur du Nœud d'accepter votre identité."))
+    } else if blocked == Some(ATTACH_REFUSED) {
+        ("erreur", ATTACH_REFUSED_HELP.to_string())
     } else if h.reachable == Some(false) {
         ("en attente", "Votre Nœud ne répond pas encore : nouvel essai automatique.".to_string())
     } else if proof == "fait" {
@@ -1460,7 +1475,7 @@ fn onboarding(sh: &Shared) -> Option<Value> {
     } else if let Some(e) = &ds.mount_error {
         ("erreur", e.clone())
     } else {
-        ("en attente", "Ouvert dès que le Nœud est joint.".to_string())
+        ("en attente", "Ouvert dès que votre Nœud vous a authentifié.".to_string())
     };
     Some(json!({
         "_note": "Une nouvelle identité doit d'abord prouver qu'elle n'est pas créée en masse, puis être acceptée par votre Nœud. Vos fichiers deviennent accessibles ensuite ; cette section disparaît alors.",
@@ -1476,6 +1491,13 @@ fn onboarding(sh: &Shared) -> Option<Value> {
         ],
     }))
 }
+
+/// Connexion au Nœud suspendue à la preuve d'identité.
+pub const AWAITING_PROOF: &str = "En attente de votre preuve d'identité";
+
+/// Le Nœud répond, mais n'accepte pas cette identité.
+pub const ATTACH_REFUSED: &str = "Rattachement refusé par votre Nœud";
+const ATTACH_REFUSED_HELP: &str = "Votre Nœud répond mais refuse votre rattachement : demandez à son opérateur d'accepter votre identité.";
 
 /// Message d'état du Nœud hors ligne : partenaires en ligne (lecture de
 /// secours possible) ou hors réseau (seul le stockage local reste).
@@ -1498,6 +1520,8 @@ fn connector_summary(v: &Value) -> Value {
     let (node, node_state) = match p("/nœud rattaché/joignable") {
         Value::Bool(true) => ("en ligne", "ok"),
         Value::Bool(false) => ("hors ligne", "probleme"),
+        _ if p("/connexion au nœud en attente") == json!(true) => ("connexion en attente", "neutre"),
+        _ if p("/rattachement refusé") == json!(true) => ("rattachement refusé", "probleme"),
         _ => ("connexion en cours…", "neutre"),
     };
     let offline = p("/nœud rattaché/état");
@@ -2157,12 +2181,14 @@ fn channel_action(sh: &Shared, name: &str, v: &Value) -> Result<Value, String> {
 
 fn status_base(sh: &Shared) -> Value {
     let now = (sh.clock)();
-    let h = sh.health.lock().unwrap().clone();
+    let (h, blocked) = shown_health(sh);
     let names = sh.names.lock().unwrap().clone();
     json!({
         "titre": "Connecteur S3m",
         // En-tête : `null` tant que le Nœud n'a pas été sondé.
         "nœud en ligne": h.reachable,
+        "connexion au nœud en attente": blocked == Some(AWAITING_PROOF),
+        "rattachement refusé": blocked == Some(ATTACH_REFUSED),
         // Réseau du Connecteur (`network.reseaux#executables`).
         "Réseau": s3m_protocol::network::current().name(),
         "nœud rattaché": {
@@ -2172,7 +2198,7 @@ fn status_base(sh: &Shared) -> Value {
             "adresse configurée": sh.config.node.addr,
             "adresse utilisée": sh.session.node_addr().to_string(),
             "joignable": h.reachable,
-            "état": offline_message(&h),
+            "état": blocked.map_or_else(|| offline_message(&h), |why| json!(why)),
             "dernier contact": h.last_contact,
             "indisponible depuis (s)": h.inactivity_detected_at.map(|t| now.saturating_sub(t)),
             "lectures de secours (blocs reconstruits)": sh.rescue.served.load(std::sync::atomic::Ordering::Relaxed),
@@ -2278,7 +2304,7 @@ fn emergency_status(sh: &Shared, now: u64) -> Value {
         return json!("désactivée");
     }
     let e = sh.emergency.lock().unwrap().clone();
-    let h = sh.health.lock().unwrap().clone();
+    let (h, _) = shown_health(sh);
     let (pending, deposited) = match &sh.drive {
         Some(d) => {
             let d = d.lock().unwrap();
@@ -2494,8 +2520,7 @@ fn spawn_user_entry(sh: Arc<Shared>, priv_user: [u8; 32], pub_node: [u8; 32], sa
                 }
             }
         }
-        let cache = sh.config.data_dir.join("vdf_proof.bin");
-        let proof = match ensure_user_proof(&cache, &priv_user, &sh.pub_user).await {
+        let proof = match user_proof(&sh).await {
             Ok(p) => p,
             Err(e) => {
                 sh.user_entry.lock().unwrap().proof_error = Some(e);
@@ -2800,7 +2825,7 @@ pub fn health_status(sh: &Shared) -> Value {
     use std::sync::atomic::Ordering::Relaxed;
     let now = (sh.clock)();
     let view = tray_view(sh);
-    let h = sh.health.lock().unwrap().clone();
+    let (h, _) = shown_health(sh);
     let ds = sh.drive_status.lock().unwrap().clone();
     let a = sh.attach.lock().unwrap().clone();
     let (received, broken) = {
@@ -2969,7 +2994,7 @@ fn journal_rows(sh: &Shared) -> Value {
 /// Calcule la vue de l'état courant.
 pub fn tray_view(sh: &Shared) -> TrayView {
     use std::sync::atomic::Ordering::Relaxed;
-    let h = sh.health.lock().unwrap().clone();
+    let (h, blocked) = shown_health(sh);
     let ds = sh.drive_status.lock().unwrap().clone();
     let (pending, conflict) = match &sh.drive {
         Some(d) => {
@@ -2979,11 +3004,13 @@ pub fn tray_view(sh: &Shared) -> TrayView {
         None => (0, false),
     };
     let a = sh.attach.lock().unwrap().clone();
-    let (state, text) = if a.in_progress {
+    let (state, text) = if blocked == Some(AWAITING_PROOF) || a.in_progress {
         (
             TrayState::Starting,
-            "Rattachement au Nœud (preuve d'identité, 1 à 2 min au premier lancement)…".to_string(),
+            "Preuve d'identité en cours de calcul (1 à 2 min, une seule fois) : la connexion à votre Nœud se fera ensuite.".to_string(),
         )
+    } else if blocked == Some(ATTACH_REFUSED) {
+        (TrayState::Error, ATTACH_REFUSED_HELP.into())
     } else if h.reachable.is_none() {
         (TrayState::Starting, "Démarrage…".to_string())
     } else if h.rollback {
@@ -3852,7 +3879,7 @@ fn security_status(sh: &Shared, v: &mut Value) {
         }
         None => json!({
             "_contenu": {
-                "état": if enabled { "🔒 activé" } else if sec.is_some() { "non activé" } else { "inconnu (Nœud injoignable)" },
+                "état": if enabled { "🔒 activé" } else if sec.is_some() { "non activé" } else { shown_health(sh).1.unwrap_or("inconnu (Nœud injoignable)") },
                 "application d'authentification": if totp { "activée" } else { "non activée" },
                 "_note": if enabled {
                     "Changer d'identité, purger l'historique ou retirer le 2FA exige un code de votre application ou une clé de sécurité : une personne qui aurait volé votre phrase de récupération ne peut pas vous couper l'accès."
@@ -4372,7 +4399,8 @@ fn history_status(sh: &Shared) -> Value {
         .as_ref()
         .map_or(0, |d| d.lock().unwrap().held_hashes().len());
     let h = known_versions(sh);
-    let offline = node_down(sh);
+    let blocked = shown_health(sh).1;
+    let offline = blocked.is_some() || node_down(sh);
     let rows: Vec<Value> = h
         .as_ref()
         .map(|h| {
@@ -4407,12 +4435,13 @@ fn history_status(sh: &Shared) -> Value {
         "confirmer": "Purger définitivement toutes les versions passées ? Seule la version actuelle de vos fichiers restera." })];
     if offline {
         forms[0] = json!({ "nom": "purge_versions", "libellé": "Purger tout l'historique", "style": "danger", "champs": [],
-            "désactivé": "Votre Nœud est hors ligne : la purge a besoin de lui." });
+            "désactivé": blocked.unwrap_or("Votre Nœud est hors ligne : la purge a besoin de lui.") });
     }
     for f in purge_pending.into_iter().rev() {
         forms.insert(0, f);
     }
     let note = match (&h, offline) {
+        _ if blocked.is_some() => blocked.unwrap_or_default(),
         (None, true) => HISTORY_OFFLINE,
         (Some(_), true) => "Votre Nœud est hors ligne : voici les dernières versions connues de cet appareil. Parcourez-les depuis l'Explorateur (bouton « Versions ») ; les fichiers présents sur cet appareil ou chez les partenaires de votre Nœud restent restaurables, les autres le seront à son retour.",
         _ => "Les versions passées de vos fichiers sont comptées dans votre quota. Parcourez-les et restaurez-les depuis l'Explorateur (bouton « Versions », ou « Versions… » sur un fichier ou un dossier).",
@@ -4651,11 +4680,61 @@ fn attach_status(sh: &Shared) -> Value {
     })
 }
 
+/// Preuve d'identité, en cache ou calculée. Annuaire et rattachement la
+/// demandent chacun de leur côté : le second attend le calcul du premier.
+async fn user_proof(sh: &Shared) -> Result<s3m_core::vdf::VdfProof, String> {
+    use std::sync::atomic::Ordering::SeqCst;
+    struct Computing<'a>(&'a std::sync::atomic::AtomicBool);
+    impl Drop for Computing<'_> {
+        fn drop(&mut self) {
+            self.0.store(false, SeqCst);
+        }
+    }
+    let _one = sh.proof_lock.lock().await;
+    let cache = sh.config.data_dir.join("vdf_proof.bin");
+    if let Some(p) = cached_user_proof(&cache, &sh.priv_user, &sh.pub_user) {
+        return Ok(p);
+    }
+    sh.proof_computing.store(true, SeqCst);
+    let _computing = Computing(&sh.proof_computing);
+    ensure_user_proof(&cache, &sh.priv_user, &sh.pub_user).await
+}
+
+/// Déjà rattachée à son Nœud : prouvé une fois pour toutes par
+/// l'autorisation de secours reçue (un Nœud hors ligne n'y change rien).
+fn attached(sh: &Shared, h: &Health) -> bool {
+    h.reachable == Some(true) || sh.config.data_dir.join("grant.bin").exists()
+}
+
+/// Identité nouvelle dont la preuve se calcule ou se vérifie : le Nœud ne
+/// peut pas encore l'authentifier. Sa connexion est en attente ; il n'est pas
+/// hors ligne (`deploiement.packaging#organisation`).
+fn awaiting_proof(sh: &Shared, h: &Health) -> bool {
+    !attached(sh, h) && (sh.proof_computing.load(std::sync::atomic::Ordering::SeqCst) || sh.attach.lock().unwrap().in_progress)
+}
+
+/// Observations à afficher et, si le Nœud n'est pas en cause, ce qui empêche
+/// la connexion ([`AWAITING_PROOF`], [`ATTACH_REFUSED`]) : il n'est alors
+/// annoncé ni en ligne, ni hors ligne.
+pub(crate) fn shown_health(sh: &Shared) -> (Health, Option<&'static str>) {
+    let mut h = sh.health.lock().unwrap().clone();
+    let blocked = if awaiting_proof(sh, &h) {
+        Some(AWAITING_PROOF)
+    } else {
+        h.refused.then_some(ATTACH_REFUSED)
+    };
+    if blocked.is_some() {
+        h.reachable = None;
+        h.inactivity_detected_at = None;
+        h.last_error = None;
+    }
+    (h, blocked)
+}
+
 /// Rattachement automatique : preuve VDF (calculée une fois), signature
 /// liant l'identité VDF à `pub_user` et au Nœud, requête `Attach`.
 async fn auto_attach(sh: &Shared) -> Result<u64, String> {
-    let cache = sh.config.data_dir.join("vdf_proof.bin");
-    let proof = ensure_user_proof(&cache, &sh.priv_user, &sh.pub_user).await?;
+    let proof = user_proof(sh).await?;
     let sig_priv = s3m_core::keys::derive_sig_priv_user(&sh.priv_user, &sh.pub_user)
         .map_err(|e| e.to_string())?;
     let sig_pub = s3m_core::keys::derive_sig_pub_user(&sig_priv);
@@ -4927,12 +5006,18 @@ pub async fn watch_once(sh: &Shared) {
     {
         let mut h = sh.health.lock().unwrap();
         h.reachable = Some(ok);
+        h.refused = matches!(probe, Err(ExchangeError::Refused(Refusal::Unauthorized)));
         if ok {
             h.last_contact = Some(now);
             h.inactivity_detected_at = None;
             h.last_error = None;
         } else {
-            h.inactivity_detected_at.get_or_insert(now);
+            // Pas encore authentifiée : ce n'est pas une panne du Nœud.
+            if awaiting_proof(sh, &h) {
+                h.inactivity_detected_at = None;
+            } else {
+                h.inactivity_detected_at.get_or_insert(now);
+            }
             h.last_error = probe.err().map(|e| e.to_string());
         }
     }
@@ -5276,6 +5361,8 @@ pub async fn start(
         partner_watch: Default::default(),
         user_entry: Mutex::new(UserEntryState::default()),
         attach: Mutex::new(AttachState::default()),
+        proof_lock: Default::default(),
+        proof_computing: Default::default(),
         dht: std::sync::OnceLock::new(),
         emergency: Mutex::new(load_emergency(&config)),
         channel: Mutex::new(load_channel(&config)),
@@ -6618,7 +6705,7 @@ async fn deposit(
     use s3m_protocol::emergency::{Manifest, RootChange};
     let dht = sh.dht.get().cloned().ok_or("annuaire DHT indisponible")?;
     let cache = sh.config.data_dir.join("vdf_proof.bin");
-    let proof = ensure_user_proof(&cache, &sh.priv_user, &sh.pub_user).await?;
+    let proof = user_proof(sh).await?;
     let id = deposit_identity(sh, proof)?;
     let n = sh.config.n_secours.max(1);
     let mut cands = discover(&dht, &sh.pub_user, &sh.pub_node, n + 4).await;
@@ -7545,8 +7632,7 @@ fn fresh_start_prepare(config: &Config) -> Option<std::path::PathBuf> {
 
 /// Rattachement au nouveau Nœud (preuve VDF de l'identité, déjà calculée).
 async fn attach_new_node(sh: &Shared, new: &NodeSession, new_id: &[u8; 32], job: &mut crate::migration::Job) -> Result<(), String> {
-    let cache = sh.config.data_dir.join("vdf_proof.bin");
-    let proof = ensure_user_proof(&cache, &sh.priv_user, &sh.pub_user).await?;
+    let proof = user_proof(sh).await?;
     let sig_priv = s3m_core::keys::derive_sig_priv_user(&sh.priv_user, &sh.pub_user).map_err(|e| e.to_string())?;
     let sig_pub = s3m_core::keys::derive_sig_pub_user(&sig_priv);
     let signature = s3m_protocol::exchange::attach_signature(&sig_priv, &sh.pub_user, new_id);
