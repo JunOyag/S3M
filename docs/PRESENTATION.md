@@ -40,7 +40,7 @@ Une alternative décentralisée à AWS S3, pour ceux qui ont déjà un NAS, un V
    - [F. Threat model et limites](#annexe-f)
    - [G. Prochaines évolutions, conclusion et checklist de test](#annexe-g)
 
-> Les captures viennent d'un réseau de démonstration jetable : 17 Nœuds testnet sur un seul PC. Les phrases, clés et QR codes visibles n'ont aucune valeur.
+> Les captures viennent d'un réseau de démonstration jetable : 17 Nœuds testnet sur un seul PC. Les phrases, clés et QR codes visibles n'ont aucune valeur, les adresses locales sont fictives.
 
 ---
 
@@ -266,24 +266,47 @@ Votre compte, ce sont ces 24 mots. Pas d'e-mail, pas de mot de passe, pas de ser
 
 ---
 
+<!-- _class: court -->
+
 ### Choisir son propre Nœud
 
-![Recherche des Nœuds du réseau local et identifiants à transmettre](assets/connecteur-choix-noeud.png)
+![Trois Nœuds trouvés sur le réseau local : fermé, à configurer, choisi](assets/connecteur-choix-noeud.png)
 
-- **Même réseau local** : votre Nœud apparaît dans la liste, cliquez sur « Choisir ».
+- **Même réseau local** : votre Nœud apparaît dans la liste, cliquez sur « Choisir ». Une nouvelle recherche met les lignes à jour sans vider le tableau.
+- **« À configurer »** : un Nœud tout juste installé. Son code d'appairage ouvre son assistant.
 - **Ailleurs** : copiez « adresse du nœud » depuis l'accueil du Nœud.
 
 ---
 
+<!-- _class: court -->
+
 ### Lecteur, dossier synchronisé ou web
 
-![Formulaire de démarrage : adresse du Nœud, type d'accès, lettre](assets/connecteur-acces.png)
+![Formulaire de démarrage : dossier synchronisé refusé, car une autre identité l'utilise](assets/connecteur-acces.png)
 
 | Accès | Pour qui | À savoir |
 |---|---|---|
 | Dossier synchronisé | Habitués de OneDrive | Rien à installer, NTFS requis |
 | Périphérique (`P:`) | Adeptes du lecteur réseau | Demande WinFsp |
 | Web | Poste de passage | Fichiers dans le dashboard seulement |
+
+**Plusieurs identités sur le poste ?** Un dossier chacune. Un dossier déjà pris, ou imbriqué avec un autre, est refusé dès la saisie.
+
+---
+
+### La preuve d'identité : 1 à 2 minutes d'attente
+
+![Mise en route : preuve d'identité en cours, connexion au Nœud en attente](assets/connecteur-attente-preuve.png)
+
+Votre poste fait un calcul, une seule fois par identité : il décourage la création de comptes en masse. Le Nœud en a besoin pour vous authentifier. « En attente » ne veut donc pas dire « en panne » : la connexion se fait toute seule ensuite.
+
+---
+
+### Si le Nœud refuse
+
+![En-tête « Rattachement refusé par votre Nœud » et étape 3 en erreur](assets/connecteur-refus.png)
+
+Le Nœud répond, mais son rattachement automatique est fermé ou complet. Transmettez votre identifiant et votre sel à son opérateur. S3m réessaie toutes les 10 minutes.
 
 ---
 
@@ -1195,7 +1218,9 @@ Aucune rotation régulière n'est utile : tournez une clé sur **événement**, 
 | Icône orange | Nœud injoignable | Rien d'urgent ; vérifier le Nœud |
 | Icône rouge | Conflit, quota, accès aux fichiers | Ouvrir le tableau de bord, lire l'accueil |
 | Lecteur absent | WinFsp manquant, lettre prise | Installer WinFsp, changer de lettre |
-| Rattachement qui n'aboutit pas | Inscription fermée | Donner identifiant et sel à l'opérateur |
+| « Connexion en attente de votre preuve d'identité » | Calcul en cours | Attendre 1 à 2 min |
+| « Rattachement refusé par votre Nœud » | Inscription fermée ou complète | Donner identifiant et sel à l'opérateur |
+| Dossier « déjà utilisé » | Autre identité S3m, ou autre service de synchronisation | Choisir un autre dossier dans Accès aux fichiers |
 | Synchronisation bloquée | Modification massive | Accepter ou refuser, après vérification |
 | Quota dépassé | Historique, petits fichiers | Nettoyer les blocs, purger, demander plus |
 
@@ -1295,6 +1320,8 @@ L'en-tête versionné permet de changer d'algorithme sans rendre illisibles les 
 
 <a id="evolutions"></a>
 
+<!-- _class: dense -->
+
 ### G.1 Arrivé récemment
 
 | Nouveauté | Ce qu'elle apporte |
@@ -1303,10 +1330,14 @@ L'en-tête versionné permet de changer d'algorithme sans rendre illisibles les 
 | **[Monitoring](#annexe-a)** | La machine du Nœud sur 24 h, avec des seuils d'alerte. |
 | **[Clés de sécurité](#cles-securite)** | Clé USB FIDO2, Windows Hello ou Touch ID, en plus du code ou à sa place. |
 | **Code 2FA du Nœud indépendant des 24 mots** | Tiré au hasard, jamais publié : voler la phrase ne donne plus le code. Nouveau QR code à scanner après une restauration. |
+| **États de connexion plus clairs** | Preuve en cours, refus et panne du Nœud ne se confondent plus. |
+| **Dossier synchronisé vérifié** | Un dossier déjà pris par une autre identité est refusé avant de démarrer. |
 
 **Après la mise à jour** : les tableaux de bord sont passés de `127.0.0.1` à `localhost`. Rouvrez-les une fois depuis S3m ou l'URL des logs, puis refaites vos favoris. Régénérez la 2FA du Nœud si un bandeau le demande.
 
 Règles détaillées : [configuration](07-deploiement/configuration-noeud.md), [monitoring](07-deploiement/monitoring.md), [MFA](05-securite/mfa.md).
+
+---
 
 ### G.1 Encore à venir
 
