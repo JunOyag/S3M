@@ -1016,6 +1016,8 @@ function valueNode(v, k) {
 // Identifiants, clés, sels, empreintes… : difficiles à recopier à la main.
 const COPY_KEY = /^(identifiant|clé|sel|empreinte|racine|peer_id|node_id|user_id|hash|adresse du nœud|mon identifiant|nœud de remplacement|clé publique|clé d'annonce)/i;
 function copyable(k, v) {
+  // Phrase envoyée sous forme de clé (`⟦…⟧`, ex. « 0 sur 8 ») : rien à copier.
+  if (typeof v === "string" && v.includes("⟦")) return false;
   if (typeof v !== "string" || v.length < 12 || v.includes("…") || /\s/.test(v.trim())) return false;
   return COPY_KEY.test(k || "") || /^[0-9a-f]{32,}$/i.test(v) || /^12D3Koo/.test(v) || /^(S3MS1:|s3m:\/\/)/.test(v);
 }
