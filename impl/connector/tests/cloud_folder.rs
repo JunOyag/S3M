@@ -300,3 +300,22 @@ fn a_folder_deleted_elsewhere_leaves_the_disk_and_comes_back_when_undone() {
     let _ = s3m_connector::cloud_folder::unregister(&root);
     let _ = std::fs::remove_dir_all(&base);
 }
+
+/// Dossier déjà connecté par une autre identité : le refus de Windows
+/// (0x8007017A) est expliqué, pas recopié.
+#[test]
+fn a_folder_already_connected_is_explained() {
+    let base = std::env::temp_dir().join(format!("p2p-cloud-busy-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    let root = base.join("S3m");
+    let open = |ws: &str| {
+        let d = Drive::open(Arc::new(MemNode::default()), [9; 32], base.join(ws), Arc::new(|| 1_000)).unwrap();
+        s3m_connector::cloud_folder::start(&root, Arc::new(Mutex::new(d)), Arc::new(|_, _| {}))
+    };
+    let stop = open("un").unwrap();
+    let e = open("deux").err().expect("second accès refusé");
+    assert!(e.starts_with("ce dossier est déjà utilisé par une autre identité"), "{e}");
+    stop();
+    let _ = s3m_connector::cloud_folder::unregister(&root);
+    let _ = std::fs::remove_dir_all(&base);
+}

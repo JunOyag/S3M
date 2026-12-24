@@ -625,6 +625,8 @@ pub fn status(sh: &Shared) -> Value {
         // `depuis` : date du lancement et temps écoulé, tenus à jour par la page.
         f["désactivé"] = json!(RUNNING);
         f["depuis"] = json!(at);
+    } else if let Some(why) = crate::daemon::shown_health(sh).1 {
+        f["désactivé"] = json!(why);
     } else if sh.health.lock().unwrap().reachable == Some(false) {
         f["désactivé"] = json!(NODE_DOWN);
     }

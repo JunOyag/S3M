@@ -2969,7 +2969,9 @@ function showLive(up) {
     parts.push(up ? part("● S3m actif", "online") : part("● S3m arrêté — nouvelle tentative…", "offline"));
     if (up && "nœud en ligne" in st) {
       const n = st["nœud en ligne"];
-      parts.push(n === true ? part("● Nœud en ligne", "online") : n === false ? part("● Nœud hors ligne", "offline") : part("● Nœud : vérification…"));
+      if (st["connexion au nœud en attente"]) parts.push(part("● Connexion au Nœud en attente de votre preuve d'identité"));
+      else if (st["rattachement refusé"]) parts.push(part("● Rattachement refusé par votre Nœud", "offline"));
+      else parts.push(n === true ? part("● Nœud en ligne", "online") : n === false ? part("● Nœud hors ligne", "offline") : part("● Nœud : vérification…"));
     }
   }
   live.className = "";

@@ -1157,7 +1157,14 @@ pub fn start_with(
             CF_CONNECT_FLAG_REQUIRE_FULL_FILE_PATH,
         )
     }
-    .map_err(|e| format!("connexion du dossier synchronisé : {e}"))?;
+    .map_err(|e| {
+        // ERROR_CLOUD_FILE_… 0x17A : racine déjà connectée par un autre programme.
+        if e.code().0 as u32 == 0x8007_017A {
+            "ce dossier est déjà utilisé par une autre identité de S3m ou par un autre service de synchronisation : choisissez-en un autre dans « Accès aux fichiers »".to_string()
+        } else {
+            format!("connexion du dossier synchronisé : {e}")
+        }
+    })?;
 
     // La racine n'est pas un fantôme : ses entrées sont fournies ici, puis
     // celles des dossiers ouverts lors d'un lancement précédent.

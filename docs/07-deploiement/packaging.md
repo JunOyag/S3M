@@ -251,6 +251,15 @@ preuve d'identité (VDF, 1 à 2 min une seule fois), rattachement au Nœud,
 accès aux fichiers, protection continue — chaque étape avec son état et son
 explication.
 
+**Preuve en cours de calcul** (ajout du 2026-12-24) : le Nœud a besoin de cette
+preuve pour authentifier l'identité ; il ne peut pas lui répondre avant.
+L'étape « Rattachement à votre Nœud » est donc « en attente », avec cette
+explication. L'en-tête, l'icône et les autres écrans annoncent une connexion en
+attente, jamais un Nœud hors ligne ou injoignable. Cette attente ne compte pas
+comme une indisponibilité du Nœud : ni notification, ni écriture d'urgence.
+La preuve n'est calculée qu'une fois, même si l'annuaire et le rattachement la
+demandent en même temps.
+
 Les tailles s'affichent en unités lisibles, les instants en date locale ;
 chaque tableau se trie par colonne, se pagine au-delà de 25 lignes et
 s'exporte en CSV ; une action peut exiger une fenêtre de confirmation
@@ -641,6 +650,11 @@ identités Utilisateur, chacune comme un Connecteur complet et indépendant.
   `%USERPROFILE%\S3m` pour l'identité d'origine, `%USERPROFILE%\S3m <n>`
   pour les autres (Windows refuse un dossier synchronisé dans un autre) ;
   ou l'[accès web](#acces-web), qui n'occupe ni l'un ni l'autre.
+  Un dossier déjà pris par une autre identité du poste, même démontée, ou
+  imbriqué avec le sien, est refusé dès la saisie (assistant et tableau de
+  bord), en nommant ce dossier. Un changement d'accès redémarre l'identité
+  seule : son serveur local ferme les pages ouvertes, qui se rebranchent
+  sur la nouvelle instance et affichent l'accès enregistré (2026-12-24).
 - **Une icône** : sa couleur suit l'identité dans le pire état ; le menu a
   un sous-menu par identité, nommé `pseudo · empreinte` (ouvrir les
   fichiers, le tableau de bord — un par identité, sur son propre port —,
@@ -1110,7 +1124,10 @@ regroupé).
   - Connecteur : « ● S3m actif » ou « ● S3m arrêté » (le moteur de cet
     ordinateur, joint par la page), puis « ● Nœud en ligne » ou « ● Nœud
     hors ligne » (le Nœud hôte, sondé toutes les 15 s). S3m arrêté, l'état
-    du Nœud est inconnu : il n'est pas affiché ;
+    du Nœud est inconnu : il n'est pas affiché. Preuve d'identité en cours de
+    calcul : « ● Connexion au Nœud en attente de votre preuve d'identité »,
+    sans couleur. Nœud qui répond mais refuse l'identité : « ● Rattachement
+    refusé par votre Nœud », en rouge, jamais « hors ligne » ;
   - Nœud : « ● Nœud en ligne » ou « ● Nœud hors ligne ».
 - **Explorateur** : recliquer sur la seule ligne sélectionnée la
   désélectionne. Les icônes d'action n'apparaissent qu'au survol.
