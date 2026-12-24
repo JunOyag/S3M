@@ -19,7 +19,7 @@ machine de votre choix (le **Nœud**), puis dispersés chez des Nœuds partenair
 
 ## Limites à connaître
 
-- **Projet jeune** (version 0.1.0) : gardez une autre copie de vos données.
+- **Projet jeune** (version 0.1.0-beta.1) : gardez une autre copie de vos données.
 - **Démarrage lent** : il faut 12 partenaires, et leur confiance se gagne en semaines.
 - **Aucune récupération** si vous perdez la phrase et tous vos appareils.
 - **Métadonnées visibles** : votre Nœud voit volumes, horaires et adresse IP ; l'adresse des Nœuds est
