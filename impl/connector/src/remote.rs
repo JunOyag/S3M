@@ -1,5 +1,5 @@
 //! Dashboard d'un Nœud administré à distance — id `deploiement.appairage-admin`
-//! § Canal. Servi sur `127.0.0.1` par le Connecteur (règles de l'API locale),
+//! § Canal. Servi sur `localhost` par le Connecteur (règles de l'API locale),
 //! il relaie `status` et `action` par une session du canal d'administration.
 
 use std::sync::{Arc, Mutex};
@@ -130,7 +130,12 @@ pub async fn serve_remote(session: RemoteSession) -> Result<String, String> {
         let session = session.clone();
         Arc::new(move |name, body| {
             // Appel depuis un fil bloquant (local_http) : attente de la réponse.
-            tokio::runtime::Handle::current().block_on(session.action(name, body))
+            tokio::runtime::Handle::current().block_on(async {
+                match name {
+                    "mfa_challenge" => session.key_challenge(&body).await,
+                    _ => session.action(name, body).await,
+                }
+            })
         })
     };
     let map_fn: StatusFn = {

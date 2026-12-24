@@ -6,16 +6,17 @@
 //! `POST /api/action/<nom>` (JSON), `GET /api/ws` (état poussé toutes les
 //! 5 s après le jeton du premier message).
 
+use std::future::IntoFuture;
 use std::sync::Arc;
 use std::time::Duration;
 
 use axum::extract::ws::{Message, WebSocketUpgrade};
 use axum::extract::{Path, State};
 use axum::http::{header, HeaderMap, StatusCode};
-use axum::response::{IntoResponse, Response};
+use axum::response::{IntoResponse, Redirect, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
-use s3m_protocol::local_api::{ApiRejection, LocalApiGuard};
+use s3m_protocol::local_api::{bind_loopback, ApiRejection, LocalApiGuard};
 use serde_json::Value;
 
 /// État courant, sérialisé pour le dashboard.
@@ -58,6 +59,10 @@ fn check(st: &AppState, h: &HeaderMap) -> Result<(), Response> {
 pub const DEFAULT_LANG_JS: &str = "window.S3M_DEFAULT_LANG = \"en\";\n";
 
 async fn asset(State(st): State<AppState>, h: HeaderMap, path: Option<Path<String>>) -> Response {
+    let want = path.map(|p| p.0).unwrap_or_default();
+    if let Some(to) = st.guard.moved(hdr(&h, header::HOST), &want) {
+        return ([(header::CACHE_CONTROL, "no-store")], Redirect::temporary(&to)).into_response();
+    }
     // Les fichiers statiques ne portent aucun secret : seuls Origin/Host
     // sont contrôlés (le jeton arrive par le fragment d'URL).
     if let Err(e) = st
@@ -66,7 +71,7 @@ async fn asset(State(st): State<AppState>, h: HeaderMap, path: Option<Path<Strin
     {
         return reject(e);
     }
-    let want = path.map(|p| p.0).unwrap_or_else(|| "index.html".into());
+    let want = if want.is_empty() { "index.html".into() } else { want };
     // Langue par défaut du tableau de bord du Nœud, faute de choix dans le
     // navigateur : l'anglais (`deploiement.packaging#langue-tableau-de-bord`).
     if want == "lang.js" {
@@ -86,7 +91,7 @@ async fn asset(State(st): State<AppState>, h: HeaderMap, path: Option<Path<Strin
                 (header::CACHE_CONTROL, "no-store"),
                 (
                     header::CONTENT_SECURITY_POLICY,
-                    "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; connect-src 'self' ws://127.0.0.1:*",
+                    "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; connect-src 'self' ws://localhost:*",
                 ),
                 (header::REFERRER_POLICY, "no-referrer"),
             ],
@@ -158,10 +163,10 @@ async fn ws(State(st): State<AppState>, h: HeaderMap, upgrade: WebSocketUpgrade)
 /// que l'adresse reste la même d'un démarrage à l'autre (favoris). Le
 /// port configuré l'emporte ; à défaut, le port conservé, ou un port libre
 /// s'il est pris.
-async fn bind_kept(
+fn bind_kept(
     port: u16,
     keep: Option<&std::path::Path>,
-) -> std::io::Result<(tokio::net::TcpListener, [u8; 32])> {
+) -> std::io::Result<(Vec<tokio::net::TcpListener>, [u8; 32])> {
     let file = keep.map(|d| d.join("dashboard.json"));
     let saved: Option<Value> = file
         .as_ref()
@@ -173,11 +178,18 @@ async fn bind_kept(
         .and_then(|p| u16::try_from(p).ok())
         .unwrap_or(0);
     let want = if port != 0 { port } else { saved_port };
-    let listener = match tokio::net::TcpListener::bind(("127.0.0.1", want)).await {
-        Ok(l) => l,
-        Err(_) if port == 0 && want != 0 => tokio::net::TcpListener::bind(("127.0.0.1", 0)).await?,
-        Err(e) => return Err(e),
+    let bound = match bind_loopback(want) {
+        Err(_) if port == 0 && want != 0 => bind_loopback(0)?,
+        r => r?,
     };
+    let bound_port = bound[0].local_addr()?.port();
+    let listeners = bound
+        .into_iter()
+        .map(|l| {
+            l.set_nonblocking(true)?;
+            tokio::net::TcpListener::from_std(l)
+        })
+        .collect::<std::io::Result<Vec<_>>>()?;
     let kept: Option<[u8; 32]> = saved
         .as_ref()
         .and_then(|v| v.get("token")?.as_str().map(str::to_owned))
@@ -191,15 +203,15 @@ async fn bind_kept(
         }
     };
     if let Some(f) = &file {
-        let v = serde_json::json!({ "port": listener.local_addr()?.port(), "token": hex::encode(token) });
+        let v = serde_json::json!({ "port": bound_port, "token": hex::encode(token) });
         let tmp = f.with_extension("json.tmp");
         std::fs::write(&tmp, serde_json::to_vec_pretty(&v).expect("sérialisable"))?;
         std::fs::rename(&tmp, f)?;
     }
-    Ok((listener, token))
+    Ok((listeners, token))
 }
 
-/// Lie `127.0.0.1:<port>` (0 : port libre), tire un jeton de 256 bits
+/// Lie `localhost:<port>` (0 : port libre), tire un jeton de 256 bits
 /// (conservé dans `keep` s'il est donné) et sert le dashboard. Rend l'URL
 /// d'ouverture (jeton dans le fragment).
 pub async fn serve(
@@ -210,8 +222,8 @@ pub async fn serve(
     assets: &'static [Asset],
     keep: Option<&std::path::Path>,
 ) -> std::io::Result<String> {
-    let (listener, token) = bind_kept(port, keep).await?;
-    let guard = LocalApiGuard::new(token, listener.local_addr()?).map_err(std::io::Error::other)?;
+    let (listeners, token) = bind_kept(port, keep)?;
+    let guard = LocalApiGuard::new(token, listeners[0].local_addr()?).map_err(std::io::Error::other)?;
     let url = guard.dashboard_url();
     let st = AppState {
         guard,
@@ -229,7 +241,7 @@ pub async fn serve(
         .route("/:file", get(asset))
         .with_state(st);
     tokio::spawn(async move {
-        let _ = axum::serve(listener, app).await;
+        futures::future::join_all(listeners.into_iter().map(|l| axum::serve(l, app.clone()).into_future())).await;
     });
     Ok(url)
 }
@@ -239,6 +251,7 @@ pub async fn serve(
 /// (`deploiement.appairage-admin` § Identité temporaire).
 pub struct Switch {
     inner: std::sync::RwLock<(StatusFn, ActionFn, Option<StatusFn>)>,
+    port: std::sync::atomic::AtomicU16,
 }
 
 impl Switch {
@@ -249,7 +262,13 @@ impl Switch {
                 Arc::new(|_, _| Err("démarrage en cours".into())),
                 None,
             )),
+            port: Default::default(),
         })
+    }
+
+    /// Port servi ; 0 tant que [`Self::serve`] n'a pas été appelé.
+    pub fn port(&self) -> u16 {
+        self.port.load(std::sync::atomic::Ordering::Relaxed)
     }
 
     pub fn set(&self, status: StatusFn, action: ActionFn, map: Option<StatusFn>) {
@@ -280,22 +299,17 @@ impl Switch {
         })
     }
 
-    /// Sert le dashboard sur `127.0.0.1:<port>` ; rend l'URL d'ouverture.
+    /// Sert le dashboard sur `localhost:<port>` ; rend l'URL d'ouverture.
     pub async fn serve(
         self: &Arc<Self>,
         port: u16,
         assets: &'static [Asset],
         keep: Option<&std::path::Path>,
     ) -> std::io::Result<String> {
-        serve(
-            port,
-            self.status_fn(),
-            self.action_fn(),
-            Some(self.map_fn()),
-            assets,
-            keep,
-        )
-        .await
+        let url = serve(port, self.status_fn(), self.action_fn(), Some(self.map_fn()), assets, keep).await?;
+        let bound = url.split('#').next().and_then(|u| u.trim_end_matches('/').rsplit(':').next()?.parse().ok());
+        self.port.store(bound.unwrap_or(0), std::sync::atomic::Ordering::Relaxed);
+        Ok(url)
     }
 }
 

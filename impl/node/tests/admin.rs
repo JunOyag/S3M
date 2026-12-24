@@ -122,6 +122,7 @@ fn pairing_opens_a_session_only_with_the_right_code_and_limits_attempts() {
         client,
         AdminRequest::Login {
             totp: "000000".into(),
+            assertion: None,
         },
         later,
         0,
@@ -147,7 +148,7 @@ fn totp_login_refuses_replay_and_local_only_actions_and_follows_the_serial() {
     let secret = Arc::new(std::sync::Mutex::new([3u8; 20]));
     let s2 = secret.clone();
     let f: SecretFn = Arc::new(move || Some(*s2.lock().unwrap()));
-    let mut auth = Auth::new(Mode::Node { secret: f, unlock: None }, node);
+    let mut auth = Auth::new(Mode::Node { secret: f, keys: None, unlock: None }, node);
     let (st, act) = fns();
     let (now, unix) = (Instant::now(), 1_800_000_000u64);
     let code = format!("{:06}", hotp(&[3u8; 20], unix / TOTP_STEP, 6));
@@ -165,7 +166,7 @@ fn totp_login_refuses_replay_and_local_only_actions_and_follows_the_serial() {
     );
     let AdminResponse::Session { token, mac: None } = auth.handle(
         client,
-        AdminRequest::Login { totp: code.clone() },
+        AdminRequest::Login { totp: code.clone(), assertion: None },
         now,
         unix,
         &st,
@@ -176,7 +177,7 @@ fn totp_login_refuses_replay_and_local_only_actions_and_follows_the_serial() {
     // Même pas réutilisé : refusé.
     let r = auth.handle(
         client,
-        AdminRequest::Login { totp: code },
+        AdminRequest::Login { totp: code, assertion: None },
         now,
         unix,
         &st,
@@ -237,7 +238,7 @@ fn a_locked_node_only_accepts_its_passphrase_with_limited_tries() {
     let (now, unix) = (Instant::now(), 1_800_000_000u64);
     let mut h = |req| auth.handle(client, req, now, unix, &st, &act);
     assert!(matches!(h(AdminRequest::Hello {}), AdminResponse::Hello { ref mode, unlock: None, .. } if mode == "locked"));
-    assert!(matches!(h(AdminRequest::Login { totp: "123456".into() }), AdminResponse::Error(_)));
+    assert!(matches!(h(AdminRequest::Login { totp: "123456".into(), assertion: None }), AdminResponse::Error(_)));
     assert!(matches!(h(AdminRequest::Unlock { passphrase: "bonne phrase".into() }), AdminResponse::Result(_)));
     for _ in 0..5 {
         assert!(matches!(h(AdminRequest::Unlock { passphrase: "x".into() }), AdminResponse::Error(_)));
@@ -245,7 +246,7 @@ fn a_locked_node_only_accepts_its_passphrase_with_limited_tries() {
     let r = h(AdminRequest::Unlock { passphrase: "bonne phrase".into() });
     assert!(matches!(r, AdminResponse::Error(ref e) if e.contains("trop d'essais")), "{r:?}");
     let f: SecretFn = Arc::new(|| Some([1; 20]));
-    let mut open = Auth::new(Mode::Node { secret: f, unlock: Some("12D3Koo".into()) }, node);
+    let mut open = Auth::new(Mode::Node { secret: f, keys: None, unlock: Some("12D3Koo".into()) }, node);
     let r = open.handle(client, AdminRequest::Hello {}, now, unix, &st, &act);
     assert!(matches!(r, AdminResponse::Hello { unlock: Some(ref u), .. } if u == "12D3Koo"));
     let r = open.handle(client, AdminRequest::Unlock { passphrase: "bonne phrase".into() }, now, unix, &st, &act);
@@ -258,12 +259,12 @@ fn a_locked_node_only_accepts_its_passphrase_with_limited_tries() {
 fn the_schedule_is_refused_remotely() {
     let (node, client) = (PeerId::random(), PeerId::random());
     let f: SecretFn = Arc::new(|| Some([3u8; 20]));
-    let mut auth = Auth::new(Mode::Node { secret: f, unlock: None }, node);
+    let mut auth = Auth::new(Mode::Node { secret: f, keys: None, unlock: None }, node);
     let st: StatusFn = Arc::new(|| json!({ "pages": [{ "id": "alertes" }, { "id": "planification" }, { "id": "journal" }] }));
     let (_, act) = fns();
     let (now, unix) = (Instant::now(), 1_800_000_000u64);
     let totp = format!("{:06}", hotp(&[3u8; 20], unix / TOTP_STEP, 6));
-    let AdminResponse::Session { token, .. } = auth.handle(client, AdminRequest::Login { totp }, now, unix, &st, &act) else {
+    let AdminResponse::Session { token, .. } = auth.handle(client, AdminRequest::Login { totp, assertion: None }, now, unix, &st, &act) else {
         panic!("session attendue")
     };
     let AdminResponse::Error(e) = auth.handle(client, call(&token, "action", Some("planification")), now, unix, &st, &act) else {
@@ -284,7 +285,7 @@ fn the_schedule_is_refused_remotely() {
 fn a_remote_restart_requires_a_fresh_code() {
     let (node, client) = (PeerId::random(), PeerId::random());
     let f: SecretFn = Arc::new(|| Some([3u8; 20]));
-    let mut auth = Auth::new(Mode::Node { secret: f, unlock: None }, node);
+    let mut auth = Auth::new(Mode::Node { secret: f, keys: None, unlock: None }, node);
     let st: StatusFn = Arc::new(|| json!({ "actions": [{ "nom": "restart_node", "champs": [] }, { "nom": "autre", "champs": [] }] }));
     let done = Arc::new(std::sync::Mutex::new(Vec::new()));
     let d2 = done.clone();
@@ -294,7 +295,7 @@ fn a_remote_restart_requires_a_fresh_code() {
     });
     let (now, unix) = (Instant::now(), 1_800_000_000u64);
     let code = |at: u64| format!("{:06}", hotp(&[3u8; 20], at / TOTP_STEP, 6));
-    let AdminResponse::Session { token, .. } = auth.handle(client, AdminRequest::Login { totp: code(unix) }, now, unix, &st, &act) else {
+    let AdminResponse::Session { token, .. } = auth.handle(client, AdminRequest::Login { totp: code(unix), assertion: None }, now, unix, &st, &act) else {
         panic!("session attendue")
     };
     let AdminResponse::Result(v) = auth.handle(client, call(&token, "status", None), now, unix, &st, &act) else {

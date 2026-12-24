@@ -169,7 +169,7 @@ async fn a_past_version_is_browsed_restored_then_purged() {
         let again = purge_versions(&sh, &json!({ "avant": "0" })).unwrap_err();
         assert!(again.contains("déjà programmée"), "{again}");
         assert_eq!(svc.lock().unwrap().run_due_ops(1_000_000 + s3m_node::user2fa::DEFER_S), 1);
-        let ops = rt.block_on(sh.session.list_pending()).unwrap().1;
+        let ops = rt.block_on(sh.session.list_pending()).unwrap().ops;
         purge_tick(&sh, &ops);
         let r = act("explorer_versions", json!({ "chemin": "/a.txt" })).unwrap();
         assert!(r["versions"].as_array().unwrap().is_empty());

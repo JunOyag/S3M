@@ -40,7 +40,7 @@ def run(w, case):
                 check(code < 500, f"corps {body[:12]!r} → {code}")
             for p in ("/../../etc/passwd", "/..%2f..%2fetc%2fpasswd", "/inexistant"):
                 a = box.ex("curl", "-s", "--path-as-is", "-w", "\n%{http_code}",
-                           f"http://127.0.0.1:{box.port}{p}").stdout.decode(errors="replace")
+                           f"http://localhost:{box.port}{p}").stdout.decode(errors="replace")
                 check("root:" not in a, f"{p} → {a.splitlines()[-1]}, rien lu hors du tableau de bord")
             check(box.status(), "service toujours vivant")
 

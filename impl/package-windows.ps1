@@ -58,10 +58,11 @@ Copy-Item (Join-Path $here 'target\release\s3m-connector.exe') $dist
 Copy-Item (Join-Path $here 'target\release\S3m.exe') $dist
 
 # DLL MPIR de la version de chiavdf effectivement compilee.
-$meta = cargo metadata --format-version 1 --manifest-path (Join-Path $here 'connector\Cargo.toml') --features vdf | ConvertFrom-Json
-$chia = $meta.packages | Where-Object { $_.name -eq 'chiavdf' } | Select-Object -First 1
-if (-not $chia) { throw 'chiavdf introuvable dans les dependances' }
-$mpir = Join-Path (Split-Path -Parent $chia.manifest_path) 'mpir_gc_x64'
+# Lue sans ConvertFrom-Json : PowerShell 5.1 refuse les cles qui ne different
+# que par la casse (features USB et usb d'une dependance).
+$meta = (cargo metadata --format-version 1 --manifest-path (Join-Path $here 'connector\Cargo.toml') --features vdf) -join ''
+if ($meta -notmatch '"manifest_path":"([^"]*[\\/]chiavdf-[^"\\/]*)[\\/]+Cargo\.toml"') { throw 'chiavdf introuvable dans les dependances' }
+$mpir = Join-Path ($Matches[1] -replace '\\\\', '\') 'mpir_gc_x64'
 Copy-Item (Join-Path $mpir '*.dll') $dist
 
 Write-Host ""

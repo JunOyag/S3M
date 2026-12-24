@@ -155,6 +155,10 @@ et faire apparaître les améliorations importantes ou critiques à cadrer.
 | ADM-02 | P1 | Mise à jour d'un Nœud sur 30 avec une version plus récente | Compatibilité des messages (champs ajoutés ignorés par les anciens) | 🟡 |
 | ADM-03 | P1 | Alerte disque, maintenance, messages : l'opérateur absent du tableau de bord les reçoit-il ? | Notification hors tableau de bord (courriel, barre des tâches) | ✅ `alerts::*` (fenêtre, webhook, courriel ; 2026-11-25, `5c44c89`) · ❌ réel |
 | ADM-04 | P2 | Montée en charge : 100 Utilisateurs, 1 To par Nœud | Temps de cycle, mémoire, taille de l'annuaire consignés | ❌ |
+| ADM-05 | P0 | Clé de sécurité à la place du code (Nœud, compte Utilisateur, administration à distance) : enregistrement, action critique, retrait, clé copiée, réponse rejouée ou d'une autre page | Action immédiate avec la bonne clé, refus sinon, 72 h ou 7 jours sans facteur | ✅ `webauthn::*`, `operator_keys::*`, `security_keys::*`, `exchange::*` · essai dans Chrome avec un authentificateur virtuel (2026-12-24) · ❌ réel (clé USB, Windows Hello, Touch ID ; Safari, Firefox) |
+| ADM-06 | P0 | Copie du dossier de données d'un Nœud sans sa phrase | Aucun secret lisible (SMTP, webhook, MFA) | ✅ `secrets::*` |
+| ADM-07 | P1 | Nœud réinstallé avec ses seuls 24 mots | Réglages publiés retrouvés, 2FA à scanner de nouveau | ✅ `secrets::a_new_installation_gets_the_published_settings_back` · ❌ réel |
+| ADM-08 | P1 | Processeur, mémoire ou disque au-delà du seuil | Une seule alerte, par les canaux réglés | ✅ `monitoring::*`, `daemon::alert_limits_apply_at_once_and_reach_the_alerts` · ❌ réel (température, conteneur Linux) |
 
 ---
 

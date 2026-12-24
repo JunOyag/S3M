@@ -138,7 +138,7 @@ docker run -d --name p2p-node --restart unless-stopped \
 docker logs p2p-node
 ```
 
-- Le dashboard n'écoute que `127.0.0.1` du serveur. À distance : `ssh -L 8765:127.0.0.1:8765 mon-nas`, puis ouvrez l'URL des logs.
+- Le dashboard n'écoute que sur le serveur lui-même. À distance : `ssh -L 8765:localhost:8765 mon-nas`, puis ouvrez l'URL des logs (`http://localhost:8765/…`).
 - **Docker Desktop** (Windows, macOS) : `--network host` ne relie pas le conteneur au poste. Prenez le binaire.
 - Pour essayer sans risque : ajoutez `--net testnet /data/node.json` après le nom de l'image.
 
@@ -177,7 +177,7 @@ Cette phrase reconstruit le Nœud entier. Pas de photo, pas de gestionnaire de n
 
 ![QR code de double authentification du Nœud](assets/noeud-2fa.png)
 
-Scannez-le avec Aegis, 2FAS ou équivalent. Il servira à l'administration à distance et aux actions critiques. L'activation se confirme ensuite sur l'accueil, avec un code à 6 chiffres.
+Scannez-le avec Aegis, 2FAS ou équivalent. Il servira à l'administration à distance et aux actions critiques. L'activation se confirme ensuite sur l'accueil, avec un code à 6 chiffres. Une [clé de sécurité](#cles-securite) peut remplacer ce code.
 
 ---
 
@@ -308,7 +308,7 @@ Copiez, glissez, enregistrez comme d'habitude : le chiffrement se fait avant l'e
 
 ![Explorateur web du Connecteur avec import et historique des versions](assets/connecteur-explorateur.png)
 
-Import, partage, versions passées. La page est servie par votre poste sur `127.0.0.1` : elle n'est pas accessible depuis un autre appareil.
+Import, partage, versions passées. La page est servie par votre poste sur `localhost` : elle n'est pas accessible depuis un autre appareil.
 
 ---
 
@@ -334,7 +334,7 @@ La couleur suit l'état de l'identité la plus mal en point. L'orange n'est pas 
 
 ![Activation de la 2FA : QR code et codes de secours](assets/connecteur-2fa.png)
 
-Mon compte > Sécurité renforcée. Notez les 10 codes de secours. **Second appareil** : lancez S3m, « Reprendre cette identité », saisissez les 24 mots ; le premier appareil est prévenu.
+Mon compte > Sécurité renforcée. Notez les 10 codes de secours. Vous préférez une clé USB ou Windows Hello ? Voir les [clés de sécurité](#cles-securite). **Second appareil** : lancez S3m, « Reprendre cette identité », saisissez les 24 mots ; le premier appareil est prévenu.
 
 ---
 
@@ -381,6 +381,7 @@ Chaque ligne en rouge dit quoi faire. Ici « Réseau » est rouge, car la démo 
 | Option | Défaut | Effet, et quand y toucher |
 |---|---|---|
 | Activer la 2FA | non activée | 4 mots de la phrase, QR code pendant 2 min, puis un code à 6 chiffres. À faire le premier jour. |
+| Ajouter une clé de sécurité | aucune | Clé USB FIDO2, Windows Hello ou Touch ID, en plus du code ou à sa place : voir [D.1](#cles-securite). |
 | Régénérer / désactiver la 2FA | après activation | Téléphone perdu : régénérez. Avec un code, immédiat ; sans code, 72 h. |
 | Nom du Nœud | vide | Publié en clair dans l'annuaire, 64 octets au plus. N'y mettez ni votre nom ni votre adresse. |
 | Redémarrer le Nœud | action | Applique les réglages en attente (ports, écoute). |
@@ -665,7 +666,7 @@ Lecture seule. Surveillez **Identité peut-être dupliquée** : jamais deux Nœu
 
 | Option | Défaut | Effet, et quand y toucher |
 |---|---|---|
-| Administration à distance | oui | Ouvre le dashboard depuis votre Connecteur, avec un code 2FA. Non : accès local ou SSH. |
+| Administration à distance | oui | Ouvre le dashboard depuis votre Connecteur, avec un code 2FA ou une clé de sécurité. Non : accès local ou SSH. |
 | Adresse d'écoute | 0.0.0.0:4003 | N'ouvrez ce port sur la box que si vous administrez depuis l'extérieur. |
 
 ---
@@ -694,7 +695,7 @@ Trois canaux cumulables. Un tableau de bord que personne ne regarde ne prévient
 |---|---|---|
 | Fenêtre sur cette machine | oui | Windows seulement. Inutile sur un serveur sans écran. |
 | Webhook | vide | POST JSON `{node, alert, detail}`, toujours en anglais. À relier à une passerelle de notification. |
-| Serveur, utilisateur, mot de passe SMTP | vide | Le mot de passe est **en clair** dans `node.json` : créez un mot de passe d'application dédié. Chiffrement [prévu](#evolutions). |
+| Serveur, utilisateur, mot de passe SMTP | vide | Chiffrés sur le disque et dans l'annuaire, mais lisibles par qui détient les 24 mots du Nœud : créez un mot de passe d'application dédié. |
 | Destinataires | vide | Séparés par des virgules. |
 | Envoyer une alerte d'essai | action | À lancer après chaque changement. Un échec est écrit au journal. |
 
@@ -710,7 +711,23 @@ Lecture seule. Répond à « pourquoi ce traitement n'est-il pas encore passé ?
 
 ---
 
-### A.15 Journal
+### A.15 Monitoring
+
+![Écran Monitoring : processeur, mémoire, disques et réseau sur 24 heures](assets/noeud-monitoring.png)
+
+La machine sur 24 h, par tranches de 1 h à 5 s : processeur, température (°C ou °F), mémoire, disques, réseau. Glissez sur un graphique pour zoomer. *Historique simulé pour la capture.*
+
+---
+
+### A.15 Monitoring : être prévenu
+
+![Seuils d'alerte du processeur, de la mémoire et des disques](assets/noeud-monitoring-seuils.png)
+
+Un seuil dépassé assez longtemps déclenche une alerte, par les canaux de l'[écran Alertes](#annexe-a). **Cas d'usage** : un disque qui se remplit prévient avant de bloquer les écritures.
+
+---
+
+### A.16 Journal
 
 ![Journal filtrable et exportable](assets/noeud-expert-journal.png)
 
@@ -722,7 +739,7 @@ Les lignes `Slow request` viennent de la démo : 17 Nœuds se disputent le même
 
 ---
 
-### A.16 Diagnostic
+### A.17 Diagnostic
 
 ![Fichier de configuration, redémarrage en attente, migration](assets/noeud-expert-diagnostic.png)
 
@@ -848,7 +865,7 @@ L'espace se compte en blocs de 64 Kio : 1 000 fichiers de 2 Kio occupent 62,5 Mi
 | Fragments par contrôle | 8 | Plus haut : fraude vue plus tôt, plus de trafic. |
 | Délai de dispersion toléré | 1 jour | Au-delà, un bloc non dispersé devient un constat. |
 | Lancer l'audit maintenant | action | Après une panne, ou avant de confier des données importantes. |
-| Administrer mon Nœud à distance | - | Code 2FA, adresse d'administration, phrase de passe si le Nœud est verrouillé. |
+| Administrer mon Nœud à distance | - | Code 2FA ou clé de sécurité, adresse d'administration, phrase de passe si le Nœud est verrouillé. |
 
 **Cas d'usage** : votre Nœud est chez un ami. Lancez l'audit une fois par mois et lisez les constats.
 
@@ -916,7 +933,8 @@ Le bouton rouge est le dernier recours en cas de vol de la phrase : voir [D.2](#
 |---|---|---|
 | Pseudo | vide | Étiquette lisible ; seule l'empreinte prouve l'identité. |
 | Renommer cet appareil | nom du poste | Visible de vos seuls appareils. |
-| Activer / retirer la 2FA | non activée | Retrait sans code : 7 jours d'attente. |
+| Activer / retirer la 2FA | non activée | Retrait sans code ni clé : 7 jours d'attente. |
+| Clés de sécurité | aucune | 8 au plus. Deux sont conseillées, l'une gardée en lieu sûr. |
 | Renouveler la clé d'attachement | action | Après une migration annulée. Refusé tant qu'un dépôt d'urgence existe. |
 | Changer d'identité | 2FA ou 72 h | Phrase volée : nouveaux 24 mots, l'ancienne identité est révoquée. |
 
@@ -1041,16 +1059,37 @@ Lancez S3m, « Reprendre cette identité », 24 mots **de l'utilisateur**. L'ann
 
 Sans elle, 24 mots volés suffisent pour vous **évincer** de votre compte.
 
-| Action | Avec un code | Sans code, ou 2FA inactive |
+| Action | Avec un code ou une clé | Sans l'un ni l'autre, ou 2FA inactive |
 |---|---|---|
 | Changer d'identité, purger l'historique | Immédiat | 72 h, annulable |
 | Retirer la 2FA (utilisateur) | Immédiat | 7 jours |
 | Volumes, clé d'annonce, alerte (Nœud) | Immédiat | 72 h, annulable |
 | Administrer le Nœud à distance | Possible | **Impossible** |
 
-5 codes faux : blocage de 15 min. Clés de sécurité (YubiKey, Windows Hello, Touch ID) : [prévues](#evolutions).
+5 codes faux : blocage de 15 min. Une clé de sécurité passe quand même, et lève le blocage.
 
 **Ce qu'elle ne fait pas** : elle ne chiffre rien. Un voleur de phrase peut toujours **lire** vos fichiers. Côté utilisateur, elle est contrôlée par votre Nœud seulement : un Nœud malveillant peut l'ignorer.
+
+---
+
+<a id="cles-securite"></a>
+
+### D.1 Clés de sécurité : le code en moins
+
+![Clés de sécurité du Nœud : clé enregistrée et ajout d'une autre](assets/noeud-cles-securite.png)
+
+- **Lesquelles** : clé USB FIDO2, Windows Hello, Touch ID. Un **seul** facteur suffit : clé ou code.
+- **Enregistrer** : 4 mots de la phrase pour la première, puis un facteur déjà en place pour les suivantes.
+- **Clé intégrée** : elle ne sert que sur son ordinateur. Pour les autres postes, prenez une clé USB.
+- **Contre l'hameçonnage** : un site qui imite S3m n'obtient rien, la clé ne répond qu'à `localhost`.
+
+---
+
+### D.1 Clés de sécurité : côté utilisateur
+
+![Section Clés de sécurité du compte utilisateur, dans le Connecteur](assets/connecteur-cles-securite.png)
+
+La première clé donne 10 codes de secours : notez-les. Si tout est perdu, le retrait attend 7 jours et reste annulable. Un Nœud qui n'est pas à jour n'accepte que le code.
 
 ---
 
@@ -1060,7 +1099,7 @@ Sans elle, 24 mots volés suffisent pour vous **évincer** de votre compte.
 
 ![Section Identité compromise du Connecteur](assets/connecteur-rotation.png)
 
-1. Depuis un poste sain : Mon compte > **Changer d'identité**, avec un code 2FA.
+1. Depuis un poste sain : Mon compte > **Changer d'identité**, avec un code 2FA ou une clé de sécurité.
 2. Notez les 24 **nouveaux** mots. Le Nœud transfère le compte et révoque l'ancienne identité.
 3. Vos autres appareils reçoivent la nouvelle identité, sous 30 jours.
 4. Rechiffrez les dossiers sensibles depuis l'explorateur (« Rechiffrer »).
@@ -1110,6 +1149,7 @@ L'alerte est aussi copiée dans l'annuaire : elle arrive même si l'ancien Nœud
 | Clé d'attachement | Migration annulée | Le Nœud pressenti perd l'accès au catalogue |
 | Clé d'annonce | Phrase d'annonce perdue | Chaque utilisateur doit accepter |
 | 2FA | Téléphone perdu | Nouveau QR code, puis réactivation |
+| Clé de sécurité | Clé perdue ou volée | Retirez-la avec une autre clé ou un code |
 | Identité du Nœud | Machine compromise | Nouveau Nœud, migration des utilisateurs |
 
 Aucune rotation régulière n'est utile : tournez une clé sur **événement**, pas par calendrier.
@@ -1171,7 +1211,7 @@ docker exec p2p-node ls /data       # configuration et données
 - **Dans l'interface** : Système > Journal, puis « Exporter en CSV ».
 - **Sous Windows** : les journaux de S3m sont dans le dossier `logs`, sous `%APPDATA%\S3m\<réseau>`.
 - **Avant de publier une trace**, retirez l'URL du dashboard (elle contient le jeton), les adresses IP et les identifiants.
-- **Ne transmettez jamais** `node.json` tel quel : il peut contenir le mot de passe SMTP.
+- **Ne transmettez jamais** le dossier de données : il contient des secrets chiffrés, et parfois la phrase du Nœud.
 
 ---
 
@@ -1188,7 +1228,7 @@ docker exec p2p-node ls /data       # configuration et données
 | Opérateur du Nœud | Volumes, horaires, IP | Pas les contenus ; audit de dispersion |
 | Observateur de l'annuaire | Nœuds, adresses, fiches signées | Rien : c'est public par conception |
 | Attaquant Sybil | Quelques places | Preuve VDF, confiance lente, limite par sous-réseau |
-| Page web malveillante | Rien | API locale en `127.0.0.1`, jeton, contrôle d'`Origin` |
+| Page web malveillante | Rien | API locale sur `localhost`, jeton, contrôle d'`Origin` |
 | **Malware sur votre PC** | **Tout ce que vous ouvrez** | Rien dans S3M |
 
 ---
@@ -1255,19 +1295,22 @@ L'en-tête versionné permet de changer d'algorithme sans rendre illisibles les 
 
 <a id="evolutions"></a>
 
-### G.1 Spécifié, pas encore disponible
+### G.1 Arrivé récemment
 
-| Évolution | Ce qu'elle apportera |
+| Nouveauté | Ce qu'elle apporte |
 |---|---|
-| **Secrets du Nœud chiffrés** | Alertes (SMTP, webhook) et secrets MFA chiffrés sur le disque. Configuration sauvegardée, chiffrée, dans l'annuaire et retrouvée avec les 24 mots. |
-| **Écran Monitoring** (Nœud, mode expert) | Processeur, température, mémoire, disques et réseau sur 24 h, par tranches de 1 h à 5 s, avec zoom. |
-| **Seuils d'alerte** | Processeur, mémoire ou disque trop chargés : prévenu par les canaux déjà réglés. |
-| **Clés de sécurité** (Nœud et Connecteur) | La 2FA devient un MFA : clé USB FIDO2, Windows Hello ou Touch ID, en plus du code ou à sa place. Un seul facteur suffit. |
-| **Code 2FA du Nœud indépendant des 24 mots** | Secret tiré au hasard, jamais publié : voler la phrase ne donnera plus le code. Nouveau QR code à scanner après une restauration. |
+| **Secrets du Nœud chiffrés** | Alertes (SMTP, webhook) et secrets de la 2FA chiffrés sur le disque. Configuration sauvegardée, chiffrée, dans l'annuaire et retrouvée avec les 24 mots. |
+| **[Monitoring](#annexe-a)** | La machine du Nœud sur 24 h, avec des seuils d'alerte. |
+| **[Clés de sécurité](#cles-securite)** | Clé USB FIDO2, Windows Hello ou Touch ID, en plus du code ou à sa place. |
+| **Code 2FA du Nœud indépendant des 24 mots** | Tiré au hasard, jamais publié : voler la phrase ne donne plus le code. Nouveau QR code à scanner après une restauration. |
 
-**À savoir** : la configuration publiée contiendra le mot de passe SMTP, lisible par qui détient les 24 mots du Nœud. Utilisez un mot de passe dédié aux alertes. Les tableaux de bord passeront de `127.0.0.1` à `localhost` : favoris à refaire.
+**Après la mise à jour** : les tableaux de bord sont passés de `127.0.0.1` à `localhost`. Rouvrez-les une fois depuis S3m ou l'URL des logs, puis refaites vos favoris. Régénérez la 2FA du Nœud si un bandeau le demande.
 
 Règles détaillées : [configuration](07-deploiement/configuration-noeud.md), [monitoring](07-deploiement/monitoring.md), [MFA](05-securite/mfa.md).
+
+### G.1 Encore à venir
+
+La cryptographie **post-quantique** est spécifiée, pas développée. Le format des blocs porte déjà un numéro de version pour l'accueillir.
 
 ---
 

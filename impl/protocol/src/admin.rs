@@ -36,8 +36,18 @@ pub enum AdminRequest {
     PakeConfirm {
         mac: String,
     },
+    /// Code TOTP, ou réponse d'une clé de sécurité (`securite.mfa#noeud`).
     Login {
+        #[serde(default, skip_serializing_if = "String::is_empty")]
         totp: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        assertion: Option<crate::mfa::Assertion>,
+    },
+    /// Défi pour une clé de sécurité ; `binding` : empreinte des paramètres
+    /// (hexadécimal).
+    MfaChallenge {
+        op: String,
+        binding: String,
     },
     /// Déverrouille un Nœud démarré verrouillé (mode `locked`).
     Unlock {
@@ -72,6 +82,12 @@ pub enum AdminResponse {
         token: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         mac: Option<String>,
+    },
+    MfaChallenge {
+        nonce: String,
+        expires_at: u64,
+        /// Clés enregistrées ; vide : aucune.
+        credentials: Vec<String>,
     },
     Result(Value),
     Error(String),

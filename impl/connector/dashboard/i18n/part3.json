@@ -45,7 +45,7 @@
 ["label.mount_point", "Point de montage", "Mount point", "마운트 지점"],
 ["label.migration_pointer", "Pointeur de migration", "Migration pointer", "이전 포인터"],
 ["label.known_migration_pointers", "Pointeurs de migration connus", "Known migration pointers", "알려진 이전 포인터"],
-["label.local_dashboard_port_127_0_0_1", "Port local du tableau de bord (127.0.0.1 uniquement).", "Local dashboard port (127.0.0.1 only).", "대시보드 로컬 포트(127.0.0.1 전용)."],
+["label.local_dashboard_port", "Port local du tableau de bord (cet ordinateur uniquement).", "Local dashboard port (this computer only).", "대시보드 로컬 포트(이 컴퓨터 전용)."],
 ["label.for", "Pour", "For", "대상"],
 ["label.for_the_dashboard_map", "Pour la carte du tableau de bord.", "For the dashboard map.", "대시보드 지도용."],
 ["label.identity_proof_computed", "Preuve d'identité calculée", "Identity proof computed", "신원 증명 계산됨"],

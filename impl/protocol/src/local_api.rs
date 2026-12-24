@@ -2,21 +2,23 @@
 //! partie commune Nœud/Connecteur (Phase 6). Réf. spec :
 //! docs/07-deploiement/packaging.md § API locale.
 //!
-//! - Liaison sur `127.0.0.1` uniquement.
+//! - Liaison sur les adresses de bouclage `127.0.0.1` et `::1` uniquement ;
+//!   adresse `http://localhost:<port>` (WebAuthn refuse les adresses IP).
 //! - Jeton de 256 bits propre au démarrage, en-tête `Authorization: Bearer`,
 //!   comparaison à temps constant ; jamais dans l'URL de requête.
 //! - Remise au dashboard par **fragment d'URL** (`#…`).
 //! - `Origin` présent ⇒ égal à l'origine du dashboard ; `Host` égal à
-//!   l'adresse liée (rebond DNS).
+//!   `localhost:<port>` (rebond DNS).
 //! - WebSocket : `Origin`/`Host` vérifiés à la poignée de main, jeton dans le
 //!   premier message.
 
-use std::net::SocketAddr;
+use std::io::{Error, ErrorKind};
+use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr, TcpListener};
 
 /// Refus d'une requête de l'API locale.
 #[derive(Debug, PartialEq, Eq, thiserror::Error)]
 pub enum ApiRejection {
-    #[error("adresse de liaison autre que 127.0.0.1")]
+    #[error("adresse de liaison autre que 127.0.0.1 ou ::1")]
     NotLoopback,
     #[error("jeton absent ou invalide")]
     BadToken,
@@ -44,26 +46,35 @@ pub struct LocalApiGuard {
 
 impl LocalApiGuard {
     /// `token` : 32 octets aléatoires tirés à chaque démarrage ; `bound` :
-    /// adresse effectivement liée (doit être `127.0.0.1`).
+    /// adresse effectivement liée (`127.0.0.1` ou `::1`).
     pub fn new(token: [u8; 32], bound: SocketAddr) -> Result<Self, ApiRejection> {
-        match bound {
-            SocketAddr::V4(a) if a.ip().octets() == [127, 0, 0, 1] => Ok(Self {
-                token_hex: hex(&token),
-                port: a.port(),
-            }),
-            _ => Err(ApiRejection::NotLoopback),
+        if bound.ip() != Ipv4Addr::LOCALHOST && bound.ip() != Ipv6Addr::LOCALHOST {
+            return Err(ApiRejection::NotLoopback);
         }
+        Ok(Self { token_hex: hex(&token), port: bound.port() })
+    }
+
+    /// Port du dashboard.
+    pub fn port(&self) -> u16 {
+        self.port
     }
 
     /// Origine du dashboard servi par le binaire.
     pub fn origin(&self) -> String {
-        format!("http://127.0.0.1:{}", self.port)
+        format!("http://localhost:{}", self.port)
     }
 
     /// URL d'ouverture du navigateur : jeton dans le fragment (jamais envoyé
     /// au serveur, ni journalisé, ni transmis dans `Referer`).
     pub fn dashboard_url(&self) -> String {
         format!("{}/#token={}", self.origin(), self.token_hex)
+    }
+
+    /// Page demandée sous l'ancienne adresse `127.0.0.1:<port>` : celle où
+    /// la rediriger. Le navigateur y reporte le fragment.
+    pub fn moved(&self, host: Option<&str>, path: &str) -> Option<String> {
+        (host == Some(&format!("127.0.0.1:{}", self.port)[..]))
+            .then(|| format!("{}/{}", self.origin(), path.trim_start_matches('/')))
     }
 
     fn check_origin_host(
@@ -74,7 +85,7 @@ impl LocalApiGuard {
         if origin.is_some_and(|o| o != self.origin()) {
             return Err(ApiRejection::BadOrigin);
         }
-        if host != Some(&format!("127.0.0.1:{}", self.port)[..]) {
+        if host != Some(&format!("localhost:{}", self.port)[..]) {
             return Err(ApiRejection::BadHost);
         }
         Ok(())
@@ -114,4 +125,23 @@ impl LocalApiGuard {
             Err(ApiRejection::BadToken)
         }
     }
+}
+
+/// Lie `127.0.0.1` et `::1` sur le même port (0 : port libre) : `localhost`
+/// peut désigner l'une ou l'autre. Port pris sur l'une des deux : pris.
+/// Machine sans IPv6 : `127.0.0.1` seule.
+pub fn bind_loopback(port: u16) -> std::io::Result<Vec<TcpListener>> {
+    let has_v6 = TcpListener::bind((Ipv6Addr::LOCALHOST, 0)).is_ok();
+    let mut last = Error::from(ErrorKind::AddrInUse);
+    for _ in 0..if port == 0 { 32 } else { 1 } {
+        let v4 = TcpListener::bind((Ipv4Addr::LOCALHOST, port))?;
+        if !has_v6 {
+            return Ok(vec![v4]);
+        }
+        match TcpListener::bind((Ipv6Addr::LOCALHOST, v4.local_addr()?.port())) {
+            Ok(v6) => return Ok(vec![v4, v6]),
+            Err(e) => last = e,
+        }
+    }
+    Err(last)
 }

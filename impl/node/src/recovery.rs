@@ -526,7 +526,8 @@ pub async fn resume_mfa(
 
 /// MFA d'un Utilisateur du snapshot.
 fn twofa_of(u: &s3m_protocol::snapshot::SnapUser) -> Option<crate::user2fa::TwoFa> {
-    (!u.twofa_secret.is_empty()).then(|| crate::user2fa::TwoFa {
+    (!u.twofa_secret.is_empty() || !u.security_keys.is_empty()).then(|| crate::user2fa::TwoFa {
+        keys: u.security_keys.clone(),
         secret: hex::encode(&u.twofa_secret),
         recovery: u.twofa_recovery.chunks(32).map(hex::encode).collect(),
         last_step: u.twofa_last_step,

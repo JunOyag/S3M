@@ -74,7 +74,7 @@ async fn http(port: u16, req: String) -> String {
 }
 
 fn get(port: u16, path: &str, extra: &str) -> String {
-    format!("GET {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n{extra}Connection: close\r\n\r\n")
+    format!("GET {path} HTTP/1.1\r\nHost: localhost:{port}\r\n{extra}Connection: close\r\n\r\n")
 }
 
 /// Réglages sur place (`deploiement.packaging#organisation`) : chaque
@@ -180,6 +180,15 @@ async fn node_starts_serves_a_guarded_dashboard_and_persists_its_state() {
         "GET /api/status HTTP/1.1\r\nHost: evil.example:{port}\r\n{auth}Connection: close\r\n\r\n"
     );
     assert!(http(port, rebound).await.starts_with("HTTP/1.1 403"));
+    // Ancienne adresse : pages redirigées, API muette.
+    let old = |path: &str| format!("GET {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n{auth}Connection: close\r\n\r\n");
+    let moved = http(port, old("/")).await;
+    assert!(moved.starts_with("HTTP/1.1 307") && moved.contains(&format!("http://localhost:{port}/")), "{moved}");
+    assert!(http(port, old("/api/status")).await.starts_with("HTTP/1.1 403"));
+    // Machine avec IPv6 : même port sur `::1`.
+    if tokio::net::TcpListener::bind("[::1]:0").await.is_ok() {
+        assert!(tokio::net::TcpStream::connect(("::1", port)).await.is_ok());
+    }
 
     // Action du dashboard : rattachement d'un utilisateur.
     let body = format!(
@@ -188,7 +197,7 @@ async fn node_starts_serves_a_guarded_dashboard_and_persists_its_state() {
         "22".repeat(16)
     );
     let post = format!(
-        "POST /api/action/attach_user HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n{auth}Content-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        "POST /api/action/attach_user HTTP/1.1\r\nHost: localhost:{port}\r\n{auth}Content-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
         body.len()
     );
     assert!(http(port, post).await.starts_with("HTTP/1.1 200"));

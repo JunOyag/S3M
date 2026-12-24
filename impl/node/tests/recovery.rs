@@ -105,7 +105,7 @@ async fn node_restored_from_seed_alone_recovers_users_partners_and_every_block()
         },
     );
     // 2FA et opération différée : repris à la restauration.
-    let twofa = s3m_node::user2fa::TwoFa { secret: hex::encode([3u8; 20]), recovery: vec![hex::encode([4u8; 32])], last_step: 9, ..Default::default() };
+    let twofa = s3m_node::user2fa::TwoFa { secret: hex::encode([3u8; 20]), recovery: vec![hex::encode([4u8; 32])], last_step: 9, keys: vec![s3m_protocol::mfa::SecurityKey { credential_id: vec![1; 16], public_key: vec![2; 77], sign_count: 3, name: "Coffre".into(), added_at: 4 }], ..Default::default() };
     service.twofa.insert(pk(&USER), twofa.clone());
     let pending = s3m_node::user2fa::Pending { id: 42, kind: s3m_node::user2fa::PendingKind::Purge { before: 5 }, created_at: 1, due_at: 2 };
     service.pending_ops.insert(pk(&USER), vec![pending.clone()]);

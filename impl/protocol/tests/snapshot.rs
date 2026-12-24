@@ -21,6 +21,11 @@ fn desc(users: usize) -> SnapshotDesc {
                 twofa_last_step: i as u64,
                 previous_salt: if i == 1 { vec![4; 16] } else { Vec::new() },
                 salt_rotated_at: if i == 1 { 77 } else { 0 },
+                security_keys: if i == 1 {
+                    vec![s3m_protocol::mfa::SecurityKey { credential_id: vec![1; 16], public_key: vec![2; 77], sign_count: 3, name: "YubiKey".into(), added_at: 4 }]
+                } else {
+                    Vec::new()
+                },
                 pending: if i == 2 {
                     vec![SnapPending { id: 7, kind: 0, new_user_id: vec![8; 32], new_salt: vec![9; 16], before: 0, created_at: 1, due_at: 2 }]
                 } else {

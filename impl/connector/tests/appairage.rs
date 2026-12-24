@@ -100,7 +100,7 @@ async fn a_configured_node_is_administered_with_the_totp_code_only() {
         key,
         "/ip4/127.0.0.1/tcp/0",
         false,
-        Mode::Node { secret, unlock: None },
+        Mode::Node { secret, keys: None, unlock: None },
         st,
         act,
         Some(Arc::new(|| json!({ "points": [{ "kind": "partenaire" }] }))),
@@ -137,7 +137,7 @@ async fn a_configured_node_is_administered_with_the_totp_code_only() {
     );
     // Le dashboard distant relaie statut et actions.
     let url = s3m_connector::remote::serve_remote(session).await.unwrap();
-    assert!(url.starts_with("http://127.0.0.1:"));
+    assert!(url.starts_with("http://localhost:"));
     server.stop().await;
 }
 
@@ -153,7 +153,7 @@ async fn the_remote_dashboard_keeps_the_world_map() {
         key,
         "/ip4/127.0.0.1/tcp/0",
         false,
-        Mode::Node { secret, unlock: None },
+        Mode::Node { secret, keys: None, unlock: None },
         st,
         act,
         Some(map),
@@ -174,7 +174,7 @@ async fn the_remote_dashboard_keeps_the_world_map() {
     let url = s3m_connector::remote::serve_remote(session).await.unwrap();
     // Statut servi par le dashboard distant : la carte y figure.
     let port: u16 = url
-        .trim_start_matches("http://127.0.0.1:")
+        .trim_start_matches("http://localhost:")
         .split('/')
         .next()
         .unwrap()
@@ -185,7 +185,7 @@ async fn the_remote_dashboard_keeps_the_world_map() {
         use std::io::{Read, Write};
         let mut s = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
         for path in ["/api/status", "/api/map"] {
-            write!(s, "GET {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nAuthorization: Bearer {token}\r\nConnection: {}\r\n\r\n",
+            write!(s, "GET {path} HTTP/1.1\r\nHost: localhost:{port}\r\nAuthorization: Bearer {token}\r\nConnection: {}\r\n\r\n",
                 if path == "/api/map" { "close" } else { "keep-alive" }).unwrap();
         }
         let mut out = String::new();
