@@ -10,7 +10,8 @@ use serde_json::{json, Value};
 use crate::admin_client::RemoteSession;
 use crate::local_http::{self, ActionFn, Asset, StatusFn};
 
-// La carte du monde est celle du dashboard du Nœud (mêmes fichiers).
+// Les écrans en cadre (carte, flux, monitoring, planification) sont ceux du
+// dashboard du Nœud (mêmes fichiers).
 /// Fichiers de la page : `index.html` charge `app.js` et `i18n.js` (traduction).
 pub const ASSETS: &[Asset] = &[
     (
@@ -27,6 +28,16 @@ pub const ASSETS: &[Asset] = &[
         "monitoring.js",
         "text/javascript; charset=utf-8",
         include_bytes!("../../node/dashboard/monitoring.js"),
+    ),
+    (
+        "planification.html",
+        "text/html; charset=utf-8",
+        include_bytes!("../../node/dashboard/planification.html"),
+    ),
+    (
+        "planification.js",
+        "text/javascript; charset=utf-8",
+        include_bytes!("../../node/dashboard/planification.js"),
     ),
     (
         "flux.html",

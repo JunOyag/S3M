@@ -736,7 +736,7 @@ Trois canaux cumulables. Un tableau de bord que personne ne regarde ne prévient
 
 ![Tour des traitements et historique](assets/noeud-expert-planification.png)
 
-Lecture seule. Répond à « pourquoi ce traitement n'est-il pas encore passé ? ». Cochez **Anomalies seulement** pour ne voir que les échecs.
+Lecture seule, sur place ou à distance. Répond à « pourquoi ce traitement n'est-il pas encore passé ? ». Cochez **Anomalies seulement** pour ne voir que les échecs.
 
 ---
 
@@ -764,7 +764,7 @@ Un seuil dépassé assez longtemps déclenche une alerte, par les canaux de l'[�
 |---|---|---|
 | Conservation du journal | 90 jours | À réduire pour garder moins de traces, à allonger pour enquêter. |
 
-Les lignes `Slow request` viennent de la démo : 17 Nœuds se disputent le même disque.
+Toujours en anglais, dans toutes les langues de l'interface.
 
 ---
 
@@ -878,7 +878,7 @@ L'audit vérifie que **votre** Nœud disperse vraiment, sans le croire sur parol
 
 ![Espace, Nœuds proposés, administration à distance](assets/connecteur-expert-noeud-2.png)
 
-L'espace se compte en blocs de 64 Kio : 1 000 fichiers de 2 Kio occupent 62,5 Mio.
+L'adresse d'administration est préremplie avec celle de votre Nœud. Il reste un code 2FA à saisir, ou une clé de sécurité à présenter.
 
 ---
 
@@ -948,9 +948,9 @@ Un appareil que vous ne reconnaissez pas ? Direction [annexe D](#annexe-d).
 
 ### B.11 Mon compte : sécurité
 
-![2FA, clé d'attachement et changement d'identité](assets/connecteur-expert-compte-2.png)
+![2FA et clés de sécurité du compte](assets/connecteur-expert-compte-2.png)
 
-Le bouton rouge est le dernier recours en cas de vol de la phrase : voir [D.2](#annexe-d).
+Partout où un code est demandé, une clé de sécurité fait l'affaire. Phrase volée ? « Changer d'identité », plus bas sur la page : voir [D.2](#annexe-d).
 
 ---
 
@@ -1128,7 +1128,7 @@ La première clé donne 10 codes de secours : notez-les. Si tout est perdu, le r
 
 ### D.2 Phrase utilisateur volée : changer d'identité
 
-![Section Identité compromise du Connecteur](assets/connecteur-rotation.png)
+![Clé d'attachement et changement d'identité, dans le Connecteur](assets/connecteur-rotation.png)
 
 1. Depuis un poste sain : Mon compte > **Changer d'identité**, avec un code 2FA ou une clé de sécurité.
 2. Notez les 24 **nouveaux** mots. Le Nœud transfère le compte et révoque l'ancienne identité.

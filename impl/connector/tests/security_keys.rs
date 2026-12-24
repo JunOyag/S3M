@@ -288,6 +288,13 @@ async fn a_node_is_administered_remotely_with_a_key() {
         let url = admin_node(&sh, &v).unwrap()["ouvrir"].as_str().unwrap().to_string();
         assert!(admin_node(&sh, &v).is_err(), "rejeu");
         assert_eq!(prefilled(&sh), typed, "dernière adresse qui a fonctionné");
+        // Écrans en cadre : tous servis à distance, planification comprise.
+        for p in s3m_node::daemon::status(&n, 1)["pages"].as_array().unwrap() {
+            if let Some(f) = p["cadre"].as_str() {
+                assert!(s3m_connector::remote::ASSETS.iter().any(|a| a.0 == f), "{f} non servi");
+            }
+        }
+        assert!(post(&url, "planification", &json!({ "span": 3600 })).unwrap()["jobs"].is_array());
         // Action critique : défi demandé par la page distante.
         let id = json!({ "clé": "00" });
         let e = post(&url, "remove_security_key", &id).unwrap_err();
