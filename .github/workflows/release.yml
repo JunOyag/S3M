@@ -1,0 +1,147 @@
+# Exécutables Windows et Linux (deploiement.packaging).
+#
+# - Push qui touche la fabrication, ou lancement manuel : tests et archives,
+#   à télécharger depuis la page du lancement. Rien n'est publié.
+# - Tag v* : en plus, une release en BROUILLON avec les archives ; sa
+#   publication reste manuelle.
+name: release
+
+on:
+  push:
+    branches: ['**']
+    tags: ['v*']
+    # Ce filtre ne s'applique pas aux tags.
+    paths:
+      - '.github/workflows/release.yml'
+      - 'impl/package-windows.ps1'
+      - 'impl/package-linux.sh'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  tests:
+    name: tests (${{ matrix.os }}, ${{ matrix.crate }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-24.04]
+        crate: [protocol, node, connector]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      # La preuve VDF et impl/core sont testés par vdf-identity.yml.
+      - run: cargo test --locked
+        working-directory: impl/${{ matrix.crate }}
+
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - name: LLVM à jour (voir vdf-identity.yml)
+        shell: pwsh
+        run: |
+          choco upgrade llvm -y --no-progress
+          if ($LASTEXITCODE -ne 0) { throw "mise à jour de LLVM en échec ($LASTEXITCODE)" }
+      - name: Fabrication
+        shell: powershell
+        run: .\impl\package-windows.ps1
+      - name: Archive
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="$(sed -n 's/^version = "\(.*\)"\r\{0,1\}$/\1/p' impl/node/Cargo.toml | head -1)"
+          impl/dist/windows/s3m-node.exe --version | grep -F "s3m-node $version "
+          mkdir -p out && mv impl/dist/windows "out/S3m-$version"
+          cd out && 7z a -tzip -mx=9 "S3m-$version-windows-x64.zip" "S3m-$version" >/dev/null
+      - uses: actions/upload-artifact@v7
+        with:
+          name: windows-x64
+          path: out/*.zip
+          if-no-files-found: error
+
+  linux:
+    name: linux (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    # glibc 2.35 : les binaires tournent sur Ubuntu 22.04, Debian 12 et plus récents.
+    container: ubuntu:22.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: x64, runner: ubuntu-24.04 }
+          - { arch: arm64, runner: ubuntu-24.04-arm }
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Outils de compilation
+        run: |
+          apt-get update -qq
+          apt-get install -y -qq build-essential ca-certificates cmake curl git libclang-dev libgmp-dev
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Fabrication
+        run: bash impl/package-linux.sh
+      - name: Archive
+        run: |
+          set -euo pipefail
+          version="$(sed -n 's/^version = "\(.*\)"\r\{0,1\}$/\1/p' impl/node/Cargo.toml | head -1)"
+          "impl/dist/linux-${{ matrix.arch }}/s3m-node" --version | grep -F "s3m-node $version "
+          mkdir -p out && mv "impl/dist/linux-${{ matrix.arch }}" "out/S3m-$version"
+          tar -C out --owner=0 --group=0 --numeric-owner -czf "out/S3m-$version-linux-${{ matrix.arch }}.tar.gz" "S3m-$version"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: linux-${{ matrix.arch }}
+          path: out/*.tar.gz
+          if-no-files-found: error
+
+  brouillon:
+    if: github.ref_type == 'tag'
+    needs: [tests, windows, linux]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          path: archives
+          merge-multiple: true
+      - name: Version du tag et empreintes
+        working-directory: archives
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          ls -l
+          for f in windows-x64.zip linux-x64.tar.gz linux-arm64.tar.gz; do
+            [ -f "S3m-${TAG#v}-$f" ] || { echo "S3m-${TAG#v}-$f absent : le tag et Cargo.toml n'ont pas la même version"; exit 1; }
+          done
+          sha256sum S3m-* | tee SHA256SUMS
+      # Les attestations demandent un dépôt public (hors GitHub Enterprise).
+      - name: Attestation de provenance
+        if: ${{ !github.event.repository.private }}
+        uses: actions/attest@v4
+        with:
+          subject-path: archives/S3m-*
+      - name: Release en brouillon
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          pre=()
+          case "$TAG" in *-*) pre=(--prerelease) ;; esac
+          gh release create "$TAG" archives/* --repo "$GITHUB_REPOSITORY" --verify-tag --draft \
+            "${pre[@]}" --title "S3M ${TAG#v}" --generate-notes
