@@ -111,8 +111,10 @@ async fn a_compromised_phrase_is_replaced_without_losing_files() {
             .find(|f| f["nom"] == "prepare_2fa")
             .unwrap()
             .clone();
-        let pos: Vec<u8> = serde_json::from_value(form["preuve_phrase"].clone()).unwrap();
-        assert_eq!((pos.len(), form["preuve_phrase_mots"].as_u64()), (4, Some(12)));
+        assert_eq!(form["preuve_phrase"], true);
+        let asked = security_action(&s, "phrase_challenge", &json!({})).unwrap()["données"].clone();
+        let pos: Vec<u8> = serde_json::from_value(asked["positions"].clone()).unwrap();
+        assert_eq!((pos.len(), asked["mots"].as_u64()), (4, Some(12)));
         let words: Vec<&str> = MNEMONIC.split_whitespace().collect();
         let mut proof = json!({});
         for p in &pos {

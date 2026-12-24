@@ -238,6 +238,16 @@ impl Registration {
     }
 }
 
+/// Entrée de `formats` du nom d'une clé : contrôlé par la page avant de
+/// demander les mots de la phrase.
+pub fn key_name_format() -> serde_json::Value {
+    serde_json::json!({
+        "regexp": format!(r"^(?=.*\S).{{1,{}}}$", crate::pseudo::MAX_NAME_BYTES),
+        "erreur": format!("donnez un nom à cette clé, {} caractères au plus (par exemple « clé USB du bureau »)", crate::pseudo::MAX_NAME_BYTES),
+        "vide": false,
+    })
+}
+
 /// Nom choisi pour une clé, exigé.
 pub fn key_name(values: &serde_json::Value) -> Result<String, String> {
     let n = crate::pseudo::sanitize(values.get(KEY_NAME_FIELD).and_then(|v| v.as_str()).unwrap_or(""));

@@ -53,6 +53,12 @@ Une clé intégrée reste en général liée à son ordinateur. L'écran
 d'enregistrement prévient qu'il faut une clé USB pour s'en servir depuis un
 autre poste, notamment pour administrer le Nœud à distance.
 
+Le nom de la clé est exigé et contrôlé avant de demander les mots de la
+phrase. Dès qu'une clé est enregistrée, l'écran explique ses deux boutons :
+« Ajouter une clé de sécurité » demande un code (Nœud : sans code, ajout
+différé de 72 h) ; « Utiliser une clé de sécurité » fait le même ajout,
+autorisé par une clé déjà enregistrée (2026-12-24).
+
 ## Défi et vérification {: #verification }
 
 **Le Nœud vérifie toujours**, pour ses Utilisateurs comme pour l'opérateur. Le

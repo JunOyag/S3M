@@ -1,8 +1,8 @@
 //! Preuve de la phrase avant l'activation du 2FA
 //! (`securite.incidents-compromissions#preuve-phrase`) : 4 mots de la phrase
 //! (24 mots, ou 12 pour une phrase reprise plus courte), à des positions
-//! tirées au hasard, de nouveau à chaque
-//! tentative ; 5 échecs bloquent 15 min. Logique pure : l'appelant fournit
+//! tirées au hasard, de nouveau à chaque ouverture de la grille ; 5 échecs,
+//! ou 10 ouvertures en 15 min sans réussite, bloquent 15 min. Logique pure : l'appelant fournit
 //! l'aléa et l'heure, et garde l'état (sérialisable) sur le disque.
 
 use serde::{Deserialize, Serialize};
@@ -14,6 +14,10 @@ pub const ASKED: usize = 4;
 pub const PHRASE_WORDS: u8 = 24;
 /// Échecs avant blocage.
 pub const MAX_FAILURES: u32 = 5;
+/// Ouvertures de la grille sans réussite, par période de [`LOCK_S`]. Sans
+/// cette limite, il suffirait de la rouvrir jusqu'à ce qu'elle ne demande que
+/// des mots déjà connus.
+pub const MAX_OPENINGS: u32 = 10;
 /// Durée du blocage (s).
 pub const LOCK_S: u64 = 15 * 60;
 
@@ -30,6 +34,12 @@ pub struct State {
     pub failures: u32,
     #[serde(default)]
     pub locked_until: u64,
+    /// Ouvertures de la grille depuis `opened_at`, remises à zéro par une
+    /// réussite.
+    #[serde(default)]
+    pub opened: u32,
+    #[serde(default)]
+    pub opened_at: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -37,8 +47,9 @@ pub enum ProofError {
     /// Bloqué jusqu'à cette heure (unix, s).
     #[error("trop d'essais : nouvel essai possible dans {0} min")]
     Locked(u64),
-    /// Aucune question en cours (page à rafraîchir).
-    #[error("aucune question en cours : rafraîchissez la page")]
+    /// Aucune question en cours, ou réponses à une question remplacée depuis
+    /// (grille ouverte dans un autre onglet) : ne compte pas comme un échec.
+    #[error("cette grille n'est plus valable : rouvrez-la, elle demandera d'autres mots")]
     NoChallenge,
     /// Au moins un mot faux ; essais restants avant blocage.
     #[error("mots incorrects : {0} essai(s) restant(s)")]
@@ -56,23 +67,40 @@ impl State {
         self.locked(now).map(|t| (t - now).div_ceil(60))
     }
 
-    /// Positions à demander parmi les `words` mots de la phrase : celles en
-    /// cours, sinon 4 positions distinctes tirées de `random` (8 octets).
-    pub fn challenge(&mut self, random: &[u8], words: u8) -> Vec<u8> {
-        if self.positions.len() != ASKED || self.positions.iter().any(|p| *p > words) {
-            self.positions = draw(random, words);
+    /// Ouverture de la grille : 4 nouvelles positions distinctes parmi les
+    /// `words` mots de la phrase, tirées de `random` (8 octets). Les
+    /// précédentes ne valent plus : des mots vus à l'écran puis abandonnés ne
+    /// servent pas à l'ouverture suivante.
+    pub fn open(&mut self, random: &[u8], words: u8, now: u64) -> Result<Vec<u8>, ProofError> {
+        if let Some(min) = self.locked_minutes(now) {
+            return Err(ProofError::Locked(min));
         }
-        self.positions.clone()
+        // Période écoulée, ou horloge reculée.
+        if now >= self.opened_at + LOCK_S || now < self.opened_at {
+            self.opened = 0;
+            self.opened_at = now;
+        }
+        if self.opened >= MAX_OPENINGS {
+            return Err(self.lock(now));
+        }
+        self.opened += 1;
+        self.positions = draw(random, words);
+        Ok(self.positions.clone())
+    }
+
+    fn lock(&mut self, now: u64) -> ProofError {
+        *self = Self { locked_until: now + LOCK_S, ..Default::default() };
+        ProofError::Locked(LOCK_S / 60)
     }
 
     /// Vérifie les mots saisis (`answer(position)`) contre `phrase`. Toute
-    /// tentative consomme la question (de nouvelles positions seront
-    /// tirées) ; un échec ne dit pas quel mot est faux.
+    /// tentative complète consomme la question ; un échec ne dit pas quel mot
+    /// est faux.
     pub fn verify(&mut self, phrase: &str, answer: &dyn Fn(u8) -> String, now: u64) -> Result<(), ProofError> {
         if let Some(min) = self.locked_minutes(now) {
             return Err(ProofError::Locked(min));
         }
-        if self.positions.len() != ASKED {
+        if self.positions.len() != ASKED || self.positions.iter().any(|p| answer(*p).trim().is_empty()) {
             return Err(ProofError::NoChallenge);
         }
         let words: Vec<&str> = phrase.split_whitespace().collect();
@@ -82,21 +110,18 @@ impl State {
                 .iter()
                 .all(|p| words.get(usize::from(*p).wrapping_sub(1)).is_some_and(|w| word_matches(w, &answer(*p))));
         if ok {
-            self.failures = 0;
-            self.locked_until = 0;
+            *self = Self::default();
             return Ok(());
         }
         self.failures += 1;
         if self.failures >= MAX_FAILURES {
-            self.failures = 0;
-            self.locked_until = now + LOCK_S;
-            return Err(ProofError::Locked(LOCK_S / 60));
+            return Err(self.lock(now));
         }
         Err(ProofError::Wrong(MAX_FAILURES - self.failures))
     }
 }
 
-/// Nombre de mots de `phrase`, pour [`State::challenge`].
+/// Nombre de mots de `phrase`, pour [`State::open`].
 pub fn word_count(phrase: &str) -> u8 {
     u8::try_from(phrase.split_whitespace().count()).unwrap_or(u8::MAX)
 }
@@ -132,25 +157,21 @@ pub fn answer_of(values: &Value, position: u8) -> String {
     values.get(field(position)).and_then(Value::as_str).unwrap_or("").to_string()
 }
 
-/// Complète un formulaire du tableau de bord : un champ par mot demandé,
-/// `preuve_phrase` (positions) et `preuve_phrase_mots` (taille de la
-/// phrase), que le tableau de bord affiche en grille de 4 colonnes (6 × 4
-/// pour 24 mots) avec ces seules cases ouvertes.
-pub fn add_to_form(form: &mut Value, positions: &[u8], words: u8) {
-    let Some(o) = form.as_object_mut() else { return };
-    let mut champs: Vec<Value> = o.get("champs").and_then(Value::as_array).cloned().unwrap_or_default();
-    let mut fields: Vec<Value> = positions.iter().map(|p| json!(field(*p))).collect();
-    fields.append(&mut champs);
-    o.insert("champs".into(), Value::Array(fields));
-    o.insert("preuve_phrase".into(), json!(positions));
-    o.insert("preuve_phrase_mots".into(), json!(words));
+/// Action du tableau de bord qui ouvre la grille ([`State::open`]).
+pub const OPEN_ACTION: &str = "phrase_challenge";
+
+/// Réponse à [`OPEN_ACTION`] : positions demandées et taille de la phrase,
+/// affichées en grille de 4 colonnes (6 × 4 pour 24 mots).
+pub fn opened(positions: &[u8], words: u8) -> Value {
+    json!({ "ok": true, "données": { "positions": positions, "mots": words } })
 }
 
-/// [`add_to_form`] sur chaque formulaire nommé dans `names`, partout dans
-/// l'état présenté (sections, panneaux, actions). Pendant un blocage
-/// (`locked` : minutes restantes), leur bouton est grisé avec l'explication
-/// et les mots ne sont pas demandés.
-pub fn add_to_forms(v: &mut Value, names: &[&str], positions: &[u8], words: u8, locked: Option<u64>) {
+/// `preuve_phrase` sur chaque formulaire nommé dans `names`, partout dans
+/// l'état présenté (sections, panneaux, actions) : la page ouvre la grille
+/// ([`OPEN_ACTION`]) avant l'envoi. Les positions ne sont pas dans l'état.
+/// Pendant un blocage (`locked` : minutes restantes), leur bouton est grisé
+/// avec l'explication et les mots ne sont pas demandés.
+pub fn add_to_forms(v: &mut Value, names: &[&str], locked: Option<u64>) {
     match v {
         Value::Object(m) => {
             let is_form = m.get("nom").and_then(Value::as_str).is_some_and(|n| names.contains(&n))
@@ -159,20 +180,18 @@ pub fn add_to_forms(v: &mut Value, names: &[&str], positions: &[u8], words: u8, 
                 && !m.contains_key("preuve_phrase");
             if is_form {
                 match locked {
-                    Some(min) => {
-                        m.insert("désactivé".into(), json!(ProofError::Locked(min).to_string()));
-                    }
-                    None => add_to_form(v, positions, words),
-                }
+                    Some(min) => m.insert("désactivé".into(), json!(ProofError::Locked(min).to_string())),
+                    None => m.insert("preuve_phrase".into(), json!(true)),
+                };
                 return;
             }
             for x in m.values_mut() {
-                add_to_forms(x, names, positions, words, locked);
+                add_to_forms(x, names, locked);
             }
         }
         Value::Array(a) => {
             for x in a {
-                add_to_forms(x, names, positions, words, locked);
+                add_to_forms(x, names, locked);
             }
         }
         _ => {}

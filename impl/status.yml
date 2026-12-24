@@ -1298,7 +1298,8 @@ entries:
       - phrase_proof::four_letters_suffice_and_case_is_ignored
       - phrase_proof::one_wrong_word_fails_without_saying_which_and_redraws
       - phrase_proof::five_failures_lock_for_15_minutes_and_the_lock_survives_serialization
-      - phrase_proof::form_gets_one_field_per_word_and_the_positions
+      - phrase_proof::form_asks_for_the_proof_without_giving_the_positions
+      - phrase_proof::each_opening_asks_other_words_and_openings_are_limited
       - phrase_proof::a_12_word_phrase_is_asked_among_its_12_words
       - daemon::the_2fa_qr_code_needs_four_words_of_the_node_phrase
       - code_2fa::only_plausible_codes_are_tried

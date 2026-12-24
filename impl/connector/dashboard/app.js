@@ -1079,14 +1079,31 @@ function askConfirm(text, okLabel, title) {
 
 // Preuve de la phrase dans une fenêtre : grille des mots, seules les cases
 // demandées ouvertes. Rend { "mot N": saisie } ou null (annulé).
-function askProof(a) {
+// La grille demande d'autres mots à chaque ouverture : le moteur les tire.
+let proofPending = false;
+async function askProof(a) {
+  if (proofPending) return null;
+  proofPending = true;
+  try {
+    const asked = (await callAction("phrase_challenge", {}))["données"];
+    return await proofDialog(a, asked["positions"], asked["mots"]);
+  } catch (e) {
+    toast(e instanceof TypeError ? "Connexion au moteur impossible" : e.message, "error");
+    refresh();
+    return null;
+  } finally {
+    proofPending = false;
+  }
+}
+
+function proofDialog(a, positions, count) {
   return new Promise((resolve) => {
     const { d, close, foot, show } = modal(a["libellé"] || "Preuve de la phrase");
     d.classList.add("proof");
     const f = el("form");
     f.id = "proof-form";
     f.appendChild(el("p", T("label.proof_help"), "form-text"));
-    const proof = proofGrid(a["preuve_phrase"], Number(a["preuve_phrase_mots"]) || 24);
+    const proof = proofGrid(positions, count);
     f.appendChild(proof.grid);
     const no = el("button", "Annuler", "secondary");
     no.type = "button";
@@ -1193,6 +1210,7 @@ function keyButton(a, cls) {
   const m = a["mfa"];
   if (!m || !m.key || m.only) return null;
   const b = el("button", "Utiliser une clé de sécurité", cls);
+  b.title = "Autorise cette action avec une clé déjà enregistrée, à la place d'un code 2FA";
   b.type = "button";
   return b;
 }
@@ -1216,8 +1234,7 @@ function rowActions(list) {
   const td = el("td", undefined, "row-actions");
   for (const a of list || []) {
     // `champs` : zones de saisie dans la ligne, envoyées avec `valeurs`.
-    const proofNames = Array.isArray(a["preuve_phrase"]) ? a["preuve_phrase"].map((n) => "mot " + n) : [];
-    const inputs = (a["panneau"] ? [] : a["champs"] || []).filter((n) => !proofNames.includes(n)).map((name) => {
+    const inputs = (a["panneau"] ? [] : a["champs"] || []).map((name) => {
       const i = el("input", undefined, "row-input");
       i.name = name;
       i.autocomplete = "off";
@@ -1237,7 +1254,7 @@ function rowActions(list) {
       if (a["confirmer"] && !(await askConfirm(a["confirmer"]))) return;
       const v = Object.assign({}, a["valeurs"] || {});
       inputs.forEach((i) => (v[i.name] = i.value));
-      if (proofNames.length) {
+      if (a["preuve_phrase"]) {
         const words = await askProof(a);
         if (!words) return;
         Object.assign(v, words);
@@ -1659,9 +1676,7 @@ function actionForm(a, done) {
     box.appendChild(b);
     return box;
   }
-  // Mots de la preuve de la phrase : dans leur grille, pas en champs.
-  const proofNames = Array.isArray(a["preuve_phrase"]) ? a["preuve_phrase"].map((n) => "mot " + n) : [];
-  const plainFields = (a["champs"] || []).filter((n) => !proofNames.includes(n));
+  const plainFields = a["champs"] || [];
   const f = el("form", undefined, plainFields.length > 3 ? "form grid" : "form");
   const values = a["valeurs"] || {};
   const types = a["types"] || {};
@@ -1889,7 +1904,7 @@ function actionForm(a, done) {
     // `confirmer` : fenêtre de confirmation avant l'envoi.
     if (a["confirmer"] && !(await askConfirm(a["confirmer"]))) return false;
     // `preuve_phrase` : mots demandés dans la grille, dans une fenêtre.
-    if (proofNames.length) {
+    if (a["preuve_phrase"]) {
       const words = await askProof(a);
       if (!words) return false;
       Object.assign(body, words);
@@ -1913,6 +1928,9 @@ function actionForm(a, done) {
         if (!ok) return false;
         // Zone de texte vidée : le même message ne part pas deux fois.
         f.querySelectorAll("textarea").forEach((t) => (t.value = ""));
+        // Clé ajoutée : nom vidé, sinon la page garde ce formulaire tel quel
+        // (saisie en cours) et ne propose pas la clé.
+        if (a["register"]) inputs.forEach((i) => (i.value = ""));
         if (done) done();
         return true;
       });

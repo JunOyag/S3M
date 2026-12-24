@@ -310,7 +310,7 @@ pub fn add_code_fields(v: &mut Value, critical: &dyn Fn(&str) -> bool, offered: 
             if is_form && offered.key {
                 m.insert("mfa".into(), json!({ "key": true }));
             }
-            let mut explain = |t: String| {
+            let explain = |m: &mut serde_json::Map<String, Value>, t: String| {
                 let mut texte = match m.remove("texte") {
                     Some(Value::Array(a)) => a,
                     Some(t) => vec![t],
@@ -320,13 +320,16 @@ pub fn add_code_fields(v: &mut Value, critical: &dyn Fn(&str) -> bool, offered: 
                 m.insert("texte".into(), Value::Array(texte));
             };
             if let (true, Some(min)) = (is_form, offered.locked) {
-                explain(if offered.key {
+                explain(m, if offered.key {
                     format!("Code 2FA bloqué après 5 essais faux : nouvel essai possible dans {min} min. D'ici là, utilisez votre clé de sécurité.")
                 } else {
                     format!("Code 2FA bloqué après 5 essais faux : nouvel essai possible dans {min} min. D'ici là, cette action ne sera exécutée que dans 72 h, annulable.")
                 });
             } else if is_form && offered.key && !offered.code {
-                explain("Avec votre clé de sécurité : exécution immédiate. Sans elle : exécution dans 72 h, annulable.".into());
+                // L'ajout d'une clé a sa propre explication des deux boutons.
+                if m.get("nom").and_then(Value::as_str) != Some(s3m_protocol::mfa::ADD_KEY_ACTION) {
+                    explain(m, "Avec votre clé de sécurité : exécution immédiate. Sans elle : exécution dans 72 h, annulable.".into());
+                }
             } else if is_form {
                 let champs = m.entry("champs").or_insert_with(|| json!([]));
                 if let Some(a) = champs.as_array_mut() {
@@ -377,14 +380,14 @@ pub fn save_proof(dir: &Path, st: &s3m_protocol::phrase_proof::State) {
     }
 }
 
-/// Champs des 4 mots ajoutés aux formulaires de [`PROOF_ACTIONS`], partout
+/// Preuve de la phrase demandée par les formulaires de [`PROOF_ACTIONS`], partout
 /// dans l'état présenté ; boutons grisés pendant un blocage (`locked` :
 /// minutes restantes). `first` : aucun facteur encore ; l'enregistrement d'une
 /// clé l'exige alors aussi.
-pub fn add_proof_fields(v: &mut Value, first: bool, positions: &[u8], words: u8, locked: Option<u64>) {
+pub fn add_proof_fields(v: &mut Value, first: bool, locked: Option<u64>) {
     let mut actions = PROOF_ACTIONS.to_vec();
     if first {
         actions.push(s3m_protocol::mfa::ADD_KEY_ACTION);
     }
-    s3m_protocol::phrase_proof::add_to_forms(v, &actions, positions, words, locked);
+    s3m_protocol::phrase_proof::add_to_forms(v, &actions, locked);
 }

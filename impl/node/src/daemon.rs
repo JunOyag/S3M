@@ -1111,7 +1111,8 @@ pub fn status(sh: &Shared, now: u64) -> Value {
     // mode simple, seule différence entre les deux modes.
     v["pages"] = json!([
         { "id": "accueil", "titre": "Accueil", "résumé": true, "carte": true,
-          "sections": ["opérations critiques en attente", "2FA du nœud", "clés de sécurité du nœud", "horloge", "alertes matérielles", "maintenance", "restauration", "alertes d'intégrité signalées", "santé du nœud", "équilibre du stockage", "identité"], "actions": ["restart_node"] },
+          "sections": ["opérations critiques en attente", "horloge", "alertes matérielles", "maintenance", "restauration", "alertes d'intégrité signalées", "santé du nœud", "équilibre du stockage", "identité"], "actions": ["restart_node"] },
+        { "id": "securite", "titre": "Sécurité", "sections": ["2FA du nœud", "clés de sécurité du nœud"], "actions": [] },
         { "id": "utilisateurs", "titre": "Utilisateurs", "groupe": "Utilisateurs",
           "sections": ["utilisateurs rattachés", "rattachement automatique", "historique des versions"], "actions": [] },
         { "id": "messages", "titre": "Messages", "groupe": "Utilisateurs",
@@ -2978,6 +2979,10 @@ pub fn run_due_node_ops(sh: &Shared, now: u64) -> schedule::Tally {
 /// tant que le 2FA n'est pas activé ; champ « code 2FA » des actions critiques.
 const KEYS_NOTE: &str = "Une clé USB FIDO2, ou la clé intégrée à cet ordinateur (Windows Hello, Touch ID). Une clé intégrée ne fonctionne que sur cet ordinateur : pour administrer le Nœud depuis un autre, enregistrez une clé USB. Deux clés sont conseillées, l'une gardée en lieu sûr.";
 
+/// Les deux boutons de l'ajout, dès qu'une clé est enregistrée.
+const ADD_HELP: &str = "« Ajouter une clé de sécurité » : enregistre une nouvelle clé. Avec un code 2FA, l'ajout est immédiat ; sans code, il attend 72 h et reste annulable.";
+const USE_HELP: &str = "« Utiliser une clé de sécurité » : fait le même ajout tout de suite, sans code. Présentez d'abord la nouvelle clé, puis une clé déjà enregistrée, qui l'autorise.";
+
 fn node2fa_status(sh: &Shared, v: &mut Value) {
     let st = sh.node2fa.lock().unwrap().clone();
     let enabled = st.active();
@@ -3018,9 +3023,12 @@ fn node2fa_status(sh: &Shared, v: &mut Value) {
             "titre": format!("Retirer la clé de sécurité « {} »", k.name),
             "formulaires": [{ "nom": "remove_security_key", "libellé": "Retirer cette clé", "style": "danger", "champs": [],
                 "fixes": { "clé": hx(&k.credential_id) } }] } }] })).collect();
-    v["clés de sécurité du nœud"] = json!({ "_contenu": keys,
-        "_formulaires": [{ "nom": mfa::ADD_KEY_ACTION, "libellé": "Ajouter une clé de sécurité", "style": "secondary",
-            "register": true, "champs": [mfa::KEY_NAME_FIELD] }],
+    let mut add = json!({ "nom": mfa::ADD_KEY_ACTION, "libellé": "Ajouter une clé de sécurité", "style": "secondary",
+        "register": true, "champs": [mfa::KEY_NAME_FIELD], "formats": { mfa::KEY_NAME_FIELD: mfa::key_name_format() } });
+    if !st.keys.is_empty() {
+        add["texte"] = json!([ADD_HELP, USE_HELP]);
+    }
+    v["clés de sécurité du nœud"] = json!({ "_contenu": keys, "_formulaires": [add],
         "_note": KEYS_NOTE });
     let rows: Vec<Value> = st.pending.iter().map(|o| json!({
         "opération": o.label, "demandée le": o.created_at, "exécutée le": o.due_at,
@@ -3036,31 +3044,33 @@ fn node2fa_status(sh: &Shared, v: &mut Value) {
                 "Toute personne qui ouvre ce tableau de bord (session laissée ouverte, ordinateur partagé ou piraté) peut, par exemple, envoyer une fausse alerte de compromission à vos utilisateurs, remplacer votre clé d'annonce ou déclarer un disque perdu. Ces actions attendent 72 h et vous êtes prévenu, mais seulement si vous voyez l'alerte à temps.",
                 "Avec le 2FA, elles demandent un code affiché par une application de votre téléphone, ou une clé de sécurité (clé USB, empreinte, code de l'ordinateur) : sans l'un des deux, personne ne peut les faire. L'activation prend deux minutes.",
             ],
-            "page": "accueil", "bouton": "Activer le 2FA maintenant",
+            "page": "securite", "bouton": "Activer le 2FA maintenant",
             "montrer": "2FA du nœud", "action": "show_totp",
         }));
     }
     if st.totp_on && st.totp_derived {
         push_banner(v, json!({ "texte": "Sécurité : régénérez le 2FA du Nœud",
             "détail": ["Le secret actuel se déduit de la phrase de récupération : qui la vole a aussi le 2FA. Un nouveau secret, tiré au hasard, n'en dépend plus."],
-            "page": "accueil", "section": "2FA du nœud", "bouton": "Régénérer le 2FA" }));
+            "page": "securite", "section": "2FA du nœud", "bouton": "Régénérer le 2FA" }));
     }
     // Première clé : la preuve de la phrase suffit, sans code ni délai.
     let critical = |n: &str| is_critical(sh, n) && (enabled || n != mfa::ADD_KEY_ACTION);
     let offered = crate::node2fa::Offered { code: st.totp_on, key: !st.keys.is_empty(), locked: code_locked.filter(|_| st.totp_on) };
     crate::node2fa::add_code_fields(v, &critical, offered);
-    let (positions, locked) = {
-        let mut r = [0u8; 8];
-        let _ = getrandom::getrandom(&mut r);
-        let mut st = sh.phrase_proof.lock().unwrap();
-        let had = st.positions.len() == s3m_protocol::phrase_proof::ASKED;
-        let p = st.challenge(&r, s3m_protocol::phrase_proof::word_count(&sh.phrase));
-        if !had {
-            crate::node2fa::save_proof(&sh.config.data_dir, &st);
-        }
-        (p, st.locked_minutes(unix_now()))
-    };
-    crate::node2fa::add_proof_fields(v, !enabled, &positions, s3m_protocol::phrase_proof::word_count(&sh.phrase), locked);
+    let locked = sh.phrase_proof.lock().unwrap().locked_minutes(unix_now());
+    crate::node2fa::add_proof_fields(v, !enabled, locked);
+}
+
+/// Ouverture de la grille : nouvelles positions à chaque fois.
+fn open_phrase_proof(sh: &Shared) -> Result<Value, String> {
+    use s3m_protocol::phrase_proof::{opened, word_count};
+    let mut r = [0u8; 8];
+    getrandom::getrandom(&mut r).map_err(|e| e.to_string())?;
+    let words = word_count(&sh.phrase);
+    let mut st = sh.phrase_proof.lock().unwrap();
+    let p = st.open(&r, words, unix_now());
+    crate::node2fa::save_proof(&sh.config.data_dir, &st);
+    Ok(opened(&p.map_err(|e| e.to_string())?, words))
 }
 
 /// Preuve de la phrase avant d'afficher ou de régénérer le 2FA ; les
@@ -3086,6 +3096,9 @@ pub fn act(sh: &Shared, name: &str, v: Value) -> Result<Value, String> {
 }
 
 fn act_from(sh: &Shared, caller: Caller, name: &str, v: Value) -> Result<Value, String> {
+    if name == s3m_protocol::phrase_proof::OPEN_ACTION {
+        return open_phrase_proof(sh);
+    }
     if name == "mfa_challenge" || name == "key_challenge" {
         return challenge_action(sh, name, v);
     }

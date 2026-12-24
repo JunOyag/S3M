@@ -177,7 +177,7 @@ Cette phrase reconstruit le Nœud entier. Pas de photo, pas de gestionnaire de n
 
 ![QR code de double authentification du Nœud](assets/noeud-2fa.png)
 
-Scannez-le avec Aegis, 2FAS ou équivalent. Il servira à l'administration à distance et aux actions critiques. L'activation se confirme ensuite sur l'accueil, avec un code à 6 chiffres. Une [clé de sécurité](#cles-securite) peut remplacer ce code.
+Scannez-le avec Aegis, 2FAS ou équivalent. Il servira à l'administration à distance et aux actions critiques. L'activation se confirme ensuite sur la page **Sécurité**, avec un code à 6 chiffres. Une [clé de sécurité](#cles-securite) peut remplacer ce code.
 
 ---
 
@@ -383,7 +383,7 @@ Dans les tableaux, « Défaut » est la valeur d'une installation neuve. Les cap
 
 ### A.1 Accueil : l'état d'abord
 
-![Accueil expert : bandeau 2FA, cartes d'état et activation de la 2FA](assets/noeud-expert-accueil.png)
+![Accueil expert : bandeau 2FA et cartes d'état](assets/noeud-expert-accueil.png)
 
 L'interrupteur **Mode expert**, en haut à droite, révèle les réglages. Le bandeau rouge disparaît avec la 2FA.
 
@@ -403,14 +403,19 @@ Chaque ligne en rouge dit quoi faire. Ici « Réseau » est rouge, car la démo 
 
 | Option | Défaut | Effet, et quand y toucher |
 |---|---|---|
-| Activer la 2FA | non activée | 4 mots de la phrase, QR code pendant 2 min, puis un code à 6 chiffres. À faire le premier jour. |
-| Ajouter une clé de sécurité | aucune | Clé USB FIDO2, Windows Hello ou Touch ID, en plus du code ou à sa place : voir [D.1](#cles-securite). |
-| Régénérer / désactiver la 2FA | après activation | Téléphone perdu : régénérez. Avec un code, immédiat ; sans code, 72 h. |
 | Nom du Nœud | vide | Publié en clair dans l'annuaire, 64 octets au plus. N'y mettez ni votre nom ni votre adresse. |
 | Redémarrer le Nœud | action | Applique les réglages en attente (ports, écoute). |
 | Exporter en CSV | action | Présent sur chaque tableau, pour vos propres scripts. |
 
 **Cas d'usage** : une carte orange ou rouge. Partez toujours de « Santé du Nœud », colonne « Que faire ? ».
+
+---
+
+### A.1 Sécurité : 2FA et clés
+
+![Page Sécurité du Nœud : 2FA et clés de sécurité](assets/noeud-securite.png)
+
+À faire le premier jour : 4 mots de la phrase, puis un code ou une [clé](#cles-securite). Les mots demandés changent à chaque ouverture de la grille.
 
 ---
 
@@ -1095,6 +1100,8 @@ Sans elle, 24 mots volés suffisent pour vous **évincer** de votre compte.
 
 ---
 
+<!-- _class: court -->
+
 <a id="cles-securite"></a>
 
 ### D.1 Clés de sécurité : le code en moins
@@ -1102,8 +1109,8 @@ Sans elle, 24 mots volés suffisent pour vous **évincer** de votre compte.
 ![Clés de sécurité du Nœud : clé enregistrée et ajout d'une autre](assets/noeud-cles-securite.png)
 
 - **Lesquelles** : clé USB FIDO2, Windows Hello, Touch ID. Un **seul** facteur suffit : clé ou code.
-- **Enregistrer** : 4 mots de la phrase pour la première, puis un facteur déjà en place pour les suivantes.
-- **Clé intégrée** : elle ne sert que sur son ordinateur. Pour les autres postes, prenez une clé USB.
+- **Enregistrer** : 4 mots de la phrase pour la première. Ensuite, « Ajouter » demande un code, « Utiliser » une clé déjà enregistrée.
+- **Clé intégrée** : elle ne sert que sur son ordinateur.
 - **Contre l'hameçonnage** : un site qui imite S3m n'obtient rien, la clé ne répond qu'à `localhost`.
 
 ---

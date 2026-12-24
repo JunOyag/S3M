@@ -163,14 +163,19 @@ des opérations immédiates. Avant d'afficher le QR code (activation par le
 Connecteur, activation et régénération du [2FA du Nœud](../07-deploiement/packaging.md#2fa-noeud)),
 le tableau de bord demande donc **4 mots de la phrase** de 24 mots :
 
-- les 4 positions sont tirées au hasard, de nouveau à chaque tentative ;
+- les 4 positions sont tirées au hasard par le moteur, de nouveau **à chaque
+  ouverture de la grille** (révisé le 2026-12-24) : une grille abandonnée,
+  peut-être vue par quelqu'un, ne ressert pas, et ses réponses sont refusées ;
   la grille 6 × 4 de la phrase est affichée avec ces 4 cases à remplir et
   les 20 autres fermées (une phrase reprise de 12 mots : grille 3 × 4) ;
 - la vérification est faite par le moteur qui détient la phrase (le
   Connecteur, ou le Nœud qui la garde en mémoire pendant qu'il tourne) ;
   un échec ne dit pas quel mot est faux ;
-- **5 échecs** bloquent l'activation **15 min** ; le compteur est gardé sur
-  le disque (un redémarrage ne le remet pas à zéro). Pendant le blocage,
+- **5 échecs**, ou **10 ouvertures** en 15 min sans réussite, bloquent
+  l'activation **15 min** : sans la seconde limite, il suffirait de rouvrir la
+  grille jusqu'à ce qu'elle ne demande que des mots connus. Une réponse
+  incomplète ne compte pas comme un échec ; les compteurs sont gardés sur
+  le disque (un redémarrage ne les remet pas à zéro). Pendant le blocage,
   le bouton est grisé et indique le temps restant ; aucun essai n'est
   accepté, même avec les bons mots ;
 - la saisie est complétée d'après la liste BIP-39 anglaise : à partir de

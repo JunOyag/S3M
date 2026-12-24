@@ -58,8 +58,10 @@ impl Node {
     fn proof(&self, mut v: Value) -> Value {
         self.status();
         let words: Vec<&str> = MNEMONIC.split_whitespace().collect();
-        for p in self.sh.phrase_proof.lock().unwrap().positions.clone() {
-            v[format!("mot {p}")] = words[usize::from(p) - 1].into();
+        let r = self.act("phrase_challenge", json!({})).unwrap();
+        for p in r["données"]["positions"].as_array().unwrap() {
+            let p = p.as_u64().unwrap() as usize;
+            v[format!("mot {p}")] = words[p - 1].into();
         }
         v
     }
@@ -124,6 +126,9 @@ async fn a_key_replaces_the_code_on_the_local_dashboard() {
     assert_eq!(st["clés de sécurité du nœud"]["_contenu"][0]["nom"], "Bureau");
     let form = &st["clés de sécurité du nœud"]["_formulaires"][0];
     assert!(form["mfa"]["key"] == true && !form.to_string().contains("preuve_phrase"), "{form}");
+    // Les deux boutons sont expliqués, et le nom contrôlé avant la grille.
+    assert_eq!(form["texte"].as_array().unwrap().len(), 2, "{form}");
+    assert!(form["formats"]["nom de la clé"]["regexp"].is_string(), "{form}");
     assert!(!st.to_string().contains("\"code 2FA\""), "aucun code à saisir");
 
     // Clé : aussitôt. Code : refusé. Rien : 72 h.
