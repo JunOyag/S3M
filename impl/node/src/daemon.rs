@@ -141,6 +141,12 @@ pub struct Config {
     /// (`protocols.stockage-physique#surveillance-base`).
     #[serde(default)]
     pub store_check: StoreCheck,
+    /// Seuils d'alerte de la machine (`deploiement.monitoring#seuils`).
+    #[serde(default)]
+    pub monitoring: crate::monitoring::Thresholds,
+    /// Seuils propres à un disque, par point de montage.
+    #[serde(default)]
+    pub disk_thresholds: crate::monitoring::DiskThresholds,
     /// Ouverture automatique du port sur la box (UPnP). Désactivée dans la
     /// configuration initiale, activée dès l'identité fixée
     /// (`crate::setup::on_identity_fixed`).
@@ -839,6 +845,16 @@ pub const ASSETS: &[Asset] = &[
         include_bytes!("../dashboard/planification.html"),
     ),
     (
+        "monitoring.html",
+        "text/html; charset=utf-8",
+        include_bytes!("../dashboard/monitoring.html"),
+    ),
+    (
+        "monitoring.js",
+        "text/javascript; charset=utf-8",
+        include_bytes!("../dashboard/monitoring.js"),
+    ),
+    (
         "planification.js",
         "text/javascript; charset=utf-8",
         include_bytes!("../dashboard/planification.js"),
@@ -940,6 +956,8 @@ pub struct Shared {
     /// `store_check.auto_restart`, modifiable à chaud.
     pub store_auto_restart: std::sync::atomic::AtomicBool,
     pub alerts_sent: Mutex<std::collections::BTreeMap<String, u64>>,
+    /// Usage de la machine (`deploiement.monitoring`).
+    pub monitor: Arc<Mutex<crate::monitoring::Monitor>>,
     /// Entrée DHT Node.
     pub node_entry: Arc<Mutex<NodeEntryState>>,
     /// `NodeSnapshotPointer` courant (sérialisé).
@@ -1009,7 +1027,10 @@ pub fn status(sh: &Shared, now: u64) -> Value {
     v["adresses et ports"] = json!({});
     v["accueil des partenaires"] = json!({});
     v["historique des versions"] = json!({});
-    v["alertes"] = json!({ "_contenu": {}, "_formulaires": [{ "nom": "test_alerts", "style": "secondary",
+    v["alertes"] = json!({ "_contenu": {
+            "seuils du processeur, de la mémoire et des disques": "écran Monitoring (mode expert)",
+            "_liens": { "seuils du processeur, de la mémoire et des disques": { "page": "monitoring" } },
+        }, "_formulaires": [{ "nom": "test_alerts", "style": "secondary",
         "libellé": "Envoyer une alerte d'essai", "champs": [] }] });
     v["géolocalisation"] = json!({ "_contenu": geoip_status(sh), "_formulaires": [{ "nom": "geoip_update", "style": "secondary",
         "libellé": "Mettre à jour la base de géolocalisation", "champs": [] }] });
@@ -1109,6 +1130,7 @@ pub fn status(sh: &Shared, now: u64) -> Value {
           "sections": ["2FA du nœud", "opérations critiques en attente", "administration à distance", "phrase secrète du Nœud"], "actions": [] },
         { "id": "alertes", "titre": "Alertes", "groupe": "Système", "sections": ["alertes"], "actions": [] },
         { "id": "planification", "titre": "Planification", "groupe": "Système", "expert": true, "cadre": "planification.html", "sections": [], "actions": [] },
+        { "id": "monitoring", "titre": "Monitoring", "groupe": "Système", "expert": true, "cadre": "monitoring.html", "sections": [], "actions": [] },
         { "id": "journal", "titre": "Journal", "groupe": "Système", "expert": true, "sections": ["journal"], "actions": [] },
         { "id": "diagnostic", "titre": "Diagnostic", "groupe": "Système", "expert": true, "autres": true,
           "sections": ["configuration", "migration"], "actions": [] }
@@ -1500,6 +1522,13 @@ fn apply_live(sh: &Shared, c: &Config) {
         s.history_retention_s = c.history_days * 86_400;
     }
     sh.store_auto_restart.store(c.store_check.auto_restart, std::sync::atomic::Ordering::SeqCst);
+    set_thresholds(sh, c);
+}
+
+fn set_thresholds(sh: &Shared, c: &Config) {
+    let mut m = sh.monitor.lock().unwrap();
+    (m.thresholds, m.disk_thresholds) = crate::monitoring::valid(c.monitoring, &c.disk_thresholds);
+    m.watch();
 }
 
 /// Enregistre les réglages d'alerte dans les secrets chiffrés, puis les applique.
@@ -2066,7 +2095,30 @@ pub fn critical_alerts(sh: &Shared) -> Vec<crate::alerts::Alert> {
     if let Some(b) = store_banner(sh, unix_now()) {
         out.push((b.0, title(&b.1), text(&b.1)));
     }
+    out.extend(threshold_alerts(sh));
     out
+}
+
+/// Seuils de la machine dépassés (`deploiement.monitoring#seuils`).
+fn threshold_alerts(sh: &Shared) -> Vec<crate::alerts::Alert> {
+    let (exceeded, disks) = {
+        let m = sh.monitor.lock().unwrap();
+        (m.exceeded.clone(), m.disks.clone())
+    };
+    if exceeded.is_empty() {
+        return Vec::new();
+    }
+    let usage = volume_usage(sh);
+    exceeded
+        .iter()
+        .map(|e| {
+            let (title, text) = e.text(|disk| {
+                let v = disks.get(disk).map(|d| d.volumes.as_slice()).unwrap_or_default();
+                usage.iter().filter(|u| v.contains(&u.volume_id)).map(|u| u.used_bytes).sum()
+            });
+            (e.key(), title, text)
+        })
+        .collect()
 }
 
 /// Alerte de la base du stockage : sauvegarde impossible ou base corrompue.
@@ -2931,6 +2983,12 @@ fn act_inner(sh: &Shared, name: &str, v: Value) -> Result<Value, String> {
     if name == "usage" {
         return usage_view(sh, &v);
     }
+    if name == "monitoring" {
+        return sh.monitor.lock().unwrap().view(&v, unix_now());
+    }
+    if name == "set_monitoring" {
+        return save_thresholds(sh, &v);
+    }
     if let Some(r) = channel_action(sh, name, &v) {
         return r;
     }
@@ -3129,6 +3187,24 @@ fn act_inner(sh: &Shared, name: &str, v: Value) -> Result<Value, String> {
         _ => "Rattachement automatique enregistré",
     };
     Ok(json!({ "ok": true, "message": message }))
+}
+
+/// Enregistre et applique les seuils : `{ thresholds, disks }`, `disks` ne
+/// citant que les disques qui ont leur propre réglage.
+fn save_thresholds(sh: &Shared, v: &Value) -> Result<Value, String> {
+    let t: crate::monitoring::Thresholds =
+        serde_json::from_value(v["thresholds"].clone()).map_err(|_| "seuils invalides")?;
+    let disks: crate::monitoring::DiskThresholds =
+        serde_json::from_value(v["disks"].clone()).map_err(|_| "seuils invalides")?;
+    crate::monitoring::check(&t, &disks)?;
+    let path = sh.config.source.as_deref().ok_or("configuration sans fichier source")?;
+    crate::settings::edit_raw(path, |f| {
+        f["monitoring"] = json!(t);
+        f["disk_thresholds"] = json!(disks);
+    })?;
+    set_thresholds(sh, &Config { monitoring: t, disk_thresholds: disks, ..sh.config.clone() });
+    note(sh, "alert thresholds changed");
+    Ok(json!({ "ok": true, "message": "Seuils d'alerte enregistrés et appliqués" }))
 }
 
 /// Actions du canal Nœud ↔ Utilisateurs (`protocols.canal-noeud`).
@@ -4170,6 +4246,7 @@ pub async fn start_with(
         save_health: Mutex::new(Default::default()),
         store_auto_restart: std::sync::atomic::AtomicBool::new(config.store_check.auto_restart),
         alerts_sent: Mutex::new(Default::default()),
+        monitor: Arc::new(Mutex::new(crate::monitoring::Monitor::open(&config.data_dir, system_clock()()))),
         node_entry: Arc::new(Mutex::new(NodeEntryState::default())),
         snapshot_pointer: Mutex::new(initial_pointer),
         restore: Mutex::new(restore),
@@ -4669,11 +4746,30 @@ pub async fn start_with(
         }
     }));
     load_journal(&shared, system_clock()());
+    set_thresholds(&shared, &shared.config);
+    start_monitoring(&shared);
     note(&shared, "node started");
     if let Some(m) = store_note {
         note(&shared, m);
     }
     Ok(shared)
+}
+
+/// Disques suivis : ceux du répertoire de données et des volumes en cours.
+fn start_monitoring(sh: &Arc<Shared>) {
+    let weak = Arc::downgrade(sh);
+    let data = sh.config.data_dir.clone();
+    crate::monitoring::start(
+        &sh.monitor,
+        Arc::new(move || {
+            let mut v = vec![(data.clone(), None)];
+            if let Some(sh) = weak.upgrade() {
+                let mut s = sh.service.lock().unwrap();
+                v.extend(s.store.physical().map(|p| p.mounts()).unwrap_or_default().into_iter().map(|(id, p)| (p, Some(id))));
+            }
+            v
+        }),
+    );
 }
 
 fn clock_ok(sh: &Shared) -> bool {

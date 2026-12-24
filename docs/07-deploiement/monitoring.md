@@ -40,6 +40,9 @@ partenaire relèvent de
   données. Deux volumes sur un même disque donnent une seule ligne, qui les
   cite.
 - **Disque occupé** : par tout ce qu'il contient, pas seulement par S3m.
+- **Part de S3m** : le processus du Nœud seulement, sans l'application ni les
+  lecteurs montés qui tournent sur la même machine.
+- **Réseau** : toutes les interfaces sauf la boucle locale.
 - **Conteneur** : si une limite de mémoire plus basse que celle de la machine
   s'applique, le pourcentage se calcule sur cette limite.
 - **Mesure indisponible** : « non disponible », avec la raison, jamais « 0 ».
@@ -53,7 +56,8 @@ partenaire relèvent de
 ## Relevé et conservation {: #releve }
 
 - **Rythme** : un relevé toutes les 5 s, mesuré sur le temps réellement écoulé
-  et non sur l'heure système. Une horloge corrigée ne crée ni trou ni pic.
+  et non sur l'heure système. Une horloge corrigée ne crée ni trou ni pic : les
+  relevés faits depuis le démarrage sont redatés du même écart.
 - **Conservation** : 24 h glissantes, soit 17 280 relevés, dans le répertoire de
   données : un fichier par heure, 20 Mio au plus en tout. Au-delà, les heures
   les plus anciennes sont retirées.

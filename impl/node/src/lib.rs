@@ -27,6 +27,7 @@ pub mod geo;
 pub mod incidents;
 pub mod local_http;
 pub mod migration;
+pub mod monitoring;
 pub mod net;
 pub mod partnering;
 pub mod pos;
@@ -856,6 +857,11 @@ impl PhysicalStore {
     }
 
     // ------------------------------------- gestion des volumes en service
+
+    /// Volumes en cours et leur chemin, sans calcul d'occupation.
+    pub fn mounts(&self) -> Vec<(u32, PathBuf)> {
+        self.volumes.values().map(|v| (v.volume_id, v.mount_path.clone())).collect()
+    }
 
     /// Occupation de chaque volume configuré.
     pub fn volume_usage(&self) -> Vec<VolumeUsage> {

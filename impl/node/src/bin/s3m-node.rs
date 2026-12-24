@@ -61,6 +61,8 @@ fn init(dir: &Path, identity: bool) -> Result<(), Box<dyn std::error::Error>> {
         history_days: 30,
         alerts: Default::default(),
         store_check: Default::default(),
+        monitoring: Default::default(),
+        disk_thresholds: Default::default(),
         journal_days: 90,
         // Configuration initiale (`deploiement.appairage-admin#temporaire`) :
         // pas d'UPnP (activé dès l'identité fixée par l'assistant), annonce
@@ -211,6 +213,9 @@ async fn run(path: &Path) -> Result<(), Box<dyn std::error::Error>> {
         tokio::time::sleep(std::time::Duration::from_millis(800)).await;
     }
     let _ = s3m_node::daemon::save(&shared);
+    shared.monitor.lock().unwrap().flush(
+        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|t| t.as_secs()).unwrap_or(0),
+    );
     if let Ok(mut d) =
         tokio::time::timeout(std::time::Duration::from_secs(20), shared.dispersal.lock()).await
     {

@@ -47,6 +47,8 @@ fn config(dir: &std::path::Path) -> Config {
         history_days: 30,
         alerts: Default::default(),
         store_check: Default::default(),
+        monitoring: Default::default(),
+        disk_thresholds: Default::default(),
         journal_days: 90,
         upnp: false,
         relay_server: true,
@@ -207,7 +209,7 @@ async fn node_starts_serves_a_guarded_dashboard_and_persists_its_state() {
     let simple = body["pages simples"].as_array().unwrap();
     let pages = body["pages"].as_array().unwrap();
     let hidden: Vec<&str> = pages.iter().filter(|p| !simple.contains(p)).map(|p| p["id"].as_str().unwrap()).collect();
-    assert_eq!(hidden, ["stockage", "reseau", "planification", "journal", "diagnostic"]);
+    assert_eq!(hidden, ["stockage", "reseau", "planification", "monitoring", "journal", "diagnostic"]);
     assert_eq!(simple.len() + hidden.len(), pages.len());
     let tabs = |g: &str| -> Vec<&str> { pages.iter().filter(|p| p["groupe"] == g).map(|p| p["titre"].as_str().unwrap()).collect() };
     assert_eq!(tabs("Stockage"), ["Disques", "Espace de secours", "Protection"]);
@@ -679,7 +681,7 @@ async fn the_schedule_page_is_expert_only() {
     let i = pages.iter().position(|p| p["id"] == "planification").expect("écran");
     assert_eq!(pages[i]["cadre"], "planification.html");
     assert_eq!(pages[i]["groupe"], pages[i + 1]["groupe"]);
-    assert_eq!(pages[i + 1]["id"], "journal");
+    assert_eq!(pages[i + 1]["id"], "monitoring");
     assert!(!st["pages simples"].as_array().unwrap().iter().any(|p| p["id"] == "planification"));
     for f in ["planification.html", "planification.js"] {
         assert!(s3m_node::daemon::ASSETS.iter().any(|a| a.0 == f), "{f}");
@@ -715,4 +717,47 @@ async fn a_withdrawn_partner_makes_no_reconcile_due() {
     sh.excluded.lock().unwrap().insert(p);
     schedule_due(&sh, &d, 1, 2_000_000_000);
     assert_eq!(sh.schedule.due(Job::Reconcile), None);
+}
+
+/// Monitoring (`deploiement.monitoring`) : seuils enregistrés, appliqués sans
+/// redémarrage, et alerte envoyée par les canaux existants.
+#[tokio::test(flavor = "multi_thread")]
+async fn alert_limits_apply_at_once_and_reach_the_alerts() {
+    use s3m_node::monitoring::{DiskInfo, DiskSample, Sample};
+    let dir = temp_dir("monitoring");
+    let file = dir.join("node.json");
+    std::fs::write(&file, serde_json::to_string(&config(&dir)).unwrap()).unwrap();
+    let (sh, _url) = start(Config::load(&file).unwrap()).await.unwrap();
+    let v = act(&sh, "monitoring", serde_json::json!({})).unwrap();
+    assert_eq!(v["thresholds"]["disk"], serde_json::json!({ "on": true, "pct": 90 }));
+    s3m_protocol::i18n::assert_no_french(&v);
+
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
+    let full = |at: u64| Sample {
+        at, ms: 5_000, cpu: 10.0, cpu_s3m: 1.0, temp: None, mem_used: 1, mem_total: 2, mem_s3m: 1, received: 0, sent: 0,
+        disks: vec![DiskSample { id: "essai".into(), used: 95, total: 100, read: 0, written: 0 }],
+    };
+    let push = |at: u64| {
+        let mut m = sh.monitor.lock().unwrap();
+        m.disks = [("essai".to_string(), DiskInfo { paths: vec![], volumes: vec![1] })].into();
+        m.push(full(at));
+    };
+    let alerts = || s3m_node::daemon::critical_alerts(&sh).into_iter().filter(|a| a.0.starts_with("seuil:")).collect::<Vec<_>>();
+    push(now + 60);
+    let a = alerts();
+    assert_eq!((a.len(), a[0].0.as_str()), (1, "seuil:disque:essai"));
+    assert!(a[0].2.contains("95 %") && a[0].2.contains("Part de S3m"), "{}", a[0].2);
+
+    // Seuil propre à ce disque : appliqué aussitôt, gardé dans le fichier.
+    let mut t = v["thresholds"].clone();
+    t["memory"] = serde_json::json!({ "on": true, "pct": 40, "minutes": 1 });
+    act(&sh, "set_monitoring", serde_json::json!({ "thresholds": t, "disks": { "essai": { "on": false, "pct": 97 } } })).unwrap();
+    assert!(alerts().is_empty());
+    let kept = Config::load(&file).unwrap();
+    assert_eq!((kept.monitoring.memory.pct, kept.disk_thresholds["essai"].pct), (40, 97));
+    // Hors bornes : refusé, rien ne change.
+    t["disk"]["pct"] = serde_json::json!(100);
+    assert!(act(&sh, "set_monitoring", serde_json::json!({ "thresholds": t, "disks": {} })).is_err());
+    assert!(act(&sh, "set_monitoring", serde_json::json!({})).is_err());
+    assert_eq!(Config::load(&file).unwrap().monitoring, kept.monitoring);
 }

@@ -1374,5 +1374,5 @@ tableaux de bord sous `http://localhost:<port>`, écoute sur `127.0.0.1` et `::1
 mot de passe SMTP publié, chiffré, pour être restauré ; seuil sur le processeur
 de toute la machine. TOTP du Nœud tiré au hasard, au lieu d'être dérivé de la
 phrase, et gardé sur le Nœud seulement : un nouveau QR code est à scanner après
-une restauration, et le numéro de série disparaît. Pages créées ou complétées dans `docs/` ; code à faire, dans
-l'ordre de `impl/layers.yml`.
+une restauration, et le numéro de série disparaît. Pages créées ou complétées
+dans `docs/` ; avancement du code : `impl/status.yml`.
