@@ -195,3 +195,8 @@ gabarit, la rédaction, puis `mkdocs build --strict`.
 | [`k-attach`](docs/03-crypto/k-attach.md) | Une page de cryptographie |
 | [`dispersion-transactionnelle`](docs/04-protocols/dispersion-transactionnelle.md) | Un protocole, étape par étape |
 | [`reference-consolidee`](docs/06-procedures-secours/reference-consolidee.md) | Une page de liens, sans redite |
+
+## Licence
+
+Code source sous licence [MIT](LICENSE). Les exécutables Windows du Connecteur sont sous GPL-3.0 : voir
+[Licences](LICENCES.md).

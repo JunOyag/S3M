@@ -165,8 +165,8 @@ La crate compile du C++ par CMake et génère ses bindings avec `bindgen`
   `impl/core` avec la feature `vdf` hors de la CI.
 - **Exécution sous Windows** : `mpir.dll` et ses variantes par processeur
   à côté du binaire, runtime Visual C++ (`MSVCP140`, `VCRUNTIME140`,
-  `VCRUNTIME140_1`). **La licence de MPIR est à faire valider avant toute
-  distribution** — elle concerne désormais aussi le binaire Connecteur.
+  `VCRUNTIME140_1`). Licences des binaires distribués :
+  [`LICENCES.md`](../LICENCES.md).
 - Plus de cible `wasm32` : la feature `wasm` de `impl/core` est retirée
   (seules `default` et `vdf` restent, constaté le 2026-12-16).
 

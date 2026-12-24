@@ -4,7 +4,7 @@
 # binaires (chargees au demarrage).
 #
 # Prerequis : Rust, Visual Studio (MSVC), CMake, LLVM ; WinFsp pour monter le
-# lecteur. Licence de MPIR a faire valider avant toute distribution.
+# lecteur. Licences des binaires : LICENCES.md, copie avec eux.
 #
 # Usage, depuis la racine du depot (PowerShell) :
 #   powershell -ExecutionPolicy Bypass -File .\impl\package-windows.ps1
@@ -77,10 +77,33 @@ if ($meta -notmatch '"manifest_path":"([^"]*[\\/]chiavdf-[^"\\/]*)[\\/]+Cargo\.t
 $mpir = Join-Path ($Matches[1] -replace '\\\\', '\') 'mpir_gc_x64'
 Copy-Item (Join-Path $mpir '*.dll') $dist
 
+# Licences : textes du depot, puis licences des bibliotheques Rust embarquees.
+$root = Split-Path -Parent $here
+Copy-Item (Join-Path $root 'LICENSE'), (Join-Path $root 'LICENCES.md') $dist
+Copy-Item (Join-Path $root 'licenses') $dist -Recurse
+$crates = foreach ($b in @('node', 'vdf'), @('connector', 'vdf mount folder'), @('connector', 'vdf tray')) {
+    cargo tree --manifest-path (Join-Path $here "$($b[0])\Cargo.toml") --features $b[1] -e normal --prefix none --format '{p}|{l}|{r}'
+    if ($LASTEXITCODE -ne 0) { throw 'cargo tree a echoue' }
+}
+$notices = New-Object Text.StringBuilder
+[void]$notices.AppendLine('Bibliotheques Rust incluses dans les executables S3M, avec leurs licences.')
+foreach ($line in $crates | ForEach-Object { $_ -replace ' \(\*\)$', '' } | Sort-Object -Unique) {
+    $id, $licence, $url = $line -split '\|'
+    $name, $version = ($id -split ' ')[0, 1]
+    if (-not $name -or $name -like 's3m-*') { continue }
+    $dir = Get-Item (Join-Path $cargoHome "registry\src\*\$name-$($version.TrimStart('v'))") | Select-Object -First 1
+    if (-not $dir) { throw "sources de $name introuvables : licence non verifiable" }
+    [void]$notices.AppendLine("`r`n$('=' * 78)`r`n$name $version`r`nLicence : $licence`r`nSource : $url")
+    foreach ($t in Get-ChildItem $dir.FullName -File | Where-Object { $_.Name -match '^(licen[cs]e|copying|notice|copyright)' }) {
+        [void]$notices.AppendLine("`r`n--- $($t.Name)`r`n$([IO.File]::ReadAllText($t.FullName))")
+    }
+}
+[IO.File]::WriteAllText((Join-Path $dist 'LICENCES-TIERCES.txt'), $notices.ToString())
+
 # Aucun binaire distribue ne doit contenir le nom du compte Windows (ASCII ou UTF-16).
 $latin1 = [Text.Encoding]::GetEncoding(28591)
 $names = @($env:USERNAME, (Split-Path -Leaf $env:USERPROFILE)) | Where-Object { $_ } | Select-Object -Unique
-foreach ($f in Get-ChildItem $dist -File) {
+foreach ($f in Get-ChildItem $dist -File -Recurse) {
     $text = $latin1.GetString([IO.File]::ReadAllBytes($f.FullName))
     foreach ($n in $names) {
         foreach ($enc in [Text.Encoding]::UTF8, [Text.Encoding]::Unicode) {
