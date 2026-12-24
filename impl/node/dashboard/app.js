@@ -805,6 +805,8 @@ function bytes(n) {
 
 // Libellés de tailles et de quantités : jamais pris pour des dates.
 const SIZE_KEY = /(octets|bytes|capacit|quota|taille|budget|\(go\)|\(gio\)|\(mo\)|blocs|fragments|nombre|compte)/i;
+// « … le » : toujours une date, même avec un mot de quantité (« quota réinitialisé le »).
+const DATE_KEY = / le$/i;
 
 // Durées (`deploiement.packaging#durees`) : saisies « 10s », « 10min »,
 // « 2h », « 7d » (ou « 7j ») ; un nombre seul est dans l'unité du champ.
@@ -848,7 +850,7 @@ function fmt(k, v) {
     if (DAYS_KEY.test(k)) return humanDuration(v * 86400);
     if (/octets/i.test(k)) return bytes(v);
     if (isUnixTime(v) && /date et heure/i.test(k)) return new Date(v * 1000).toLocaleString(undefined, { dateStyle: "short", timeStyle: "short" });
-    if (isUnixTime(v) && !SIZE_KEY.test(k)) return localTime(v);
+    if (isUnixTime(v) && (DATE_KEY.test(k) || !SIZE_KEY.test(k))) return localTime(v);
   }
   return cell(v);
 }
