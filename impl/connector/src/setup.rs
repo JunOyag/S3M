@@ -160,7 +160,7 @@ pub fn prepare(dir: &Path) -> Result<Prepared, String> {
     let seed = dir.join("user.seed");
     let mnemonic = if s3m_protocol::vault::storage(&seed) == s3m_protocol::vault::Storage::Missing {
         let m = generate_mnemonic().map_err(|e| e.to_string())?;
-        s3m_protocol::vault::write(&seed, &m).map_err(|e| e.to_string())?;
+        s3m_protocol::vault::create(&seed, &m).map_err(|e| e.to_string())?;
         m
     } else {
         s3m_protocol::vault::read(&seed).map_err(|e| e.to_string())?.trim().to_string()
@@ -198,7 +198,7 @@ pub fn parse_user_recovery(input: &str) -> Result<String, String> {
 /// Remplace l'identité préparée par une identité existante.
 pub fn restore(dir: &Path, input: &str) -> Result<Prepared, String> {
     let mnemonic = parse_user_recovery(input)?;
-    s3m_protocol::vault::write(&dir.join("user.seed"), &mnemonic).map_err(|e| e.to_string())?;
+    s3m_protocol::vault::create(&dir.join("user.seed"), &mnemonic).map_err(|e| e.to_string())?;
     prepare(dir)
 }
 
@@ -639,6 +639,14 @@ pub async fn serve_setup(dir: PathBuf) -> Result<(String, oneshot::Receiver<Path
 /// Page « Phrase de récupération à ressaisir » : terminée, l'identité est
 /// relancée (tableau de bord si elle est configurée, sinon assistant).
 fn phrase_page(dir: PathBuf, problem: PhraseProblem) -> (StatusFn, ActionFn, oneshot::Receiver<PathBuf>) {
+    use s3m_protocol::vault::{storage, system_available, Storage};
+    // Trousseau du bureau hors de portée (SSH, serveur) : ressaisie, la phrase
+    // reste en clair.
+    let note = if storage(&phrase_place(&dir).0) == Storage::System && !system_available() {
+        "Cette phrase est dans le trousseau de votre bureau, qui ne s'ouvre pas ici. Lancez S3m dans votre session graphique, ou ressaisissez les 24 mots : ils seront alors gardés en clair dans un fichier que seul votre compte peut lire."
+    } else {
+        "Si le coffre de votre système est verrouillé, déverrouillez-le puis réessayez. Sans ces 24 mots, personne ne peut les retrouver à votre place."
+    };
     let (tx, rx) = oneshot::channel();
     let notify = Arc::new(Mutex::new(Some(tx)));
     let problem = Arc::new(Mutex::new(Some(problem)));
@@ -674,13 +682,14 @@ fn phrase_page(dir: PathBuf, problem: PhraseProblem) -> (StatusFn, ActionFn, one
                           "aide": { "phrase de récupération": "Les 24 mots de cette identité, notés à sa création, séparés par des espaces" } },
                         { "nom": "retry", "libellé": "Réessayer sans la ressaisir", "style": "secondary", "champs": [] },
                     ],
-                    "_note": "Si le coffre de votre système est verrouillé, déverrouillez-le puis réessayez. Sans ces 24 mots, personne ne peut les retrouver à votre place.",
+                    "_note": note,
                 },
                 "actions": []
             })
         })
     };
     let act_fn: ActionFn = Arc::new(move |name, v| {
+        s3m_protocol::vault::retry();
         match name {
             "reenter" => reenter(&dir, v.get("phrase de récupération").and_then(|x| x.as_str()).unwrap_or_default())?,
             "retry" => {}
@@ -789,7 +798,13 @@ fn setup_page(dir: PathBuf) -> Result<(StatusFn, ActionFn, oneshot::Receiver<Pat
                 "votre phrase de récupération (à noter sur papier, ne pas photographier)": {
                     "24 mots": p.mnemonic,
                     "important": "Gardez-la hors de cet ordinateur : elle seule permet de retrouver vos fichiers.",
-                    "_note": if s3m_protocol::vault::system_available() { Value::Null } else { json!("Sur cet ordinateur, elle est gardée en clair dans un fichier que seul votre compte peut lire.") },
+                    "_note": if s3m_protocol::vault::storage(&dir.join("user.seed")) == s3m_protocol::vault::Storage::System {
+                        Value::Null
+                    } else if !s3m_protocol::vault::automatic() && s3m_protocol::vault::system_available() {
+                        json!("Sur cet ordinateur, elle est gardée en clair dans un fichier que seul votre compte peut lire. Une fois S3m démarré, vous pourrez la ranger dans le trousseau de votre bureau (page « Mon compte »).")
+                    } else {
+                        json!("Sur cet ordinateur, elle est gardée en clair dans un fichier que seul votre compte peut lire.")
+                    },
                 },
                 "j'ai déjà une identité S3m": {
                     "_contenu": "Reprenez-la avec sa phrase de 24 mots au lieu d'en créer une nouvelle.",

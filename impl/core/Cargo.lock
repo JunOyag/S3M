@@ -613,7 +613,7 @@ dependencies = [
 
 [[package]]
 name = "s3m-core"
-version = "0.1.0-beta.6"
+version = "0.1.0-beta.7"
 dependencies = [
  "chacha20poly1305",
  "chiavdf",

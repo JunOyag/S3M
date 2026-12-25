@@ -147,7 +147,7 @@ fn act(st: &mut State, cfg: &Config, name: &str, v: &Value) -> Result<Value, Str
             if let Some(dir) = seed_file.parent() {
                 std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
             }
-            std::fs::write(seed_file, format!("{mnemonic}\n")).map_err(|e| e.to_string())?;
+            s3m_protocol::vault::create(seed_file, mnemonic).map_err(|e| e.to_string())?;
             st.phase = Phase::Done;
             if let Some(tx) = st.done.take() {
                 let _ = tx.send(());

@@ -1,6 +1,6 @@
 [package]
 name = "s3m-connector"
-version = "0.1.0-beta.6"
+version = "0.1.0-beta.7"
 edition = "2021"
 description = "Connecteur (client) S3m — binaire Rust natif, spec V3."
 license = "MIT"
@@ -63,7 +63,7 @@ mount = ["dep:winfsp", "dep:widestring", "dep:fuser", "dep:libc"]
 folder = ["dep:windows"]
 # Application de bureau S3m : barre des tâches de Windows, ou zone de
 # notification de Linux.
-tray = ["mount", "folder", "dep:ksni", "dep:zbus", "dep:tray-icon", "dep:tao", "dep:winreg", "dep:tauri-winrt-notification"]
+tray = ["mount", "folder", "s3m-protocol/secret-service", "dep:ksni", "dep:zbus", "dep:tray-icon", "dep:tao", "dep:winreg", "dep:tauri-winrt-notification"]
 
 [[bin]]
 name = "S3m"

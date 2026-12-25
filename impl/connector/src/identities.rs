@@ -279,6 +279,7 @@ pub fn purge(app: &Path, dir: &Path) -> Result<(), String> {
     check_archived(app, dir)?;
     // Phrase rangée dans le coffre du système : retirée aussi.
     s3m_protocol::vault::remove(&dir.join("user.seed"));
+    s3m_protocol::vault::remove(&dir.join("data").join(crate::daemon::PENDING_PHRASE_FILE));
     for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
         if e.file_name().to_string_lossy().starts_with("user.seed.revoquee-") {
             s3m_protocol::vault::remove(&e.path());

@@ -15,7 +15,15 @@ fn a_second_instance_is_refused_until_the_first_one_ends() {
     let first = single_instance(&d).unwrap().expect("libre");
     assert!(single_instance(&d).unwrap().is_none());
     drop(first);
-    assert!(single_instance(&d).unwrap().is_some());
+    // Un programme lancé au même moment par un autre essai garde une copie du
+    // verrou jusqu'à son démarrage effectif.
+    let free = (0..40).any(|_| {
+        single_instance(&d).unwrap().is_some() || {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            false
+        }
+    });
+    assert!(free, "verrou relâché");
 }
 
 #[test]

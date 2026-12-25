@@ -225,7 +225,28 @@ pub fn system_available() -> bool {
     if memory::enabled() {
         return true;
     }
+    #[cfg(all(feature = "secret-service", target_os = "linux"))]
+    return crate::secret_service::available();
+    #[cfg(not(all(feature = "secret-service", target_os = "linux")))]
     cfg!(any(windows, target_os = "macos"))
+}
+
+/// Les phrases y vont-elles d'office ? Pas sous Linux : le trousseau du
+/// bureau manque hors de la session graphique, l'utilisateur choisit
+/// (`deploiement.packaging#trousseau-linux`).
+pub fn automatic() -> bool {
+    // Essais : jamais d'office dans le vrai magasin du développeur.
+    #[cfg(feature = "memory-vault")]
+    return memory::enabled();
+    #[cfg(not(feature = "memory-vault"))]
+    cfg!(any(windows, target_os = "macos"))
+}
+
+/// Nouvel essai demandé par l'utilisateur : un trousseau verrouillé peut de
+/// nouveau demander son mot de passe.
+pub fn retry() {
+    #[cfg(all(feature = "secret-service", target_os = "linux"))]
+    crate::secret_service::retry();
 }
 
 /// Magasin du système simulé en mémoire, pour les tests seulement.
@@ -293,7 +314,9 @@ fn sys_get(acc: &str) -> Result<String, VaultError> {
     }
     #[cfg(any(windows, target_os = "macos"))]
     return sys_entry(acc)?.get_password().map_err(|e| VaultError::System(e.to_string()));
-    #[cfg(not(any(windows, target_os = "macos")))]
+    #[cfg(all(feature = "secret-service", target_os = "linux"))]
+    return crate::secret_service::get(acc).map_err(VaultError::System);
+    #[cfg(not(any(windows, target_os = "macos", all(feature = "secret-service", target_os = "linux"))))]
     {
         let _ = acc;
         Err(VaultError::System("pas de magasin du système pris en charge".into()))
@@ -307,7 +330,9 @@ fn sys_set(acc: &str, words: &str) -> Result<(), VaultError> {
     }
     #[cfg(any(windows, target_os = "macos"))]
     return sys_entry(acc)?.set_password(words).map_err(|e| VaultError::System(e.to_string()));
-    #[cfg(not(any(windows, target_os = "macos")))]
+    #[cfg(all(feature = "secret-service", target_os = "linux"))]
+    return crate::secret_service::set(acc, words).map_err(VaultError::System);
+    #[cfg(not(any(windows, target_os = "macos", all(feature = "secret-service", target_os = "linux"))))]
     {
         let _ = (acc, words);
         Err(VaultError::System("pas de magasin du système pris en charge".into()))
@@ -323,7 +348,11 @@ fn sys_delete(acc: &str) {
     if let Ok(e) = sys_entry(acc) {
         let _ = e.delete_credential();
     }
-    #[cfg(not(any(windows, target_os = "macos")))]
+    #[cfg(all(feature = "secret-service", target_os = "linux"))]
+    if let Err(e) = crate::secret_service::delete(acc) {
+        eprintln!("{}", crate::i18n::tr(&format!("trousseau : entrée pas effacée ({e})")));
+    }
+    #[cfg(not(any(windows, target_os = "macos", all(feature = "secret-service", target_os = "linux"))))]
     let _ = acc;
 }
 
@@ -497,18 +526,47 @@ pub fn write(seed: &Path, words: &str) -> Result<(), VaultError> {
     }
 }
 
+/// Enregistre la phrase d'une identité créée, reprise ou ressaisie. Là où le
+/// magasin du système sert d'office, elle y va directement, sans passer par
+/// un fichier en clair ; celui-ci ne sert que si le magasin refuse.
+pub fn create(seed: &Path, words: &str) -> Result<(), VaultError> {
+    let st = storage(seed);
+    if !matches!(st, Storage::Missing | Storage::Plain) {
+        return write(seed, words);
+    }
+    if automatic() && !plain_marker(seed).exists() {
+        match protect_system(seed, words.trim()) {
+            Ok(()) => return Ok(()),
+            Err(e) => eprintln!("coffre du système : {e} — phrase laissée en clair"),
+        }
+    }
+    if st == Storage::Plain {
+        return write(seed, words);
+    }
+    Ok(write_private(seed, format!("{}\n", words.trim()).as_bytes())?)
+}
+
+/// Range `words` dans `seed` comme l'est la phrase `model` : magasin du
+/// système si elle y est, sinon fichier réservé au compte.
+pub fn write_like(model: &Path, seed: &Path, words: &str) -> Result<(), VaultError> {
+    match storage(model) {
+        Storage::System => sys_store(seed, words),
+        _ => Ok(write_private(seed, words.trim().as_bytes())?),
+    }
+}
+
 /// Remet une phrase ressaisie par l'utilisateur, même si le fichier du coffre
 /// est abîmé ou vient d'un ordinateur dont le magasin n'existe pas ici (il
 /// est alors gardé à part).
 pub fn repair(seed: &Path, words: &str) -> Result<(), VaultError> {
     let st = storage(seed);
     if st != Storage::Unreadable && !(st == Storage::System && !system_available()) {
-        return write(seed, words);
+        return create(seed, words);
     }
     let vault = vault_path(seed);
     let aside = vault.with_extension("coffre.abime");
     std::fs::rename(&vault, &aside)?;
-    write(seed, words).inspect_err(|_| {
+    create(seed, words).inspect_err(|_| {
         let _ = std::fs::rename(&aside, &vault);
     })
 }
@@ -526,7 +584,7 @@ pub fn remove(seed: &Path) {
 /// Migration au démarrage des exécutables : une phrase en clair passe dans
 /// le magasin du système quand il existe. Rend le rangement final.
 pub fn auto_protect(seed: &Path) -> Storage {
-    if storage(seed) == Storage::Plain && system_available() && !plain_marker(seed).exists() {
+    if storage(seed) == Storage::Plain && automatic() && !plain_marker(seed).exists() {
         if let Ok(words) = std::fs::read_to_string(seed) {
             if let Err(e) = protect_system(seed, words.trim()) {
                 eprintln!("coffre du système : {e} — phrase laissée en clair");

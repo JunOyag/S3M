@@ -363,7 +363,7 @@ blocs, par exemple « 320 Mio (5 120 blocs) ».
   aucune adresse directe dans l'annuaire
   ([`network.traversee-nat`](../01-network-dht/traversee-nat.md#annonce)) :
   ils ne se joignent que par leurs adresses d'amorçage et via relais
-  publics.
+  publics. L'image est décrite dans [Image Docker](#image-docker).
 - **Connecteur** : **binaire Rust natif**, indépendant du Nœud (peut
   tourner sur une machine distincte). Le moteur (cryptographie, système de
   fichiers, DHT) est entièrement en Rust. **HTML et JavaScript ne
@@ -377,6 +377,31 @@ blocs, par exemple « 320 Mio (5 120 blocs) ».
   le [lecteur FUSE](../04-protocols/acces-applicatif.md#lecteur-fuse) est
   proposé si le paquet `fuse3` est installé, sinon l'accès web
   (2026-12-25).
+
+### Image Docker du Nœud {: #image-docker }
+
+Ajout du 2026-12-25. Pour un NAS ou un serveur Linux, x86 ou ARM 64 bits.
+
+- **Livrée avec chaque version**, comme les autres fichiers (empreintes et
+  attestations comprises) : `S3m-<version>-docker-<x64|arm64>.tar.gz`, à importer
+  (`docker load` ou l'interface du NAS), et `S3m-<version>-compose.yaml`. Elle
+  contient les mêmes exécutables que les archives Linux. Elle n'est pas publiée
+  dans un registre d'images.
+- **Premier lancement** : la configuration est créée dans `/data`. Le journal
+  affiche le code d'[appairage](appairage-admin.md) ; le Nœud se configure depuis
+  S3m, sur un ordinateur du même réseau.
+- **Compte** : `PUID` et `PGID` donnent le propriétaire du dossier sur le NAS.
+  Le Nœud n'est jamais root et n'a aucun privilège. Le dossier d'un autre compte
+  est refusé avec une explication, jamais modifié.
+- **Réseau** : celui de l'hôte, nécessaire à la découverte locale et à l'UPnP. Le
+  tableau de bord reste réservé à la machine elle-même.
+- **Réglages** : `S3M_NET` (`testnet`), `S3M_LANG`. Des arguments remplacent la
+  commande : `s3m-node <arguments>`.
+- **État** : le contrôle de santé vérifie que le tableau de bord répond.
+- **Mise à jour** : importer la nouvelle image et changer sa version dans
+  `compose.yaml` ; `/data` porte tout le Nœud.
+- **Connecteur** : pas d'image. Il s'installe sur les ordinateurs, et son tableau
+  de bord n'est ouvert que localement.
 
 ### Version et date de build {: #version }
 
@@ -489,7 +514,8 @@ la main de `connector.json`, sous Linux et macOS :
   l'[application de bureau](#application-linux) : un verrou refuse la seconde.
 - **Phrase de récupération** : jamais écrite dans la console. Elle reste en
   clair sur le disque, lisible par le seul compte
-  ([coffre local](#coffre-local)) ; l'assistant le dit.
+  ([coffre local](#coffre-local)), sauf [trousseau du bureau](#trousseau-linux) ;
+  l'assistant le dit.
 - **Premier rattachement** : la preuve à calculer
   ([`network.vdf-identity`](../01-network-dht/vdf-identity.md)) prend une à deux
   minutes, plus sur un petit ordinateur, et recommence si le programme est
@@ -856,12 +882,17 @@ section.
 
 Ajout du 2026-11-26. Sous Windows et macOS, les phrases de récupération
 (`user.seed` du Connecteur, `node.seed` du Nœud) ne restent plus en clair sur le
-disque. Sous Linux, celle du Connecteur y reste, lisible par le seul compte ;
+disque. Sous Linux, celle du Connecteur y reste, lisible par le seul compte,
+sauf si l'utilisateur choisit le [trousseau de son bureau](#trousseau-linux) ;
 celle du Nœud aussi, sauf sous une phrase de passe.
 
 - **Coffre du système** (Windows : Gestionnaire d'identification ;
-  macOS : Trousseau) : au démarrage, les exécutables y rangent une phrase
-  encore en clair ; le fichier `<phrase>.coffre` ne garde que la référence.
+  macOS : Trousseau) : la phrase d'une identité créée, reprise ou ressaisie y
+  va **directement**, sans passer par un fichier en clair (révisé le
+  2026-12-25). Si le coffre refuse, elle est écrite dans un fichier réservé au
+  compte ; au démarrage, les exécutables rangent au coffre une phrase encore en
+  clair. En ligne de commande, `init` (et `init --identite` du Nœud) l'écrit
+  dans un fichier, seul moyen de la lire. Le fichier `<phrase>.coffre` ne garde que la référence.
   Le programme démarre seul, sous le compte qui l'a rangée. Chaque phrase y a
   un **nom tiré au hasard**, renouvelé quand la phrase change ; l'ancienne
   entrée n'est effacée qu'une fois la nouvelle relue, et seulement si aucune
@@ -887,10 +918,35 @@ celle du Nœud aussi, sauf sous une phrase de passe.
   bord local seulement) ; plus de migration automatique ensuite. Le
   tableau de bord le signale (⚠).
 
-Après un changement d'identité, l'ancienne phrase est remplacée, pas gardée ;
+Après un changement d'identité, l'ancienne phrase est remplacée, pas gardée. La
+nouvelle est rangée comme elle avant de prévenir le Nœud, y compris pendant les
+72 h d'attente sans 2FA ; aucun fichier d'attente ou d'affichage ne la porte en
+clair (révisé le 2026-12-25). De même,
 supprimer une identité archivée retire la sienne du coffre. Limite :
 le coffre protège contre la lecture du disque, pas contre un programme
 malveillant qui s'exécute sous le compte de l'utilisateur.
+
+#### Trousseau du bureau (Linux) {: #trousseau-linux }
+
+Ajout du 2026-12-25. Dans une session graphique qui a un trousseau (interface
+`org.freedesktop.secrets` : GNOME Keyring, KWallet), la section « Trousseau du
+bureau » de « Mon compte » range la phrase de l'identité dans ce trousseau, ou la
+remet dans un fichier.
+
+- **Au choix**, identité par identité, jamais d'office : hors de la session
+  graphique (SSH, serveur, démarrage de l'ordinateur), le trousseau est absent ou
+  verrouillé, et S3m ne démarrerait plus seul. Le Nœud n'est pas concerné.
+- **Avant** : S3m demande de confirmer que les 24 mots sont notés. Le fichier
+  n'est effacé qu'une fois la phrase relue dans le trousseau.
+- **Trousseau verrouillé** : le bureau demande son mot de passe, que S3m ne voit
+  pas. En cas de refus ou sans réponse au bout de 2 minutes, l'identité montre la
+  page [« Phrase à ressaisir »](#phrase-a-ressaisir), où « Réessayer » repose la
+  question. Les autres identités continuent.
+- **Hors de la session graphique** : la même page dit où est la phrase. Ressaisie
+  là, elle est gardée dans un fichier.
+- **Limites** : le trousseau protège contre le vol du disque ou d'une
+  sauvegarde, pas contre un programme lancé sous le même compte. La phrase passe
+  d'abord par un fichier, dont des traces peuvent rester sur le disque.
 
 #### Phrase à ressaisir {: #phrase-a-ressaisir }
 

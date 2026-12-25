@@ -20,7 +20,7 @@ fn system_clock() -> u64 {
 fn init(dir: &Path) -> Result<(), Box<dyn std::error::Error>> {
     s3m_protocol::vault::private_dir(dir)?;
     let seed = dir.join("user.seed");
-    if seed.exists() {
+    if s3m_protocol::vault::storage(&seed) != s3m_protocol::vault::Storage::Missing {
         return Err(format!("{} existe déjà", seed.display()).into());
     }
     let mnemonic = generate_mnemonic()?;

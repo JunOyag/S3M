@@ -56,3 +56,5 @@ pub mod usage;
 pub mod webauthn;
 #[cfg(feature = "vault")]
 pub mod vault;
+#[cfg(all(feature = "secret-service", target_os = "linux"))]
+mod secret_service;

@@ -211,7 +211,9 @@ async fn a_compromised_phrase_is_replaced_without_losing_files() {
     })
     .await;
     stop(sh).await;
-    assert!(dir.join("data").join(NEW_PHRASE_FILE).exists());
+    // Le fichier ne porte que l'identité, jamais les mots.
+    assert_eq!(std::fs::read_to_string(dir.join("data").join(NEW_PHRASE_FILE)).unwrap(), hex::encode(new_user));
+    assert!(!dir.join("data").join(PENDING_PHRASE_FILE).exists() && !dir.join("data").join(PENDING_ROTATION_FILE).exists());
     assert!(!dir.join("data").join("vdf_proof.id").exists()
         || std::fs::read_to_string(dir.join("data").join("vdf_proof.id")).unwrap().trim()
             == hex::encode(s3m_protocol::entries::user_identity(&user_keys(&words, 0).unwrap().0, &new_user).unwrap()),
@@ -256,12 +258,15 @@ async fn without_2fa_the_rotation_is_deferred_then_applied() {
     let s = sh.clone();
     let r = blocking(move || rotate_identity(&s, &json!({ "je confirme": true })).unwrap()).await;
     assert!(r["message"].as_str().unwrap().contains("programmé"), "{r}");
-    assert!(dir.join("data").join(PENDING_ROTATION_FILE).exists());
+    let next = std::fs::read_to_string(dir.join("data").join(PENDING_PHRASE_FILE)).unwrap();
+    assert_eq!(next, r["24 mots"].as_str().unwrap());
+    let pending = std::fs::read_to_string(dir.join("data").join(PENDING_ROTATION_FILE)).unwrap();
+    assert!(!pending.contains(next.split(' ').next().unwrap()) && !pending.contains("words"), "{pending}");
     assert!(service.lock().unwrap().users.contains_key(&old_user), "rien avant l'échéance");
     // Échéance : le Nœud exécute, le Connecteur applique.
     assert_eq!(service.lock().unwrap().run_due_ops(1_000_000 + s3m_node::user2fa::DEFER_S), 1);
     rotation_tick(&sh).await;
-    assert!(!dir.join("data").join(PENDING_ROTATION_FILE).exists());
+    assert!(!dir.join("data").join(PENDING_ROTATION_FILE).exists() && !dir.join("data").join(PENDING_PHRASE_FILE).exists());
     assert!(sh.restart_identity.load(std::sync::atomic::Ordering::SeqCst));
     let words = std::fs::read_to_string(dir.join("user.seed")).unwrap();
     let (_, new_user) = user_keys(&words, 0).unwrap();

@@ -163,7 +163,8 @@ enum Next {
 enum Msg {
     /// Commande ; avec une réponse, elle vient de la page.
     Cmd(Cmd, Option<oneshot::Sender<Answer>>),
-    Setup(u64, String, Arc<ServerStop>),
+    /// Assistant servi ; état affiché et message d'ouverture.
+    Setup(u64, String, Arc<ServerStop>, (&'static str, &'static str)),
     ConfigReady(u64),
     Started(u64, Arc<Shared>, String),
     Failed(u64, String),
@@ -393,8 +394,13 @@ impl Engine {
         id.set(Phase::Starting, "Démarrage…");
         let (tx, dir) = (self.tx.clone(), id.dir.clone());
         let path = setup::config_path(&dir);
-        if !setup::needs_assistant(&dir) {
-            tokio::spawn(async move {
+        tokio::spawn(async move {
+            // Un trousseau verrouillé peut attendre son mot de passe : hors
+            // du moteur, les autres identités continuent.
+            let d = dir.clone();
+            let look = move || (setup::needs_assistant(&d), setup::assistant_texts(&d));
+            let (assistant, texts) = tokio::task::spawn_blocking(look).await.unwrap_or((true, ("", "")));
+            if !assistant {
                 let r = match Config::load(&path) {
                     Err(e) => Err(e.to_string()),
                     Ok(c) => {
@@ -408,10 +414,8 @@ impl Engine {
                     Ok((sh, url)) => Msg::Started(key, sh, url),
                     Err(e) => Msg::Failed(key, e),
                 });
-            });
-            return;
-        }
-        tokio::spawn(async move {
+                return;
+            }
             // Servi à l'adresse du futur tableau de bord : la page ouverte
             // passe de l'un à l'autre.
             let (url, done, server) = match setup::serve_setup_in_place(dir).await {
@@ -422,7 +426,7 @@ impl Engine {
                 }
             };
             let server = Arc::new(server);
-            let _ = tx.send(Msg::Setup(key, url.clone(), server.clone()));
+            let _ = tx.send(Msg::Setup(key, url.clone(), server.clone(), texts));
             if done.await.is_ok() {
                 cli::release(&url, &server).await;
                 let _ = tx.send(Msg::ConfigReady(key));
@@ -488,7 +492,7 @@ impl Engine {
                     (None, Ok(_)) => {}
                 }
             }
-            Msg::Setup(key, url, server) => {
+            Msg::Setup(key, url, server, (status, opened)) => {
                 let Some(i) = self.at(key) else { return server.stop() };
                 self.idents[i].setup = Some(server.clone());
                 if let Some(next) = self.idents[i].then.take() {
@@ -496,7 +500,6 @@ impl Engine {
                     return self.stop(i, next);
                 }
                 log(&format!("setup wizard (identity {})", self.idents[i].num));
-                let (status, opened) = setup::assistant_texts(&self.idents[i].dir);
                 self.idents[i].set(Phase::Setup, status);
                 self.idents[i].url = Some(url);
                 if self.quiet {

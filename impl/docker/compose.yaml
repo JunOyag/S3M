@@ -1,0 +1,30 @@
+# Nœud S3m sur un NAS ou un serveur Linux (deploiement.packaging#image-docker).
+#
+# 1. Importez l'image de votre processeur (fichier S3m-…-docker-….tar.gz) :
+#      docker load -i S3m-VERSION-docker-x64.tar.gz
+# 2. Dans le dossier de ce fichier :  docker compose up -d
+# 3. docker compose logs : le code d'appairage. Ouvrez alors S3m sur un
+#    ordinateur du même réseau et choisissez ce Nœud « à configurer ».
+#
+# Ports à ouvrir sur la box si l'UPnP est désactivé : 4001 en TCP et en UDP.
+services:
+  s3m-node:
+    image: s3m-node:VERSION
+    container_name: s3m-node
+    # Réseau du NAS : découverte sur le réseau local, UPnP, adresse réelle des
+    # utilisateurs. Le tableau de bord n'est ouvert que sur le NAS lui-même.
+    network_mode: host
+    restart: unless-stopped
+    stop_grace_period: 30s
+    environment:
+      # Propriétaire du dossier « donnees » (commande `id` sur le NAS).
+      PUID: "10001"
+      PGID: "10001"
+      S3M_LANG: fr
+      # Réseau d'essai, séparé du réseau principal :
+      # S3M_NET: testnet
+    volumes:
+      # Tout le Nœud : identité, base, fichiers. À placer sur un disque local.
+      - ./donnees:/data
+      # Autre disque, à ajouter ensuite comme volume dans le tableau de bord :
+      # - /volume2/s3m:/volumes/disque2
