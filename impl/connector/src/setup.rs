@@ -142,9 +142,22 @@ pub fn default_folder(dir: &Path) -> PathBuf {
     s3m_protocol::local_fs::home().join(name)
 }
 
-/// Lecteur ou dossier possibles sur cette machine.
+/// Lecteur possible sur cette machine (WinFsp ; pas encore de lecteur hors
+/// de Windows).
 pub fn drive_possible() -> bool {
-    !cfg!(windows) || crate::daemon::winfsp_installed()
+    cfg!(windows) && crate::daemon::winfsp_installed()
+}
+
+/// Accès proposé par défaut : dossier synchronisé sous Windows, même si
+/// WinFsp est installé ; ailleurs, lecteur s'il est possible, sinon web.
+pub fn default_access() -> &'static str {
+    if cfg!(windows) {
+        "dossier"
+    } else if drive_possible() {
+        "lecteur"
+    } else {
+        "web"
+    }
 }
 
 /// Valide le choix saisi dans l'assistant.
@@ -170,7 +183,7 @@ pub fn parse_access(v: &Value) -> Result<AccessChoice, String> {
             })
         }
         "lecteur" => {
-            if !drive_possible() {
+            if cfg!(windows) && !drive_possible() {
                 return Err(
                     "Le pilote de lecteur n'est pas installé sur cet ordinateur : choisissez « Dossier »".into(),
                 );
@@ -758,7 +771,11 @@ pub fn access_form(c: &AccessChoice, dir: &Path) -> Value {
     } else {
         "point de montage"
     };
-    let mut choices = vec![json!(["dossier", "Dossier synchronisé"])];
+    let mut choices = Vec::new();
+    // Mode dossier : Windows seulement (Cloud Files).
+    if cfg!(windows) {
+        choices.push(json!(["dossier", "Dossier synchronisé"]));
+    }
     if drive_possible() {
         choices.push(json!([
             "lecteur",
@@ -770,8 +787,7 @@ pub fn access_form(c: &AccessChoice, dir: &Path) -> Value {
         ]));
     }
     choices.push(json!(["web", "Web (tableau de bord seul)"]));
-    // Par défaut : dossier synchronisé, même si WinFsp est installé.
-    let access = c.access.clone().unwrap_or_else(|| "dossier".into());
+    let access = c.access.clone().unwrap_or_else(|| default_access().into());
     json!({ "nom": "set_access", "titre": "Accès aux fichiers", "libellé": "Appliquer",
         "champs": ["accès", "dossier", mount_field],
         "types": { "accès": "choix", "dossier": "chemin", mount_field: if cfg!(windows) { "lettre" } else { "chemin" } },
@@ -783,7 +799,9 @@ pub fn access_form(c: &AccessChoice, dir: &Path) -> Value {
                      "dossier": c.folder.clone().or_else(|| Some(default_folder(dir)))
                          .filter(|f| f.is_dir()).map(|f| f.display().to_string()).unwrap_or_default(),
                      mount_field: c.mount.clone().unwrap_or_else(|| if cfg!(windows) { free_drive_letter() } else { String::new() }) },
-        "aide": { "accès": if drive_possible() {
+        "aide": { "accès": if !cfg!(windows) && !drive_possible() {
+                      "Web : vos fichiers seulement dans le tableau de bord. Le lecteur n'est pas disponible sur cet ordinateur."
+                  } else if drive_possible() {
                       "Dossier synchronisé : vos fichiers dans un dossier de l'Explorateur, comme OneDrive ou Google Drive ; ils ne sont téléchargés qu'à l'ouverture, rien à installer. Périphérique : un lecteur à part dans l'Explorateur. Web : ni lecteur ni dossier, vos fichiers seulement dans le tableau de bord. Modifiable ensuite dans le tableau de bord."
                   } else {
                       "Le pilote de lecteur n'est pas installé : dossier synchronisé (fichiers dans un dossier de l'Explorateur, comme OneDrive ou Google Drive) ou Web (fichiers seulement dans le tableau de bord)."

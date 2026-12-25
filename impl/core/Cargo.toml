@@ -1,6 +1,6 @@
 [package]
 name = "s3m-core"
-version = "0.1.0-beta.1"
+version = "0.1.0-beta.2"
 edition = "2021"
 description = "Primitives cryptographiques et structurelles du protocole P2P (ST-S3M-2026, spec V3), sans I/O réseau ni disque."
 license = "MIT"

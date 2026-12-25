@@ -24,9 +24,9 @@ async fn node(
     start(NetConfig {
         network: s3m_protocol::network::Network::Mainnet,
         node_seed: [seed; 32],
-        // N (0x73) n'écoute nulle part : comme derrière un NAT, il n'est
+        // N (0x73) et C (0x74) n'écoutent nulle part : comme derrière un NAT, N n'est
         // joignable que par son relais.
-        listen: if seed == 0x73 {
+        listen: if matches!(seed, 0x73 | 0x74) {
             vec![]
         } else {
             vec!["/ip4/127.0.0.1/tcp/0".parse().unwrap()]

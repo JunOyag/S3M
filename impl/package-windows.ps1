@@ -51,7 +51,7 @@ function Build-Bin([string]$crate, [string]$features, [string]$bin) {
     Write-Host "== $bin ($features)"
     Push-Location (Join-Path $here $crate)
     try {
-        cargo build --release --features $features --bin $bin
+        cargo build --release --locked --features $features --bin $bin
         if ($LASTEXITCODE -ne 0) { throw "echec de la compilation de $bin" }
     } finally { Pop-Location }
 }
