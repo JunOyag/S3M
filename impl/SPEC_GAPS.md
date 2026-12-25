@@ -1396,3 +1396,24 @@ Windows ni pour l'accès web.
 **Résolution** (validée par l'utilisateur, 2026-12-25) : section « Lecteur FUSE
 (Linux) » de la page. Schéma inchangé, le champ `permissions` existant suffit.
 Accès web sous Linux pour la 0.1.0-beta.2, FUSE pour la 0.1.0-beta.3.
+
+---
+
+## deploiement.packaging — Assistant et application de bureau sous Linux
+
+**Constat** (2026-12-25, demande de l'utilisateur) : hors de Windows, le premier
+lancement demande d'écrire `connector.json` à la main, et une seule identité est
+possible par programme. L'assistant et la gestion des identités sont pourtant
+communs à tous les systèmes. À la lecture du code, `dashboard.json` (jeton du
+tableau de bord) était lisible par les autres comptes d'un ordinateur Linux.
+
+**Question** : rangement, machine sans écran, plusieurs identités, icône absente
+de GNOME, phrase de récupération, démarrage automatique ?
+
+**Impact si non résolu** : premier lancement hors de portée d'un utilisateur
+non technique sous Linux.
+
+**Résolution** (validée par l'utilisateur, 2026-12-25) : sections « Premier
+lancement en ligne de commande » (0.1.0-beta.4) et « Application de bureau
+(Linux) » (0.1.0-beta.5) de la page. À cadrer à part : trousseau du système sous
+Linux, service `systemd` pour serveur, paquet `.deb`.
