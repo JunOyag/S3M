@@ -25,6 +25,8 @@ fn access_choice_is_validated_and_the_form_fits_the_platform() {
 }
 
 /// Le dossier proposé par défaut existe toujours, sinon le champ est vide.
+/// Mode dossier : Windows seulement.
+#[cfg(windows)]
 #[test]
 fn a_folder_of_another_identity_is_refused() {
     use s3m_connector::daemon::check_folder_free;
@@ -95,7 +97,15 @@ fn start_form_takes_everything_typed_in_one_click() {
         .collect();
     assert_eq!(champs[0], "adresse du nœud");
     assert!(champs.contains(&"accès") && champs.contains(&"dossier"));
-    assert_eq!(f["valeurs"]["accès"], "dossier");
+    // Le mode dossier n'existe que sous Windows.
+    let offered = f["options"]["accès"].to_string();
+    assert_eq!(offered.contains("dossier"), cfg!(windows), "{offered}");
+    let default = f["valeurs"]["accès"].as_str().unwrap();
+    if cfg!(windows) {
+        assert_eq!(default, "dossier");
+    } else {
+        assert!(default != "dossier" && offered.contains(default), "{default}");
+    }
 }
 
 /// Accès web (`protocols.acces-applicatif#mode-web`) : ni lecteur ni

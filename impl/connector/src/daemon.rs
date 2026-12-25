@@ -5725,11 +5725,16 @@ pub fn winfsp_installed() -> bool {
 /// (`protocols.acces-applicatif#mode-dossier`, `#mode-web`).
 pub fn access_mode(c: &Config) -> &'static str {
     match c.access.as_deref() {
-        Some("dossier") => "dossier",
+        Some("dossier") if cfg!(windows) => "dossier",
         Some("lecteur") => "lecteur",
         Some("web") => "web",
-        _ if cfg!(windows) && !winfsp_installed() => "dossier",
-        _ => "lecteur",
+        // Sans réglage : lecteur s'il est possible, sinon dossier synchronisé
+        // sous Windows, tableau de bord ailleurs.
+        _ if crate::setup::drive_possible() => "lecteur",
+        _ if cfg!(windows) => "dossier",
+        // Aucun accès configuré : rien à monter ni à annoncer.
+        None if c.mount_point.is_none() => "lecteur",
+        _ => "web",
     }
 }
 
