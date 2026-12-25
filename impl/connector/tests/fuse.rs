@@ -220,9 +220,10 @@ fn renames_follow_open_files_and_refuse_what_posix_refuses() {
     assert_eq!(code(std::fs::remove_file(p("z"))), libc::EISDIR);
     std::fs::rename(p("z"), p("vide")).unwrap();
     assert_eq!(std::fs::read_to_string(p("vide/b/f")).unwrap(), "deux");
-    // `mv -n` ; noms qui ne diffèrent que par la casse.
+    // `mv -n` (code de retour variable selon coreutils) ; noms qui ne diffèrent
+    // que par la casse.
     std::fs::write(p("G"), "majuscule").unwrap();
-    sh(&t.at, "mv -n g G");
+    sh(&t.at, "mv -n g G || true");
     assert_eq!((std::fs::read_to_string(p("g")).unwrap(), std::fs::read_to_string(p("G")).unwrap()), ("g".into(), "majuscule".into()));
     // Noms et types refusés.
     assert_eq!(code(std::fs::write(p("a\\b"), "")), libc::EINVAL);
