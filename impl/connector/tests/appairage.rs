@@ -58,6 +58,8 @@ async fn a_temporary_node_is_configured_remotely_with_its_pairing_code() {
         .expect("adresse d'administration affichée")
         .parse()
         .unwrap();
+    // Magasin du système simulé.
+    s3m_protocol::vault::memory::enable();
     let client = AdminClient::start().unwrap();
     assert_eq!(client.hello(&addr).await.unwrap(), "setup");
     assert!(
@@ -86,7 +88,9 @@ async fn a_temporary_node_is_configured_remotely_with_its_pairing_code() {
         .unwrap()
         .unwrap()
         .unwrap();
-    assert!(config.seed_file.exists(), "identité définitive enregistrée");
+    // Identité définitive enregistrée, directement au coffre.
+    assert_eq!(s3m_protocol::vault::storage(&config.seed_file), s3m_protocol::vault::Storage::System);
+    assert!(!config.seed_file.exists());
 }
 
 #[tokio::test(flavor = "multi_thread")]

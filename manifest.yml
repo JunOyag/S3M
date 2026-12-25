@@ -1595,6 +1595,7 @@ pages:
       - desktop::a_wrong_phrase_is_asked_again_before_the_identity_starts
       - phrase::an_identity_added_in_place_of_an_archived_one_leaves_its_phrase
       - phrase::an_entry_shared_by_an_older_version_is_kept_for_the_other_identity
+      - phrase::a_new_phrase_goes_straight_to_the_store_or_to_a_file_if_it_refuses
       - phrase::an_unreadable_phrase_is_never_replaced
       - keyring::the_desktop_keyring_keeps_the_phrase_by_choice
       - rotation::without_2fa_the_rotation_is_deferred_then_applied

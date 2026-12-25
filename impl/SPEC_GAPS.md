@@ -1459,4 +1459,6 @@ trousseau est verrouillé, absent ou perdu ?
 
 **Résolution** (validée par l'utilisateur, 2026-12-25) : au choix, section
 « Trousseau du bureau (Linux) » de la page. Les phrases d'un changement
-d'identité suivent le rangement de celle de l'identité.
+d'identité suivent le rangement de celle de l'identité. Sous Windows et macOS, la
+phrase d'une identité neuve ne passe plus par un fichier en clair (même page,
+« Coffre local »).

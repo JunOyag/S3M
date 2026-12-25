@@ -887,8 +887,12 @@ sauf si l'utilisateur choisit le [trousseau de son bureau](#trousseau-linux) ;
 celle du Nœud aussi, sauf sous une phrase de passe.
 
 - **Coffre du système** (Windows : Gestionnaire d'identification ;
-  macOS : Trousseau) : au démarrage, les exécutables y rangent une phrase
-  encore en clair ; le fichier `<phrase>.coffre` ne garde que la référence.
+  macOS : Trousseau) : la phrase d'une identité créée, reprise ou ressaisie y
+  va **directement**, sans passer par un fichier en clair (révisé le
+  2026-12-25). Si le coffre refuse, elle est écrite dans un fichier réservé au
+  compte ; au démarrage, les exécutables rangent au coffre une phrase encore en
+  clair. En ligne de commande, `init` (et `init --identite` du Nœud) l'écrit
+  dans un fichier, seul moyen de la lire. Le fichier `<phrase>.coffre` ne garde que la référence.
   Le programme démarre seul, sous le compte qui l'a rangée. Chaque phrase y a
   un **nom tiré au hasard**, renouvelé quand la phrase change ; l'ancienne
   entrée n'est effacée qu'une fois la nouvelle relue, et seulement si aucune

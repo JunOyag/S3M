@@ -160,7 +160,7 @@ pub fn prepare(dir: &Path) -> Result<Prepared, String> {
     let seed = dir.join("user.seed");
     let mnemonic = if s3m_protocol::vault::storage(&seed) == s3m_protocol::vault::Storage::Missing {
         let m = generate_mnemonic().map_err(|e| e.to_string())?;
-        s3m_protocol::vault::write(&seed, &m).map_err(|e| e.to_string())?;
+        s3m_protocol::vault::create(&seed, &m).map_err(|e| e.to_string())?;
         m
     } else {
         s3m_protocol::vault::read(&seed).map_err(|e| e.to_string())?.trim().to_string()
@@ -198,7 +198,7 @@ pub fn parse_user_recovery(input: &str) -> Result<String, String> {
 /// Remplace l'identité préparée par une identité existante.
 pub fn restore(dir: &Path, input: &str) -> Result<Prepared, String> {
     let mnemonic = parse_user_recovery(input)?;
-    s3m_protocol::vault::write(&dir.join("user.seed"), &mnemonic).map_err(|e| e.to_string())?;
+    s3m_protocol::vault::create(&dir.join("user.seed"), &mnemonic).map_err(|e| e.to_string())?;
     prepare(dir)
 }
 
@@ -798,9 +798,9 @@ fn setup_page(dir: PathBuf) -> Result<(StatusFn, ActionFn, oneshot::Receiver<Pat
                 "votre phrase de récupération (à noter sur papier, ne pas photographier)": {
                     "24 mots": p.mnemonic,
                     "important": "Gardez-la hors de cet ordinateur : elle seule permet de retrouver vos fichiers.",
-                    "_note": if s3m_protocol::vault::automatic() {
+                    "_note": if s3m_protocol::vault::storage(&dir.join("user.seed")) == s3m_protocol::vault::Storage::System {
                         Value::Null
-                    } else if s3m_protocol::vault::system_available() {
+                    } else if !s3m_protocol::vault::automatic() && s3m_protocol::vault::system_available() {
                         json!("Sur cet ordinateur, elle est gardée en clair dans un fichier que seul votre compte peut lire. Une fois S3m démarré, vous pourrez la ranger dans le trousseau de votre bureau (page « Mon compte »).")
                     } else {
                         json!("Sur cet ordinateur, elle est gardée en clair dans un fichier que seul votre compte peut lire.")

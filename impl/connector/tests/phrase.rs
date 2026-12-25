@@ -37,6 +37,8 @@ fn configure(dir: &Path) {
 fn identity(app: &Path) -> (PathBuf, String) {
     let (_, dir) = next_dir(app).unwrap();
     let words = prepare(&dir).unwrap().mnemonic;
+    assert_eq!(storage(&dir.join("user.seed")), Storage::System, "au coffre dès la création");
+    assert!(!dir.join("user.seed").exists());
     configure(&dir);
     assert_eq!(auto_protect(&dir.join("user.seed")), Storage::System);
     prove(&dir, &words);
@@ -106,6 +108,35 @@ fn an_entry_shared_by_an_older_version_is_kept_for_the_other_identity() {
     vault::remove(&d2.join("user.seed"));
     legacy(&d2, "user.seed:0011");
     assert!(read(&d2.join("user.seed")).is_err());
+}
+
+#[test]
+fn a_new_phrase_goes_straight_to_the_store_or_to_a_file_if_it_refuses() {
+    let _g = store();
+    let a = app("creation");
+    let (_, dir) = next_dir(&a).unwrap();
+    let seed = dir.join("user.seed");
+    // Magasin en panne : fichier, repris par le magasin au démarrage suivant.
+    memory::lock(true);
+    let w = prepare(&dir).unwrap().mnemonic;
+    assert_eq!((storage(&seed), phrase(&dir)), (Storage::Plain, w.clone()));
+    memory::lock(false);
+    assert_eq!(prepare(&dir).unwrap().mnemonic, w);
+    assert_eq!((auto_protect(&seed), phrase(&dir)), (Storage::System, w));
+    // Identité reprise à la place de celle préparée : rien en clair, une
+    // seule entrée.
+    let entries = memory::len();
+    let other = generate_mnemonic().unwrap();
+    restore(&dir, &other).unwrap();
+    assert_eq!((storage(&seed), phrase(&dir), memory::len()), (Storage::System, other.clone(), entries));
+    assert!(!seed.exists());
+    // Reprise alors que la phrase préparée est restée dans un fichier.
+    vault::remove(&seed);
+    std::fs::write(&seed, "mots\n").unwrap();
+    restore(&dir, &other).unwrap();
+    assert_eq!((storage(&seed), phrase(&dir)), (Storage::System, other));
+    assert!(!seed.exists());
+    vault::remove(&seed);
 }
 
 #[test]

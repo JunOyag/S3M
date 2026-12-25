@@ -235,10 +235,10 @@ pub fn system_available() -> bool {
 /// bureau manque hors de la session graphique, l'utilisateur choisit
 /// (`deploiement.packaging#trousseau-linux`).
 pub fn automatic() -> bool {
+    // Essais : jamais d'office dans le vrai magasin du développeur.
     #[cfg(feature = "memory-vault")]
-    if memory::enabled() {
-        return true;
-    }
+    return memory::enabled();
+    #[cfg(not(feature = "memory-vault"))]
     cfg!(any(windows, target_os = "macos"))
 }
 
@@ -526,6 +526,26 @@ pub fn write(seed: &Path, words: &str) -> Result<(), VaultError> {
     }
 }
 
+/// Enregistre la phrase d'une identité créée, reprise ou ressaisie. Là où le
+/// magasin du système sert d'office, elle y va directement, sans passer par
+/// un fichier en clair ; celui-ci ne sert que si le magasin refuse.
+pub fn create(seed: &Path, words: &str) -> Result<(), VaultError> {
+    let st = storage(seed);
+    if !matches!(st, Storage::Missing | Storage::Plain) {
+        return write(seed, words);
+    }
+    if automatic() && !plain_marker(seed).exists() {
+        match protect_system(seed, words.trim()) {
+            Ok(()) => return Ok(()),
+            Err(e) => eprintln!("coffre du système : {e} — phrase laissée en clair"),
+        }
+    }
+    if st == Storage::Plain {
+        return write(seed, words);
+    }
+    Ok(write_private(seed, format!("{}\n", words.trim()).as_bytes())?)
+}
+
 /// Range `words` dans `seed` comme l'est la phrase `model` : magasin du
 /// système si elle y est, sinon fichier réservé au compte.
 pub fn write_like(model: &Path, seed: &Path, words: &str) -> Result<(), VaultError> {
@@ -541,12 +561,12 @@ pub fn write_like(model: &Path, seed: &Path, words: &str) -> Result<(), VaultErr
 pub fn repair(seed: &Path, words: &str) -> Result<(), VaultError> {
     let st = storage(seed);
     if st != Storage::Unreadable && !(st == Storage::System && !system_available()) {
-        return write(seed, words);
+        return create(seed, words);
     }
     let vault = vault_path(seed);
     let aside = vault.with_extension("coffre.abime");
     std::fs::rename(&vault, &aside)?;
-    write(seed, words).inspect_err(|_| {
+    create(seed, words).inspect_err(|_| {
         let _ = std::fs::rename(&aside, &vault);
     })
 }
