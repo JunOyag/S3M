@@ -1442,3 +1442,21 @@ pas été notés.
 et « Phrase à ressaisir » de la page, version 0.1.0-beta.6. Les phrases déjà
 rangées ne sont pas déplacées. Une phrase déjà écrasée ne se retrouve qu'avec les
 24 mots notés.
+
+---
+
+## deploiement.packaging — Trousseau du bureau sous Linux
+
+**Constat** (2026-12-25) : sous Linux, la phrase du Connecteur reste en clair dans
+un fichier du compte. À la lecture du code, un changement d'identité écrivait
+aussi la nouvelle phrase en clair, sur tous les systèmes : jusqu'à 72 h en
+attente, puis jusqu'à ce que l'utilisateur confirme l'avoir notée.
+
+**Question** : ranger la phrase d'office ou au choix ; que faire quand le
+trousseau est verrouillé, absent ou perdu ?
+
+**Impact si non résolu** : la phrase se lit sur un disque ou une sauvegarde volés.
+
+**Résolution** (validée par l'utilisateur, 2026-12-25) : au choix, section
+« Trousseau du bureau (Linux) » de la page. Les phrases d'un changement
+d'identité suivent le rangement de celle de l'identité.

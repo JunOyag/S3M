@@ -39,6 +39,12 @@ keyring = { version = "3", optional = true, features = ["windows-native", "apple
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
 
+# Trousseau du bureau Linux (feature `secret-service`).
+[target.'cfg(target_os = "linux")'.dependencies]
+zbus = { version = "6", optional = true, default-features = false, features = ["tokio", "proxy"] }
+tokio = { version = "1", optional = true, features = ["rt", "time"] }
+futures-util = { version = "0.3", optional = true, default-features = false }
+
 [features]
 default = []
 # Vérification WebAuthn, par le Nœud.
@@ -47,5 +53,7 @@ webauthn = ["dep:ring", "dep:ciborium"]
 soft-authenticator = ["webauthn", "dep:getrandom"]
 # Magasin du système simulé (coffre local), pour les tests seulement.
 memory-vault = ["vault"]
+# Trousseau du bureau Linux, au choix de l'utilisateur (Connecteur).
+secret-service = ["vault", "dep:zbus", "dep:tokio", "dep:futures-util"]
 vdf = ["s3m-core/vdf"]
 vault = ["dep:argon2", "dep:chacha20poly1305", "dep:getrandom", "dep:zeroize", "dep:keyring"]

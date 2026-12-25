@@ -500,5 +500,6 @@
 ["desk.browser_error", "navigateur : {e}", "browser: {e}", "브라우저: {e}"],
 ["desk.autostart_error", "démarrage avec la session : {e}", "start with the session: {e}", "세션과 함께 시작: {e}"],
 ["phrase.err_system", "coffre du système indisponible : {e}", "system vault unavailable: {e}", "시스템 보관소를 사용할 수 없음: {e}"],
-["phrase.err_format", "coffre illisible : {e}", "vault unreadable: {e}", "보관소를 읽을 수 없음: {e}"]
+["phrase.err_format", "coffre illisible : {e}", "vault unreadable: {e}", "보관소를 읽을 수 없음: {e}"],
+["keyring.not_erased", "trousseau : entrée pas effacée ({e})", "keyring: entry not erased ({e})", "키링: 항목을 지우지 못함 ({e})"]
 ]

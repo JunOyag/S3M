@@ -4389,6 +4389,7 @@ dependencies = [
  "ciborium",
  "ed25519-dalek",
  "flatbuffers",
+ "futures-util",
  "getrandom 0.2.17",
  "hex",
  "hmac",
@@ -4401,7 +4402,9 @@ dependencies = [
  "sha2",
  "spake2",
  "thiserror 1.0.69",
+ "tokio",
  "windows-sys 0.61.2",
+ "zbus",
  "zeroize",
 ]
 
