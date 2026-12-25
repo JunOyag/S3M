@@ -568,10 +568,12 @@ fn setup_page(dir: PathBuf) -> Result<(StatusFn, ActionFn, oneshot::Receiver<Pat
     // Recherche continue des Nœuds du réseau local tant que l'assistant est
     // ouvert (`network.bootstrap#reseau-local`).
     {
-        let state = state.clone();
+        // Assistant refermé sans être terminé : la recherche s'arrête.
+        let state = Arc::downgrade(&state);
         tokio::spawn(async move {
             loop {
                 tokio::time::sleep(Duration::from_secs(SETUP_RESCAN_S)).await;
+                let Some(state) = state.upgrade() else { return };
                 if state.lock().unwrap().done.is_some() {
                     return;
                 }

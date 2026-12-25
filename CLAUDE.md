@@ -44,7 +44,7 @@ lesquels une session Claude Code se trompe le plus souvent.
 - **Phase 7 (post-quantique) reportée** : optionnelle pour un MVP et contraire à la V3
   (seul le tag 0 est accepté).
 - Builds : `cargo test` en local (Windows) ; lecteur : `--features mount` (WinFsp + LLVM) ;
-  dossier synchronisé : `--features folder` ; application `S3m.exe` : `--features tray` ;
+  dossier synchronisé : `--features folder` ; application `S3m` (Windows, Linux) : `--features tray` ;
   VDF natif Windows : `--features vdf` (MSVC + CMake + LLVM, DLL MPIR dans le PATH, par
   exemple `impl/dist/windows`) ; exécutables : `powershell -ExecutionPolicy Bypass -File
   .\impl\package-windows.ps1` ; tests `--features vdf` via `bash impl/docker-test.sh` ;

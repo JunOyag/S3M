@@ -41,11 +41,11 @@ jobs:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
       # La preuve VDF et impl/core sont testés par vdf-identity.yml.
-      # Lecteur FUSE réellement monté, sans être root.
+      # Lecteur FUSE réellement monté, sans être root ; application de bureau.
       - if: runner.os == 'Linux' && matrix.crate == 'connector'
         run: |
           sudo apt-get update -qq && sudo apt-get install -y -qq fuse3
-          echo "FEATURES=--features mount" >> "$GITHUB_ENV"
+          echo "FEATURES=--features tray" >> "$GITHUB_ENV"
       - run: cargo test --locked --no-fail-fast ${{ env.FEATURES }}
         working-directory: impl/${{ matrix.crate }}
 

@@ -495,5 +495,8 @@
 ["drive.fuse_taken", "Un lecteur S3m est déjà monté dans {folder} : arrêtez l'autre Connecteur, ou choisissez un autre dossier de montage.", "An S3m drive is already mounted in {folder}: stop the other Connector, or choose another mount folder.", "{folder}에 이미 S3m 드라이브가 마운트되어 있습니다: 다른 커넥터를 중지하거나 다른 마운트 폴더를 고르세요."],
 ["drive.fuse_stale", "Un ancien montage occupe {folder} et n'a pas pu être retiré : lancez « fusermount3 -uz {folder} », puis relancez le Connecteur.", "An old mount occupies {folder} and could not be removed: run “fusermount3 -uz {folder}”, then restart the Connector.", "이전 마운트가 {folder}을(를) 차지하고 있어 제거할 수 없습니다: “fusermount3 -uz {folder}”를 실행한 다음 커넥터를 다시 시작하세요."],
 ["drive.fuse_failed", "Le lecteur n'a pas pu être monté dans {folder} (code {code}) : vérifiez vos droits sur ce dossier, ou choisissez-en un autre dans les réglages du Connecteur.", "The drive could not be mounted in {folder} (code {code}): check your rights on this folder, or choose another one in the Connector settings.", "{folder}에 드라이브를 마운트할 수 없습니다(코드 {code}): 이 폴더에 대한 권한을 확인하거나 커넥터 설정에서 다른 폴더를 고르세요."],
-["cli.setup_address", "Assistant : {url}", "Setup assistant: {url}", "설정 도우미: {url}"]
+["cli.setup_address", "Assistant : {url}", "Setup assistant: {url}", "설정 도우미: {url}"],
+["desk.unmounted_pending", "Identité démontée. {pending} modification(s) pas encore envoyée(s) restent sur cet ordinateur : elles partiront au prochain montage.", "Identity unmounted. {pending} change(s) not sent yet remain on this computer: they will be sent at the next mount.", "신원 마운트 해제됨. 아직 보내지 않은 변경 사항 {pending}개가 이 컴퓨터에 남아 있으며, 다음 마운트 때 전송됩니다."],
+["desk.browser_error", "navigateur : {e}", "browser: {e}", "브라우저: {e}"],
+["desk.autostart_error", "démarrage avec la session : {e}", "start with the session: {e}", "세션과 함께 시작: {e}"]
 ]

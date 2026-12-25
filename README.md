@@ -19,7 +19,7 @@ machine de votre choix (le **Nœud**), puis dispersés chez des Nœuds partenair
 
 ## Limites à connaître
 
-- **Projet jeune** (version 0.1.0-beta.4) : gardez une autre copie de vos données.
+- **Projet jeune** (version 0.1.0-beta.5) : gardez une autre copie de vos données.
 - **Démarrage lent** : il faut 12 partenaires, et leur confiance se gagne en semaines.
 - **Aucune récupération** si vous perdez la phrase et tous vos appareils.
 - **Métadonnées visibles** : votre Nœud voit volumes, horaires et adresse IP ; l'adresse des Nœuds est
@@ -85,10 +85,12 @@ powershell -ExecutionPolicy Bypass -File .\impl\package-windows.ps1
 
 ```bash
 (cd impl/node && cargo build --release --features vdf --bin s3m-node)
-(cd impl/connector && cargo build --release --features "vdf mount" --bin s3m-connector)
+(cd impl/connector && cargo build --release --features "vdf tray" --bins)
 ```
 
-Sous Linux, le lecteur demande le paquet `fuse3` à l'exécution ; sous macOS, retirez `mount`, sans effet.
+Sous Linux, `tray` ajoute l'application de bureau `S3m` et le lecteur, qui demande le paquet `fuse3` à
+l'exécution. Sous macOS, remplacez la seconde ligne par `--features vdf --bin s3m-connector`.
+`bash impl/package-linux.sh` fabrique l'archive Linux complète, avec son `installer.sh`.
 
 **Image Docker du Nœud** :
 
@@ -123,7 +125,8 @@ défaut).
    → [Accueillir des utilisateurs](docs/PRESENTATION.md#accueillir-des-utilisateurs-à-commencer-par-vous)
 
 4. **Lancer un Connecteur**. Un assistant s'ouvre dans le navigateur : phrase de 24 mots, choix du Nœud,
-   accès aux fichiers. Sous Windows, lancez `S3m.exe --net testnet` ; sous Linux et macOS :
+   accès aux fichiers. Lancez l'application `S3m` avec `--net testnet` sous Windows (`S3m.exe`) et sur un bureau Linux
+   (`impl/target/release/S3m`). Sur un serveur Linux et sous macOS :
 
    ```bash
    impl/target/release/s3m-connector --net testnet --lang fr

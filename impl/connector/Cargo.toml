@@ -1,6 +1,6 @@
 [package]
 name = "s3m-connector"
-version = "0.1.0-beta.4"
+version = "0.1.0-beta.5"
 edition = "2021"
 description = "Connecteur (client) S3m — binaire Rust natif, spec V3."
 license = "MIT"
@@ -31,6 +31,10 @@ tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time"
 [target.'cfg(target_os = "linux")'.dependencies]
 fuser = { version = "=0.23.0", optional = true }
 libc = { version = "0.2", optional = true }
+# Icône de la zone de notification et notifications, par D-Bus et sans
+# bibliothèque graphique.
+ksni = { version = "=0.4.0", optional = true }
+zbus = { version = "6", optional = true, default-features = false, features = ["tokio"] }
 
 [target.'cfg(windows)'.dependencies]
 winfsp = { version = "=0.13.2", optional = true }
@@ -57,12 +61,13 @@ vdf = ["s3m-core/vdf"]
 mount = ["dep:winfsp", "dep:widestring", "dep:fuser", "dep:libc"]
 # Mode dossier Windows (Cloud Files), sans WinFsp ni droit d'administration.
 folder = ["dep:windows"]
-# Application de la barre des tâches S3m.exe (Windows).
-tray = ["mount", "folder", "dep:tray-icon", "dep:tao", "dep:winreg", "dep:tauri-winrt-notification"]
+# Application de bureau S3m : barre des tâches de Windows, ou zone de
+# notification de Linux.
+tray = ["mount", "folder", "dep:ksni", "dep:zbus", "dep:tray-icon", "dep:tao", "dep:winreg", "dep:tauri-winrt-notification"]
 
 [[bin]]
 name = "S3m"
-path = "src/bin/S3m.rs"
+path = "src/bin/S3m/main.rs"
 required-features = ["tray"]
 
 [[bin]]

@@ -294,6 +294,9 @@ impl ServerStop {
 /// Durée de validité d'une adresse d'ouverture.
 const OPEN_FOR: Duration = Duration::from_secs(60);
 
+/// Code, instant de création et écran à ouvrir.
+type OpenCode = (String, std::time::Instant, Option<&'static str>);
+
 /// Adresses à donner à un navigateur en argument de commande : sous Linux et
 /// macOS, les autres comptes de l'ordinateur voient les arguments des
 /// programmes. Elles portent un code à usage unique, valable une minute, et
@@ -301,27 +304,35 @@ const OPEN_FOR: Duration = Duration::from_secs(60);
 #[derive(Clone)]
 pub struct Opener {
     guard: LocalApiGuard,
-    code: Arc<std::sync::Mutex<Option<(String, std::time::Instant)>>>,
+    code: Arc<std::sync::Mutex<Option<OpenCode>>>,
 }
 
 impl Opener {
     /// Nouvelle adresse ; la précédente ne vaut plus.
     pub fn url(&self) -> std::io::Result<String> {
+        self.url_of(None)
+    }
+
+    /// Comme [`Opener::url`], sur l'écran `page` du tableau de bord.
+    pub fn url_of(&self, page: Option<&'static str>) -> std::io::Result<String> {
         let mut c = [0u8; 16];
         getrandom::getrandom(&mut c).map_err(std::io::Error::other)?;
         let c = hex::encode(c);
         let url = format!("{}/ouvrir/{c}", self.guard.origin());
-        *self.code.lock().unwrap() = Some((c, std::time::Instant::now()));
+        *self.code.lock().unwrap() = Some((c, std::time::Instant::now(), page));
         Ok(url)
     }
 
-    fn take(&self, code: &str) -> bool {
+    /// Adresse du tableau de bord contre un code valable, qui ne sert plus.
+    fn take(&self, code: &str) -> Option<String> {
         let mut c = self.code.lock().unwrap();
-        let ok = c.as_ref().is_some_and(|(x, at)| x == code && at.elapsed() < OPEN_FOR);
-        if ok {
-            *c = None;
-        }
-        ok
+        let page = match c.as_ref() {
+            Some((x, at, page)) if x == code && at.elapsed() < OPEN_FOR => *page,
+            _ => return None,
+        };
+        *c = None;
+        let url = self.guard.dashboard_url();
+        Some(page.map_or(url.clone(), |p| format!("{url}&page={p}")))
     }
 }
 
@@ -333,7 +344,7 @@ async fn open_once(State(st): State<AppState>, h: HeaderMap, Path(code): Path<St
     {
         return reject(e);
     }
-    let to = if st.opener.take(&code) { st.guard.dashboard_url() } else { format!("{}/", st.guard.origin()) };
+    let to = st.opener.take(&code).unwrap_or_else(|| format!("{}/", st.guard.origin()));
     (
         [(header::CACHE_CONTROL, "no-store"), (header::REFERRER_POLICY, "no-referrer")],
         Redirect::temporary(&to),

@@ -92,7 +92,7 @@ Le **Connecteur** est un exécutable portable. Le **Nœud** tourne en permanence
 - **Pas de bouton « mot de passe oublié »** : phrase perdue et appareils perdus, données perdues.
 - **Pas d'anonymat** : les adresses des Nœuds sont publiques, votre Nœud voit votre IP.
 - **Pas de protection contre un PC infecté** : il lit ce que vous lisez.
-- **Pas une sauvegarde unique** : la version affichée est 0.1.0-beta.4. Gardez une copie ailleurs.
+- **Pas une sauvegarde unique** : la version affichée est 0.1.0-beta.5. Gardez une copie ailleurs.
 
 Le détail est en [annexe F](#annexe-f).
 
@@ -258,15 +258,28 @@ Exécutable portable, pas de service Windows. Tout tient sur cette page : phrase
 
 ---
 
-### Sous Linux : `s3m-connector`
+### Sous Linux : l'application `S3m`
+
+```bash
+./installer.sh   # facultatif : ajoute S3m au menu des applications
+./S3m            # ou « S3m » dans ce menu
+```
+
+Même assistant, même icône et même menu que sous Windows. Les données vont dans `~/.local/share/S3m`.
+
+**Pas d'icône ?** GNOME la cache sans l'extension AppIndicator. La page « Mes identités » offre les mêmes commandes : relancez `S3m` pour la rouvrir.
+
+---
+
+### Serveur Linux sans écran : `s3m-connector`
 
 ```bash
 ./s3m-connector --lang fr
 ```
 
-Le même assistant s'ouvre dans votre navigateur. Relancez la même commande ensuite : S3m démarre directement. Les données vont dans `~/.local/share/S3m`.
+La console affiche l'adresse de l'assistant et la commande `ssh -L` à lancer depuis votre ordinateur. Relancez la même commande ensuite : S3m démarre directement.
 
-**Machine sans écran ?** La console affiche l'adresse de l'assistant et la commande `ssh -L` à lancer depuis votre ordinateur.
+Une seule identité à la fois, prise dans le même dossier que l'application `S3m`.
 
 ---
 
