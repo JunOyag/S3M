@@ -92,7 +92,7 @@ Le **Connecteur** est un exécutable portable. Le **Nœud** tourne en permanence
 - **Pas de bouton « mot de passe oublié »** : phrase perdue et appareils perdus, données perdues.
 - **Pas d'anonymat** : les adresses des Nœuds sont publiques, votre Nœud voit votre IP.
 - **Pas de protection contre un PC infecté** : il lit ce que vous lisez.
-- **Pas une sauvegarde unique** : la version affichée est 0.1.0-beta.2. Gardez une copie ailleurs.
+- **Pas une sauvegarde unique** : la version affichée est 0.1.0-beta.3. Gardez une copie ailleurs.
 
 Le détail est en [annexe F](#annexe-f).
 
@@ -286,8 +286,8 @@ Votre compte, ce sont ces 24 mots. Pas d'e-mail, pas de mot de passe, pas de ser
 
 | Accès | Pour qui | À savoir |
 |---|---|---|
-| Dossier synchronisé | Habitués de OneDrive | Rien à installer, NTFS requis |
-| Périphérique (`P:`) | Adeptes du lecteur réseau | Demande WinFsp |
+| Dossier synchronisé | Habitués de OneDrive | Windows ; rien à installer, NTFS requis |
+| Périphérique (`P:`, ou `~/S3m` sous Linux) | Adeptes du lecteur réseau | Demande WinFsp, ou `fuse3` sous Linux |
 | Web | Poste de passage | Fichiers dans le dashboard seulement |
 
 **Plusieurs identités sur le poste ?** Un dossier chacune. Un dossier déjà pris, ou imbriqué avec un autre, est refusé dès la saisie.
@@ -1225,7 +1225,7 @@ Aucune rotation régulière n'est utile : tournez une clé sur **événement**, 
 |---|---|---|
 | Icône orange | Nœud injoignable | Rien d'urgent ; vérifier le Nœud |
 | Icône rouge | Conflit, quota, accès aux fichiers | Ouvrir le tableau de bord, lire l'accueil |
-| Lecteur absent | WinFsp manquant, lettre prise | Installer WinFsp, changer de lettre |
+| Lecteur absent | WinFsp ou `fuse3` manquant, lettre prise, dossier non vide | Installer WinFsp ou `fuse3`, changer de lettre ou de dossier |
 | « Connexion en attente de votre preuve d'identité » | Calcul en cours | Attendre 1 à 2 min |
 | « Rattachement refusé par votre Nœud » | Inscription fermée ou complète | Donner identifiant et sel à l'opérateur |
 | Dossier « déjà utilisé » | Autre identité S3m, ou autre service de synchronisation | Choisir un autre dossier dans Accès aux fichiers |

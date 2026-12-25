@@ -1,6 +1,6 @@
 [package]
 name = "s3m-connector"
-version = "0.1.0-beta.2"
+version = "0.1.0-beta.3"
 edition = "2021"
 description = "Connecteur (client) S3m — binaire Rust natif, spec V3."
 license = "MIT"
@@ -27,6 +27,11 @@ qrcode = { version = "0.14", default-features = false, features = ["svg"] }
 thiserror = "1"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "net", "signal"] }
 
+# Lecteur monté Linux : protocole FUSE en Rust, sans libfuse.
+[target.'cfg(target_os = "linux")'.dependencies]
+fuser = { version = "=0.23.0", optional = true }
+libc = { version = "0.2", optional = true }
+
 [target.'cfg(windows)'.dependencies]
 winfsp = { version = "=0.13.2", optional = true }
 widestring = { version = "1", optional = true }
@@ -47,8 +52,9 @@ s3m-protocol = { path = "../protocol", features = ["soft-authenticator"] }
 [features]
 default = []
 vdf = ["s3m-core/vdf"]
-# Lecteur monté Windows (WinFsp installé ; LLVM pour la compilation).
-mount = ["dep:winfsp", "dep:widestring"]
+# Lecteur monté : Windows (WinFsp installé ; LLVM pour la compilation) ou
+# Linux (FUSE, paquet `fuse3` à l'exécution).
+mount = ["dep:winfsp", "dep:widestring", "dep:fuser", "dep:libc"]
 # Mode dossier Windows (Cloud Files), sans WinFsp ni droit d'administration.
 folder = ["dep:windows"]
 # Application de la barre des tâches S3m.exe (Windows).

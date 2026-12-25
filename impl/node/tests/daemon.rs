@@ -400,6 +400,12 @@ fn listen_setting_is_single_and_old_files_still_load() {
     );
 }
 
+/// Heure réelle, relue à chaque code 2FA : un code calculé trop tôt est
+/// périmé si la période de 30 s change pendant le test.
+fn clock() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs()
+}
+
 /// 2FA du Nœud (`deploiement.packaging#2fa-noeud`) : bandeau tant qu'il n'est
 /// pas activé ; une action critique sans code est différée de 72 h,
 /// annulable, puis exécutée à échéance ; avec un code valide, aussitôt.
@@ -426,7 +432,7 @@ async fn critical_actions_need_the_node_2fa_or_wait_72_hours() {
     act(&sh, "show_totp", with_proof(&sh, now, serde_json::json!({}))).unwrap();
     let secret = admin_secret(&sh).unwrap();
     let code = |t: u64| format!("{:06}", s3m_node::admin::hotp(&secret, t / 30, 6));
-    act(&sh, "enable_node_2fa", serde_json::json!({ "code": code(now - 30) })).unwrap();
+    act(&sh, "enable_node_2fa", serde_json::json!({ "code": code(clock()) })).unwrap();
     assert!(status(&sh, now).get("bandeau").is_none(), "bandeau retiré");
     // Secret confirmé : QR code plus jamais réaffiché, même avec la phrase.
     assert!(act(&sh, "show_totp", with_proof(&sh, now, serde_json::json!({}))).unwrap_err().contains("plus affiché"));

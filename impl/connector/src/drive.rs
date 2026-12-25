@@ -32,6 +32,19 @@ pub const KEY_VERSION: u16 = 1;
 const FILE_MIME: &str = "application/octet-stream";
 const NO_ROOT: BlockHash = [0; 32];
 
+/// Droits d'un fichier : seul le droit d'exécution est conservé
+/// (`protocols.acces-applicatif#lecteur-fuse`).
+fn file_mode(exec: bool) -> u16 {
+    if exec {
+        0o755
+    } else {
+        0o644
+    }
+}
+
+/// Droit d'exécution du propriétaire.
+const EXEC_BIT: u16 = 0o100;
+
 /// Accès aux blocs et à la racine chez le Nœud.
 pub trait BlockIo: Send + Sync {
     /// Bloc absent ou altéré chez le Nœud : reconstruit depuis la parité des
@@ -197,6 +210,9 @@ enum Change {
         cache: String,
         created_at: u64,
         modified_at: u64,
+        /// Droit d'exécution (`protocols.acces-applicatif#lecteur-fuse`).
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        exec: bool,
     },
     /// Nouveau répertoire.
     Dir {
@@ -487,6 +503,16 @@ fn reserved(p: &str) -> Result<(), DriveError> {
     }
 }
 
+/// Contenu d'un fichier supprimé ou remplacé pendant qu'il est ouvert
+/// (`protocols.acces-applicatif#lecteur-fuse`) — voir [`Drive::detach`].
+#[derive(Debug)]
+pub enum Detached {
+    /// Copie locale ouverte, déjà sans nom sur le disque.
+    Local(std::fs::File),
+    /// Contenu resté chez le Nœud, lu à la demande.
+    Remote(Box<Entry>),
+}
+
 pub struct Drive {
     /// Partages reçus, montés sous [`SHARED_DIR`].
     pub shared: Option<Arc<dyn SharedTree>>,
@@ -512,6 +538,8 @@ pub struct Drive {
     cache: Arc<BlockCache>,
     /// Chaînes des fichiers déjà ouverts (par `first_block_hash`).
     chains: HashMap<BlockHash, FileChain>,
+    /// Répertoires distants déjà déchiffrés.
+    dirs: std::cell::RefCell<crate::access::DirCache>,
     /// Contenus envoyés d'avance, par empreinte du contenu clair.
     presealed: HashMap<[u8; 32], Presealed>,
     /// Modifications déjà traitées d'avance : chemin → (copie locale,
@@ -631,6 +659,7 @@ impl Drive {
             version: KEY_VERSION,
             cache,
             chains: HashMap::new(),
+            dirs: Default::default(),
             presealed: HashMap::new(),
             preseal_seen: HashMap::new(),
         })
@@ -640,6 +669,7 @@ impl Drive {
     /// après une rotation d'identité (`crypto.master-key-chain`).
     pub fn set_keys(&mut self, keys: HashMap<u16, [u8; 32]>, current: u16) {
         self.keys = keys;
+        self.dirs = Default::default();
         self.version = current;
     }
 
@@ -984,7 +1014,10 @@ impl Drive {
         }
         let local: Arc<dyn BlockIo> = Arc::new(LocalOnly(self.io.clone()));
         let io = std::mem::replace(&mut self.io, local);
+        // Seulement ce qui est sur le disque : répertoires en mémoire oubliés.
+        self.dirs = Default::default();
         let r = self.salvage_walk(dest);
+        self.dirs = Default::default();
         self.io = io;
         let s = r?;
         if let Some(d) = dest {
@@ -1181,6 +1214,20 @@ impl Drive {
                     // contenu (les ajouts locaux dedans restent).
                     self.journal.changes.remove(&p);
                 }
+                // Droits ou date changés sur place, contenu changé de l'autre
+                // côté : le contenu du Nœud, avec le droit d'exécution
+                // choisi ici.
+                (Change::Moved(e), r)
+                    if was.as_ref().is_some_and(|w| arr::<32>(&e.first_block_hash) == w.first_block_hash) =>
+                {
+                    self.journal.changes.remove(&p);
+                    if let Some(mut r) = r.filter(|r| r.mime_type != DIRECTORY_MIME) {
+                        if (r.permissions ^ e.permissions) & EXEC_BIT != 0 {
+                            r.permissions = file_mode(e.permissions & EXEC_BIT != 0);
+                            self.journal.changes.insert(p.clone(), Change::Moved(SavedEntry::from(&r)));
+                        }
+                    }
+                }
                 (ch @ (Change::File { .. } | Change::Sealed { .. }), Some(r)) => {
                     let local = match &ch {
                         Change::File { modified_at, .. } => *modified_at,
@@ -1312,7 +1359,7 @@ impl Drive {
         root: Root,
         f: impl FnOnce(&Volume<'_>) -> Result<T, AccessError>,
     ) -> Result<T, DriveError> {
-        let v = Volume::new(&src, &self.keys, root);
+        let v = Volume::new(&src, &self.keys, root).with_dirs(&self.dirs);
         let r = f(&v);
         let log = v.integrity.into_inner();
         self.incidents
@@ -1413,6 +1460,7 @@ impl Drive {
                 cache,
                 created_at,
                 modified_at,
+                ..
             }) => Ok(Some(Meta {
                 is_dir: false,
                 size: std::fs::metadata(self.workspace.join("files").join(cache))?.len(),
@@ -1762,6 +1810,7 @@ impl Drive {
     pub fn clear_cache(&mut self) -> u64 {
         let freed = self.cache.clear();
         self.chains.clear();
+        self.dirs = Default::default();
         freed + self.prune_dir_blocks()
     }
 
@@ -1869,6 +1918,7 @@ impl Drive {
                 cache: name,
                 created_at: e.created_at,
                 modified_at: (self.clock)(),
+                exec: e.permissions & EXEC_BIT != 0,
             },
         );
         self.persist()?;
@@ -1933,6 +1983,7 @@ impl Drive {
                 cache: name,
                 created_at: now,
                 modified_at: now,
+                exec: false,
             }
         };
         self.journal.changes.insert(p, change);
@@ -2038,6 +2089,176 @@ impl Drive {
             self.journal.changes.insert(f, Change::Deleted);
         }
         self.changed()
+    }
+
+    /// Comme [`Drive::rename`], en gardant le droit d'exécution du fichier
+    /// remplacé : sous Windows, un éditeur enregistre souvent par
+    /// remplacement et ne connaît pas ce droit.
+    pub fn rename_keeping(&mut self, from: &str, to: &str, replace: bool) -> Result<(), DriveError> {
+        let keep = replace && norm(from) != norm(to) && self.executable(to)?;
+        self.rename(from, to, replace)?;
+        if keep {
+            self.set_attributes(to, Some(true), None)?;
+        }
+        Ok(())
+    }
+
+    /// Le fichier `path` est-il exécutable ? (répertoire, partage reçu ou
+    /// élément absent : non)
+    pub fn executable(&mut self, path: &str) -> Result<bool, DriveError> {
+        let p = norm(path);
+        if p == "/" || shared_rel(&p).is_some() {
+            return Ok(false);
+        }
+        let of = |e: &Entry| e.mime_type != DIRECTORY_MIME && e.permissions & EXEC_BIT != 0;
+        Ok(match self.journal.changes.get(&p).cloned() {
+            Some(Change::File { exec, .. }) => exec,
+            Some(Change::Moved(e) | Change::Sealed { entry: e, .. }) => of(&Entry::from(&e)),
+            Some(Change::Dir { .. } | Change::Deleted) => false,
+            None => self.remote_entry(&p)?.is_some_and(|e| of(&e)),
+        })
+    }
+
+    /// Change le droit d'exécution ou la date de modification (s) d'un
+    /// fichier, sans toucher à son contenu ni le récupérer. Sans effet sur
+    /// un répertoire. Rend `false` si rien ne change.
+    pub fn set_attributes(
+        &mut self,
+        path: &str,
+        exec: Option<bool>,
+        modified: Option<u64>,
+    ) -> Result<bool, DriveError> {
+        let p = norm(path);
+        reserved(&p)?;
+        if p == "/" {
+            return Ok(false);
+        }
+        let apply = |e: &mut SavedEntry| {
+            let before = e.clone();
+            if let Some(x) = exec.filter(|x| *x != (e.permissions & EXEC_BIT != 0)) {
+                e.permissions = file_mode(x);
+            }
+            e.modified_at = modified.unwrap_or(e.modified_at);
+            *e != before
+        };
+        let changed = match self.journal.changes.get_mut(&p) {
+            Some(Change::Dir { .. }) => false,
+            Some(Change::Deleted) => return Err(DriveError::NotFound),
+            Some(Change::Moved(e)) if e.mime_type == DIRECTORY_MIME => false,
+            Some(Change::Moved(e) | Change::Sealed { entry: e, .. }) => apply(e),
+            Some(Change::File { modified_at, exec: x, .. }) => {
+                let before = (*modified_at, *x);
+                *modified_at = modified.unwrap_or(*modified_at);
+                *x = exec.unwrap_or(*x);
+                before != (*modified_at, *x)
+            }
+            None => {
+                let e = self.remote_entry(&p)?.ok_or(DriveError::NotFound)?;
+                let mut s = SavedEntry::from(&e);
+                let changed = e.mime_type != DIRECTORY_MIME && apply(&mut s);
+                if changed {
+                    self.journal.changes.insert(p, Change::Moved(s));
+                }
+                changed
+            }
+        };
+        if changed {
+            self.changed()?;
+        }
+        Ok(changed)
+    }
+
+    /// Contenu de `path` détaché de l'arborescence : reste lisible et
+    /// modifiable par les programmes qui l'ont ouvert, une fois le fichier
+    /// supprimé ou remplacé. À appeler avant.
+    pub fn detach(&mut self, path: &str) -> Result<Detached, DriveError> {
+        let p = norm(path);
+        if let Some(Change::File { cache, .. }) = self.journal.changes.get(&p) {
+            return Ok(Detached::Local(Self::open_copy(&self.workspace.join("files").join(cache))?));
+        }
+        let e = self.file_entry(&p)?;
+        // Blocs effacés avec le fichier (zone d'urgence) ou libérés aussitôt
+        // chez le Nœud (sans historique) : contenu repris maintenant.
+        let sealed = matches!(self.journal.changes.get(&p), Some(Change::Sealed { .. }));
+        if sealed || self.retention_s == 0 {
+            let data = if sealed {
+                self.with_vault(|d| d.remote_content(&e))
+            } else {
+                self.remote_content(&e)
+            };
+            if let Ok(data) = data {
+                return Ok(Detached::Local(self.loose_copy(&data)?));
+            }
+        }
+        Ok(Detached::Remote(Box::new(e)))
+    }
+
+    fn open_copy(path: &std::path::Path) -> Result<std::fs::File, DriveError> {
+        Ok(OpenOptions::new().read(true).write(true).open(path)?)
+    }
+
+    /// Copie locale sans nom : effacée par le système à sa fermeture.
+    fn loose_copy(&mut self, data: &[u8]) -> Result<std::fs::File, DriveError> {
+        let path = self.workspace.join("files").join(self.new_file_name());
+        std::fs::write(&path, data)?;
+        let f = Self::open_copy(&path);
+        std::fs::remove_file(&path)?;
+        f
+    }
+
+    /// Rend durable la copie locale de `path` (`fsync`) : contenu et
+    /// journal écrits sur le disque ; rien n'est synchronisé.
+    pub fn flush_local(&self, path: &str) -> Result<(), DriveError> {
+        if let Some(Change::File { cache, .. }) = self.journal.changes.get(&norm(path)) {
+            OpenOptions::new().write(true).open(self.workspace.join("files").join(cache))?.sync_all()?;
+            OpenOptions::new().write(true).open(self.workspace.join("journal.json"))?.sync_all()?;
+        }
+        Ok(())
+    }
+
+    /// Taille d'un contenu détaché.
+    pub fn detached_size(&self, d: &Detached) -> Result<u64, DriveError> {
+        Ok(match d {
+            Detached::Local(f) => f.metadata()?.len(),
+            Detached::Remote(e) => e.size_bytes,
+        })
+    }
+
+    /// Lit un contenu détaché.
+    pub fn detached_read(&mut self, d: &Detached, offset: u64, len: usize) -> Result<Vec<u8>, DriveError> {
+        match d {
+            Detached::Local(f) => {
+                let mut f = f;
+                f.seek(SeekFrom::Start(offset))?;
+                let mut buf = Vec::with_capacity(len);
+                f.take(len as u64).read_to_end(&mut buf)?;
+                Ok(buf)
+            }
+            Detached::Remote(e) => self.remote_range(e, offset, len),
+        }
+    }
+
+    fn detached_file<'a>(&mut self, d: &'a mut Detached) -> Result<&'a mut std::fs::File, DriveError> {
+        if let Detached::Remote(e) = d {
+            let data = self.remote_content(e)?;
+            *d = Detached::Local(self.loose_copy(&data)?);
+        }
+        match d {
+            Detached::Local(f) => Ok(f),
+            Detached::Remote(_) => Err(DriveError::NotFound),
+        }
+    }
+
+    /// Écrit dans un contenu détaché (jamais synchronisé).
+    pub fn detached_write(&mut self, d: &mut Detached, offset: u64, data: &[u8]) -> Result<(), DriveError> {
+        let f = self.detached_file(d)?;
+        f.seek(SeekFrom::Start(offset))?;
+        Ok(f.write_all(data)?)
+    }
+
+    /// Fixe la taille d'un contenu détaché.
+    pub fn detached_set_size(&mut self, d: &mut Detached, size: u64) -> Result<(), DriveError> {
+        Ok(self.detached_file(d)?.set_len(size)?)
     }
 
     /// Accès aux blocs du Nœud (envoi d'avance hors du verrou).
@@ -2147,6 +2368,7 @@ impl Drive {
                     cache,
                     created_at,
                     modified_at,
+                    exec,
                 }) => {
                     let data = std::fs::read(self.workspace.join("files").join(cache))?;
                     let digest = s3m_core::symmetric_suite::hash_sha256(&data);
@@ -2185,7 +2407,7 @@ impl Drive {
                             first_block_hash: first,
                             encryption_salt: salt,
                             key_version: self.version,
-                            permissions: 0o644,
+                            permissions: file_mode(exec),
                             created_at,
                             modified_at,
                             wrapped_key: Vec::new(),

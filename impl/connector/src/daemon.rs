@@ -200,6 +200,20 @@ fn set_mount_point(sh: &Shared, v: &Value) -> Result<Value, String> {
     } }))
 }
 
+/// Point de montage configuré : lettre sous Windows ; ailleurs, un chemin
+/// complet, sinon (`P:` des anciennes configurations) le dossier par défaut.
+pub fn mount_point_of(c: &Config) -> Option<String> {
+    if cfg!(windows) {
+        return c.mount_point.clone();
+    }
+    let dir = c.source.as_deref().and_then(Path::parent).unwrap_or(&c.data_dir);
+    match &c.mount_point {
+        Some(m) if Path::new(m).is_absolute() => Some(m.clone()),
+        None if c.access.as_deref() != Some("lecteur") => None,
+        _ => Some(crate::setup::default_mount(dir)),
+    }
+}
+
 fn default_n_secours() -> usize {
     crate::emergency::DEFAULT_N_SECOURS
 }
@@ -870,6 +884,8 @@ pub struct Shared {
     /// Noms de l'identité et du Nœud (`deploiement.pseudos`) ; `names_known`
     /// : `names.json` existait, sinon les noms sont adoptés de l'entrée User.
     pub names: Mutex<crate::channel::Names>,
+    /// Noms créés par le lecteur Linux et que Windows ne peut pas afficher.
+    pub odd_names: Arc<crate::windows_names::Watch>,
     pub names_known: std::sync::atomic::AtomicBool,
     /// Appareils de l'identité (noms partagés par l'entrée User) et
     /// identifiant stable de celui-ci.
@@ -2368,13 +2384,15 @@ fn emergency_status(sh: &Shared, now: u64) -> Value {
 
 fn drive_status(sh: &Shared) -> Value {
     let st = sh.drive_status.lock().unwrap().clone();
-    let (pending, conflict) = match &sh.drive {
+    let (pending, conflict, odd) = match &sh.drive {
         Some(d) => {
-            let d = d.lock().unwrap();
-            (Some(d.pending()), d.conflict.map(hex::encode))
+            let mut d = d.lock().unwrap();
+            let odd = sh.odd_names.review(&mut d);
+            (Some(d.pending()), d.conflict.map(hex::encode), odd)
         }
-        None => (None, None),
+        None => (None, None, Vec::new()),
     };
+    let odd = if odd.is_empty() { Value::Null } else { json!(odd) };
     json!({
         "point de montage": drive_letter(sh),
         "dossier synchronisé": st.folder,
@@ -2386,6 +2404,7 @@ fn drive_status(sh: &Shared) -> Value {
         "erreur de synchronisation": st.last_sync_error,
         "conflit (racine du Nœud)": conflict,
         "copies de conflit (dernière résolution)": st.conflict_copies.clone(),
+        "noms que Windows ne peut pas afficher": odd,
     })
 }
 
@@ -5283,7 +5302,7 @@ pub async fn start(
         config.data_dir.join("unsent"),
         config.q_max_bytes,
     ));
-    let drive = match config.mount_point.is_some() || matches!(config.access.as_deref(), Some("dossier" | "web")) {
+    let drive = match mount_point_of(&config).is_some() || matches!(config.access.as_deref(), Some("dossier" | "web")) {
         false => None,
         true => Some(Arc::new(Mutex::new(
             crate::block_cache::BlockCache::open(&crate::local_storage::cache_dir(&config), config.cache_max_bytes)
@@ -5393,7 +5412,8 @@ pub async fn start(
         runtime: tokio::runtime::Handle::current(),
         last_free: Default::default(),
         keep_offline: Arc::new(Mutex::new(config.keep_offline.clone())),
-        mount_point: Mutex::new(config.mount_point.clone()),
+        mount_point: Mutex::new(mount_point_of(&config)),
+        odd_names: Arc::new(crate::windows_names::Watch::open(config.data_dir.join("noms-windows.json"))),
         remount: Mutex::new(None),
         priv_user,
         mnemonic: mnemonic.clone(),
@@ -5689,6 +5709,29 @@ pub fn prepare_unmount(sh: &Shared) -> (usize, usize, String) {
     (pending, waiting, r["message"].as_str().unwrap_or_default().to_string())
 }
 
+/// Arrêt propre du programme (`protocols.ecriture-differee`) : lecteur
+/// démonté d'abord, puis modifications en attente envoyées, sans dépasser
+/// quelques secondes ; celles qui restent partiront au prochain démarrage.
+pub async fn shutdown(sh: Arc<Shared>) {
+    use std::sync::atomic::Ordering::SeqCst;
+    let paused = sh.paused.swap(true, SeqCst);
+    let stoppers: Vec<_> = sh.stoppers.lock().unwrap().drain(..).collect();
+    let _ = tokio::task::spawn_blocking(move || {
+        for s in stoppers {
+            s();
+        }
+    })
+    .await;
+    if !paused {
+        let last = tokio::task::spawn_blocking(move || {
+            if sh.drive.as_ref().is_some_and(|d| d.lock().unwrap().pending() > 0) {
+                let _ = sync_drive(&sh);
+            }
+        });
+        let _ = tokio::time::timeout(Duration::from_secs(6), last).await;
+    }
+}
+
 pub async fn stop(sh: Arc<Shared>) {
     use std::sync::atomic::Ordering::SeqCst;
     sh.paused.store(true, SeqCst);
@@ -5804,7 +5847,7 @@ pub fn files_location(sh: &Shared) -> Option<String> {
         return None;
     }
     let folder = sh.drive_status.lock().unwrap().folder.clone();
-    folder.or_else(|| sh.mount_point().map(|m| format!("{m}\\")))
+    folder.or_else(|| sh.mount_point().map(|m| if cfg!(windows) { format!("{m}\\") } else { m }))
 }
 
 /// Lettre ou point de montage du lecteur, seulement en accès « lecteur »
@@ -6463,7 +6506,7 @@ fn mount_folder(sh: &Arc<Shared>) -> bool {
     true
 }
 
-#[cfg(not(all(windows, feature = "folder")))]
+#[cfg(not(any(all(windows, feature = "folder"), all(target_os = "linux", feature = "mount"))))]
 fn mount_folder(_: &Arc<Shared>) -> bool {
     false
 }
@@ -6550,7 +6593,46 @@ fn mount_drive(sh: &Arc<Shared>) {
     });
 }
 
-#[cfg(not(all(windows, feature = "mount")))]
+/// Monte le lecteur (Linux, feature `mount`) dans son dossier
+/// (`protocols.acces-applicatif#lecteur-fuse`).
+#[cfg(all(target_os = "linux", feature = "mount"))]
+fn mount_drive(sh: &Arc<Shared>) {
+    if access_mode(&sh.config) == "web" {
+        sh.drive_status.lock().unwrap().mounted = true;
+        return;
+    }
+    let (Some(drive), Some(point)) = (sh.drive.clone(), sh.mount_point()) else {
+        return;
+    };
+    let (sched, clock, session) = (sh.scheduler.clone(), sh.clock.clone(), sh.session.clone());
+    let odd = sh.odd_names.clone();
+    // Référence faible : le montage ne retient pas une identité arrêtée.
+    let weak = Arc::downgrade(sh);
+    let fs = crate::fuse_backend::DriveFs {
+        drive,
+        on_write: Arc::new(move |path, size| sched.lock().unwrap().on_write(path, size, clock())),
+        on_name: Arc::new(move |from, path| odd.note(from, path)),
+        space: Arc::new(move || session.space()),
+        offline: Arc::new(move || weak.upgrade().is_none_or(|sh| crate::explorer::remote_unreadable(&sh))),
+    };
+    let r = crate::fuse_backend::mount(fs, Path::new(&point));
+    {
+        let mut st = sh.drive_status.lock().unwrap();
+        st.mounted = r.is_ok();
+        st.mount_error = r.as_ref().err().cloned();
+    }
+    if let Ok(m) = r {
+        let weak = Arc::downgrade(sh);
+        sh.stoppers.lock().unwrap().push(Box::new(move || {
+            m.unmount();
+            if let Some(sh) = weak.upgrade() {
+                sh.drive_status.lock().unwrap().mounted = false;
+            }
+        }));
+    }
+}
+
+#[cfg(not(any(all(windows, feature = "mount"), all(target_os = "linux", feature = "mount"))))]
 fn mount_drive(sh: &Arc<Shared>) {
     if access_mode(&sh.config) == "dossier" && mount_folder(sh) {
         return;
