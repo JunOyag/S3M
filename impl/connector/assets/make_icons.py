@@ -4,6 +4,8 @@ Produit, à côté de ce script :
 - tray-<état>.rgba : icônes 32×32 RGBA brutes de la barre des tâches (marque
   « S » sur pastille claire, point d'état en bas à droite) ;
 - s3m.ico : icône de l'exécutable (16 à 256 px) ;
+- impl/linux/s3m.png : l'image de 256 px de s3m.ico, pour le menu des applications
+  de Linux ;
 - logo.png : marque 64×64 pour les dashboards (copiée côté Nœud aussi).
 
 Usage, depuis la racine du dépôt :  python impl/connector/assets/make_icons.py
@@ -69,6 +71,7 @@ def main() -> None:
     sizes = [16, 24, 32, 48, 64, 128, 256]
     big = badge(m, 256)
     big.save(os.path.join(HERE, "s3m.ico"), sizes=[(s, s) for s in sizes])
+    big.save(os.path.join(ROOT, "impl", "linux", "s3m.png"))
     logo = m.resize((64, 64), Image.LANCZOS)
     logo.save(os.path.join(HERE, "logo.png"))
     for dash in ["impl/connector/dashboard", "impl/node/dashboard"]:

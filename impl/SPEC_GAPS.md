@@ -1415,5 +1415,7 @@ non technique sous Linux.
 
 **Résolution** (validée par l'utilisateur, 2026-12-25) : sections « Premier
 lancement en ligne de commande » (0.1.0-beta.4) et « Application de bureau
-(Linux) » (0.1.0-beta.5) de la page. À cadrer à part : trousseau du système sous
+(Linux) » (0.1.0-beta.5) de la page. Précisions de réalisation : second
+lancement, `--session`, un seul assistant à la fois, archivage sans redémarrage
+(même page). À cadrer à part : trousseau du système sous
 Linux, service `systemd` pour serveur, paquet `.deb`.

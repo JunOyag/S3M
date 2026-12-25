@@ -100,7 +100,7 @@ pub fn arrange(app: &Path) -> Result<Option<PathBuf>, String> {
 
 /// Fichiers propres à l'application dans son dossier, qui restent quand
 /// l'identité d'origine est retirée.
-const APP_FILES: &[&str] = &["logs", "s3m.lock", "identites", "setup.url"];
+const APP_FILES: &[&str] = &["logs", "s3m.lock", "identites", "setup.url", "langue", "langue-tableau-de-bord", "dashboard.json", "s3m.sock"];
 
 /// Dossier d'une nouvelle identité : premier numéro libre (à partir de 1 ;
 /// 2 si l'identité d'origine est encore à la racine), ou dont l'assistant

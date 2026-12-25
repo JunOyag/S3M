@@ -516,7 +516,16 @@ démontage](#identites-montees). `s3m-connector` reste le programme des serveurs
   menu, sous les protections de l'[API locale](#api-locale). GNOME n'affiche
   pas ces icônes sans extension : c'est alors le seul accès. Elle s'ouvre au
   lancement s'il n'y a pas d'icône, et quand on relance `S3m` alors qu'il
-  tourne déjà.
+  tourne déjà. Lancé avec la session (`--session`), S3m n'ouvre rien de
+  lui-même.
+- **Second lancement** : il demande l'adresse de la page à l'instance qui
+  tourne, par une prise (`s3m.sock`) du dossier de l'application, réservé au
+  compte. L'adresse est à usage unique, sans jeton.
+- **Assistant** : un seul ouvert à la fois. Sa langue devient celle de S3m si
+  aucune n'a encore été choisie.
+- **Identité** : archivée ou réactivée sans redémarrer S3m ni arrêter les
+  autres. Chacune est réservée au programme qui la sert.
+- **Pas d'écran** : `S3m` renvoie vers `s3m-connector`.
 - **Accès aux fichiers** : `~/S3m`, puis `~/S3m <n>`, en
   [lecteur FUSE](../04-protocols/acces-applicatif.md#lecteur-fuse), ou l'accès
   web.

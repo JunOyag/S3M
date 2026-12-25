@@ -112,7 +112,14 @@ pub async fn first_run(dir: PathBuf) -> Result<PathBuf, String> {
         }
     }
     let path = done.await.map_err(|_| "assistant interrompu".to_string())?;
-    // Réponse au dernier clic partie, connexions fermées, puis port libre.
+    release(&url, &server).await;
+    println!("{}", tr("Le premier rattachement demande un calcul d'une à deux minutes, plus sur un petit ordinateur. Laissez S3m ouvert pendant ce temps : l'arrêter le fait recommencer."));
+    Ok(path)
+}
+
+/// Arrête l'assistant servi à `url` : réponse au dernier clic partie,
+/// connexions fermées, puis port libre pour le tableau de bord.
+pub async fn release(url: &str, server: &crate::local_http::ServerStop) {
     let port = url.trim_start_matches("http://localhost:").split('/').next().and_then(|p| p.parse().ok()).unwrap_or(0);
     tokio::time::sleep(std::time::Duration::from_millis(500)).await;
     server.stop();
@@ -122,6 +129,4 @@ pub async fn first_run(dir: PathBuf) -> Result<PathBuf, String> {
         }
         tokio::time::sleep(std::time::Duration::from_millis(100)).await;
     }
-    println!("{}", tr("Le premier rattachement demande un calcul d'une à deux minutes, plus sur un petit ordinateur. Laissez S3m ouvert pendant ce temps : l'arrêter le fait recommencer."));
-    Ok(path)
 }

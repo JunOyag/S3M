@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Exécutables Linux de S3m (deploiement.packaging) : Nœud et Connecteur en
-# release, avec preuve VDF ; lecteur FUSE dans le Connecteur.
+# Exécutables Linux de S3m (deploiement.packaging) : Nœud, Connecteur et
+# application de bureau S3m en release, avec preuve VDF ; lecteur FUSE.
 #
 # Prérequis : Rust, cmake, un compilateur C++, libgmp-dev, libclang-dev.
 # À l'exécution : libgmp10, et fuse3 pour le lecteur (sinon, accès par la page
@@ -31,19 +31,22 @@ for m in "$HOME=/home" "$root=/s3m" "$cargo_home=/cargo"; do
 done
 export CARGO_ENCODED_RUSTFLAGS="${flags%"$sep"}"
 
-features() { if [ "$1" = connector ]; then echo "vdf mount"; else echo vdf; fi; }
+features() { if [ "$1" = connector ]; then echo "vdf tray"; else echo vdf; fi; }
 for c in node connector; do
-  echo "== s3m-$c ($(features "$c"))"
-  (cd "$here/$c" && cargo build --release --locked --features "$(features "$c")" --bin "s3m-$c")
+  echo "== $c ($(features "$c"))"
+  (cd "$here/$c" && cargo build --release --locked --features "$(features "$c")" --bins)
 done
+programs=(s3m-node s3m-connector S3m)
 
 dist="$here/dist/linux-$arch"
 rm -rf "${dist:?}"
 mkdir -p "$dist"
-for c in node connector; do
-  install -m 755 "$target/release/s3m-$c" "$dist/"
-  strip "$dist/s3m-$c"
+for p in "${programs[@]}"; do
+  install -m 755 "$target/release/$p" "$dist/"
+  strip "$dist/$p"
 done
+install -m 755 "$here/linux/installer.sh" "$dist/"
+install -m 644 "$here/linux/s3m.png" "$dist/"
 cp "$root/LICENSE" "$root/LICENCES.md" "$dist/"
 cp -r "$root/licenses" "$dist/"
 
@@ -70,13 +73,13 @@ done)"
 } >"$dist/LICENCES-TIERCES.txt"
 
 # Contrôles : aucun chemin de cette machine, exécutables qui démarrent.
-for c in node connector; do
+for f in "${programs[@]}"; do
   for p in "$HOME/" "$root/" "$cargo_home/"; do
-    if grep -qaF -- "$p" "$dist/s3m-$c"; then
-      echo "s3m-$c contient le chemin $p : ne pas distribuer." >&2
+    if grep -qaF -- "$p" "$dist/$f"; then
+      echo "$f contient le chemin $p : ne pas distribuer." >&2
       exit 1
     fi
   done
-  "$dist/s3m-$c" --version
+  "$dist/$f" --version
 done
 echo "Exécutables dans $dist"

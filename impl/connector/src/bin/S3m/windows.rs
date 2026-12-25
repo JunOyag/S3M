@@ -6,7 +6,6 @@
 //! n'y a pas de configuration dans `%APPDATA%\S3m`, sinon le Connecteur (lecteur
 //! monté, synchronisation, dashboard). Icône colorée selon l'état, menu de
 //! pilotage, notifications Windows.
-#![cfg_attr(not(test), windows_subsystem = "windows")]
 
 use std::cell::RefCell;
 use std::io::Write;
@@ -199,11 +198,11 @@ fn log(msg: &str) {
 
 fn icon(state: TrayState) -> Icon {
     let raw: &[u8] = match state {
-        TrayState::Ok => include_bytes!("../../assets/tray-ok.rgba"),
-        TrayState::Syncing => include_bytes!("../../assets/tray-sync.rgba"),
-        TrayState::Paused | TrayState::Starting => include_bytes!("../../assets/tray-paused.rgba"),
-        TrayState::Offline => include_bytes!("../../assets/tray-offline.rgba"),
-        TrayState::Error => include_bytes!("../../assets/tray-error.rgba"),
+        TrayState::Ok => include_bytes!("../../../assets/tray-ok.rgba"),
+        TrayState::Syncing => include_bytes!("../../../assets/tray-sync.rgba"),
+        TrayState::Paused | TrayState::Starting => include_bytes!("../../../assets/tray-paused.rgba"),
+        TrayState::Offline => include_bytes!("../../../assets/tray-offline.rgba"),
+        TrayState::Error => include_bytes!("../../../assets/tray-error.rgba"),
     };
     Icon::from_rgba(raw.to_vec(), 32, 32).expect("icône 32×32 RGBA")
 }
@@ -737,7 +736,7 @@ fn remove_identity(app: &Path, dir: &Path) {
     }
 }
 
-fn main() {
+pub fn main() {
     // Réseau (`network.reseaux`) : `--net <mainnet|testnet>`, mainnet par défaut.
     let mut args: Vec<String> = std::env::args().skip(1).collect();
     // Langue de S3m (`deploiement.packaging#langue-application`) :

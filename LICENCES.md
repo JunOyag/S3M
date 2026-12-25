@@ -5,12 +5,13 @@ composants tiers, qui changent la licence de certains d'entre eux :
 
 | Fichier distribué | Licence | Raison |
 |---|---|---|
-| `s3m-node.exe` ; sous Linux, `s3m-node` et `s3m-connector` | MIT | Aucun composant GPL |
+| `s3m-node.exe` ; sous Linux, `S3m`, `s3m-node` et `s3m-connector` | MIT | Aucun composant GPL |
 | `S3m.exe`, `s3m-connector.exe` | [GPL-3.0](licenses/GPL-3.0.txt) | Incluent `winfsp-rs` (GPL-3.0) pour le lecteur monté |
 | `mpir*.dll` | [LGPL-3.0](licenses/LGPL-3.0.txt) ou ultérieure | Bibliothèque MPIR, livrée sans modification par chiavdf |
 
 Sous Windows, un Connecteur compilé sans les features `mount` et `tray` n'inclut pas `winfsp-rs` et reste sous
-MIT. Sous Linux, le lecteur passe par `fuser` (MIT) : le Connecteur reste sous MIT.
+MIT. Sous Linux, le lecteur passe par `fuser` (MIT) et l'icône par `ksni`
+(domaine public, Unlicense) : le Connecteur et l'application `S3m` restent sous MIT.
 
 ## Sources correspondantes
 

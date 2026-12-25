@@ -192,6 +192,10 @@ La crate compile du C++ par CMake et génère ses bindings avec `bindgen`
   couper), service de relais (`relay_server`, `relay_limits`), relais imposés
   possibles (`relays`). Sous Windows, les connexions sortantes prennent un
   port neuf : le perçage de NAT passe surtout par QUIC.
+- Application de bureau `S3m` sous Linux (même feature `tray`) : icône
+  `StatusNotifierItem` par `ksni` =0.4.0 (Unlicense) et notifications par
+  `zbus` 6 (MIT), sans bibliothèque graphique. Archive :
+  `bash impl/package-linux.sh`.
 - Application de barre des tâches `S3m.exe` (feature `tray` du Connecteur :
   `tray-icon`, `tao`, `winreg`, notifications WinRT ; icône intégrée par
   `embed-resource`). Données dans `%APPDATA%\S3m` ; `S3M_HEADLESS=1` : mode

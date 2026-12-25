@@ -603,6 +603,13 @@ async function runAction(nom, body, button, label) {
       // `ouvrir` : page à ouvrir (dashboard d'un Nœud administré à distance).
       const w = res.ouvrir ? window.open(res.ouvrir, "_blank", "noopener") : true;
       toast(res.message || (label ? `${label} : c'est fait` : "C'est fait"), "ok", w ? undefined : res.ouvrir);
+      // `langue` : langue de S3m changée depuis la page « Mes identités ».
+      if (res.langue) {
+        try {
+          localStorage.setItem("s3m-lang", res.langue.toLowerCase());
+        } catch (_) {}
+        return location.reload();
+      }
       // `révéler` : secret à noter, affiché une seule fois dans un panneau.
       if (res["révéler"]) showReveal(res["révéler"]);
       // `télécharger` : { nom, contenu, type } enregistré par le navigateur.
@@ -1247,7 +1254,7 @@ function checkFormats(formats, inputs) {
 }
 
 function rowActions(list) {
-  const td = el("td", undefined, "row-actions");
+  const td = el("td", undefined, "row-actions" + ((list || []).length > 3 ? " many" : ""));
   for (const a of list || []) {
     // `champs` : zones de saisie dans la ligne, envoyées avec `valeurs`.
     const inputs = (a["panneau"] ? [] : a["champs"] || []).map((name) => {

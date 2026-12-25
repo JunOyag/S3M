@@ -19,6 +19,8 @@ pub mod cli;
 pub mod cloud_folder;
 pub mod contacts;
 pub mod daemon;
+#[cfg(all(target_os = "linux", feature = "tray"))]
+pub mod desktop;
 pub mod dht_directory;
 pub mod discovery;
 pub mod drive;

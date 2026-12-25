@@ -279,6 +279,13 @@ entries:
       - cli::program::the_first_run_opens_the_assistant_then_the_dashboard_at_the_same_address
       - cli::program::an_abandoned_assistant_comes_back_with_the_same_phrase_on_a_free_port
       - cli::windows_points_to_the_application
+      - desktop::several_identities_live_together
+      - desktop::a_termination_signal_stops_the_application_cleanly
+      - desktop::without_a_screen_the_command_line_program_is_suggested
+      - desktop::each_event_is_notified_once
+      - desktop::the_only_identity_cannot_be_archived
+      - desktop::the_autostart_entry_quotes_the_program_and_names_the_network
+      - desktop::the_installer_adds_the_application_and_removes_only_it
       - local_server_stop::an_opening_address_works_once_and_hides_the_token
       - usage::dashboard_names_users_and_devices_by_fingerprint
       - version::the_executable_gives_its_version_and_build_date
@@ -383,8 +390,10 @@ entries:
       - journal::old_log_lines_are_purged_and_the_retention_is_configurable
     notes: >-
       Linux et macOS (2026-12-25) : s3m-connector sans argument ouvre l'assistant
-      puis démarre (cli.rs), jeton et données réservés au compte ; reste
-      l'application de bureau S3m sous Linux (0.1.0-beta.5).
+      puis démarre (cli.rs), jeton et données réservés au compte.
+      Application de bureau S3m sous Linux (desktop/) : identités, icône
+      (ksni), page « Mes identités », notifications, session, installer.sh.
+      Apparence de l'icône non vérifiée sur de vrais bureaux GNOME et KDE.
       2026-12-22 : écran « Planification » du Nœud (#planification) livré :
       relevé à la source des 23 traitements (schedule.rs), historique borné
       relu au démarrage, action locale « planification », écran expert

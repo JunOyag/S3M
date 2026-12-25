@@ -756,6 +756,9 @@ pub struct Shared {
     /// Nœuds proposés : réseau local, même IP publique, 20 plus proches
     /// (`network.decouverte-noeuds`).
     pub proposed: Mutex<Vec<crate::lan::FoundNode>>,
+    /// Adresses d'ouverture du tableau de bord sans jeton (navigateur lancé
+    /// par S3m sous Linux et macOS).
+    pub opener: Mutex<Option<crate::local_http::Opener>>,
     /// « Changer de Nœud » demandé (l'application redémarre sur l'assistant).
     pub change_node: std::sync::atomic::AtomicBool,
     /// Accès aux fichiers changé : l'identité redémarre seule (S3m).
@@ -5403,6 +5406,7 @@ pub async fn start(
         lan_to_configure: Mutex::new(Vec::new()),
         lan_found: Mutex::new(Vec::new()),
         proposed: Mutex::new(Vec::new()),
+        opener: Default::default(),
         change_node: Default::default(),
         restart_identity: Default::default(),
         move_session: Mutex::new(None),
@@ -5532,6 +5536,7 @@ pub async fn start(
         Some(&config.data_dir),
     )
     .await?;
+    *shared.opener.lock().unwrap() = Some(server.opener());
     shared
         .stoppers
         .lock()
