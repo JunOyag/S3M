@@ -1,6 +1,7 @@
 //! `s3m-connector` — exécutable du Connecteur (`deploiement.packaging`).
 //!
 //! ```text
+//! s3m-connector                     assistant, puis démarrage (Linux, macOS)
 //! s3m-connector init <répertoire>   phrase de récupération, sel, config
 //! s3m-connector <config.json>       démarre le Connecteur
 //! ```
@@ -17,7 +18,7 @@ fn system_clock() -> u64 {
 }
 
 fn init(dir: &Path) -> Result<(), Box<dyn std::error::Error>> {
-    std::fs::create_dir_all(dir)?;
+    s3m_protocol::vault::private_dir(dir)?;
     let seed = dir.join("user.seed");
     if seed.exists() {
         return Err(format!("{} existe déjà", seed.display()).into());
@@ -106,11 +107,13 @@ async fn start_protected(c: Config) -> Result<(std::sync::Arc<Shared>, String), 
 /// Démarre le Connecteur ; quand l'identité doit redémarrer (nouveau Nœud
 /// après une migration, sel retrouvé, rotation), il s'arrête et repart sur
 /// la configuration relue, dans le même processus.
-async fn run(path: &Path, net: s3m_protocol::network::Network) -> Result<(), Box<dyn std::error::Error>> {
+async fn run(path: &Path, net: s3m_protocol::network::Network, in_app: bool) -> Result<(), Box<dyn std::error::Error>> {
     use std::sync::atomic::Ordering::SeqCst;
     loop {
         let c = Config::load(path)?;
-        let (shared, url) = start_protected(c.for_network(net).with_trusted_bootstrap(net)).await?;
+        // Rangement de l'application : déjà propre au réseau.
+        let c = if in_app { c } else { c.for_network(net) };
+        let (shared, url) = start_protected(c.with_trusted_bootstrap(net)).await?;
         println!("{}", s3m_protocol::i18n::tr("Connecteur démarré."));
         println!("{}", s3m_protocol::i18n::tr(&format!("Tableau de bord : {url}")));
         let restart = async {
@@ -130,6 +133,30 @@ async fn run(path: &Path, net: s3m_protocol::network::Network) -> Result<(), Box
         println!("{}", s3m_protocol::i18n::tr("Redémarrage de l'identité avec sa configuration mise à jour."));
         stop(shared).await;
     }
+}
+
+/// Sans argument (`deploiement.packaging#ligne-de-commande`) : l'identité du
+/// rangement de l'application, créée par l'assistant la première fois.
+async fn run_app(net: s3m_protocol::network::Network) -> Result<(), Box<dyn std::error::Error>> {
+    use s3m_connector::{cli, setup};
+    if cfg!(windows) {
+        return Err("lancez S3m.exe : il ouvre l'assistant et garde vos identités. Cette commande demande une configuration.".into());
+    }
+    let app = setup::app_dir();
+    s3m_protocol::vault::private_dir(&app)?;
+    let Some(_lock) = cli::single_instance(&app)? else {
+        return Err("S3m est déjà lancé sous ce compte.".into());
+    };
+    let dir = cli::only_identity(&app)?;
+    let _own = cli::lock_identity(&dir)?;
+    let mut path = setup::config_path(&dir);
+    if !path.exists() {
+        path = tokio::select! {
+            r = cli::first_run(dir) => r?,
+            _ = stop_signal() => return Ok(()),
+        };
+    }
+    run(&path, net, true).await
 }
 
 /// Demande d'arrêt : Ctrl+C, ou SIGTERM (`docker stop`, systemd).
@@ -176,12 +203,20 @@ async fn main() {
     };
     println!("{}", s3m_protocol::i18n::tr(&format!("Réseau : {net}")));
     let result: Result<(), Box<dyn std::error::Error>> = match args.as_slice() {
+        [] => run_app(net).await,
         [cmd, dir] if cmd == "init" => init(Path::new(dir)),
         [config] => match config_arg(config) {
             Err(e) => Err(e.into()),
-            Ok(path) => run(&path, net).await,
+            Ok(path) => match s3m_connector::cli::identity_of(&s3m_connector::setup::app_dir(), &path) {
+                // Une des identités du rangement de l'application.
+                Some(dir) => match s3m_connector::cli::lock_identity(&dir) {
+                    Ok(_own) => run(&path, net, true).await,
+                    Err(e) => Err(e.into()),
+                },
+                None => run(&path, net, false).await,
+            },
         },
-        _ => Err("usage : s3m-connector [--net mainnet|testnet] [--lang fr|en|ko] init <répertoire> | s3m-connector [--net mainnet|testnet] [--lang fr|en|ko] <config.json>".into()),
+        _ => Err("usage : s3m-connector [--net mainnet|testnet] [--lang fr|en|ko] | s3m-connector [--net mainnet|testnet] [--lang fr|en|ko] init <répertoire> | s3m-connector [--net mainnet|testnet] [--lang fr|en|ko] <config.json>".into()),
     };
     if let Err(e) = result {
         eprintln!("{}", s3m_protocol::i18n::tr(&format!("erreur : {e}")));

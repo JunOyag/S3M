@@ -258,6 +258,18 @@ Exécutable portable, pas de service Windows. Tout tient sur cette page : phrase
 
 ---
 
+### Sous Linux : `s3m-connector`
+
+```bash
+./s3m-connector --lang fr
+```
+
+Le même assistant s'ouvre dans votre navigateur. Relancez la même commande ensuite : S3m démarre directement. Les données vont dans `~/.local/share/S3m`.
+
+**Machine sans écran ?** La console affiche l'adresse de l'assistant et la commande `ssh -L` à lancer depuis votre ordinateur.
+
+---
+
 ### Créer son identité
 
 ![Phrase de récupération de 24 mots de l'utilisateur](assets/connecteur-phrase.png)

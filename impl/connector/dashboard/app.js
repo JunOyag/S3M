@@ -2277,7 +2277,7 @@ function openBrowser(start, pick, explorer = "fs_browse") {
 
 // Écrans : le moteur décrit `pages` (sections et actions de chacune) et
 // `résumé` (indicateurs de la vue d'ensemble). Sans `pages`, un seul écran.
-const RESERVED = new Set(["titre", "actions", "carte", "pages", "pages simples", "résumé", "à signaler", "bandeau", "page des réglages", "moteur", "nœud en ligne", "connexion au nœud en attente", "rattachement refusé", "logiciel"]);
+const RESERVED = new Set(["_assistant", "titre", "actions", "carte", "pages", "pages simples", "résumé", "à signaler", "bandeau", "page des réglages", "moteur", "nœud en ligne", "connexion au nœud en attente", "rattachement refusé", "logiciel"]);
 
 // Thème clair / foncé / système, mémorisé dans ce navigateur (aussi lu par
 // l'Explorateur et la carte).
@@ -2661,7 +2661,12 @@ document.addEventListener("focusout", () =>
   }, 0),
 );
 
+// Assistant remplacé, à la même adresse, par le tableau de bord de l'identité
+// créée (`deploiement.packaging#ligne-de-commande`) : page rechargée.
+let inSetup = false;
 function show(status) {
+  if (inSetup && !status["_assistant"]) return location.reload();
+  inSetup = !!status["_assistant"];
   lastStatus = status;
   if (engineUp !== null) showLive(engineUp);
   modeSwitch(status);

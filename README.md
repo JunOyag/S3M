@@ -122,18 +122,16 @@ défaut).
 3. **Ouvrir le Nœud aux inscriptions** : le rattachement automatique est désactivé par défaut.
    → [Accueillir des utilisateurs](docs/PRESENTATION.md#accueillir-des-utilisateurs-à-commencer-par-vous)
 
-4. **Lancer un Connecteur**. Sous Windows, `S3m.exe --net testnet` ouvre un assistant. Ailleurs, en ligne
-   de commande :
+4. **Lancer un Connecteur**. Un assistant s'ouvre dans le navigateur : phrase de 24 mots, choix du Nœud,
+   accès aux fichiers. Sous Windows, lancez `S3m.exe --net testnet` ; sous Linux et macOS :
 
    ```bash
-   impl/target/release/s3m-connector --net testnet init ~/s3m-connecteur
-   # Compléter connector.json (ci-dessous), puis :
-   impl/target/release/s3m-connector --net testnet --lang fr ~/s3m-connecteur/connector.json
+   impl/target/release/s3m-connector --net testnet --lang fr
    ```
 
-   Dans `connector.json`, renseignez `node.addr` et `node.node_id` (« Adresse du nœud » et « Identifiant du
-   Nœud », sur l'accueil du Nœud). Sous Linux, vos fichiers apparaissent dans `~/S3m` si le paquet `fuse3` est
-   installé, sinon dans le tableau de bord ; sous macOS, dans le tableau de bord.
+   Relancez la même commande pour redémarrer ensuite. Sur une machine sans écran, la console donne la
+   commande `ssh -L` à lancer depuis votre ordinateur. Sous Linux, vos fichiers apparaissent dans `~/S3m` si
+   le paquet `fuse3` est installé, sinon dans le tableau de bord ; sous macOS, dans le tableau de bord.
 
    → [Lancer S3m.exe](docs/PRESENTATION.md#lancer-s3mexe),
    [Rattachement au Nœud](docs/PRESENTATION.md#rattachement-au-nœud)

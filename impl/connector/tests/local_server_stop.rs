@@ -101,3 +101,30 @@ async fn open_pages_leave_a_stopped_instance_and_find_the_new_one() {
     tokio::task::spawn_blocking(move || read_until(&mut page(port2, &token2), "new")).await.unwrap();
     let _ = std::fs::remove_dir_all(dir);
 }
+
+/// Adresse donnée au navigateur en argument : un code qui ne sert qu'une
+/// fois, jamais le jeton (`deploiement.packaging#api-locale`).
+#[tokio::test(flavor = "multi_thread")]
+async fn an_opening_address_works_once_and_hides_the_token() {
+    let dir = std::env::temp_dir().join(format!("s3m-server-open-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let (port, token, stop) = instance(&dir, "x").await;
+    let opener = stop.opener();
+    tokio::task::spawn_blocking(move || {
+        let follow = |url: &str| {
+            assert!(!url.contains(&token), "{url}");
+            let path = url.strip_prefix(&format!("http://localhost:{port}")).unwrap();
+            let mut s = open(port);
+            write!(s, "GET {path} HTTP/1.1\r\nHost: localhost:{port}\r\nConnection: close\r\n\r\n").unwrap();
+            let mut r = String::new();
+            s.read_to_string(&mut r).unwrap();
+            r.contains(&token)
+        };
+        let (old, new) = (opener.url().unwrap(), opener.url().unwrap());
+        assert!(!follow(&old), "remplacée");
+        assert!(follow(&new));
+        assert!(!follow(&new), "une seule fois");
+    })
+    .await
+    .unwrap();
+}

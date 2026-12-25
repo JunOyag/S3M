@@ -204,9 +204,7 @@ fn bind_kept(
     };
     if let Some(f) = &file {
         let v = serde_json::json!({ "port": bound_port, "token": hex::encode(token) });
-        let tmp = f.with_extension("json.tmp");
-        std::fs::write(&tmp, serde_json::to_vec_pretty(&v).expect("sérialisable"))?;
-        std::fs::rename(&tmp, f)?;
+        s3m_protocol::vault::write_private(f, &serde_json::to_vec_pretty(&v).expect("sérialisable"))?;
     }
     Ok((listeners, token))
 }

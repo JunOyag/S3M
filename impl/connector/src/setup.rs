@@ -23,14 +23,23 @@ use crate::daemon::{
 use crate::lan::{node_id_of, scan, FoundNode, Origin};
 use crate::local_http::{self, ActionFn, Asset, StatusFn};
 
-/// Répertoire de l'application : `%APPDATA%\S3m\<réseau>` (sinon
-/// `./S3m/<réseau>`) — identités, configuration et journaux propres au réseau
-/// (`network.reseaux#stockage`).
+/// Répertoire de l'application : `%APPDATA%\S3m\<réseau>` sous Windows,
+/// `$XDG_DATA_HOME/S3m/<réseau>` (`~/.local/share`) sous Linux — identités,
+/// configuration et journaux propres au réseau (`network.reseaux#stockage`,
+/// `deploiement.packaging#ligne-de-commande`).
 pub fn app_dir() -> PathBuf {
-    std::env::var_os("APPDATA")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("."))
-        .join("S3m")
+    let base = if cfg!(windows) {
+        std::env::var_os("APPDATA").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("."))
+    } else if cfg!(target_os = "macos") {
+        s3m_protocol::local_fs::home().join("Library").join("Application Support")
+    } else {
+        // Un chemin relatif est à ignorer (spécification XDG).
+        std::env::var_os("XDG_DATA_HOME")
+            .map(PathBuf::from)
+            .filter(|p| p.is_absolute())
+            .unwrap_or_else(|| s3m_protocol::local_fs::home().join(".local").join("share"))
+    };
+    base.join("S3m")
         .join(s3m_protocol::network::current().name())
 }
 
@@ -514,9 +523,39 @@ fn lookup(
     });
 }
 
+/// Port de l'assistant et du tableau de bord en ligne de commande.
+pub const CLI_PORT: u16 = 8766;
+
+/// Assistant servi à l'adresse du futur tableau de bord, qui en reprend le
+/// port et le jeton : la page ouverte passe de l'un à l'autre
+/// (`deploiement.packaging#ligne-de-commande`). Le serveur est à arrêter une
+/// fois la configuration écrite.
+pub async fn serve_setup_in_place(dir: PathBuf) -> Result<(String, oneshot::Receiver<PathBuf>, local_http::ServerStop), String> {
+    let data = dir.join("data");
+    s3m_protocol::vault::private_dir(&data).map_err(|e| e.to_string())?;
+    // Adresse déjà donnée (assistant repris) : gardée.
+    let port = if data.join("dashboard.json").exists() { 0 } else { CLI_PORT };
+    let (st_fn, act_fn, rx) = setup_page(dir)?;
+    let (url, server) = match local_http::serve_with_map(port, st_fn.clone(), act_fn.clone(), None, ASSETS, Some(&data)).await {
+        Err(_) if port != 0 => local_http::serve_with_map(0, st_fn, act_fn, None, ASSETS, Some(&data)).await,
+        r => r,
+    }
+    .map_err(|e| e.to_string())?;
+    Ok((url, rx, server))
+}
+
 /// Sert l'assistant ; rend l'URL à ouvrir et le chemin de la configuration
 /// écrite une fois le Nœud choisi.
 pub async fn serve_setup(dir: PathBuf) -> Result<(String, oneshot::Receiver<PathBuf>), String> {
+    let (st_fn, act_fn, rx) = setup_page(dir)?;
+    let url = local_http::serve(0, st_fn, act_fn, ASSETS, None)
+        .await
+        .map_err(|e| e.to_string())?;
+    Ok((url, rx))
+}
+
+/// État et actions de l'assistant.
+fn setup_page(dir: PathBuf) -> Result<(StatusFn, ActionFn, oneshot::Receiver<PathBuf>), String> {
     let prepared = Arc::new(Mutex::new(prepare(&dir)?));
     let (tx, rx) = oneshot::channel();
     let state = Arc::new(Mutex::new(SetupState {
@@ -548,7 +587,7 @@ pub async fn serve_setup(dir: PathBuf) -> Result<(String, oneshot::Receiver<Path
             let p = p.lock().unwrap().clone();
             let s = state.lock().unwrap();
             if let Some(path) = &s.done {
-                return json!({ "titre": "S3m — configuration terminée",
+                return json!({ "_assistant": true, "titre": "S3m — configuration terminée",
                     "état": format!("Configuration enregistrée ({}). S3m démarre et ouvre le tableau de bord : vous pouvez fermer cette page.", path.display()) });
             }
             // Tous les Nœuds du réseau local ; ceux qui n'acceptent pas de
@@ -594,10 +633,12 @@ pub async fn serve_setup(dir: PathBuf) -> Result<(String, oneshot::Receiver<Path
                 })
                 .collect();
             json!({
+                "_assistant": true,
                 "titre": "S3m — premier lancement",
                 "votre phrase de récupération (à noter sur papier, ne pas photographier)": {
                     "24 mots": p.mnemonic,
                     "important": "Gardez-la hors de cet ordinateur : elle seule permet de retrouver vos fichiers.",
+                    "_note": if s3m_protocol::vault::system_available() { Value::Null } else { json!("Sur cet ordinateur, elle est gardée en clair dans un fichier que seul votre compte peut lire.") },
                 },
                 "j'ai déjà une identité S3m": {
                     "_contenu": "Reprenez-la avec sa phrase de 24 mots au lieu d'en créer une nouvelle.",
@@ -628,6 +669,7 @@ pub async fn serve_setup(dir: PathBuf) -> Result<(String, oneshot::Receiver<Path
                 },
                 "démarrer": {
                     "_contenu": { "nœud choisi": s.selected.clone().unwrap_or_else(|| "aucun : choisissez-en un dans la liste ou saisissez son adresse ci-dessous".into()) },
+                    "_note": "Le premier rattachement demande un calcul d'une à deux minutes, plus sur un petit ordinateur. Laissez S3m ouvert pendant ce temps : l'arrêter le fait recommencer.",
                     "_formulaires": [start_form(&s.access, &dir)],
                 },
                 "actions": []
@@ -769,10 +811,7 @@ pub async fn serve_setup(dir: PathBuf) -> Result<(String, oneshot::Receiver<Path
             }
         })
     };
-    let url = local_http::serve(0, st_fn, act_fn, ASSETS, None)
-        .await
-        .map_err(|e| e.to_string())?;
-    Ok((url, rx))
+    Ok((st_fn, act_fn, rx))
 }
 
 /// Formulaire « Accès aux fichiers » : Dossier (chemin et espace) ou
