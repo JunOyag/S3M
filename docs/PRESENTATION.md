@@ -92,7 +92,7 @@ Le **Connecteur** est un exécutable portable. Le **Nœud** tourne en permanence
 - **Pas de bouton « mot de passe oublié »** : phrase perdue et appareils perdus, données perdues.
 - **Pas d'anonymat** : les adresses des Nœuds sont publiques, votre Nœud voit votre IP.
 - **Pas de protection contre un PC infecté** : il lit ce que vous lisez.
-- **Pas une sauvegarde unique** : la version affichée est 0.1.0-beta.2. Gardez une copie ailleurs.
+- **Pas une sauvegarde unique** : la version affichée est 0.1.0-beta.3. Gardez une copie ailleurs.
 
 Le détail est en [annexe F](#annexe-f).
 
