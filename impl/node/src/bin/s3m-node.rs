@@ -176,7 +176,7 @@ async fn run(path: &Path) -> Result<(), Box<dyn std::error::Error>> {
     // Nœud attend d'être déverrouillé (ici ou à distance).
     use s3m_protocol::vault::{self, Storage};
     if vault::storage(&c.seed_file) == Storage::Missing {
-        s3m_node::setup::run(&mut c, &switch).await?;
+        or_stop(s3m_node::setup::run(&mut c, &switch)).await?;
     }
     if vault::auto_protect(&c.seed_file) == Storage::Passphrase {
         // Relancé par « Redémarrer » : phrase transmise par le parent.
@@ -187,10 +187,10 @@ async fn run(path: &Path) -> Result<(), Box<dyn std::error::Error>> {
             }
         }
         if vault::read(&c.seed_file).is_err() {
-            s3m_node::unlock::wait(&c, &switch).await?;
+            or_stop(s3m_node::unlock::wait(&c, &switch)).await?;
         }
     }
-    let shared = match start_with(c, &switch).await {
+    let shared = match or_stop(start_with(c, &switch)).await {
         Ok(s) => s,
         Err(e) => {
             // Le tableau de bord reste ouvert pour expliquer l'arrêt.
@@ -231,6 +231,16 @@ async fn run(path: &Path) -> Result<(), Box<dyn std::error::Error>> {
         std::process::exit(0);
     }
     Ok(())
+}
+
+/// Attend `f`, ou quitte sur demande : tant que le Nœud ne tourne pas, il n'y a
+/// rien à fermer. En conteneur (processus 1), le système n'arrête pas de
+/// lui-même un programme qui n'écoute pas cette demande.
+async fn or_stop<T>(f: impl std::future::Future<Output = T>) -> T {
+    tokio::select! {
+        r = f => r,
+        _ = stop_signal() => std::process::exit(0),
+    }
 }
 
 /// Demande d'arrêt : Ctrl+C, ou SIGTERM (`docker stop`, systemd).

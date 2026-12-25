@@ -119,9 +119,41 @@ jobs:
           path: out/*.tar.gz
           if-no-files-found: error
 
+  # Image du Nœud pour NAS et serveurs, à importer (`docker load`).
+  docker:
+    name: docker (${{ matrix.arch }})
+    needs: linux
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: x64, runner: ubuntu-24.04 }
+          - { arch: arm64, runner: ubuntu-24.04-arm }
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: linux-${{ matrix.arch }}
+          path: archive
+      - name: Fabrication et essai
+        run: |
+          set -euo pipefail
+          mkdir -p "impl/dist/linux-${{ matrix.arch }}"
+          tar xzf archive/*.tar.gz --strip-components=1 -C "impl/dist/linux-${{ matrix.arch }}"
+          bash impl/package-docker.sh
+      - uses: actions/upload-artifact@v7
+        with:
+          name: docker-${{ matrix.arch }}
+          path: |
+            impl/dist/S3m-*-docker-*.tar.gz
+            ${{ matrix.arch == 'x64' && 'impl/dist/S3m-*-compose.yaml' || '' }}
+          if-no-files-found: error
+
   brouillon:
     if: github.ref_type == 'tag'
-    needs: [tests, windows, linux]
+    needs: [tests, windows, linux, docker]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -139,7 +171,7 @@ jobs:
         run: |
           set -euo pipefail
           ls -l
-          for f in windows-x64.zip linux-x64.tar.gz linux-arm64.tar.gz; do
+          for f in windows-x64.zip linux-x64.tar.gz linux-arm64.tar.gz docker-x64.tar.gz docker-arm64.tar.gz compose.yaml; do
             [ -f "S3m-${TAG#v}-$f" ] || { echo "S3m-${TAG#v}-$f absent : le tag et Cargo.toml n'ont pas la même version"; exit 1; }
           done
           sha256sum S3m-* | tee SHA256SUMS

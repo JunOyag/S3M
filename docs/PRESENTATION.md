@@ -127,20 +127,24 @@ Le Nœud calcule cet équilibre et passe au rouge si vous promettez trop. Exempl
 
 ### Installer avec Docker (hôte Linux)
 
+Téléchargez l'image de votre processeur (`x64`, ou `arm64` pour un Raspberry Pi) et le fichier `compose` de la [dernière version](https://github.com/JunOyag/S3M/releases), dans un dossier du NAS :
+
 ```bash
-# Depuis la racine du dépôt : construire l'image
-docker build -f impl/node/Dockerfile -t s3m-node impl
-# Créer la configuration dans le volume
-docker run --rm -v p2p-node:/data s3m-node init /data
-# Démarrer, puis lire l'URL du dashboard et le code d'appairage
-docker run -d --name p2p-node --restart unless-stopped \
-  --network host -v p2p-node:/data s3m-node
-docker logs p2p-node
+docker load -i S3m-0.1.0-beta.6-docker-x64.tar.gz
+mv S3m-0.1.0-beta.6-compose.yaml compose.yaml
+id                       # reportez uid et gid dans PUID et PGID
+mkdir donnees
+docker compose up -d
+docker compose logs      # code d'appairage
 ```
+
+Ouvrez ensuite S3m sur un ordinateur du même réseau : ce Nœud y apparaît « à configurer ».
 
 - Le dashboard n'écoute que sur le serveur lui-même. À distance : `ssh -L 8765:localhost:8765 mon-nas`, puis ouvrez l'URL des logs (`http://localhost:8765/…`).
 - **Docker Desktop** (Windows, macOS) : `--network host` ne relie pas le conteneur au poste. Prenez le binaire.
-- Pour essayer sans risque : ajoutez `--net testnet /data/node.json` après le nom de l'image.
+- Pour essayer sans risque : activez `S3M_NET: testnet` dans `compose.yaml`.
+- **Synology, QNAP, Portainer** : importez l'image dans l'interface, puis créez un projet avec `compose.yaml`.
+- Tout le Nœud est dans `donnees` : gardez ce dossier lors d'une mise à jour.
 
 ---
 
@@ -1262,8 +1266,8 @@ Aucune rotation régulière n'est utile : tournez une clé sur **événement**, 
 ### E.4 Lire les traces, demander de l'aide
 
 ```bash
-docker logs --tail 200 p2p-node     # Nœud sous Docker
-docker exec p2p-node ls /data       # configuration et données
+docker logs --tail 200 s3m-node     # Nœud sous Docker
+docker exec s3m-node ls /data       # configuration et données
 ```
 
 - **Dans l'interface** : Système > Journal, puis « Exporter en CSV ».

@@ -363,7 +363,7 @@ blocs, par exemple « 320 Mio (5 120 blocs) ».
   aucune adresse directe dans l'annuaire
   ([`network.traversee-nat`](../01-network-dht/traversee-nat.md#annonce)) :
   ils ne se joignent que par leurs adresses d'amorçage et via relais
-  publics.
+  publics. L'image est décrite dans [Image Docker](#image-docker).
 - **Connecteur** : **binaire Rust natif**, indépendant du Nœud (peut
   tourner sur une machine distincte). Le moteur (cryptographie, système de
   fichiers, DHT) est entièrement en Rust. **HTML et JavaScript ne
@@ -377,6 +377,31 @@ blocs, par exemple « 320 Mio (5 120 blocs) ».
   le [lecteur FUSE](../04-protocols/acces-applicatif.md#lecteur-fuse) est
   proposé si le paquet `fuse3` est installé, sinon l'accès web
   (2026-12-25).
+
+### Image Docker du Nœud {: #image-docker }
+
+Ajout du 2026-12-25. Pour un NAS ou un serveur Linux, x86 ou ARM 64 bits.
+
+- **Livrée avec chaque version**, comme les autres fichiers (empreintes et
+  attestations comprises) : `S3m-<version>-docker-<x64|arm64>.tar.gz`, à importer
+  (`docker load` ou l'interface du NAS), et `S3m-<version>-compose.yaml`. Elle
+  contient les mêmes exécutables que les archives Linux. Elle n'est pas publiée
+  dans un registre d'images.
+- **Premier lancement** : la configuration est créée dans `/data`. Le journal
+  affiche le code d'[appairage](appairage-admin.md) ; le Nœud se configure depuis
+  S3m, sur un ordinateur du même réseau.
+- **Compte** : `PUID` et `PGID` donnent le propriétaire du dossier sur le NAS.
+  Le Nœud n'est jamais root et n'a aucun privilège. Le dossier d'un autre compte
+  est refusé avec une explication, jamais modifié.
+- **Réseau** : celui de l'hôte, nécessaire à la découverte locale et à l'UPnP. Le
+  tableau de bord reste réservé à la machine elle-même.
+- **Réglages** : `S3M_NET` (`testnet`), `S3M_LANG`. Des arguments remplacent la
+  commande : `s3m-node <arguments>`.
+- **État** : le contrôle de santé vérifie que le tableau de bord répond.
+- **Mise à jour** : importer la nouvelle image et changer sa version dans
+  `compose.yaml` ; `/data` porte tout le Nœud.
+- **Connecteur** : pas d'image. Il s'installe sur les ordinateurs, et son tableau
+  de bord n'est ouvert que localement.
 
 ### Version et date de build {: #version }
 
