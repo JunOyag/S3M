@@ -15,7 +15,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use s3m_connector::daemon::{self, Config, Shared, TrayState, TrayView};
-use s3m_connector::setup::{app_dir, config_path, serve_setup};
+use s3m_connector::setup::{app_dir, assistant_texts, config_path, needs_assistant, serve_setup};
 use s3m_protocol::i18n::{self, Lang};
 use tao::event::{Event, StartCause};
 use tao::event_loop::{ControlFlow, EventLoopBuilder};
@@ -315,7 +315,7 @@ enum UserEvent {
     TrayMenu(i32, i32),
     Started(usize, Arc<Shared>, String),
     Setup(usize, String),
-    ConfigReady(usize, PathBuf),
+    ConfigReady(usize),
     Failed(usize, String),
     /// Identité arrêtée pour un changement de Nœud : configuration mise de
     /// côté (`Ok`), ou échec (redémarrage complet).
@@ -497,9 +497,8 @@ fn launch(
     dir: PathBuf,
     proxy: tao::event_loop::EventLoopProxy<UserEvent>,
 ) {
-    let cfg = config_path(&dir);
-    if cfg.exists() {
-        start_connector(rt, i, cfg, proxy);
+    if !needs_assistant(&dir) {
+        start_connector(rt, i, config_path(&dir), proxy);
         return;
     }
     rt.spawn(async move {
@@ -509,8 +508,8 @@ fn launch(
             }
             Ok((url, done)) => {
                 let _ = proxy.send_event(UserEvent::Setup(i, url));
-                if let Ok(path) = done.await {
-                    let _ = proxy.send_event(UserEvent::ConfigReady(i, path));
+                if done.await.is_ok() {
+                    let _ = proxy.send_event(UserEvent::ConfigReady(i));
                 }
             }
         }
@@ -919,19 +918,20 @@ pub fn main() {
             Event::UserEvent(UserEvent::Setup(i, url)) => {
                 let id = &mut idents[i];
                 log(&format!("setup wizard (identity {})", id.num));
-                id.status.tr("Configuration initiale à terminer");
+                let (status, opened) = assistant_texts(&id.dir);
+                id.status.tr(status);
                 id.dash.tr("Ouvrir l'assistant de configuration");
                 id.dash.set_enabled(true);
                 id.url = Some(url.clone());
                 open(&url);
-                notify("Bienvenue ! Terminez la configuration dans la page qui vient de s'ouvrir.");
+                notify(opened);
             }
-            Event::UserEvent(UserEvent::ConfigReady(i, path)) => {
+            Event::UserEvent(UserEvent::ConfigReady(i)) => {
                 let id = &mut idents[i];
                 log(&format!("configuration written (identity {})", id.num));
                 id.dash.tr("Ouvrir le tableau de bord");
                 id.after_setup = true;
-                start_connector(&rt, i, path, proxy.clone());
+                launch(&rt, i, id.dir.clone(), proxy.clone());
             }
             Event::UserEvent(UserEvent::Started(i, sh, url)) if !idents[i].mounted => {
                 // Démontée pendant son démarrage : arrêtée aussitôt.

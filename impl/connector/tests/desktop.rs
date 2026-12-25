@@ -262,6 +262,43 @@ fn several_identities_live_together() {
     assert!(!dir.join("s3m.sock").exists());
 }
 
+/// Phrase d'une autre identité au démarrage
+/// (`deploiement.packaging#phrase-a-ressaisir`) : ressaisie, puis tableau de
+/// bord à la même adresse.
+#[test]
+fn a_wrong_phrase_is_asked_again_before_the_identity_starts() {
+    let home = temp("phrase");
+    let app = App::start(&home);
+    app.finish_wizard(1);
+    let dir = app.dir().join("identites/1");
+    let running = |dir: &Path| {
+        let (_, body) = http(&page(&dir.join("data"))?, "GET", "/api/status", &Value::Null)?;
+        (!body.contains("_assistant")).then_some(())
+    };
+    until("tableau de bord", || running(&dir));
+    drop(app);
+    let seed = dir.join("user.seed");
+    let words = std::fs::read_to_string(&seed).unwrap();
+    // Les clés dépendent du réseau.
+    let id = s3m_protocol::network::with(Network::Testnet, || {
+        let (a, b) = s3m_connector::daemon::user_keys(&words, 0).unwrap();
+        s3m_protocol::entries::user_identity(&a, &b).unwrap()
+    });
+    std::fs::write(dir.join("data/vdf_proof.id"), hex::encode(id)).unwrap();
+    std::fs::write(&seed, s3m_connector::daemon::generate_mnemonic().unwrap()).unwrap();
+
+    let _app = App::start(&home);
+    let p = until("page de ressaisie", || {
+        let p = page(&dir.join("data"))?;
+        http(&p, "GET", "/api/status", &Value::Null)?.1.contains("phrase.foreign").then_some(p)
+    });
+    let r = http(&p, "POST", "/api/action/reenter", &json!({ "phrase de récupération": words })).unwrap();
+    assert_eq!(r.0, 200, "{}", r.1);
+    until("tableau de bord", || running(&dir));
+    assert_eq!(page(&dir.join("data")).unwrap(), p, "même adresse");
+    assert_eq!(std::fs::read_to_string(&seed).unwrap().trim(), words.trim());
+}
+
 #[test]
 fn a_termination_signal_stops_the_application_cleanly() {
     let home = temp("arret");

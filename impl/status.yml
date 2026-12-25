@@ -286,6 +286,11 @@ entries:
       - desktop::the_only_identity_cannot_be_archived
       - desktop::the_autostart_entry_quotes_the_program_and_names_the_network
       - desktop::the_installer_adds_the_application_and_removes_only_it
+      - desktop::a_wrong_phrase_is_asked_again_before_the_identity_starts
+      - phrase::an_identity_added_in_place_of_an_archived_one_leaves_its_phrase
+      - phrase::an_entry_shared_by_an_older_version_is_kept_for_the_other_identity
+      - phrase::an_unreadable_phrase_is_never_replaced
+      - phrase::the_page_asks_for_the_phrase_then_the_identity_starts
       - local_server_stop::an_opening_address_works_once_and_hides_the_token
       - usage::dashboard_names_users_and_devices_by_fingerprint
       - version::the_executable_gives_its_version_and_build_date

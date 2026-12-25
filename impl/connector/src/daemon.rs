@@ -4125,6 +4125,10 @@ fn apply_rotation(sh: &Shared, new_words: &str, salt: &[u8; 16], kc: Option<&cra
         }
     };
     let seed = &sh.config.seed_file;
+    // Nouvelle identité : nouvelle preuve. L'ancienne part d'abord : elle
+    // ferait refuser la nouvelle phrase (`setup::foreign_phrase`).
+    let _ = std::fs::remove_file(sh.config.data_dir.join("vdf_proof.bin"));
+    let _ = std::fs::remove_file(sh.config.data_dir.join("vdf_proof.id"));
     // Ancienne phrase remplacée, pas conservée (compromise : le trousseau
     // garde les anciennes clés, `securite.incidents-compromissions#rotation-user`).
     s3m_protocol::vault::write(seed, new_words).map_err(|e| e.to_string())?;
@@ -4140,10 +4144,8 @@ fn apply_rotation(sh: &Shared, new_words: &str, salt: &[u8; 16], kc: Option<&cra
         let _ = std::fs::write(dir.join("attach.salt"), hex::encode(salt));
     }
     kc.save(&sh.config.data_dir).map_err(|e| e.to_string())?;
-    // Nouvelle identité : nouvelle preuve d'identité ; phrase réaffichée
-    // après le redémarrage tant qu'elle n'est pas confirmée notée.
-    let _ = std::fs::remove_file(sh.config.data_dir.join("vdf_proof.bin"));
-    let _ = std::fs::remove_file(sh.config.data_dir.join("vdf_proof.id"));
+    // Phrase réaffichée après le redémarrage tant qu'elle n'est pas
+    // confirmée notée.
     let _ = std::fs::write(sh.config.data_dir.join(NEW_PHRASE_FILE), new_words);
     let _ = std::fs::remove_file(sh.config.data_dir.join(PENDING_ROTATION_FILE));
     Ok(())
@@ -5259,6 +5261,9 @@ pub async fn start(
     check_network(&config.data_dir, s3m_protocol::network::current())?;
     let mnemonic = s3m_protocol::vault::read(&config.seed_file).map_err(|e| DaemonError::Config(e.to_string()))?;
     let (priv_user, pub_user) = user_keys(&mnemonic, config.identity_index)?;
+    if crate::setup::foreign_phrase(&config.data_dir, &priv_user, &pub_user) {
+        return Err(DaemonError::Config("la phrase de récupération gardée sur cet ordinateur est celle d'une autre identité".into()));
+    }
     // Après une rotation : version courante et anciennes clés du trousseau.
     let keychain = crate::keychain::Keychain::load(&config.data_dir);
     let version = keychain.as_ref().map_or(KEY_VERSION, |k| k.version);

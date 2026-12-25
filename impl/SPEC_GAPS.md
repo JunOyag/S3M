@@ -1419,3 +1419,26 @@ lancement en ligne de commande » (0.1.0-beta.4) et « Application de bureau
 lancement, `--session`, un seul assistant à la fois, archivage sans redémarrage
 (même page). À cadrer à part : trousseau du système sous
 Linux, service `systemd` pour serveur, paquet `.deb`.
+
+---
+
+## deploiement.packaging — Phrase d'une identité archivée remplacée dans le coffre
+
+**Constat** (2026-12-25) : sous Windows et macOS, le nom d'une phrase dans le
+coffre du système venait du chemin de son dossier. Archiver une identité libère
+son numéro : la suivante prenait le même dossier, donc le même nom, et
+remplaçait la phrase de l'identité archivée. Supprimer celle-ci effaçait ensuite
+la phrase de la nouvelle. Une phrase illisible était de plus remplacée par une
+nouvelle, sans le dire. Défaut présent de l'ajout du coffre (2026-11-26) à la
+0.1.0-beta.5 ; Linux n'est pas touché.
+
+**Question** : comment nommer les phrases, que faire de celles déjà rangées, et
+que montrer quand une phrase ne se lit pas ?
+
+**Impact si non résolu** : perte de l'accès à une identité si ses 24 mots n'ont
+pas été notés.
+
+**Résolution** (validée par l'utilisateur, 2026-12-25) : sections « Coffre local »
+et « Phrase à ressaisir » de la page, version 0.1.0-beta.6. Les phrases déjà
+rangées ne sont pas déplacées. Une phrase déjà écrasée ne se retrouve qu'avec les
+24 mots notés.

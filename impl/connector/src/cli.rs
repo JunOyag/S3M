@@ -99,8 +99,13 @@ pub fn open(target: &str) -> std::io::Result<()> {
 /// Premier lancement : assistant jusqu'à l'écriture de la configuration,
 /// rendue une fois l'adresse libérée pour le tableau de bord.
 pub async fn first_run(dir: PathBuf) -> Result<PathBuf, String> {
+    let reenter = setup::phrase_problem(&dir).is_some();
     let (url, done, server) = setup::serve_setup_in_place(dir).await?;
-    println!("{}", tr("Premier lancement : terminez la configuration dans votre navigateur."));
+    println!("{}", tr(if reenter {
+        "La phrase de récupération de cette identité ne se lit pas : ressaisissez-la dans votre navigateur."
+    } else {
+        "Premier lancement : terminez la configuration dans votre navigateur."
+    }));
     println!("{}", tr(&format!("Assistant : {url}")));
     let var = |k: &str| std::env::var(k).ok();
     let opened = has_screen(var)
@@ -113,7 +118,9 @@ pub async fn first_run(dir: PathBuf) -> Result<PathBuf, String> {
     }
     let path = done.await.map_err(|_| "assistant interrompu".to_string())?;
     release(&url, &server).await;
-    println!("{}", tr("Le premier rattachement demande un calcul d'une à deux minutes, plus sur un petit ordinateur. Laissez S3m ouvert pendant ce temps : l'arrêter le fait recommencer."));
+    if !reenter {
+        println!("{}", tr("Le premier rattachement demande un calcul d'une à deux minutes, plus sur un petit ordinateur. Laissez S3m ouvert pendant ce temps : l'arrêter le fait recommencer."));
+    }
     Ok(path)
 }
 

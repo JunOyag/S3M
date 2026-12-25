@@ -149,14 +149,14 @@ async fn run_app(net: s3m_protocol::network::Network) -> Result<(), Box<dyn std:
     };
     let dir = cli::only_identity(&app)?;
     let _own = cli::lock_identity(&dir)?;
-    let mut path = setup::config_path(&dir);
-    if !path.exists() {
-        path = tokio::select! {
-            r = cli::first_run(dir) => r?,
+    // Phrase ressaisie sans configuration : l'assistant suit.
+    while setup::needs_assistant(&dir) {
+        tokio::select! {
+            r = cli::first_run(dir.clone()) => { r?; }
             _ = stop_signal() => return Ok(()),
         };
     }
-    run(&path, net, true).await
+    run(&setup::config_path(&dir), net, true).await
 }
 
 /// Demande d'arrêt : Ctrl+C, ou SIGTERM (`docker stop`, systemd).

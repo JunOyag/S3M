@@ -393,7 +393,7 @@ impl Engine {
         id.set(Phase::Starting, "Démarrage…");
         let (tx, dir) = (self.tx.clone(), id.dir.clone());
         let path = setup::config_path(&dir);
-        if path.exists() {
+        if !setup::needs_assistant(&dir) {
             tokio::spawn(async move {
                 let r = match Config::load(&path) {
                     Err(e) => Err(e.to_string()),
@@ -496,13 +496,14 @@ impl Engine {
                     return self.stop(i, next);
                 }
                 log(&format!("setup wizard (identity {})", self.idents[i].num));
-                self.idents[i].set(Phase::Setup, "Configuration initiale à terminer");
+                let (status, opened) = setup::assistant_texts(&self.idents[i].dir);
+                self.idents[i].set(Phase::Setup, status);
                 self.idents[i].url = Some(url);
                 if self.quiet {
-                    return self.say(i, "Configuration initiale à terminer");
+                    return self.say(i, status);
                 }
                 match server.opener().url().and_then(|u| open(&self.app, &u)) {
-                    Ok(()) => notify(None, "Bienvenue ! Terminez la configuration dans la page qui vient de s'ouvrir."),
+                    Ok(()) => notify(None, opened),
                     Err(e) => log(&format!("browser: {e}")),
                 }
             }

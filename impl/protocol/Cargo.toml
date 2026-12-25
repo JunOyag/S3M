@@ -45,5 +45,7 @@ default = []
 webauthn = ["dep:ring", "dep:ciborium"]
 # Clé de sécurité logicielle, pour les tests seulement.
 soft-authenticator = ["webauthn", "dep:getrandom"]
+# Magasin du système simulé (coffre local), pour les tests seulement.
+memory-vault = ["vault"]
 vdf = ["s3m-core/vdf"]
 vault = ["dep:argon2", "dep:chacha20poly1305", "dep:getrandom", "dep:zeroize", "dep:keyring"]
