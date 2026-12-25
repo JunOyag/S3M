@@ -39,6 +39,8 @@ struct AppState {
     /// Langue choisie dans l'assistant pour cette identité
     /// ([`DASHBOARD_LANG_FILE`] du dossier de données), s'il y en a une.
     lang_file: Option<std::path::PathBuf>,
+    /// Adresse d'ouverture à usage unique ([`Opener`]).
+    opener: Opener,
     /// Passe à `true` à l'arrêt du serveur ([`ServerStop`]).
     stop: tokio::sync::watch::Receiver<bool>,
 }
@@ -268,9 +270,7 @@ fn bind_kept(
     };
     if let Some(f) = &file {
         let v = serde_json::json!({ "port": bound_port, "token": hex::encode(token) });
-        let tmp = f.with_extension("json.tmp");
-        std::fs::write(&tmp, serde_json::to_vec_pretty(&v).expect("sérialisable"))?;
-        std::fs::rename(&tmp, f)?;
+        s3m_protocol::vault::write_private(f, &serde_json::to_vec_pretty(&v).expect("sérialisable"))?;
     }
     Ok((listeners, token))
 }
@@ -279,12 +279,66 @@ fn bind_kept(
 /// libère le port **et ferme les connexions déjà ouvertes**. Sinon une page
 /// ouverte resterait servie par l'instance arrêtée, avec ses anciens
 /// réglages, au lieu de se rebrancher sur la nouvelle.
-pub struct ServerStop(tokio::sync::watch::Sender<bool>);
+pub struct ServerStop(tokio::sync::watch::Sender<bool>, Opener);
 
 impl ServerStop {
     pub fn stop(&self) {
         self.0.send_replace(true);
     }
+
+    pub fn opener(&self) -> Opener {
+        self.1.clone()
+    }
+}
+
+/// Durée de validité d'une adresse d'ouverture.
+const OPEN_FOR: Duration = Duration::from_secs(60);
+
+/// Adresses à donner à un navigateur en argument de commande : sous Linux et
+/// macOS, les autres comptes de l'ordinateur voient les arguments des
+/// programmes. Elles portent un code à usage unique, valable une minute, et
+/// non le jeton (`deploiement.packaging#api-locale`).
+#[derive(Clone)]
+pub struct Opener {
+    guard: LocalApiGuard,
+    code: Arc<std::sync::Mutex<Option<(String, std::time::Instant)>>>,
+}
+
+impl Opener {
+    /// Nouvelle adresse ; la précédente ne vaut plus.
+    pub fn url(&self) -> std::io::Result<String> {
+        let mut c = [0u8; 16];
+        getrandom::getrandom(&mut c).map_err(std::io::Error::other)?;
+        let c = hex::encode(c);
+        let url = format!("{}/ouvrir/{c}", self.guard.origin());
+        *self.code.lock().unwrap() = Some((c, std::time::Instant::now()));
+        Ok(url)
+    }
+
+    fn take(&self, code: &str) -> bool {
+        let mut c = self.code.lock().unwrap();
+        let ok = c.as_ref().is_some_and(|(x, at)| x == code && at.elapsed() < OPEN_FOR);
+        if ok {
+            *c = None;
+        }
+        ok
+    }
+}
+
+/// Code à usage unique contre le jeton, dans le fragment de la redirection.
+async fn open_once(State(st): State<AppState>, h: HeaderMap, Path(code): Path<String>) -> Response {
+    if let Err(e) = st
+        .guard
+        .check_ws_handshake(hdr(&h, header::ORIGIN), hdr(&h, header::HOST))
+    {
+        return reject(e);
+    }
+    let to = if st.opener.take(&code) { st.guard.dashboard_url() } else { format!("{}/", st.guard.origin()) };
+    (
+        [(header::CACHE_CONTROL, "no-store"), (header::REFERRER_POLICY, "no-referrer")],
+        Redirect::temporary(&to),
+    )
+        .into_response()
 }
 
 /// Attend [`ServerStop::stop`] ; sans fin si l'arrêt n'est plus possible.
@@ -307,6 +361,7 @@ pub async fn serve_with_map(
     let guard = LocalApiGuard::new(token, listeners[0].local_addr()?).map_err(std::io::Error::other)?;
     let url = guard.dashboard_url();
     let (stop_tx, stop) = tokio::sync::watch::channel(false);
+    let opener = Opener { guard: guard.clone(), code: Default::default() };
     let st = AppState {
         guard,
         status: status_fn,
@@ -314,6 +369,7 @@ pub async fn serve_with_map(
         map: map_fn,
         assets,
         lang_file: keep.map(|d| d.join(DASHBOARD_LANG_FILE)),
+        opener: opener.clone(),
         stop: stop.clone(),
     };
     let app = Router::new()
@@ -322,6 +378,7 @@ pub async fn serve_with_map(
         .route("/api/action/:name", post(action))
         .route("/api/map", get(map))
         .route("/api/ws", get(ws))
+        .route("/ouvrir/:code", get(open_once))
         .route("/:file", get(asset))
         .with_state(st);
     tokio::spawn(async move {
@@ -332,7 +389,7 @@ pub async fn serve_with_map(
         }))
         .await;
     });
-    Ok((url, ServerStop(stop_tx)))
+    Ok((url, ServerStop(stop_tx, opener)))
 }
 
 /// Aucun texte français en sortie : clés du catalogue (`s3m_protocol::i18n`).

@@ -14,6 +14,7 @@ pub mod admin_client;
 pub mod boot_names;
 pub mod bootstrap;
 pub mod channel;
+pub mod cli;
 #[cfg(all(windows, feature = "folder"))]
 pub mod cloud_folder;
 pub mod contacts;

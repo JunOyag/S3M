@@ -4270,7 +4270,7 @@ pub fn save(sh: &Shared) -> Result<(), DaemonError> {
 /// Démarre le Nœud ; rend le contexte et l'URL du dashboard.
 pub async fn start(config: Config) -> Result<(Arc<Shared>, String), DaemonError> {
     let switch = crate::local_http::Switch::new();
-    std::fs::create_dir_all(&config.data_dir)?;
+    s3m_protocol::vault::private_dir(&config.data_dir)?;
     let url = switch
         .serve(config.api_port, ASSETS, Some(&config.data_dir))
         .await?;

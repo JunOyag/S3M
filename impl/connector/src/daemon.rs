@@ -5149,7 +5149,7 @@ pub async fn watch_once(sh: &Shared) {
 }
 
 fn state_dir(c: &Config) -> Result<(), DaemonError> {
-    std::fs::create_dir_all(&c.data_dir)?;
+    s3m_protocol::vault::private_dir(&c.data_dir)?;
     Ok(())
 }
 

@@ -133,6 +133,34 @@ pub fn restrict(p: &Path) {
     let _ = p;
 }
 
+/// Répertoire réservé au compte (Unix : 0700), créé s'il manque
+/// (`deploiement.packaging#ligne-de-commande`).
+pub fn private_dir(p: &Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(p)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        // Dossier d'un autre compte (conteneur, partage) : laissé tel quel.
+        let _ = std::fs::set_permissions(p, std::fs::Permissions::from_mode(0o700));
+    }
+    Ok(())
+}
+
+/// Écrit un fichier secret, réservé au compte avant d'en recevoir le contenu,
+/// et remplace l'ancien d'un coup.
+pub fn write_private(p: &Path, content: &[u8]) -> std::io::Result<()> {
+    let mut tmp = p.as_os_str().to_owned();
+    tmp.push(".tmp");
+    let tmp = PathBuf::from(tmp);
+    let _ = std::fs::remove_file(&tmp);
+    let mut o = std::fs::OpenOptions::new();
+    o.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut o, 0o600);
+    std::io::Write::write_all(&mut o.open(&tmp)?, content)?;
+    std::fs::rename(&tmp, p)
+}
+
 /// Où est gardée la phrase de `seed`.
 pub fn storage(seed: &Path) -> Storage {
     match load(seed) {

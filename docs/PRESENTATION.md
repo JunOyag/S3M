@@ -92,7 +92,7 @@ Le **Connecteur** est un exécutable portable. Le **Nœud** tourne en permanence
 - **Pas de bouton « mot de passe oublié »** : phrase perdue et appareils perdus, données perdues.
 - **Pas d'anonymat** : les adresses des Nœuds sont publiques, votre Nœud voit votre IP.
 - **Pas de protection contre un PC infecté** : il lit ce que vous lisez.
-- **Pas une sauvegarde unique** : la version affichée est 0.1.0-beta.3. Gardez une copie ailleurs.
+- **Pas une sauvegarde unique** : la version affichée est 0.1.0-beta.4. Gardez une copie ailleurs.
 
 Le détail est en [annexe F](#annexe-f).
 
@@ -255,6 +255,18 @@ Le rattachement automatique est **désactivé par défaut**. Activez-le le temps
 ![Assistant de premier lancement du Connecteur](assets/connecteur-assistant.png)
 
 Exécutable portable, pas de service Windows. Tout tient sur cette page : phrase, choix du Nœud, accès aux fichiers. Les données vont dans `%APPDATA%\S3m`.
+
+---
+
+### Sous Linux : `s3m-connector`
+
+```bash
+./s3m-connector --lang fr
+```
+
+Le même assistant s'ouvre dans votre navigateur. Relancez la même commande ensuite : S3m démarre directement. Les données vont dans `~/.local/share/S3m`.
+
+**Machine sans écran ?** La console affiche l'adresse de l'assistant et la commande `ssh -L` à lancer depuis votre ordinateur.
 
 ---
 

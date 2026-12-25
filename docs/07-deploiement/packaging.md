@@ -464,6 +464,75 @@ synchronisation courantes :
   `connector.json` et données locales renommés avec un suffixe horodaté),
   qui laissait l'utilisateur bloqué dans l'assistant.
 
+### Premier lancement en ligne de commande {: #ligne-de-commande }
+
+Ajout du 2026-12-25. `s3m-connector` **sans argument** remplace la saisie à
+la main de `connector.json`, sous Linux et macOS :
+
+- **Première fois** : il sert l'[assistant de premier
+  lancement](#barre-des-taches), le même que `S3m.exe`. « Démarrer sous cette
+  identité » démarre le Connecteur dans le même programme.
+- **Fois suivantes** : il démarre directement. Un assistant abandonné reprend
+  avec la même phrase.
+- **Rangement** : `$XDG_DATA_HOME/S3m/<réseau>` (à défaut
+  `~/.local/share/S3m/<réseau>`), `~/Library/Application Support/S3m/<réseau>`
+  sous macOS, organisé [comme sous Windows](#plusieurs-identites) :
+  `identites/<n>`. S'il y a plusieurs identités montées, il ne choisit pas : il
+  affiche la commande de chacune et s'arrête.
+- **Adresse** : port 8766, ou un port libre s'il est pris. Le tableau de bord
+  garde l'adresse et le jeton de l'assistant : la page ouverte passe d'elle-même
+  de l'un à l'autre, y compris à travers un tunnel SSH.
+- **Navigateur** : ouvert si la session a un écran. Sinon, ou sous SSH, la
+  console affiche l'adresse et la commande `ssh -L` à lancer depuis son
+  ordinateur.
+- **Une seule instance** par compte et par réseau, commune avec
+  l'[application de bureau](#application-linux) : un verrou refuse la seconde.
+- **Phrase de récupération** : jamais écrite dans la console. Elle reste en
+  clair sur le disque, lisible par le seul compte
+  ([coffre local](#coffre-local)) ; l'assistant le dit.
+- **Premier rattachement** : la preuve à calculer
+  ([`network.vdf-identity`](../01-network-dht/vdf-identity.md)) prend une à deux
+  minutes, plus sur un petit ordinateur, et recommence si le programme est
+  arrêté. L'assistant et la console le disent.
+- **Sous Windows**, `s3m-connector.exe` sans argument renvoie vers `S3m.exe`.
+- `init <répertoire>` et `<config.json>` ne changent pas.
+
+**Fichiers réservés au compte** (Nœud et Connecteur, Linux et macOS) : le
+dossier de l'application et les répertoires de données sont créés ou remis en
+0700, et `dashboard.json`, qui porte le jeton du tableau de bord, en 0600. Sans
+cela, un autre compte du même ordinateur pourrait lire le jeton et se connecter.
+
+### Application de bureau (Linux) {: #application-linux }
+
+Ajout du 2026-12-25. `S3m` donne sous Linux les fonctions de `S3m.exe` : une
+instance par compte, [plusieurs identités](#plusieurs-identites) à la fois,
+ajout, archivage, réactivation, [montage et
+démontage](#identites-montees). `s3m-connector` reste le programme des serveurs.
+
+- **Icône** de la zone de notification (protocole `StatusNotifierItem`), mêmes
+  couleurs, même menu et même langue que sous Windows. Elle ne demande aucune
+  bibliothèque graphique.
+- **Page « Mes identités »** : page web locale avec les mêmes commandes que le
+  menu, sous les protections de l'[API locale](#api-locale). GNOME n'affiche
+  pas ces icônes sans extension : c'est alors le seul accès. Elle s'ouvre au
+  lancement s'il n'y a pas d'icône, et quand on relance `S3m` alors qu'il
+  tourne déjà.
+- **Accès aux fichiers** : `~/S3m`, puis `~/S3m <n>`, en
+  [lecteur FUSE](../04-protocols/acces-applicatif.md#lecteur-fuse), ou l'accès
+  web.
+- **Notifications** du bureau, pour les mêmes événements que sous Windows.
+- **Langue** : anglais au premier lancement, modifiable dans le menu, la page et
+  l'assistant ; pas de boîte de dialogue.
+- **Suppression définitive** d'une identité archivée : seulement depuis la page,
+  après avoir coché « je confirme ». Le menu y renvoie.
+- **Démarrer avec la session** : décoché au départ ; fichier
+  `~/.config/autostart/s3m.desktop` (`s3m-testnet.desktop` pour ce réseau).
+- **Arrêt** (« Quitter », `SIGTERM`, `SIGINT`) : dossiers démontés, puis
+  dernières modifications envoyées, dans la limite de quelques secondes.
+- **Menu des applications** : `installer.sh`, facultatif et sans droit
+  d'administration, copie les programmes dans `~/.local/bin` et crée l'entrée
+  S3m ; `installer.sh --retirer` les enlève sans toucher aux identités.
+
 ### Changer de Nœud {: #changer-de-noeud }
 
 Ajout du 2026-12-09 (`impl/SPEC_GAPS.md`, entrée `protocols.migration-noeud`).
@@ -1043,7 +1112,9 @@ WebSocket). Les mêmes protections s'appliquent au Nœud et au Connecteur
   l'autre dans `dashboard.json` du répertoire de données (port configuré
   prioritaire ; port libre si le port conservé est pris) ; supprimer ce
   fichier renouvelle le jeton. Assistant de premier lancement et
-  administration à distance : jeton propre à chaque démarrage.
+  administration à distance : jeton propre à chaque démarrage, sauf
+  l'assistant [en ligne de commande](#ligne-de-commande), dont le tableau de
+  bord reprend le jeton.
 - **Remise du jeton au dashboard** : à l'ouverture du navigateur, le jeton
   est placé dans le **fragment d'URL** (`#…`), qui n'est jamais envoyé au
   serveur, ni journalisé, ni transmis dans `Referer`. La page le retient

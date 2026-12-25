@@ -1,6 +1,6 @@
 [package]
 name = "s3m-connector"
-version = "0.1.0-beta.3"
+version = "0.1.0-beta.4"
 edition = "2021"
 description = "Connecteur (client) S3m — binaire Rust natif, spec V3."
 license = "MIT"

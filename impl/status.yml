@@ -273,6 +273,13 @@ entries:
     status: in_progress
     owner: claude-code
     tests:
+      - cli::a_second_instance_is_refused_until_the_first_one_ends
+      - cli::one_identity_is_chosen_several_are_listed
+      - cli::a_browser_opens_only_in_a_session_with_a_screen
+      - cli::program::the_first_run_opens_the_assistant_then_the_dashboard_at_the_same_address
+      - cli::program::an_abandoned_assistant_comes_back_with_the_same_phrase_on_a_free_port
+      - cli::windows_points_to_the_application
+      - local_server_stop::an_opening_address_works_once_and_hides_the_token
       - usage::dashboard_names_users_and_devices_by_fingerprint
       - version::the_executable_gives_its_version_and_build_date
       - build_info::the_build_date_is_a_readable_utc_date
@@ -375,6 +382,9 @@ entries:
       - identities::each_identity_gets_its_own_synced_folder
       - journal::old_log_lines_are_purged_and_the_retention_is_configurable
     notes: >-
+      Linux et macOS (2026-12-25) : s3m-connector sans argument ouvre l'assistant
+      puis démarre (cli.rs), jeton et données réservés au compte ; reste
+      l'application de bureau S3m sous Linux (0.1.0-beta.5).
       2026-12-22 : écran « Planification » du Nœud (#planification) livré :
       relevé à la source des 23 traitements (schedule.rs), historique borné
       relu au démarrage, action locale « planification », écran expert
