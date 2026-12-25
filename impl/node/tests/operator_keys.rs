@@ -42,8 +42,12 @@ async fn node(name: &str) -> Node {
         "api_port": 0, "upnp": false, "mdns": false, "remote_admin": false,
     });
     let (sh, url) = start(serde_json::from_value(cfg).unwrap()).await.unwrap();
-    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
+    let now = clock();
     Node { sh, dir, origin: url.split("/#").next().unwrap().to_string(), now }
+}
+
+fn clock() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs()
 }
 
 impl Node {
@@ -83,8 +87,14 @@ impl Node {
         let (c, nonce) = read(&r["données"]);
         with(v, k.get(&nonce, &c, &self.origin))
     }
-    fn code(&self, t: u64) -> String {
-        format!("{:06}", hotp(&admin_secret(&self.sh).unwrap(), t / 30, 6))
+    /// Code de la période courante (`before` : de celle d'avant), à
+    /// l'heure de l'appel : une machine lente dépasse la tolérance depuis le
+    /// début du test. Jamais en fin de période.
+    fn code(&self, before: bool) -> String {
+        while clock() % 30 > 25 {
+            std::thread::sleep(std::time::Duration::from_millis(200));
+        }
+        format!("{:06}", hotp(&admin_secret(&self.sh).unwrap(), clock() / 30 - u64::from(before), 6))
     }
     fn pending(&self) -> usize {
         self.sh.node2fa.lock().unwrap().pending.len()
@@ -153,11 +163,11 @@ async fn a_key_replaces_the_code_on_the_local_dashboard() {
     let v = n.signed(&mut k, "show_totp", json!({}));
     n.act("show_totp", n.proof(v)).unwrap();
     n.act("show_totp", n.proof(json!({}))).unwrap();
-    n.act("enable_node_2fa", json!({ "code": n.code(n.now - 30) })).unwrap();
+    n.act("enable_node_2fa", json!({ "code": n.code(true) })).unwrap();
     // Seconde clé : code ; doublon refusé aussitôt.
     let second = SoftKey::ed25519();
     let mut v = n.registration(&second, json!({ "nom de la clé": "Coffre" }), &n.origin).unwrap();
-    v["code 2FA"] = n.code(n.now).into();
+    v["code 2FA"] = n.code(false).into();
     n.act("add_security_key", v).unwrap();
     let v = n.registration(&second, json!({ "nom de la clé": "Coffre" }), &n.origin).unwrap();
     assert!(n.act("add_security_key", v).unwrap_err().contains("déjà"));
