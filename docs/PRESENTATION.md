@@ -92,7 +92,7 @@ Le **Connecteur** est un exécutable portable. Le **Nœud** tourne en permanence
 - **Pas de bouton « mot de passe oublié »** : phrase perdue et appareils perdus, données perdues.
 - **Pas d'anonymat** : les adresses des Nœuds sont publiques, votre Nœud voit votre IP.
 - **Pas de protection contre un PC infecté** : il lit ce que vous lisez.
-- **Pas une sauvegarde unique** : la version affichée est 0.1.0-beta.6. Gardez une copie ailleurs.
+- **Pas une sauvegarde unique** : la version affichée est 0.1.0-beta.7. Gardez une copie ailleurs.
 
 Le détail est en [annexe F](#annexe-f).
 
@@ -130,8 +130,8 @@ Le Nœud calcule cet équilibre et passe au rouge si vous promettez trop. Exempl
 Téléchargez l'image de votre processeur (`x64`, ou `arm64` pour un Raspberry Pi) et le fichier `compose` de la [dernière version](https://github.com/JunOyag/S3M/releases), dans un dossier du NAS :
 
 ```bash
-docker load -i S3m-0.1.0-beta.6-docker-x64.tar.gz
-mv S3m-0.1.0-beta.6-compose.yaml compose.yaml
+docker load -i S3m-0.1.0-beta.7-docker-x64.tar.gz
+mv S3m-0.1.0-beta.7-compose.yaml compose.yaml
 id                       # reportez uid et gid dans PUID et PGID
 mkdir donnees
 docker compose up -d
