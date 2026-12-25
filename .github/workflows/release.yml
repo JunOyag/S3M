@@ -1,6 +1,6 @@
 # Exécutables Windows et Linux (deploiement.packaging).
 #
-# - Push qui touche la fabrication, ou lancement manuel : tests et archives,
+# - Push qui touche impl/, ou lancement manuel : tests et archives,
 #   à télécharger depuis la page du lancement. Rien n'est publié.
 # - Tag v* : en plus, une release en BROUILLON avec les archives ; sa
 #   publication reste manuelle.
@@ -13,9 +13,13 @@ on:
     # Ce filtre ne s'applique pas aux tags.
     paths:
       - '.github/workflows/release.yml'
-      - 'impl/package-windows.ps1'
-      - 'impl/package-linux.sh'
+      - 'impl/**'
+      - '!impl/**.md'
   workflow_dispatch:
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
 
 permissions:
   contents: read
@@ -37,7 +41,7 @@ jobs:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
       # La preuve VDF et impl/core sont testés par vdf-identity.yml.
-      - run: cargo test --locked
+      - run: cargo test --locked --no-fail-fast
         working-directory: impl/${{ matrix.crate }}
 
   windows:
