@@ -90,6 +90,7 @@ const LABELS = {
   "lecteur monté": ["Lettre du lecteur", "Lettre sous laquelle vos fichiers apparaissent dans l'Explorateur."],
   "lettre du lecteur": ["Lettre du lecteur", "Lettre libre autre que C:, par exemple S:."],
   "monté": ["Monté", "Le lecteur est-il visible dans l'Explorateur ?"],
+  "noms que Windows ne peut pas afficher": ["Noms que Windows ne peut pas afficher", "Fichiers ou dossiers dont le nom contient un caractère interdit sous Windows, ou ne diffère d'un voisin que par la casse : renommez-les pour les voir sur vos appareils Windows."],
   "erreur de montage": ["Erreur de montage", "Raison pour laquelle le lecteur n'a pas pu être monté."],
   "modifications en attente": ["Modifications en attente", "Fichiers et dossiers modifiés pas encore envoyés au Nœud."],
   "synchronisations planifiées": ["Synchronisations planifiées", "Fichiers dont l'envoi est programmé (après un court délai sans modification)."],

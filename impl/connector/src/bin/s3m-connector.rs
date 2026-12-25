@@ -119,7 +119,12 @@ async fn run(path: &Path, net: s3m_protocol::network::Network) -> Result<(), Box
             }
         };
         tokio::select! {
-            _ = stop_signal() => return Ok(()),
+            _ = stop_signal() => {
+                shutdown(shared).await;
+                // Un envoi interrompu ne retient pas le programme : le journal
+                // local le reprendra.
+                std::process::exit(0);
+            }
             _ = restart => {}
         }
         println!("{}", s3m_protocol::i18n::tr("Redémarrage de l'identité avec sa configuration mise à jour."));

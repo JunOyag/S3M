@@ -46,6 +46,39 @@ pub fn winfsp_unusable(code: u32) -> String {
 /// WinFsp absent.
 pub const WINFSP_MISSING: &str = "WinFsp n'est pas installé sur cet ordinateur : sans lui, le lecteur ne peut pas être monté. Son installation demande une fois un compte administrateur (winget install WinFsp.WinFsp, ou https://winfsp.dev), puis relancez S3m.";
 
+/// FUSE absent (Linux).
+pub const FUSE_MISSING: &str = "FUSE n'est pas installé sur cet ordinateur : sans lui, le lecteur ne peut pas être monté. Installez le paquet « fuse3 » de votre distribution, puis relancez le Connecteur ; d'ici là, vos fichiers restent dans le tableau de bord.";
+
+/// Point de montage qui n'est pas un chemin complet.
+pub fn fuse_relative(folder: &str) -> String {
+    format!("{folder} n'est pas un chemin complet : choisissez un autre dossier de montage dans les réglages du Connecteur.")
+}
+
+/// Point de montage qui n'est pas un dossier.
+pub fn fuse_not_a_folder(folder: &str) -> String {
+    format!("{folder} n'est pas un dossier : choisissez un autre dossier de montage dans les réglages du Connecteur.")
+}
+
+/// Dossier non vide : refusé, pour ne pas masquer des fichiers existants.
+pub fn fuse_not_empty(folder: &str) -> String {
+    format!("Le dossier {folder} n'est pas vide : le lecteur masquerait ses fichiers. Videz-le ou choisissez un autre dossier de montage dans les réglages du Connecteur.")
+}
+
+/// Un autre Connecteur y a déjà monté son lecteur.
+pub fn fuse_taken(folder: &str) -> String {
+    format!("Un lecteur S3m est déjà monté dans {folder} : arrêtez l'autre Connecteur, ou choisissez un autre dossier de montage.")
+}
+
+/// Montage laissé par un arrêt brutal, impossible à retirer.
+pub fn fuse_stale(folder: &str) -> String {
+    format!("Un ancien montage occupe {folder} et n'a pas pu être retiré : lancez « fusermount3 -uz {folder} », puis relancez le Connecteur.")
+}
+
+/// Autre échec, avec le code du système.
+pub fn fuse_failed(code: i32, folder: &str) -> String {
+    format!("Le lecteur n'a pas pu être monté dans {folder} (code {code}) : vérifiez vos droits sur ce dossier, ou choisissez-en un autre dans les réglages du Connecteur.")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -77,6 +110,13 @@ mod tests {
             mount_failed(0x8007_0005, "Z:"),
             winfsp_unusable(0x8007_0505),
             WINFSP_MISSING.to_string(),
+            FUSE_MISSING.to_string(),
+            fuse_relative("S3m"),
+            fuse_not_a_folder("/a/S3m"),
+            fuse_not_empty("/a/S3m"),
+            fuse_taken("/a/S3m"),
+            fuse_stale("/a/S3m"),
+            fuse_failed(13, "/a/S3m"),
             format!("Lecteur non monté : {}", mount_failed(0xD000_0035, "Z:")),
         ];
         for t in texts {

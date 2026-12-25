@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # Exécutables Linux de S3m (deploiement.packaging) : Nœud et Connecteur en
-# release, avec preuve VDF. Sans lecteur : accès par la page web locale.
+# release, avec preuve VDF ; lecteur FUSE dans le Connecteur.
 #
 # Prérequis : Rust, cmake, un compilateur C++, libgmp-dev, libclang-dev.
-# À l'exécution : libgmp10. Licences des binaires : LICENCES.md, copié avec eux.
+# À l'exécution : libgmp10, et fuse3 pour le lecteur (sinon, accès par la page
+# web locale). Licences des binaires : LICENCES.md, copié avec eux.
 #
 # Usage, depuis la racine du dépôt :  bash impl/package-linux.sh
 # Résultat : impl/dist/linux-<x64|arm64>/
@@ -30,9 +31,10 @@ for m in "$HOME=/home" "$root=/s3m" "$cargo_home=/cargo"; do
 done
 export CARGO_ENCODED_RUSTFLAGS="${flags%"$sep"}"
 
+features() { if [ "$1" = connector ]; then echo "vdf mount"; else echo vdf; fi; }
 for c in node connector; do
-  echo "== s3m-$c (vdf)"
-  (cd "$here/$c" && cargo build --release --locked --features vdf --bin "s3m-$c")
+  echo "== s3m-$c ($(features "$c"))"
+  (cd "$here/$c" && cargo build --release --locked --features "$(features "$c")" --bin "s3m-$c")
 done
 
 dist="$here/dist/linux-$arch"
@@ -47,7 +49,7 @@ cp -r "$root/licenses" "$dist/"
 
 # Licences des bibliothèques Rust embarquées.
 crates="$(for c in node connector; do
-  cargo tree --locked --manifest-path "$here/$c/Cargo.toml" --features vdf -e normal --prefix none --format '{p}|{l}|{r}'
+  cargo tree --locked --manifest-path "$here/$c/Cargo.toml" --features "$(features "$c")" -e normal --prefix none --format '{p}|{l}|{r}'
 done)"
 {
   echo "Bibliothèques Rust incluses dans les exécutables S3M, avec leurs licences."

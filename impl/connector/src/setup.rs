@@ -142,10 +142,22 @@ pub fn default_folder(dir: &Path) -> PathBuf {
     s3m_protocol::local_fs::home().join(name)
 }
 
-/// Lecteur possible sur cette machine (WinFsp ; pas encore de lecteur hors
-/// de Windows).
+/// Lettre (Windows) ou dossier de montage proposé pour l'identité rangée
+/// dans `dir`.
+pub fn default_mount(dir: &Path) -> String {
+    if cfg!(windows) {
+        free_drive_letter()
+    } else {
+        default_folder(dir).display().to_string()
+    }
+}
+
+/// Lecteur possible sur cette machine (WinFsp, ou FUSE sous Linux).
 pub fn drive_possible() -> bool {
-    cfg!(windows) && crate::daemon::winfsp_installed()
+    #[cfg(all(target_os = "linux", feature = "mount"))]
+    return crate::fuse_backend::available();
+    #[cfg(not(all(target_os = "linux", feature = "mount")))]
+    return cfg!(windows) && crate::daemon::winfsp_installed();
 }
 
 /// Accès proposé par défaut : dossier synchronisé sous Windows, même si
@@ -241,7 +253,7 @@ pub fn write_config(
         api_port: 0,
         q_max_bytes: DEFAULT_Q_MAX_BYTES,
         watch_interval_s: DEFAULT_WATCH_INTERVAL_S,
-        mount_point: Some(choice.mount.clone().unwrap_or_else(free_drive_letter)),
+        mount_point: Some(choice.mount.clone().unwrap_or_else(|| default_mount(dir))),
         // Sans choix : dossier synchronisé (Windows), même avec WinFsp.
         access: choice
             .access
@@ -798,9 +810,15 @@ pub fn access_form(c: &AccessChoice, dir: &Path) -> Value {
                      // existant n'est choisi.
                      "dossier": c.folder.clone().or_else(|| Some(default_folder(dir)))
                          .filter(|f| f.is_dir()).map(|f| f.display().to_string()).unwrap_or_default(),
-                     mount_field: c.mount.clone().unwrap_or_else(|| if cfg!(windows) { free_drive_letter() } else { String::new() }) },
+                     mount_field: c.mount.clone().unwrap_or_else(|| default_mount(dir)) },
         "aide": { "accès": if !cfg!(windows) && !drive_possible() {
-                      "Web : vos fichiers seulement dans le tableau de bord. Le lecteur n'est pas disponible sur cet ordinateur."
+                      if cfg!(feature = "mount") {
+                          "Web : vos fichiers seulement dans le tableau de bord. Pour les avoir aussi dans un dossier, installez le paquet « fuse3 » de votre distribution, puis relancez le Connecteur."
+                      } else {
+                          "Web : vos fichiers seulement dans le tableau de bord. Le lecteur n'est pas disponible sur cet ordinateur."
+                      }
+                  } else if !cfg!(windows) {
+                      "Périphérique : vos fichiers dans un dossier de votre ordinateur, comme sur un disque ; ils ne sont téléchargés qu'à l'ouverture. Web : pas de dossier, vos fichiers seulement dans le tableau de bord. Modifiable ensuite dans le tableau de bord."
                   } else if drive_possible() {
                       "Dossier synchronisé : vos fichiers dans un dossier de l'Explorateur, comme OneDrive ou Google Drive ; ils ne sont téléchargés qu'à l'ouverture, rien à installer. Périphérique : un lecteur à part dans l'Explorateur. Web : ni lecteur ni dossier, vos fichiers seulement dans le tableau de bord. Modifiable ensuite dans le tableau de bord."
                   } else {
@@ -808,7 +826,7 @@ pub fn access_form(c: &AccessChoice, dir: &Path) -> Value {
                   },
                   "dossier": "Choisissez avec « Parcourir… » un dossier vide, ou créez-en un (par exemple « S3m » dans votre dossier personnel), sur un disque local (NTFS sous Windows)",
                   "lettre": "Lettre libre, par exemple P:",
-                  "point de montage": "Dossier vide où le lecteur sera monté" } })
+                  "point de montage": "Dossier vide où le lecteur sera monté, créé s'il manque" } })
 }
 
 /// Formulaire final du premier lancement : adresse saisie (facultative si

@@ -845,7 +845,7 @@ entries:
       (bash impl/protocol/gen.sh), lié par le Nœud et le Connecteur.
   protocols.acces-applicatif:
     kind: narrative
-    status: in_progress
+    status: done
     owner: claude-code
     tests:
       - access::paths_resolve_through_directories
@@ -869,6 +869,17 @@ entries:
       - local_server_stop::open_pages_leave_a_stopped_instance_and_find_the_new_one
       - daemon::drive_letter_is_normalised_and_system_disk_refused
       - node_down::requests_to_a_stopped_node_fail_fast_after_the_first_failure
+      - drive::the_exec_bit_and_the_date_survive_edits_moves_and_syncs
+      - drive::an_exec_bit_set_here_joins_the_content_written_elsewhere
+      - drive::a_detached_content_outlives_its_file
+      - drive::names_that_windows_cannot_show_are_listed_until_they_are_fixed
+      - fuse::files_are_written_synced_and_read_back_like_on_a_disk
+      - fuse::usual_tools_work_and_keep_the_exec_bit_and_dates
+      - fuse::renames_follow_open_files_and_refuse_what_posix_refuses
+      - fuse::a_deleted_or_replaced_file_stays_usable_while_open
+      - fuse::received_shares_are_read_only_and_an_unreachable_node_answers_at_once
+      - fuse::mounting_never_hides_files_and_unmounting_always_frees_the_folder
+      - fuse::a_mount_left_by_a_crash_is_replaced
     notes: >-
       Révision du 2026-12-10 : #mode-web (daemon::access_mode « web », setup::parse_access / access_form ; moteur de fichiers et cache sans montage ni dossier, accès prêt dès le démarrage).
       Moteur (access.rs, drive.rs : vue fusionnée distant + modifications
@@ -878,12 +889,13 @@ entries:
       depuis le Nœud après redémarrage). Transport : protocols.echange-blocs.
       Mode dossier (2026-11-22) : folder_sync.rs (commun) et cloud_folder.rs
       (Cloud Files, feature folder), essayé sur un vrai dossier synchronisé.
-      Rouvert le 2026-12-25 pour #lecteur-fuse (Linux), cadré avec
-      l'utilisateur, prévu pour la 0.1.0-beta.3 ; code pas commencé. À faire :
-      backend FUSE, montage dans daemon.rs, et dans le moteur (drive.rs) droit
-      d'exécution, date imposée, nom contenant « \ », fichier supprimé encore
-      ouvert ; signalement des noms impossibles sous Windows ; tests dans un
-      conteneur Linux. macOS viendra plus tard.
+      Lecteur FUSE (2026-12-25, #lecteur-fuse) : fuse_backend.rs (Linux,
+      feature mount, crate fuser) ; dans le moteur, droit d'exécution, date
+      imposée et contenu détaché d'un fichier supprimé encore ouvert ;
+      windows_names.rs (noms impossibles sous Windows). Tests fuse::* sur de
+      vrais montages, sans être root (S3M_SANS_FUSE les saute). Répertoires
+      déchiffrés gardés en mémoire (access::DirCache), sur tous les systèmes.
+      macOS viendra plus tard.
   protocols.dispersion-transactionnelle:
     kind: narrative
     status: in_progress

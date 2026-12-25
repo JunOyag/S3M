@@ -27,6 +27,8 @@ pub mod explorer;
 pub mod find_node;
 pub mod folder_sync;
 pub mod fs;
+#[cfg(all(target_os = "linux", feature = "mount"))]
+pub mod fuse_backend;
 pub mod identities;
 pub mod incidents;
 pub mod keychain;
@@ -50,5 +52,6 @@ pub mod unsent;
 pub mod usage;
 #[cfg(all(windows, feature = "mount"))]
 pub mod winfsp_backend;
+pub mod windows_names;
 pub mod write_back;
 pub mod write_queue;

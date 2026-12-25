@@ -715,3 +715,154 @@ fn only_files_whole_on_the_device_are_salvaged_and_form_the_new_root() {
         let _ = std::fs::remove_dir_all(w);
     }
 }
+
+/// Droit d'exécution et date (`protocols.acces-applicatif#lecteur-fuse`) :
+/// changés sans récupérer le contenu, gardés par une modification, un
+/// déplacement, un remplacement et une synchronisation.
+#[test]
+fn the_exec_bit_and_the_date_survive_edits_moves_and_syncs() {
+    let node = Arc::new(FlakyNode::default());
+    let ws = workspace("exec");
+    let open = || Drive::open(node.clone(), [9; 32], ws.clone(), Arc::new(|| 1000)).unwrap();
+    let mut d = open();
+    d.create("/run.sh", false).unwrap();
+    d.write("/run.sh", 0, b"#!/bin/sh").unwrap();
+    d.create("/note", false).unwrap();
+    d.create("/bin", true).unwrap();
+    assert!(!d.executable("/run.sh").unwrap());
+    d.sync().unwrap();
+    drop(d);
+    std::fs::remove_dir_all(ws.join("cache")).unwrap();
+    let mut d = open();
+    assert!(d.stat("/run.sh").unwrap().is_some());
+
+    // Le Nœud s'arrête : les attributs changent sans le contenu.
+    node.set_down(true);
+    assert!(d.set_attributes("/run.sh", Some(true), Some(42)).unwrap());
+    assert!(!d.set_attributes("/run.sh", Some(true), Some(42)).unwrap(), "rien de neuf");
+    assert!(!d.set_attributes("/bin", Some(false), Some(7)).unwrap(), "répertoire : sans effet");
+    assert!(matches!(d.set_attributes("/absent", Some(true), None), Err(DriveError::NotFound)));
+    assert!(matches!(d.set_attributes("/.shared/x", Some(true), None), Err(DriveError::ReadOnly)));
+    node.set_down(false);
+    d.sync().unwrap();
+    assert!(d.executable("/run.sh").unwrap());
+    assert_eq!(d.stat("/run.sh").unwrap().unwrap().modified_at, 42);
+    assert_eq!(d.read("/run.sh", 0, 100).unwrap(), b"#!/bin/sh");
+    let (used, released) = (d.file_blocks("/run.sh").unwrap(), d.pending_release(100));
+    assert!(!used.is_empty() && used.iter().all(|h| !released.contains(h)), "contenu toujours utilisé : jamais libéré");
+
+    // Modifié puis déplacé : toujours exécutable, y compris après relecture
+    // du journal.
+    d.write("/run.sh", 9, b"\n").unwrap();
+    d.rename("/run.sh", "/bin/run", false).unwrap();
+    drop(d);
+    let mut d = open();
+    assert!(d.executable("/bin/run").unwrap());
+    d.sync().unwrap();
+    assert!(d.executable("/bin/run").unwrap());
+
+    // Enregistrement par remplacement : Windows ne connaît pas ce droit, il
+    // est gardé ; Linux prend celui du nouveau fichier.
+    for (keeping, expected) in [(true, true), (false, false)] {
+        d.create("/tmp1", false).unwrap();
+        d.write("/tmp1", 0, b"v2").unwrap();
+        if keeping {
+            d.rename_keeping("/tmp1", "/bin/run", true).unwrap();
+        } else {
+            d.rename("/tmp1", "/bin/run", true).unwrap();
+        }
+        d.sync().unwrap();
+        assert_eq!(d.executable("/bin/run").unwrap(), expected);
+        assert_eq!(d.read("/bin/run", 0, 9).unwrap(), b"v2");
+    }
+}
+
+/// Droit changé ici pendant qu'un autre appareil modifie ou supprime le
+/// fichier : son contenu l'emporte, avec le droit choisi ici.
+#[test]
+fn an_exec_bit_set_here_joins_the_content_written_elsewhere() {
+    let node = Arc::new(MemNode::default());
+    let (wa, wb) = (workspace("exec-a"), workspace("exec-b"));
+    let mut a = drive(&node, &wa);
+    for f in ["/f", "/g"] {
+        a.create(f, false).unwrap();
+        a.write(f, 0, b"v1").unwrap();
+    }
+    a.sync().unwrap();
+    let mut b = drive(&node, &wb);
+    b.adopt_root(a.root()).unwrap();
+    b.write("/f", 0, b"v2").unwrap();
+    b.remove("/g").unwrap();
+    b.sync().unwrap();
+    a.set_attributes("/f", Some(true), None).unwrap();
+    a.set_attributes("/g", Some(true), None).unwrap();
+    assert!(matches!(a.sync(), Err(DriveError::Conflict)));
+    assert!(a.rebase(b.root(), 1000).unwrap().is_empty(), "aucune copie de conflit");
+    a.sync().unwrap();
+    assert_eq!(names(&mut a, "/"), vec!["f"]);
+    assert_eq!(a.read("/f", 0, 9).unwrap(), b"v2");
+    assert!(a.executable("/f").unwrap());
+}
+
+/// Fichier supprimé pendant qu'il est ouvert : lisible et modifiable par le
+/// programme, jamais synchronisé.
+#[test]
+fn a_detached_content_outlives_its_file() {
+    let node = Arc::new(MemNode::default());
+    let ws = workspace("detach");
+    let mut d = drive(&node, &ws);
+    let big: Vec<u8> = (0..150_000u32).map(|i| (i % 241) as u8).collect();
+    for f in ["/local", "/now", "/later"] {
+        d.create(f, false).unwrap();
+        d.write(f, 0, &big).unwrap();
+    }
+    let mut local = d.detach("/local").unwrap();
+    d.remove("/local").unwrap();
+    d.sync().unwrap();
+    // Sans historique : blocs libérés dès la synchronisation, repris avant.
+    let now = d.detach("/now").unwrap();
+    assert!(matches!(now, Detached::Local(_)));
+    d.remove("/now").unwrap();
+    d.set_retention(3600);
+    let mut later = d.detach("/later").unwrap();
+    assert!(matches!(later, Detached::Remote(_)));
+    d.remove("/later").unwrap();
+    d.sync().unwrap();
+    assert!(names(&mut d, "/").is_empty());
+    for x in [&local, &now, &later] {
+        assert_eq!(d.detached_size(x).unwrap(), 150_000);
+        assert_eq!(d.detached_read(x, 65_000, 1000).unwrap(), big[65_000..66_000]);
+    }
+    for x in [&mut local, &mut later] {
+        d.detached_write(x, 2, b"XY").unwrap();
+        d.detached_set_size(x, 5).unwrap();
+        assert_eq!(d.detached_read(x, 0, 100).unwrap(), [big[0], big[1], b'X', b'Y', big[4]]);
+    }
+    assert_eq!(d.pending(), 0);
+    drop((local, now, later));
+    assert_eq!(std::fs::read_dir(ws.join("files")).unwrap().count(), 0, "aucune copie oubliée");
+}
+
+/// Noms que Windows ne peut pas afficher : signalés tant qu'ils existent.
+#[test]
+fn names_that_windows_cannot_show_are_listed_until_they_are_fixed() {
+    let node = Arc::new(MemNode::default());
+    let ws = workspace("noms");
+    let mut d = drive(&node, &ws);
+    let file = ws.join("noms.json");
+    let w = s3m_connector::windows_names::Watch::open(file.clone());
+    for (p, dir) in [("/d", true), ("/d/a:b", false), ("/d/ok", false), ("/Note", false), ("/note", false)] {
+        d.create(p, dir).unwrap();
+        w.note(None, p);
+    }
+    assert_eq!(w.review(&mut d), vec!["/d/a:b", "/note"].into_iter().map(String::from).chain(["/Note".into()]).collect::<std::collections::BTreeSet<String>>().into_iter().collect::<Vec<_>>());
+    d.rename("/d", "/e", false).unwrap();
+    w.note(Some("/d"), "/e");
+    d.remove("/Note").unwrap();
+    // Gardés d'un démarrage à l'autre.
+    let _ = w.review(&mut d);
+    let w = s3m_connector::windows_names::Watch::open(file);
+    assert_eq!(w.review(&mut d), vec!["/e/a:b"]);
+    d.rename("/e/a:b", "/e/a-b", false).unwrap();
+    assert!(w.review(&mut d).is_empty());
+}

@@ -196,6 +196,7 @@ impl FileSystemContext for DriveFs {
             .unwrap()
             .create(&path, is_dir)
             .map_err(ntstatus)?;
+        (self.on_write)(&path, 0);
         let m = self.stat(&path)?;
         fill(file_info.as_mut(), &m);
         Ok(Handle {
@@ -208,7 +209,11 @@ impl FileSystemContext for DriveFs {
     fn cleanup(&self, context: &Handle, _file_name: Option<&U16CStr>, flags: u32) {
         if flags & FSP_CLEANUP_DELETE != 0 {
             let path = context.path.lock().unwrap().clone();
-            let _ = self.drive.lock().unwrap().remove(&path);
+            if self.drive.lock().unwrap().remove(&path).is_ok() {
+                // Suppression envoyée comme une écriture, sans attendre la
+                // prochaine modification.
+                (self.on_write)(&path, 0);
+            }
         }
     }
 
@@ -313,7 +318,7 @@ impl FileSystemContext for DriveFs {
         self.drive
             .lock()
             .unwrap()
-            .rename(&from, &to, replace_if_exists)
+            .rename_keeping(&from, &to, replace_if_exists)
             .map_err(ntstatus)?;
         *context.path.lock().unwrap() = to.clone();
         (self.on_write)(&to, 0);

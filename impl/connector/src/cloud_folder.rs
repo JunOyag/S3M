@@ -514,7 +514,7 @@ impl Folder {
         };
         let ok = match (from, to) {
             (Some(from), Some(to)) => {
-                let r = self.drive.lock().unwrap().rename(&from, &to, true);
+                let r = self.drive.lock().unwrap().rename_keeping(&from, &to, true);
                 match r {
                     Ok(()) => {
                         (self.on_write)(&to, 0);

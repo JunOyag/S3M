@@ -25,8 +25,8 @@ machine de votre choix (le **Nœud**), puis dispersés chez des Nœuds partenair
 - **Métadonnées visibles** : votre Nœud voit volumes, horaires et adresse IP ; l'adresse des Nœuds est
   publique. Un poste infecté voit tout ce que vous ouvrez.
 - **C'est vous l'administrateur** : NAT, disques, alertes, mises à jour.
-- **Pas d'API compatible S3**. Le lecteur et le dossier synchronisé n'existent que sous Windows ;
-  ailleurs, l'accès se fait par la page web locale.
+- **Pas d'API compatible S3**. Le lecteur existe sous Windows et Linux, le dossier synchronisé sous
+  Windows seulement ; ailleurs, l'accès se fait par la page web locale.
 
 Le détail est dans [Threat model et limites](docs/PRESENTATION.md#annexe-f).
 
@@ -85,8 +85,10 @@ powershell -ExecutionPolicy Bypass -File .\impl\package-windows.ps1
 
 ```bash
 (cd impl/node && cargo build --release --features vdf --bin s3m-node)
-(cd impl/connector && cargo build --release --features vdf --bin s3m-connector)
+(cd impl/connector && cargo build --release --features "vdf mount" --bin s3m-connector)
 ```
+
+Sous Linux, le lecteur demande le paquet `fuse3` à l'exécution ; sous macOS, retirez `mount`, sans effet.
 
 **Image Docker du Nœud** :
 
@@ -130,7 +132,8 @@ défaut).
    ```
 
    Dans `connector.json`, renseignez `node.addr` et `node.node_id` (« Adresse du nœud » et « Identifiant du
-   Nœud », sur l'accueil du Nœud), et mettez `"access": "web"` hors de Windows.
+   Nœud », sur l'accueil du Nœud). Sous Linux, vos fichiers apparaissent dans `~/S3m` si le paquet `fuse3` est
+   installé, sinon dans le tableau de bord ; sous macOS, dans le tableau de bord.
 
    → [Lancer S3m.exe](docs/PRESENTATION.md#lancer-s3mexe),
    [Rattachement au Nœud](docs/PRESENTATION.md#rattachement-au-nœud)

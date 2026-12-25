@@ -17,6 +17,7 @@
 
 use std::cell::RefCell;
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use crate::fs::{read_directory, read_file, BlockHash, Entry, FsError};
 use crate::integrity::{BlockSource, IntegrityLog};
@@ -30,6 +31,33 @@ pub struct Root {
     pub fs_root_hash: BlockHash,
     pub encryption_salt: [u8; 16],
     pub key_version: u16,
+}
+
+/// Répertoire : premier bloc, sel, version de clé. Son contenu ne change
+/// jamais (le premier bloc est désigné par son hash).
+type DirId = (BlockHash, [u8; 16], u16);
+
+/// Entrées gardées en mémoire au plus, tous répertoires confondus.
+const DIR_ENTRIES_MAX: usize = 50_000;
+
+/// Répertoires déchiffrés gardés en mémoire : sans eux, chaque opération sur
+/// un fichier relit et déchiffre tous les dossiers de son chemin.
+#[derive(Default)]
+pub struct DirCache {
+    lists: HashMap<DirId, Arc<Vec<Entry>>>,
+    entries: usize,
+}
+
+impl DirCache {
+    fn put(&mut self, id: DirId, l: &Arc<Vec<Entry>>) {
+        if self.entries + l.len() > DIR_ENTRIES_MAX {
+            self.lists.clear();
+            self.entries = 0;
+        }
+        if self.lists.insert(id, l.clone()).is_none() {
+            self.entries += l.len();
+        }
+    }
 }
 
 /// Erreurs d'accès.
@@ -47,6 +75,8 @@ pub enum AccessError {
 
 /// Volume monté : vue en lecture du système de fichiers de l'Utilisateur.
 pub struct Volume<'a> {
+    /// Répertoires déjà déchiffrés, gardés d'un appel à l'autre.
+    dirs: Option<&'a RefCell<DirCache>>,
     src: &'a dyn BlockSource,
     master_keys: &'a HashMap<u16, [u8; 32]>,
     root: Root,
@@ -64,6 +94,7 @@ impl<'a> Volume<'a> {
         root: Root,
     ) -> Self {
         Self {
+            dirs: None,
             src,
             master_keys,
             root,
@@ -82,7 +113,30 @@ impl<'a> Volume<'a> {
         self.integrity.borrow_mut().read(self.src, h, self.retries)
     }
 
+    /// Garde les répertoires lus dans `dirs`.
+    pub fn with_dirs(mut self, dirs: &'a RefCell<DirCache>) -> Self {
+        self.dirs = Some(dirs);
+        self
+    }
+
     fn list_dir(
+        &self,
+        first: &BlockHash,
+        salt: &[u8; 16],
+        version: u16,
+    ) -> Result<Arc<Vec<Entry>>, AccessError> {
+        let id = (*first, *salt, version);
+        if let Some(l) = self.dirs.and_then(|d| d.borrow().lists.get(&id).cloned()) {
+            return Ok(l);
+        }
+        let l = Arc::new(self.read_dir(first, salt, version)?);
+        if let Some(d) = self.dirs {
+            d.borrow_mut().put(id, &l);
+        }
+        Ok(l)
+    }
+
+    fn read_dir(
         &self,
         first: &BlockHash,
         salt: &[u8; 16],
@@ -119,8 +173,9 @@ impl<'a> Volume<'a> {
         for (i, name) in parts.iter().enumerate() {
             let entries = self.list_dir(&dir.0, &dir.1, dir.2)?;
             let e = entries
-                .into_iter()
+                .iter()
                 .find(|e| e.name == *name)
+                .cloned()
                 .ok_or_else(|| AccessError::NotFound(path.to_owned()))?;
             if i + 1 < parts.len() && e.mime_type != DIRECTORY_MIME {
                 return Err(AccessError::NotADirectory(name.to_string()));
@@ -134,13 +189,15 @@ impl<'a> Volume<'a> {
     /// Liste un répertoire (`/` = racine).
     pub fn list(&self, path: &str) -> Result<Vec<Entry>, AccessError> {
         match self.lookup(path)? {
-            None => self.list_dir(
-                &self.root.fs_root_hash,
-                &self.root.encryption_salt,
-                self.root.key_version,
-            ),
+            None => self
+                .list_dir(
+                    &self.root.fs_root_hash,
+                    &self.root.encryption_salt,
+                    self.root.key_version,
+                )
+                .map(|l| l.to_vec()),
             Some(e) if e.mime_type == DIRECTORY_MIME => {
-                self.list_dir(&e.first_block_hash, &e.encryption_salt, e.key_version)
+                self.list_dir(&e.first_block_hash, &e.encryption_salt, e.key_version).map(|l| l.to_vec())
             }
             Some(_) => Err(AccessError::NotADirectory(path.to_owned())),
         }

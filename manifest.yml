@@ -1067,6 +1067,17 @@ pages:
       - drive::files_and_directories_survive_sync_and_are_read_back_from_the_node
       - drive::rename_delete_and_nested_edits_are_copy_on_write
       - drive::concurrent_root_change_is_a_conflict_and_keeps_local_changes
+      - drive::the_exec_bit_and_the_date_survive_edits_moves_and_syncs
+      - drive::an_exec_bit_set_here_joins_the_content_written_elsewhere
+      - drive::a_detached_content_outlives_its_file
+      - drive::names_that_windows_cannot_show_are_listed_until_they_are_fixed
+      - fuse::files_are_written_synced_and_read_back_like_on_a_disk
+      - fuse::usual_tools_work_and_keep_the_exec_bit_and_dates
+      - fuse::renames_follow_open_files_and_refuse_what_posix_refuses
+      - fuse::a_deleted_or_replaced_file_stays_usable_while_open
+      - fuse::received_shares_are_read_only_and_an_unreachable_node_answers_at_once
+      - fuse::mounting_never_hides_files_and_unmounting_always_frees_the_folder
+      - fuse::a_mount_left_by_a_crash_is_replaced
       - folder_sync::local_file_is_stored_block_by_block
       - folder_sync::refresh_plan_never_touches_unsaved_local_changes
       - access_choice::web_access_needs_neither_drive_nor_folder

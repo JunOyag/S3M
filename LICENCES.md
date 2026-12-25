@@ -9,7 +9,8 @@ composants tiers, qui changent la licence de certains d'entre eux :
 | `S3m.exe`, `s3m-connector.exe` | [GPL-3.0](licenses/GPL-3.0.txt) | Incluent `winfsp-rs` (GPL-3.0) pour le lecteur monté |
 | `mpir*.dll` | [LGPL-3.0](licenses/LGPL-3.0.txt) ou ultérieure | Bibliothèque MPIR, livrée sans modification par chiavdf |
 
-Un Connecteur compilé sans les features `mount` et `tray` n'inclut pas `winfsp-rs` et reste sous MIT.
+Sous Windows, un Connecteur compilé sans les features `mount` et `tray` n'inclut pas `winfsp-rs` et reste sous
+MIT. Sous Linux, le lecteur passe par `fuser` (MIT) : le Connecteur reste sous MIT.
 
 ## Sources correspondantes
 
@@ -31,4 +32,5 @@ Les licences des autres bibliothèques Rust sont réunies dans `LICENCES-TIERCES
 exécutables par ces deux scripts.
 
 Sous Linux, la bibliothèque GMP (LGPL-3.0 ou ultérieure, ou GPL-2.0 ou ultérieure) n'est pas distribuée avec
-S3M : c'est celle du système (`libgmp10`).
+S3M : c'est celle du système (`libgmp10`). Le programme `fusermount3` du lecteur (GPL-2.0, paquet `fuse3`) non
+plus : il est lancé comme programme séparé.
