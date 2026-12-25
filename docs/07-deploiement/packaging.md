@@ -744,7 +744,9 @@ identités Utilisateur, chacune comme un Connecteur complet et indépendant.
   `%APPDATA%\S3m\identites\<n>` (n = 1, 2…) avec sa configuration, sa
   phrase de récupération, ses données et sa clé d'appareil ; le dossier de
   l'application ne garde que les journaux (`logs`), le verrou (`s3m.lock`),
-  `setup.url` et la [langue de S3m](#langue-application) (`langue`). Rien ne relie deux identités vues de l'extérieur.
+  `setup.url`, la [langue de S3m](#langue-application) (`langue`) et, sous
+  Linux, l'adresse de la page « Mes identités » (`dashboard.json`) et sa prise
+  (`s3m.sock`). Rien ne relie deux identités vues de l'extérieur.
   Depuis le 2026-12-02, l'identité d'origine y est rangée comme les
   autres (`identites\1`) : au démarrage, S3m y déplace les fichiers
   d'identité restés à la racine (rien n'est déplacé si l'un d'eux est
@@ -766,7 +768,8 @@ identités Utilisateur, chacune comme un Connecteur complet et indépendant.
   un sous-menu par identité, nommé `pseudo · empreinte` (ouvrir les
   fichiers, le tableau de bord — un par identité, sur son propre port —,
   synchroniser, suspendre, changer de Nœud, archiver l'identité).
-- **Archivage** (« Archiver cette identité », sans confirmation ; l'identité
+- **Archivage** (« Archiver cette identité », sans confirmation dans le menu ;
+  la page « Mes identités » de Linux en demande une ; l'identité
   d'origine seulement s'il en reste une autre) : S3m redémarre sans elle ; son dossier est
   renommé `<n>.retiree-<horodatage>`, jamais effacé d'office (voir ci-dessous), et
   son dossier synchronisé déconnecté. Le nom du sous-menu suit le pseudo
@@ -851,14 +854,21 @@ section.
 
 ### Coffre local des phrases secrètes {: #coffre-local }
 
-Ajout du 2026-11-26. Les phrases de récupération (`user.seed` du
-Connecteur, `node.seed` du Nœud) ne restent plus en clair sur le disque :
+Ajout du 2026-11-26. Sous Windows et macOS, les phrases de récupération
+(`user.seed` du Connecteur, `node.seed` du Nœud) ne restent plus en clair sur le
+disque. Sous Linux, celle du Connecteur y reste, lisible par le seul compte ;
+celle du Nœud aussi, sauf sous une phrase de passe.
 
 - **Coffre du système** (Windows : Gestionnaire d'identification ;
   macOS : Trousseau) : au démarrage, les exécutables y rangent une phrase
   encore en clair ; le fichier `<phrase>.coffre` ne garde que la référence.
-  Le programme démarre seul, sous le compte qui l'a rangée.
-- **Phrase de passe** (Nœud ; Linux sans coffre du système) : la phrase
+  Le programme démarre seul, sous le compte qui l'a rangée. Chaque phrase y a
+  un **nom tiré au hasard**, renouvelé quand la phrase change ; l'ancienne
+  entrée n'est effacée qu'une fois la nouvelle relue, et seulement si aucune
+  autre identité ne s'en sert (révisé le 2026-12-25 : le nom venait du dossier,
+  et une identité ajoutée à la place d'une identité archivée remplaçait sa
+  phrase).
+- **Phrase de passe** (Nœud seulement) : la phrase
   est chiffrée dans `<phrase>.coffre` (Argon2id puis ChaCha20-Poly1305,
   [`crypto.symmetric-suite`](../03-crypto/symmetric-suite.md)). Le Nœud
   démarre **verrouillé** : son tableau de bord ne propose que le
@@ -877,10 +887,28 @@ Connecteur, `node.seed` du Nœud) ne restent plus en clair sur le disque :
   bord local seulement) ; plus de migration automatique ensuite. Le
   tableau de bord le signale (⚠).
 
-L'ancienne phrase gardée après un changement d'identité suit le même
-rangement ; supprimer une identité archivée la retire du coffre. Limite :
+Après un changement d'identité, l'ancienne phrase est remplacée, pas gardée ;
+supprimer une identité archivée retire la sienne du coffre. Limite :
 le coffre protège contre la lecture du disque, pas contre un programme
 malveillant qui s'exécute sous le compte de l'utilisateur.
+
+#### Phrase à ressaisir {: #phrase-a-ressaisir }
+
+Ajout du 2026-12-25. Une phrase qui existe n'est **jamais remplacée d'office** :
+une nouvelle n'est créée que pour une identité qui n'a encore rien. Au
+démarrage, le Connecteur vérifie que la phrase se lit et qu'elle est bien celle
+de l'identité, grâce à la [preuve d'identité](../01-network-dht/vdf-identity.md)
+déjà calculée dans ce dossier (sans preuve, rien ne permet d'en juger).
+
+Sinon, l'identité ne démarre pas. À la place du tableau de bord, une page dit ce
+qui se passe et propose de **ressaisir les 24 mots**, ou de réessayer si le
+coffre du système était verrouillé. Les mots d'une autre identité sont refusés.
+Ensuite, l'identité démarre avec sa configuration et ses données. La page
+n'affiche aucune phrase. Avec `s3m-connector <config.json>`, le programme
+s'arrête avec un message.
+
+Un Nœud dont le coffre est illisible ne propose pas une nouvelle identité : il
+s'arrête avec l'erreur, affichée dans son tableau de bord.
 
 Sur le Nœud, ce rangement se règle dans la section « Phrase secrète du
 Nœud » de la page Sécurité (depuis le 2026-12-24 ; auparavant sur

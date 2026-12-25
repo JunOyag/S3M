@@ -32,6 +32,8 @@ pub enum Storage {
     System,
     /// Chiffrée sous une phrase de passe.
     Passphrase,
+    /// Fichier du coffre abîmé : à réparer, jamais à remplacer d'office.
+    Unreadable,
     /// Aucune phrase.
     Missing,
 }
@@ -42,6 +44,7 @@ impl Storage {
             Storage::Plain => "fichier en clair",
             Storage::System => "coffre du système",
             Storage::Passphrase => "phrase de passe",
+            Storage::Unreadable => "coffre illisible",
             Storage::Missing => "aucune",
         }
     }
@@ -97,12 +100,56 @@ fn plain_marker(seed: &Path) -> PathBuf {
     PathBuf::from(p)
 }
 
-fn account(seed: &Path) -> String {
-    let abs = std::fs::canonicalize(seed.parent().unwrap_or(Path::new(".")))
-        .unwrap_or_else(|_| seed.to_path_buf())
-        .join(seed.file_name().unwrap_or_default());
-    let h = s3m_core::symmetric_suite::hash_sha256(abs.to_string_lossy().to_lowercase().as_bytes());
-    format!("{}:{}", seed.file_name().unwrap_or_default().to_string_lossy(), hex::encode(&h[..8]))
+/// Nom d'une phrase dans le magasin du système : tiré au hasard. Jusqu'à la
+/// 0.1.0-beta.5 il venait du chemin, et une identité ajoutée à la place d'une
+/// identité archivée remplaçait sa phrase.
+fn new_account(seed: &Path) -> String {
+    format!("{}:{}", seed.file_name().unwrap_or_default().to_string_lossy(), hex::encode(random::<16>()))
+}
+
+/// Une autre identité rangée à côté désigne-t-elle la même entrée du
+/// magasin ? (Rangements antérieurs à la 0.1.0-beta.6.) Dans le doute, oui :
+/// l'entrée est gardée.
+fn shared(seed: &Path, acc: &str) -> bool {
+    let vault = vault_path(seed);
+    let (Some(name), Some(dir)) = (vault.file_name(), vault.parent()) else { return true };
+    let Some(Ok(siblings)) = dir.parent().map(std::fs::read_dir) else { return false };
+    siblings.flatten().map(|e| e.path()).filter(|d| d.file_name() != dir.file_name()).any(|d| {
+        match std::fs::read(d.join(name)) {
+            Ok(b) => serde_json::from_slice::<VaultFile>(&b).map_or(true, |v| v.compte == acc),
+            // Pas un dossier d'identité.
+            Err(e) => !matches!(e.kind(), std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory),
+        }
+    })
+}
+
+/// Efface l'entrée `acc`, que `seed` n'utilise plus, sauf si une autre
+/// identité en a besoin.
+fn release(seed: &Path, acc: &str) {
+    if !acc.is_empty() && !shared(seed, acc) {
+        sys_delete(acc);
+    }
+}
+
+/// Range `words` sous un nom neuf, relu, puis désigné par le fichier du
+/// coffre ; l'entrée précédente ne part qu'ensuite. En cas d'échec, rien n'a
+/// changé.
+fn sys_store(seed: &Path, words: &str) -> Result<(), VaultError> {
+    let old = load(seed)?;
+    let acc = new_account(seed);
+    let stored = (|| {
+        sys_set(&acc, words)?;
+        if sys_get(&acc)?.trim() != words.trim() {
+            return Err(VaultError::System("relecture différente".into()));
+        }
+        save(seed, &VaultFile { v: 1, mode: "systeme".into(), compte: acc.clone(), ..Default::default() })
+    })();
+    if stored.is_err() {
+        sys_delete(&acc);
+    } else if let Some(o) = old {
+        release(seed, &o.compte);
+    }
+    stored
 }
 
 fn load(seed: &Path) -> Result<Option<VaultFile>, VaultError> {
@@ -166,6 +213,7 @@ pub fn storage(seed: &Path) -> Storage {
     match load(seed) {
         Ok(Some(v)) if v.mode == "systeme" => Storage::System,
         Ok(Some(_)) => Storage::Passphrase,
+        Err(_) => Storage::Unreadable,
         _ if seed.exists() => Storage::Plain,
         _ => Storage::Missing,
     }
@@ -173,7 +221,64 @@ pub fn storage(seed: &Path) -> Storage {
 
 /// Le magasin du système est-il utilisable ici ?
 pub fn system_available() -> bool {
+    #[cfg(feature = "memory-vault")]
+    if memory::enabled() {
+        return true;
+    }
     cfg!(any(windows, target_os = "macos"))
+}
+
+/// Magasin du système simulé en mémoire, pour les tests seulement.
+#[cfg(feature = "memory-vault")]
+pub mod memory {
+    use super::VaultError;
+    use std::collections::HashMap;
+    use std::sync::Mutex;
+
+    #[derive(Default)]
+    struct Store {
+        entries: HashMap<String, String>,
+        locked: bool,
+    }
+    static STORE: Mutex<Option<Store>> = Mutex::new(None);
+
+    pub fn enable() {
+        STORE.lock().unwrap().get_or_insert_with(Store::default);
+    }
+
+    pub(super) fn enabled() -> bool {
+        STORE.lock().unwrap().is_some()
+    }
+
+    fn with<T>(f: impl FnOnce(&mut Store) -> T) -> Result<T, VaultError> {
+        let mut s = STORE.lock().unwrap();
+        let s = s.as_mut().expect("activé");
+        if s.locked {
+            return Err(VaultError::System("verrouillé".into()));
+        }
+        Ok(f(s))
+    }
+
+    /// Magasin verrouillé : plus rien ne s'y lit ni ne s'y écrit.
+    pub fn lock(on: bool) {
+        STORE.lock().unwrap().as_mut().expect("activé").locked = on;
+    }
+
+    pub fn set(acc: &str, words: &str) -> Result<(), VaultError> {
+        with(|s| drop(s.entries.insert(acc.into(), words.into())))
+    }
+
+    pub(super) fn get(acc: &str) -> Result<String, VaultError> {
+        with(|s| s.entries.get(acc).cloned())?.ok_or_else(|| VaultError::System("entrée absente".into()))
+    }
+
+    pub(super) fn delete(acc: &str) {
+        let _ = with(|s| s.entries.remove(acc));
+    }
+
+    pub fn len() -> usize {
+        STORE.lock().unwrap().as_ref().map_or(0, |s| s.entries.len())
+    }
 }
 
 #[cfg(any(windows, target_os = "macos"))]
@@ -182,6 +287,10 @@ fn sys_entry(acc: &str) -> Result<keyring::Entry, VaultError> {
 }
 
 fn sys_get(acc: &str) -> Result<String, VaultError> {
+    #[cfg(feature = "memory-vault")]
+    if memory::enabled() {
+        return memory::get(acc);
+    }
     #[cfg(any(windows, target_os = "macos"))]
     return sys_entry(acc)?.get_password().map_err(|e| VaultError::System(e.to_string()));
     #[cfg(not(any(windows, target_os = "macos")))]
@@ -192,6 +301,10 @@ fn sys_get(acc: &str) -> Result<String, VaultError> {
 }
 
 fn sys_set(acc: &str, words: &str) -> Result<(), VaultError> {
+    #[cfg(feature = "memory-vault")]
+    if memory::enabled() {
+        return memory::set(acc, words);
+    }
     #[cfg(any(windows, target_os = "macos"))]
     return sys_entry(acc)?.set_password(words).map_err(|e| VaultError::System(e.to_string()));
     #[cfg(not(any(windows, target_os = "macos")))]
@@ -202,6 +315,10 @@ fn sys_set(acc: &str, words: &str) -> Result<(), VaultError> {
 }
 
 fn sys_delete(acc: &str) {
+    #[cfg(feature = "memory-vault")]
+    if memory::enabled() {
+        return memory::delete(acc);
+    }
     #[cfg(any(windows, target_os = "macos"))]
     if let Ok(e) = sys_entry(acc) {
         let _ = e.delete_credential();
@@ -311,12 +428,7 @@ fn shred(p: &Path) {
 /// Range la phrase dans le magasin du système ; rend la main sans rien
 /// changer si le magasin ne relit pas la même phrase.
 pub fn protect_system(seed: &Path, words: &str) -> Result<(), VaultError> {
-    let acc = account(seed);
-    sys_set(&acc, words)?;
-    if sys_get(&acc)?.trim() != words.trim() {
-        return Err(VaultError::System("relecture différente".into()));
-    }
-    save(seed, &VaultFile { v: 1, mode: "systeme".into(), compte: acc, ..Default::default() })?;
+    sys_store(seed, words)?;
     let _ = std::fs::remove_file(plain_marker(seed));
     shred(seed);
     Ok(())
@@ -343,7 +455,7 @@ pub fn protect_passphrase(seed: &Path, words: &str, pass: &str, with_unlock_key:
     }
     save(seed, &v)?;
     if let Some(o) = old.filter(|o| o.mode == "systeme") {
-        sys_delete(&o.compte);
+        release(seed, &o.compte);
     }
     remember(seed, salt, key);
     let _ = std::fs::remove_file(plain_marker(seed));
@@ -356,10 +468,8 @@ pub fn to_plain(seed: &Path, words: &str) -> Result<(), VaultError> {
     std::fs::write(seed, format!("{}\n", words.trim()))?;
     restrict(seed);
     if let Some(o) = load(seed)? {
-        if o.mode == "systeme" {
-            sys_delete(&o.compte);
-        }
         std::fs::remove_file(vault_path(seed))?;
+        release(seed, &o.compte);
     }
     std::fs::write(plain_marker(seed), "phrase laissée en clair à la demande de l'utilisateur
 ")?;
@@ -375,7 +485,7 @@ pub fn write(seed: &Path, words: &str) -> Result<(), VaultError> {
             restrict(seed);
             Ok(())
         }
-        Some(v) if v.mode == "systeme" => sys_set(&v.compte, words),
+        Some(v) if v.mode == "systeme" => sys_store(seed, words),
         Some(mut v) => {
             let (salt, key) = remembered(seed).ok_or(VaultError::Locked)?;
             let (nonce, chiffre) = seal(&key, words)?;
@@ -387,13 +497,27 @@ pub fn write(seed: &Path, words: &str) -> Result<(), VaultError> {
     }
 }
 
+/// Remet une phrase ressaisie par l'utilisateur, même si le fichier du coffre
+/// est abîmé ou vient d'un ordinateur dont le magasin n'existe pas ici (il
+/// est alors gardé à part).
+pub fn repair(seed: &Path, words: &str) -> Result<(), VaultError> {
+    let st = storage(seed);
+    if st != Storage::Unreadable && !(st == Storage::System && !system_available()) {
+        return write(seed, words);
+    }
+    let vault = vault_path(seed);
+    let aside = vault.with_extension("coffre.abime");
+    std::fs::rename(&vault, &aside)?;
+    write(seed, words).inspect_err(|_| {
+        let _ = std::fs::rename(&aside, &vault);
+    })
+}
+
 /// Supprime la phrase où qu'elle soit (identité retirée).
 pub fn remove(seed: &Path) {
     if let Ok(Some(o)) = load(seed) {
-        if o.mode == "systeme" {
-            sys_delete(&o.compte);
-        }
         let _ = std::fs::remove_file(vault_path(seed));
+        release(seed, &o.compte);
     }
     let _ = std::fs::remove_file(plain_marker(seed));
     let _ = std::fs::remove_file(seed);

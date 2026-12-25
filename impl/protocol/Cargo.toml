@@ -1,6 +1,6 @@
 [package]
 name = "s3m-protocol"
-version = "0.1.0-beta.5"
+version = "0.1.0-beta.6"
 edition = "2021"
 description = "Logique protocolaire partagée par le Nœud et le Connecteur (types FlatBuffers générés, enveloppes DHT, règles communes), sans I/O — spec V3."
 license = "MIT"
@@ -45,5 +45,7 @@ default = []
 webauthn = ["dep:ring", "dep:ciborium"]
 # Clé de sécurité logicielle, pour les tests seulement.
 soft-authenticator = ["webauthn", "dep:getrandom"]
+# Magasin du système simulé (coffre local), pour les tests seulement.
+memory-vault = ["vault"]
 vdf = ["s3m-core/vdf"]
 vault = ["dep:argon2", "dep:chacha20poly1305", "dep:getrandom", "dep:zeroize", "dep:keyring"]

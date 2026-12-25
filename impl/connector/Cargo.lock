@@ -4294,7 +4294,7 @@ checksum = "9774ba4a74de5f7b1c1451ed6cd5285a32eddb5cccb8cc655a4e50009e06477f"
 
 [[package]]
 name = "s3m-connector"
-version = "0.1.0-beta.5"
+version = "0.1.0-beta.6"
 dependencies = [
  "async-trait",
  "axum",
@@ -4330,7 +4330,7 @@ dependencies = [
 
 [[package]]
 name = "s3m-core"
-version = "0.1.0-beta.5"
+version = "0.1.0-beta.6"
 dependencies = [
  "chacha20poly1305",
  "chiavdf",
@@ -4347,7 +4347,7 @@ dependencies = [
 
 [[package]]
 name = "s3m-node"
-version = "0.1.0-beta.5"
+version = "0.1.0-beta.6"
 dependencies = [
  "async-trait",
  "axum",
@@ -4381,7 +4381,7 @@ dependencies = [
 
 [[package]]
 name = "s3m-protocol"
-version = "0.1.0-beta.5"
+version = "0.1.0-beta.6"
 dependencies = [
  "argon2",
  "base64 0.22.1",

@@ -1,6 +1,6 @@
 [package]
 name = "s3m-connector"
-version = "0.1.0-beta.5"
+version = "0.1.0-beta.6"
 edition = "2021"
 description = "Connecteur (client) S3m — binaire Rust natif, spec V3."
 license = "MIT"
@@ -51,7 +51,7 @@ embed-resource = "=3.0.12"
 
 [dev-dependencies]
 s3m-node = { path = "../node" }
-s3m-protocol = { path = "../protocol", features = ["soft-authenticator"] }
+s3m-protocol = { path = "../protocol", features = ["soft-authenticator", "memory-vault"] }
 
 [features]
 default = []

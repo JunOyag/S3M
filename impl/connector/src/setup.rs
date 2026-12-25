@@ -71,17 +71,99 @@ pub struct Prepared {
     pub salt: String,
 }
 
-/// Crée (ou relit) la phrase de récupération et le sel d'attachement.
+/// Phrase de récupération à ressaisir : pourquoi.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PhraseProblem {
+    /// Illisible (coffre du système fermé ou vidé, fichier abîmé ou absent).
+    Unreadable(String),
+    /// Lisible, mais c'est celle d'une autre identité.
+    Foreign,
+}
+
+/// La phrase de `(priv_user, pub_user)` est-elle celle d'une autre identité
+/// que celle qui a servi dans `data_dir` ? La preuve d'identité gardée le
+/// dit ; sans elle, rien ne permet d'en juger.
+pub fn foreign_phrase(data_dir: &Path, priv_user: &[u8; 32], pub_user: &[u8; 32]) -> bool {
+    let (Ok(tag), Ok(id)) = (
+        std::fs::read_to_string(data_dir.join("vdf_proof.id")),
+        s3m_protocol::entries::user_identity(priv_user, pub_user),
+    ) else {
+        return false;
+    };
+    let (tag, id) = (tag.trim(), hex::encode(id));
+    // Même algorithme de clé, autre clé.
+    tag.len() == id.len() && tag[..].starts_with(&id[..2]) && tag != id
+}
+
+/// Fichier de la phrase, indice d'identité et données de l'identité `dir`.
+fn phrase_place(dir: &Path) -> (PathBuf, u32, PathBuf) {
+    match Config::load(&config_path(dir)) {
+        Ok(c) => (c.seed_file, c.identity_index, c.data_dir),
+        Err(_) => (dir.join("user.seed"), 0, dir.join("data")),
+    }
+}
+
+/// Identité déjà créée dont la phrase manque, ne se lit pas, ou n'est pas la
+/// sienne (`deploiement.packaging#phrase-a-ressaisir`).
+pub fn phrase_problem(dir: &Path) -> Option<PhraseProblem> {
+    use s3m_protocol::vault::{read, storage, Storage};
+    let (seed, index, data) = phrase_place(dir);
+    // Rien encore : premier lancement.
+    if storage(&seed) == Storage::Missing && !config_path(dir).exists() && !data.join("vdf_proof.id").exists() {
+        return None;
+    }
+    let words = match read(&seed) {
+        Ok(w) => w,
+        Err(e) => return Some(PhraseProblem::Unreadable(e.to_string())),
+    };
+    match user_keys(&words, index) {
+        Err(e) => Some(PhraseProblem::Unreadable(e.to_string())),
+        Ok((private, public)) => foreign_phrase(&data, &private, &public).then_some(PhraseProblem::Foreign),
+    }
+}
+
+/// L'assistant doit-il s'ouvrir ? Pas de configuration, ou phrase à ressaisir.
+pub fn needs_assistant(dir: &Path) -> bool {
+    !config_path(dir).exists() || phrase_problem(dir).is_some()
+}
+
+/// Remet la phrase ressaisie de l'identité `dir` ; celle d'une autre identité
+/// est refusée.
+pub fn reenter(dir: &Path, input: &str) -> Result<(), String> {
+    let words = parse_user_recovery(input)?;
+    let (seed, index, data) = phrase_place(dir);
+    let (private, public) = user_keys(&words, index).map_err(|e| e.to_string())?;
+    if foreign_phrase(&data, &private, &public) {
+        return Err("Ces 24 mots sont ceux d'une autre identité : saisissez ceux de l'identité qui servait ici.".into());
+    }
+    s3m_protocol::vault::repair(&seed, &words).map_err(|e| e.to_string())
+}
+
+/// État affiché et message d'ouverture de l'assistant de `dir`.
+pub fn assistant_texts(dir: &Path) -> (&'static str, &'static str) {
+    match phrase_problem(dir) {
+        Some(_) => (
+            "Phrase de récupération à ressaisir",
+            "La phrase de récupération de cette identité ne se lit pas : ressaisissez-la dans la page qui vient de s'ouvrir.",
+        ),
+        None => (
+            "Configuration initiale à terminer",
+            "Bienvenue ! Terminez la configuration dans la page qui vient de s'ouvrir.",
+        ),
+    }
+}
+
+/// Crée (ou relit) la phrase de récupération et le sel d'attachement. Une
+/// phrase qui existe mais ne se lit pas n'est jamais remplacée d'office.
 pub fn prepare(dir: &Path) -> Result<Prepared, String> {
     std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     let seed = dir.join("user.seed");
-    let mnemonic = match s3m_protocol::vault::read(&seed) {
-        Ok(m) => m.trim().to_string(),
-        Err(_) => {
-            let m = generate_mnemonic().map_err(|e| e.to_string())?;
-            s3m_protocol::vault::write(&seed, &m).map_err(|e| e.to_string())?;
-            m
-        }
+    let mnemonic = if s3m_protocol::vault::storage(&seed) == s3m_protocol::vault::Storage::Missing {
+        let m = generate_mnemonic().map_err(|e| e.to_string())?;
+        s3m_protocol::vault::write(&seed, &m).map_err(|e| e.to_string())?;
+        m
+    } else {
+        s3m_protocol::vault::read(&seed).map_err(|e| e.to_string())?.trim().to_string()
     };
     let salt_file = dir.join("attach.salt");
     let salt = match std::fs::read_to_string(&salt_file) {
@@ -554,8 +636,75 @@ pub async fn serve_setup(dir: PathBuf) -> Result<(String, oneshot::Receiver<Path
     Ok((url, rx))
 }
 
+/// Page « Phrase de récupération à ressaisir » : terminée, l'identité est
+/// relancée (tableau de bord si elle est configurée, sinon assistant).
+fn phrase_page(dir: PathBuf, problem: PhraseProblem) -> (StatusFn, ActionFn, oneshot::Receiver<PathBuf>) {
+    let (tx, rx) = oneshot::channel();
+    let notify = Arc::new(Mutex::new(Some(tx)));
+    let problem = Arc::new(Mutex::new(Some(problem)));
+    let st_fn: StatusFn = {
+        let problem = problem.clone();
+        Arc::new(move || {
+            let (what, detail) = match &*problem.lock().unwrap() {
+                None => {
+                    return json!({ "_assistant": true, "titre": "S3m — phrase de récupération enregistrée",
+                        "état": "Phrase de récupération enregistrée. S3m démarre : vous pouvez fermer cette page." })
+                }
+                Some(PhraseProblem::Unreadable(e)) => (
+                    "La phrase de récupération de cette identité n'a pas pu être lue sur cet ordinateur : S3m ne peut pas la démarrer.",
+                    json!(e),
+                ),
+                Some(PhraseProblem::Foreign) => (
+                    "La phrase de récupération gardée sur cet ordinateur est celle d'une autre identité : S3m ne démarre pas celle-ci avec elle.",
+                    Value::Null,
+                ),
+            };
+            let mut why = json!({ "ce qui se passe": what, "vos fichiers": "Rien n'a été effacé, ni sur votre Nœud, ni sur cet ordinateur." });
+            if !detail.is_null() {
+                why["détail"] = detail;
+            }
+            json!({
+                "_assistant": true,
+                "titre": "S3m — phrase de récupération à ressaisir",
+                "phrase de récupération à ressaisir": {
+                    "_contenu": why,
+                    "_formulaires": [
+                        { "nom": "reenter", "libellé": "Enregistrer cette phrase", "champs": ["phrase de récupération"],
+                          "types": { "phrase de récupération": "texte" },
+                          "aide": { "phrase de récupération": "Les 24 mots de cette identité, notés à sa création, séparés par des espaces" } },
+                        { "nom": "retry", "libellé": "Réessayer sans la ressaisir", "style": "secondary", "champs": [] },
+                    ],
+                    "_note": "Si le coffre de votre système est verrouillé, déverrouillez-le puis réessayez. Sans ces 24 mots, personne ne peut les retrouver à votre place.",
+                },
+                "actions": []
+            })
+        })
+    };
+    let act_fn: ActionFn = Arc::new(move |name, v| {
+        match name {
+            "reenter" => reenter(&dir, v.get("phrase de récupération").and_then(|x| x.as_str()).unwrap_or_default())?,
+            "retry" => {}
+            _ => return Err(format!("action inconnue : {name}")),
+        }
+        let now = phrase_problem(&dir);
+        let solved = now.is_none();
+        *problem.lock().unwrap() = now;
+        if !solved {
+            return Err("La phrase de récupération ne se lit toujours pas.".into());
+        }
+        if let Some(tx) = notify.lock().unwrap().take() {
+            let _ = tx.send(config_path(&dir));
+        }
+        Ok(json!({ "ok": true, "message": "Phrase de récupération enregistrée : S3m démarre" }))
+    });
+    (st_fn, act_fn, rx)
+}
+
 /// État et actions de l'assistant.
 fn setup_page(dir: PathBuf) -> Result<(StatusFn, ActionFn, oneshot::Receiver<PathBuf>), String> {
+    if let Some(p) = phrase_problem(&dir) {
+        return Ok(phrase_page(dir, p));
+    }
     let prepared = Arc::new(Mutex::new(prepare(&dir)?));
     let (tx, rx) = oneshot::channel();
     let state = Arc::new(Mutex::new(SetupState {
