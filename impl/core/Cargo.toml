@@ -20,6 +20,11 @@ curve25519-dalek = "4"
 x25519-dalek = { version = "2", features = ["static_secrets"] }
 hkdf = "0.12"
 sha2 = "0.10"
+# Post-quantique (agilite.*) : ML-KEM-768 et ML-DSA-65, liés, jamais
+# réimplémentés. `aws-lc-sys` : clés et encapsulation tirées d'une graine,
+# que `aws-lc-rs` n'expose pas pour ML-KEM. Voir impl/TECH_STACK.md.
+aws-lc-rs = { version = "1.20", default-features = false, features = ["aws-lc-sys", "alloc", "prebuilt-nasm"] }
+aws-lc-sys = "0.48"
 # Suite symétrique (crypto.symmetric-suite) : AEAD ChaCha20-Poly1305 (RFC 8439)
 # et HMAC-SHA256 (nonce synthétique, RFC 4231). Features minimales : le noyau
 # ne tire jamais d'aléa (aucun `OsRng`/`getrandom` — la politique de nonce
@@ -44,6 +49,9 @@ vdf = ["dep:chiavdf"]
 
 [dev-dependencies]
 hex = "0.4"
+# Seconde implémentation, indépendante : contrôle croisé des essais seulement.
+ml-kem = "0.3"
+ml-dsa = "0.1"
 
 [[example]]
 name = "gen_vdf_fixture"

@@ -18,6 +18,7 @@
 //! `priv_user` / `priv_node` : graine Ed25519 de 32 octets (voir `keys.rs`).
 
 use x25519_dalek::{PublicKey, StaticSecret};
+use zeroize::Zeroizing;
 
 use crate::error::CoreError;
 use crate::keys::{ed25519_priv_to_x25519, ed25519_pub_to_x25519};
@@ -58,10 +59,14 @@ fn dh_then_kdf(
     peer_pub: &[u8; 32],
     salt: &[u8],
 ) -> Result<[u8; 32], CoreError> {
-    let priv_x = ed25519_priv_to_x25519(own_priv)?;
-    let pub_x = ed25519_pub_to_x25519(peer_pub)?;
-    let shared = StaticSecret::from(priv_x).diffie_hellman(&PublicKey::from(pub_x));
-    derive_k_attach_from_shared_secret(shared.as_bytes(), salt)
+    derive_k_attach_from_shared_secret(&*shared_secret(own_priv, peer_pub)?, salt)
+}
+
+/// Secret X25519 entre deux identités Ed25519 converties.
+pub fn shared_secret(own_priv: &[u8; 32], peer_pub: &[u8; 32]) -> Result<Zeroizing<[u8; 32]>, CoreError> {
+    let own = StaticSecret::from(ed25519_priv_to_x25519(own_priv)?);
+    let peer = PublicKey::from(ed25519_pub_to_x25519(peer_pub)?);
+    Ok(Zeroizing::new(own.diffie_hellman(&peer).to_bytes()))
 }
 
 /// Graine de `sig_priv_dispersal = KDF(K_attach, "dispersal-signing")`.

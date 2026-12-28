@@ -63,8 +63,21 @@ pub const ADMIN_TOTP: &str = "admin-totp";
 /// `K_node_config` — deploiement.configuration-noeud.
 pub const NODE_CONFIG: &str = "node-config";
 
-/// Les 23 étiquettes KDF du registre — source du test d'unicité.
-pub const ALL_KDF_LABELS: [&str; 23] = [
+/// Graine ML-KEM-768 d'un Nœud — agilite.k-attach-kem.
+pub const KEM_KEYGEN: &str = "mlkem768-keygen";
+/// Aléa d'encapsulation du Connecteur — agilite.k-attach-kem.
+pub const KEM_ENCAPS: &str = "mlkem768-encaps";
+/// `K_attach` hybride — agilite.k-attach-kem.
+pub const ATTACH_HYBRID: &str = "attach-hybrid";
+/// Graine ML-DSA-65 associée à une graine Ed25519 — agilite.signature-mldsa.
+pub const MLDSA_KEYGEN: &str = "mldsa65-keygen";
+
+/// Les 27 étiquettes KDF du registre — source du test d'unicité.
+pub const ALL_KDF_LABELS: [&str; 27] = [
+    KEM_KEYGEN,
+    KEM_ENCAPS,
+    ATTACH_HYBRID,
+    MLDSA_KEYGEN,
     ELEMENT,
     CHILD_WRAP,
     SHARE_CONTENT,

@@ -10,6 +10,7 @@
 
 pub mod erasure;
 pub mod error;
+pub mod hybrid;
 pub mod identity_derivation;
 pub mod k_attach;
 pub mod k_block;

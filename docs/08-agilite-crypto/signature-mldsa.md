@@ -7,23 +7,51 @@ status: draft
 verified_by: []
 ---
 
-# Signature : Remplacement Direct (Ed25519 → ML-DSA)
+# Signature : Ed25519 et ML-DSA
 
-Contrairement à `K_attach`
-([`agilite.k-attach-kem`](k-attach-kem.md)), les mécanismes de signature
-(`sig_priv_user`, `sig_priv_dispersal`, `priv_node_recovery` — voir
-[`network.dht-directory`](../01-network-dht/dht-directory.md) et
-[`securite.incidents-compromissions`](../05-securite/incidents-compromissions.md))
-ne changent pas de structure : ML-DSA reste un schéma de signature
-classique, et le patron « dériver un seed via KDF puis générer une paire
-déterministe » reste valable (ML-DSA supporte un keygen déterministe depuis
-un seed, FIPS 204).
+Toute signature hybride en contient deux, Ed25519 et ML-DSA-65, sur les mêmes
+octets. **Les deux doivent être valides.** Les libellés de signature
+([`network.dht-directory`](../01-network-dht/dht-directory.md)) ne changent
+pas.
 
-Seul impact notable : la taille des clés et signatures croît
-significativement (clé publique ~2,6 Ko, signature ~3,3 Ko pour ML-DSA-65,
-contre 32/64 octets en Ed25519) — à budgéter dans le dimensionnement des
-entrées DHT et des en-têtes FlatBuffers, voir
-[`deploiement.formats-serialisation`](../07-deploiement/formats-serialisation.md).
+## Clés
+
+La graine de chaque clé de signature reste celle d'aujourd'hui (32 octets).
+La paire ML-DSA en est tirée, de façon déterministe (FIPS 204) :
+
+```
+graine_mldsa = KDF(graine_ed25519, "mldsa65-keygen")
+```
+
+Casser Ed25519 donne le scalaire, pas la graine : la paire ML-DSA n'en est
+pas affaiblie.
+
+## Identifiant de clé {: #identifiant }
+
+Une clé publique hybride fait 1 984 octets. Partout où une clé de signature
+est publiée ou comparée, on emploie son **identifiant** de 32 octets :
+
+```
+id = SHA-256(0x02 ‖ clé publique Ed25519 (32) ‖ clé publique ML-DSA-65 (1 952))
+```
+
+L'identifiant engage les deux clés. Publier la seule clé Ed25519 ne
+suffirait pas : qui la casserait signerait lui-même une clé ML-DSA de son
+choix.
+
+## Format {: #format }
+
+La clé publique accompagne la signature, soit 5 357 octets :
+
+| Champ | Octets |
+|---|---|
+| clé publique Ed25519 | 32 |
+| clé publique ML-DSA-65 | 1 952 |
+| signature Ed25519 | 64 |
+| signature ML-DSA-65 | 3 309 |
+
+Le vérificateur contrôle la longueur, puis l'identifiant attendu, puis les
+deux signatures.
 
 <!-- GENERATED:BACKLINKS:START (ne pas éditer, voir gen_docs.py) -->
 

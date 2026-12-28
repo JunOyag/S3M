@@ -53,6 +53,32 @@ référence du commit qui met à jour docs/ en conséquence)*
 
 ---
 
+## `agilite.*` — Post-quantique : format, clés et bibliothèque
+
+**Constat** (2026-12-28) : la Phase 7, reportée le 2026-11-19, est ouverte à
+la demande de l'utilisateur. Les pages décrivaient une bascule avec période de
+transition, un secret ML-KEM conservé par le Connecteur, et une clé ML-DSA-65
+de « ~2,6 Ko » (c'est ML-DSA-87 ; ML-DSA-65 : 1 952 octets). Rien ne disait
+comment lier la clé ML-DSA à une identité, ni ce que deviennent les tailles
+publiées. Aucune bibliothèque post-quantique Rust n'a d'audit publié.
+**Question** : quel format, quelles clés publiées, quelle bibliothèque ?
+**Impact si non résolu** : une clé ML-DSA simplement signée par Ed25519
+n'apporterait rien contre qui casse Ed25519.
+**Résolution** (orchestrateur, 2026-12-28) :
+
+1. **Hybride (tag 2) seul accepté**, sans option ni double format : projet pas
+   en production, pas de compatibilité à garder (décision de l'utilisateur).
+   Identités et Nœuds d'essai à recréer.
+2. Aléa d'encapsulation **dérivé** de `priv_user` : aucun secret à conserver ;
+   le champ `wrapped_shared_secret` devient inutile.
+3. Clé de signature désignée par un **identifiant de 32 octets** engageant les
+   deux clés publiques, celles-ci étant jointes à la signature : les champs
+   `sig_pub_*` et les clés de recherche gardent leur taille.
+4. Bibliothèque `aws-lc-rs`, dérogation au critère « auditée » notée dans
+   `impl/TECH_STACK.md`, contrôle croisé par une seconde implémentation.
+5. Ordre : briques du noyau, puis `K_attach`, puis signatures. Une page de
+   spec passe au tag 2 avec l'étape qui la met en service.
+
 ## Phases 3 à 5 — Protocole d'échange de blocs non spécifié
 
 **Constat** (2026-11-19) : la spec décrit ce que s'échangent le Connecteur,

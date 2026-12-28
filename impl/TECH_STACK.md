@@ -74,7 +74,7 @@ cas précis.
 
 ## Bibliothèques spécifiques à ne PAS réimplémenter
 
-Deux endroits de la spec sont assez subtils pour que la bonne décision soit
+Trois endroits de la spec sont assez subtils pour que la bonne décision soit
 de **lier une bibliothèque auditée** plutôt que d'écrire l'arithmétique :
 
 - **VDF de Wesolowski sur groupe de classes** — lier la crate `chiavdf`
@@ -84,6 +84,14 @@ de **lier une bibliothèque auditée** plutôt que d'écrire l'arithmétique :
   Rust pur » (le vérificateur pur écrit en octobre 2026 pour le pont WASM
   est retiré). Paramètres : [`network.vdf-identity`](../docs/01-network-dht/vdf-identity.md).
 - **Reed-Solomon** — la crate `reed-solomon-erasure` (GF(2⁸)).
+- **ML-KEM-768 et ML-DSA-65** (`agilite.*`) — `aws-lc-rs` / `aws-lc-sys`
+  (AWS-LC, bibliothèque C d'Amazon). **Dérogation au critère « auditée »** :
+  aucun audit indépendant publié n'a été trouvé, pour aucune bibliothèque
+  post-quantique utilisable en Rust (recherche du 2026-12-28). AWS-LC est
+  retenue parce qu'elle est maintenue et employée en production. Les essais
+  la comparent octet par octet à une seconde implémentation (`ml-kem`,
+  `ml-dsa`, essais seulement), et le mode hybride garde la protection
+  classique si elle était fautive.
 
 Le reste (suite symétrique, conversions Ed25519/X25519, wrapping de clés)
 est composé à partir de bibliothèques standard, sous réserve de tests sur
@@ -102,6 +110,7 @@ Versions relevées le 2026-12-16 dans les `Cargo.toml` (contrainte) et les
 | Suite symétrique — ChaCha20-Poly1305, HKDF-SHA256, SHA-256, HMAC ([`crypto.symmetric-suite`](../docs/03-crypto/symmetric-suite.md)) | `chacha20poly1305` 0.10.1, `hkdf` 0.12.4, `sha2` 0.10.9, `hmac` 0.12.1 |
 | VDF Wesolowski | `chiavdf` 1.1.14 (feature `vdf` de `impl/core`) |
 | Reed-Solomon | `reed-solomon-erasure` 6.0.0 |
+| Post-quantique ([`agilite.*`](../docs/08-agilite-crypto/tag-hybride.md)) | `aws-lc-rs` 1.20.0, `aws-lc-sys` 0.48.0 : compilateur C requis ; assembleur fourni sous Windows (`prebuilt-nasm`). Contrôle croisé des essais : `ml-kem` 0.3, `ml-dsa` 0.1 |
 | Sérialisation | `flatbuffers` = 23.5.26, types générés par `flatc` 23.5.26 (paquet Debian `flatbuffers-compiler`, `impl/protocol/gen.sh`) — les deux versions doivent rester identiques |
 | Réseau / DHT | `libp2p` 0.54.1 (Kademlia, requête/réponse, QUIC, relais, DCUtR, mDNS), Nœud et Connecteur ; `tokio` 1.54.1 |
 | Stockage local (Nœud) | `rusqlite` 0.32.1 (SQLite embarqué, WAL) |

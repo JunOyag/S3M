@@ -6,54 +6,43 @@
 entries:
   agilite.k-attach-kem:
     kind: narrative
-    status: not_started
-    owner: null
-    tests: []
+    status: in_progress
+    owner: claude-code
+    tests:
+      - impl/core/tests/hybrid.rs
     notes: >-
-      Reporté (2026-11-19) : Phase 7 optionnelle pour un MVP, et la spec V3
-      n'accepte que le tag key_algorithm 0 (tags 1 et 2 rejetés « algorithme
-      non supporté »). À ouvrir avec une révision de protocole, en liant des
-      bibliothèques ML-KEM / ML-DSA auditées (jamais réimplémentées).
+      Briques du noyau faites (2026-12-28) ; reste le branchement au Nœud et au Connecteur.
   agilite.kem-vs-nike:
     kind: narrative
-    status: not_started
-    owner: null
-    tests: []
+    status: in_progress
+    owner: claude-code
+    tests:
+      - impl/core/tests/hybrid.rs
     notes: >-
-      Reporté (2026-11-19) : Phase 7 optionnelle pour un MVP, et la spec V3
-      n'accepte que le tag key_algorithm 0 (tags 1 et 2 rejetés « algorithme
-      non supporté »). À ouvrir avec une révision de protocole, en liant des
-      bibliothèques ML-KEM / ML-DSA auditées (jamais réimplémentées).
+      Briques du noyau faites (2026-12-28) ; reste le branchement de K_attach.
   agilite.migration-vehicule:
     kind: narrative
     status: not_started
     owner: null
     tests: []
     notes: >-
-      Reporté (2026-11-19) : Phase 7 optionnelle pour un MVP, et la spec V3
-      n'accepte que le tag key_algorithm 0 (tags 1 et 2 rejetés « algorithme
-      non supporté »). À ouvrir avec une révision de protocole, en liant des
-      bibliothèques ML-KEM / ML-DSA auditées (jamais réimplémentées).
+      Après K_attach et les signatures. Aucune identité existante à convertir (2026-12-28).
   agilite.signature-mldsa:
     kind: narrative
-    status: not_started
-    owner: null
-    tests: []
+    status: in_progress
+    owner: claude-code
+    tests:
+      - impl/core/tests/hybrid.rs
     notes: >-
-      Reporté (2026-11-19) : Phase 7 optionnelle pour un MVP, et la spec V3
-      n'accepte que le tag key_algorithm 0 (tags 1 et 2 rejetés « algorithme
-      non supporté »). À ouvrir avec une révision de protocole, en liant des
-      bibliothèques ML-KEM / ML-DSA auditées (jamais réimplémentées).
+      Briques du noyau faites (2026-12-28) ; reste le branchement des signatures.
   agilite.tag-hybride:
     kind: narrative
-    status: not_started
-    owner: null
-    tests: []
+    status: in_progress
+    owner: claude-code
+    tests:
+      - impl/core/tests/hybrid.rs
     notes: >-
-      Reporté (2026-11-19) : Phase 7 optionnelle pour un MVP, et la spec V3
-      n'accepte que le tag key_algorithm 0 (tags 1 et 2 rejetés « algorithme
-      non supporté »). À ouvrir avec une révision de protocole, en liant des
-      bibliothèques ML-KEM / ML-DSA auditées (jamais réimplémentées).
+      Briques du noyau faites (2026-12-28) ; reste le passage au tag 2, seul accepté.
   crypto.k-attach:
     kind: narrative
     status: done
