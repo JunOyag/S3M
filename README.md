@@ -18,10 +18,15 @@ protège vos données.
   sur 12 serveurs différents. 4 fragments suffisent à le reconstruire, même sans votre serveur.
 - **Illisible pour les autres** : vos fichiers sont chiffrés avant de quitter votre ordinateur. Ni votre
   serveur ni les autres ne peuvent les lire.
+- **Souverain** : aucun fournisseur cloud ne détient à la fois vos fichiers et leurs clés. Une demande fondée
+  sur le Cloud Act, ou sur une loi équivalente, adressée à un hébergeur n'obtiendrait que des données
+  chiffrées.
 - **Post-quantique dès maintenant** : les algorithmes ML-KEM et ML-DSA s'ajoutent aux classiques X25519 et
   Ed25519. Il faudrait casser les deux familles. Ce [mode hybride](docs/08-agilite-crypto/tag-hybride.md)
   est toujours actif, sans rien à régler.
-- **Du troc, pas une facture** : pour 1 Go protégé, vous hébergez environ 3 Go de fragments pour les autres.
+- **Sans datacenter dédié** : l'essaim utilise l'espace disque de serveurs déjà allumés, chez des utilisateurs
+  comme vous. Aucun site central à construire, à saisir ou à faire tomber.
+- **Du troc, pas de facture** : pour 1 Go protégé, vous hébergez environ 3 Go de fragments pour les autres.
 - **Aucun verrouillage** : ni compte, ni hébergeur imposé. Vous changez de serveur en gardant votre identité.
 - **Continue sans votre serveur** : s'il tombe en panne, vos modifications sont déposées, chiffrées, sur des
   [serveurs de secours](docs/04-protocols/espace-secours.md) jusqu'à son retour.
