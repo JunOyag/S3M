@@ -140,3 +140,12 @@ fn lang_option_is_taken_from_the_arguments() {
     assert!(take_lang_arg(&mut vec!["--lang".into(), "kr".into()]).is_err());
     assert!(take_lang_arg(&mut vec!["--lang".into()]).is_err());
 }
+
+/// Une empreinte tirée au hasard peut contenir « LE » ou « UN » : ce n'est pas
+/// du français (échec intermittent des essais sinon).
+#[test]
+fn a_random_fingerprint_is_not_taken_for_french() {
+    use s3m_protocol::i18n::french_leftovers;
+    assert!(french_leftovers(&serde_json::json!({ "a": "Laptop (IY42-LE4Y-UN42)" })).is_empty());
+    assert_eq!(french_leftovers(&serde_json::json!({ "a": "ouvre le dossier", "b": "l'état" })).len(), 2);
+}

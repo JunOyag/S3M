@@ -20,6 +20,7 @@ pub mod keys;
 pub mod labels;
 pub mod master_key_chain;
 pub mod network;
+pub mod rotation;
 pub mod share;
 pub mod symmetric_suite;
 pub mod vdf;

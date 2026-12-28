@@ -44,6 +44,9 @@ pub struct NodeEntryState {
     /// Configuration à publier (`deploiement.configuration-noeud`) et celle publiée.
     pub config: Option<NodeConfig>,
     pub published_config: Option<NodeConfig>,
+    /// Pointeur vers le Nœud de remplacement à publier, et celui publié.
+    pub replacement: Option<Vec<u8>>,
+    pub published_replacement: Option<Vec<u8>>,
     /// Entrée sous notre clé, non publiée par nous et aux adresses
     /// différentes, relue de suite (`securite.incidents-compromissions#identite-dupliquee`).
     pub foreign_seen: u32,
@@ -151,10 +154,11 @@ pub async fn publish_entry(
             || s.published_announce != s.announce
             || s.published_name != s.name
             || s.published_config != s.config
+            || s.published_replacement != s.replacement
     };
-    let (announce, name, config) = {
+    let (announce, name, config, replacement) = {
         let s = state.lock().unwrap();
-        (s.announce, s.name.clone(), s.config.clone())
+        (s.announce, s.name.clone(), s.config.clone(), s.replacement.clone())
     };
     crate::schedule::wait(Job::NodeEntry, Wait::NotDue);
     if !due {
@@ -182,6 +186,7 @@ pub async fn publish_entry(
             pub_node_announce: announce.as_ref(),
             name: name.as_deref(),
             config_ciphertext: config_ciphertext.as_deref(),
+            migration_pointer: replacement.as_deref(),
         },
         &nonce(),
     );
@@ -206,6 +211,7 @@ pub async fn publish_entry(
             s.published_announce = announce;
             s.published_name = name;
             s.published_config = config;
+            s.published_replacement = replacement;
             s.last_error = None;
         }
         Err(e) => {

@@ -33,7 +33,6 @@ pub mod fs;
 #[cfg(all(target_os = "linux", feature = "mount"))]
 pub mod fuse_backend;
 pub mod identities;
-pub mod incidents;
 pub mod keychain;
 pub mod integrity;
 pub mod lan;
@@ -47,6 +46,7 @@ pub mod partner_watch;
 pub mod publish;
 pub mod remote;
 pub mod rescue;
+pub mod rotation;
 pub mod mount_errors;
 pub mod setup;
 pub mod share_ops;

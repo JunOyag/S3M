@@ -20,6 +20,7 @@ use s3m_core::symmetric_suite::{canonical_encode, kdf};
 use crate::dht::{sign, verify_signature};
 use crate::fb::exchange as fb;
 use crate::mfa::{Assertion, KeyInfo, MfaOperation};
+use crate::rotation::RotationEnvelope;
 
 // Nom du protocole libp2p requête/réponse : `crate::network::blocks_protocol`.
 /// Taille maximale d'un message (requête ou réponse), préfixe exclu.
@@ -272,7 +273,12 @@ pub enum Body {
         code: String,
         /// Clé de sécurité, à la place du code (`securite.mfa`).
         assertion: Option<Assertion>,
+        /// Nouvelle identité pour chacun des autres appareils retenus
+        /// (`securite.incidents-compromissions#autres-appareils`).
+        envelopes: Vec<RotationEnvelope>,
     },
+    /// Appareil d'une identité révoquée par rotation : son enveloppe.
+    FetchRotation,
     /// Active ou remplace le 2FA (`securite.incidents-compromissions#2fa`).
     Set2fa {
         secret: Vec<u8>,
@@ -634,6 +640,8 @@ pub enum Response {
         nonce: Vec<u8>,
         expires_at: u64,
     },
+    /// Réponse à `FetchRotation`.
+    RotationEnvelope(RotationEnvelope),
     /// Réponse à `ListDevices`.
     DeviceList {
         devices: Vec<DeviceSeen>,
@@ -1104,7 +1112,10 @@ pub fn encode_request(r: &Request) -> Vec<u8> {
             new_salt,
             code,
             assertion,
+            envelopes,
         } => {
+            let list: Vec<_> = envelopes.iter().map(|e| envelope_fb(&mut b, e)).collect();
+            let list = (!list.is_empty()).then(|| b.create_vector(&list));
             let u = b.create_vector(new_user_id);
             let s = b.create_vector(new_salt);
             let c = (!code.is_empty()).then(|| b.create_string(code));
@@ -1116,10 +1127,14 @@ pub fn encode_request(r: &Request) -> Vec<u8> {
                     new_salt: Some(s),
                     code: c,
                     assertion: a,
-                    ..Default::default()
+                    envelopes: list,
                 },
             );
             (fb::RequestBody::RotateUser, o.as_union_value())
+        }
+        Body::FetchRotation => {
+            let o = fb::FetchRotation::create(&mut b, &fb::FetchRotationArgs {});
+            (fb::RequestBody::FetchRotation, o.as_union_value())
         }
         Body::StartMigration {
             grant,
@@ -1567,13 +1582,19 @@ pub fn decode_request(buf: &[u8]) -> Result<Request, Refusal> {
         }
         fb::RequestBody::RotateUser => {
             let x = r.body_as_rotate_user().ok_or(m)?;
+            let envelopes: Vec<_> = x.envelopes().into_iter().flatten().map(envelope_of).collect();
+            if envelopes.len() > crate::rotation::MAX_ENVELOPES {
+                return Err(m);
+            }
             Body::RotateUser {
                 new_user_id: bytes(x.new_user_id()),
                 new_salt: bytes(x.new_salt()),
                 code: text(x.code()),
                 assertion: assertion(x.assertion()),
+                envelopes,
             }
         }
+        fb::RequestBody::FetchRotation => Body::FetchRotation,
         fb::RequestBody::StartMigration => {
             let x = r.body_as_start_migration().ok_or(m)?;
             Body::StartMigration {
@@ -1877,6 +1898,10 @@ pub fn encode_response(r: &Response) -> Vec<u8> {
             let keys = b.create_vector(&keys);
             let o = fb::PendingList::create(&mut b, &fb::PendingListArgs { twofa: *twofa, ops: Some(list), security_keys: Some(keys), totp: *totp });
             (fb::ResponseBody::PendingList, o.as_union_value())
+        }
+        Response::RotationEnvelope(e) => {
+            let o = envelope_fb(&mut b, e);
+            (fb::ResponseBody::RotationEnvelope, o.as_union_value())
         }
         Response::DeviceList { devices } => {
             let list: Vec<_> = devices
@@ -2227,6 +2252,7 @@ pub fn decode_response(buf: &[u8]) -> Result<Response, Refusal> {
                     .unwrap_or_default(),
             }
         }
+        fb::ResponseBody::RotationEnvelope => Response::RotationEnvelope(envelope_of(r.body_as_rotation_envelope().ok_or(m)?)),
         fb::ResponseBody::DeviceList => {
             let x = r.body_as_device_list().ok_or(m)?;
             Response::DeviceList {
@@ -2672,4 +2698,19 @@ pub fn verify_emergency_release(
         signature,
     )
     .is_ok()
+}
+
+fn envelope_fb<'a>(b: &mut FlatBufferBuilder<'a>, e: &RotationEnvelope) -> flatbuffers::WIPOffset<fb::RotationEnvelope<'a>> {
+    let p = b.create_vector(&e.device_peer_id);
+    let k = b.create_vector(&e.ephemeral_pub);
+    let c = b.create_vector(&e.ciphertext);
+    fb::RotationEnvelope::create(b, &fb::RotationEnvelopeArgs { device_peer_id: Some(p), ephemeral_pub: Some(k), ciphertext: Some(c) })
+}
+
+fn envelope_of(e: fb::RotationEnvelope<'_>) -> RotationEnvelope {
+    RotationEnvelope {
+        device_peer_id: bytes(e.device_peer_id()),
+        ephemeral_pub: bytes(e.ephemeral_pub()),
+        ciphertext: bytes(e.ciphertext()),
+    }
 }

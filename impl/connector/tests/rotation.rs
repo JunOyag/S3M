@@ -349,3 +349,158 @@ async fn devices_are_named_merged_and_shown_in_node_messages() {
     assert!(dir.join("data").join("appareils.json").exists());
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// Autres appareils (`securite.incidents-compromissions#autres-appareils`) :
+/// l'appareil coché passe seul à la nouvelle identité, l'autre demande la
+/// nouvelle phrase ; leurs modifications en attente sont envoyées ensuite.
+#[tokio::test(flavor = "multi_thread")]
+async fn other_devices_follow_the_rotation_and_keep_their_pending_changes() {
+    let dir = std::env::temp_dir().join(format!("p2p-rotation-o-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let (_, old_user) = user_keys(MNEMONIC, 0).unwrap();
+    let salt = [7u8; 16];
+    let mut ns = NodeService::new(NODE);
+    ns.users.insert(old_user, UserAccount { salt: salt.to_vec(), quota_bytes: 1 << 30, used_bytes: 0, root: [0; 32] });
+    let service = Arc::new(s3m_node::service_lock::ServiceLock::new(ns));
+    let clock: Arc<dyn Fn() -> u64 + Send + Sync> = Arc::new(|| 1_000_000);
+    let node = BlockServer::start(NODE, "/ip4/127.0.0.1/tcp/0".parse().unwrap(), service.clone(), clock).await.unwrap();
+    let addr = node.listen_addr().await.unwrap().to_string();
+    let config = |name: &str| {
+        let d = dir.join(name);
+        std::fs::create_dir_all(&d).unwrap();
+        std::fs::write(d.join("user.seed"), MNEMONIC).unwrap();
+        write_config(&d, &addr, &hex::encode(salt))
+    };
+    let (pa, pb, pc) = (config("a"), config("b"), config("c"));
+    async fn sync(sh: &Arc<Shared>) {
+        let s = sh.clone();
+        blocking(move || sync_drive(&s).unwrap().unwrap()).await;
+    }
+    async fn write(sh: &Arc<Shared>, p: &'static str, t: &'static str) {
+        let s = sh.clone();
+        blocking(move || put(&s, p, t)).await;
+    }
+    async fn content(sh: &Arc<Shared>, p: &'static str) -> String {
+        let s = sh.clone();
+        blocking(move || read(&s, p)).await
+    }
+
+    let a = open(&pa).await;
+    write(&a, "/a.txt", "de A").await;
+    sync(&a).await;
+    let b = open(&pb).await;
+    let c = open(&pc).await;
+    for x in [&a, &b, &c] {
+        watch_once(x).await;
+    }
+    for x in [&b, &c] {
+        follow_remote_root(x).await;
+        assert_eq!(content(x, "/a.txt").await, "de A");
+    }
+    // Modifications pas encore envoyées.
+    write(&b, "/b.txt", "de B").await;
+    write(&c, "/c.txt", "de C").await;
+
+    // A connaît B par son nom ; C n'est vu que par le Nœud.
+    let rec = |x: &Arc<Shared>, name: &str| s3m_protocol::entries::DeviceRec {
+        device_id: x.device_id,
+        peer_id: x.session.client().peer_id().to_bytes(),
+        name: name.into(),
+        added_at: 5,
+        updated_at: 5,
+        deleted: false,
+    };
+    a.channel.lock().unwrap().received.clear();
+    adopt_devices(&a, &[rec(&b, "Portable")]);
+    *a.device_seen.lock().unwrap() = a.session.list_devices().await.unwrap().into_iter().map(|d| (d.peer_id.clone(), d)).collect();
+    let field = |x: &Arc<Shared>| format!("appareil:{}", hex::encode(x.session.client().peer_id().to_bytes()));
+    let form = |a: &Arc<Shared>| {
+        let st = status(a);
+        st["actions"].as_array().unwrap().iter().find(|f| f["nom"] == "rotate_identity").unwrap().clone()
+    };
+    let f = form(&a);
+    s3m_protocol::i18n::assert_no_french(&f);
+    assert_eq!(f["valeurs"][field(&b)], true, "nommé, jamais annoncé : coché");
+    assert_eq!(f["valeurs"][field(&c)], false, "inconnu : décoché");
+    assert!(f["valeurs"].get(field(&a)).is_none(), "pas cet appareil");
+    // Annoncé par le Nœud : décoché, même nommé.
+    let fp = s3m_protocol::pseudo::fingerprint(&b.session.client().peer_id().to_bytes());
+    a.channel.lock().unwrap().received.push(serde_json::from_value(json!({ "kind": "Info", "seq": 1, "timestamp": 1, "text": format!("nouvel appareil {fp}"), "successor": null, "personal": true })).unwrap());
+    assert_eq!(form(&a)["valeurs"][field(&b)], false);
+
+    // Changement d'identité, B coché, C non ; exécuté à l'échéance.
+    let s = a.clone();
+    let values = json!({ "je confirme": true, field(&b): true, field(&c): false });
+    let words = blocking(move || rotate_identity(&s, &values).unwrap()["24 mots"].as_str().unwrap().to_string()).await;
+    watch_once(&b).await;
+    assert!(!b.restart_identity.load(std::sync::atomic::Ordering::SeqCst), "rien avant l'échéance");
+    assert_eq!(service.lock().unwrap().run_due_ops(1_000_000 + s3m_node::user2fa::DEFER_S), 1);
+    rotation_tick(&a).await;
+    stop(a).await;
+    let a = open(&pa).await;
+    sync(&a).await;
+    keep_tree_keychain(&a).await;
+    sync(&a).await;
+    let (_, new_user) = user_keys(&words, 0).unwrap();
+
+    // B : rien à saisir, pas de phrase à noter.
+    watch_once(&b).await;
+    assert!(b.restart_identity.load(std::sync::atomic::Ordering::SeqCst));
+    stop(b).await;
+    let b = open(&pb).await;
+    assert_eq!(b.pub_user, new_user);
+    let st = status(&b);
+    s3m_protocol::i18n::assert_no_french(&st);
+    assert!(st.get("identité renouvelée").is_some() && st.get("nouvelle phrase de récupération").is_none());
+    sync(&b).await;
+    keep_tree_keychain(&b).await;
+    assert_eq!(content(&b, "/a.txt").await, "de A");
+    assert_eq!(content(&b, "/b.txt").await, "de B");
+
+    // C : la phrase est demandée, une seule fois comprise.
+    watch_once(&c).await;
+    assert!(!c.restart_identity.load(std::sync::atomic::Ordering::SeqCst));
+    let st = status(&c);
+    s3m_protocol::i18n::assert_no_french(&st);
+    assert!(st.get("identité remplacée").is_some());
+    let s = c.clone();
+    let w = words.clone();
+    blocking(move || {
+        let enter = |t: &str| s3m_connector::rotation::action(&s, "enter_new_phrase", &json!({ "phrase de récupération": t }));
+        assert!(enter("abandon abandon").unwrap_err().contains("invalide"));
+        assert!(enter(MNEMONIC).unwrap_err().contains("ancienne phrase"));
+        let other = generate_mnemonic().unwrap();
+        assert!(enter(&other).unwrap_err().contains("ne connaît pas"));
+        enter(&w).unwrap();
+    })
+    .await;
+    stop(c).await;
+    let c = open(&pc).await;
+    assert_eq!(c.pub_user, new_user);
+    assert!(status(&c).get("identité remplacée").is_none());
+    sync(&c).await;
+    keep_tree_keychain(&c).await;
+    follow_remote_root(&a).await;
+    for x in [&a, &c] {
+        for (p, t) in [("/a.txt", "de A"), ("/b.txt", "de B"), ("/c.txt", "de C")] {
+            assert_eq!(content(x, p).await, t, "{p}");
+        }
+    }
+    // Aucune copie de conflit, trousseau compris.
+    let s = c.clone();
+    let names = |dir: &'static str| {
+        let s = s.clone();
+        blocking(move || {
+            let mut n: Vec<String> = s.drive.as_ref().unwrap().lock().unwrap().list(dir).unwrap().into_iter().map(|(n, _)| n).collect();
+            n.sort();
+            n
+        })
+    };
+    assert_eq!(names("/").await, [".s3m", ".shared", "a.txt", "b.txt", "c.txt"]);
+    assert_eq!(names("/.s3m").await, ["cles-anciennes.json"]);
+    drop(s);
+    for x in [a, b, c] {
+        stop(x).await;
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}

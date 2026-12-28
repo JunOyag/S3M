@@ -285,6 +285,9 @@ pub struct NodeService {
     /// Identités révoquées après rotation : plus jamais rattachées
     /// (`securite.incidents-compromissions#rotation-user`).
     pub revoked_users: std::collections::HashSet<Id>,
+    /// Rotations d'identité, par ancienne identité : enveloppes des autres
+    /// appareils (`securite.incidents-compromissions#autres-appareils`).
+    pub rotations: HashMap<Id, crate::rotation::Rotated>,
     /// Rotations à reporter dans l'état de dispersion : `(ancienne, nouvelle)`.
     pub renamed_users: Vec<(Id, Id)>,
     /// 2FA des Utilisateurs et opérations différées
@@ -441,6 +444,7 @@ impl NodeService {
             root_log: None,
             undispersed: Default::default(),
             revoked_users: Default::default(),
+            rotations: Default::default(),
             renamed_users: Vec::new(),
             twofa: Default::default(),
             mfa_challenges: Default::default(),
@@ -1045,8 +1049,12 @@ impl NodeService {
                 new_salt,
                 code,
                 assertion,
+                envelopes,
             } => {
                 let old = self.user(cred, from, local)?;
+                if envelopes.iter().any(|e| !e.well_formed()) {
+                    return Err(Refusal::Malformed);
+                }
                 let new = id32(&new_user_id)?;
                 if new_salt.len() != 16
                     || new == old
@@ -1060,17 +1068,19 @@ impl NodeService {
                 match self.mfa_check(&old, from, MfaOperation::Rotate, &params, &code, assertion.as_ref(), now) {
                     Some(Ok(())) => {
                         self.rotate_user(old, new, new_salt, now);
+                        self.keep_envelopes(&old, envelopes);
                         Ok(Response::Ack { freed: 0 })
                     }
                     Some(Err(e)) => Err(e),
                     None => Ok(self.defer(
                         old,
-                        crate::user2fa::PendingKind::Rotate { new_user: hex::encode(new), salt: hex::encode(&new_salt) },
+                        crate::user2fa::PendingKind::Rotate { new_user: hex::encode(new), salt: hex::encode(&new_salt), envelopes: envelopes.iter().map(Into::into).collect() },
                         crate::user2fa::DEFER_S,
                         now,
                     )),
                 }
             }
+            Body::FetchRotation => self.fetch_rotation(cred, from, local, now),
             Body::Set2fa { secret, code, recovery, current, assertion } => {
                 let u = self.user(cred, from, local)?;
                 if secret.len() < 16 || recovery.len() % 32 != 0 || recovery.len() > 32 * crate::user2fa::MAX_RECOVERY {
@@ -2069,11 +2079,12 @@ impl NodeService {
                 v.retain(|x| x.id != p.id);
             }
             match &p.kind {
-                crate::user2fa::PendingKind::Rotate { new_user, salt } => {
+                crate::user2fa::PendingKind::Rotate { new_user, salt, envelopes } => {
                     let (Ok(new), Ok(salt)) = (hex::decode(new_user), hex::decode(salt)) else { continue };
                     let Ok(new) = <Id>::try_from(new) else { continue };
                     if self.users.contains_key(u) && !self.users.contains_key(&new) {
                         self.rotate_user(*u, new, salt, now);
+                        self.keep_envelopes(u, envelopes.iter().filter_map(|e| e.open()).collect());
                     }
                 }
                 crate::user2fa::PendingKind::Purge { before } => self.purge_history(u, *before),
@@ -2084,7 +2095,36 @@ impl NodeService {
             }
         }
         self.pending_ops.retain(|_, v| !v.is_empty());
+        for r in self.rotations.values_mut() {
+            r.expire(now);
+        }
         due.len()
+    }
+
+    /// Enveloppes de la rotation de `old`, gardées 30 jours.
+    fn keep_envelopes(&mut self, old: &Id, envelopes: Vec<s3m_protocol::rotation::RotationEnvelope>) {
+        if let Some(r) = self.rotations.get_mut(old) {
+            r.envelopes = envelopes.iter().map(Into::into).collect();
+        }
+    }
+
+    /// Enveloppe d'un appareil d'une identité révoquée par rotation, remise
+    /// une fois (`securite.incidents-compromissions#autres-appareils`).
+    /// `NotFound` : identité bien remplacée, rien pour cet appareil.
+    fn fetch_rotation(&mut self, cred: Option<&Credential>, from: &[u8], local: &[u8], now: u64) -> Result<Response, Refusal> {
+        let Some(Credential::User { user_id, proof }) = cred else {
+            return Err(Refusal::Unauthorized);
+        };
+        let old = id32(user_id)?;
+        let r = self.rotations.get_mut(&old).ok_or(Refusal::Unauthorized)?;
+        let known = r.salts.iter().filter_map(|s| hex::decode(s).ok()).any(|s| {
+            derive_k_attach_as_node(&self.priv_node, &old, &s).is_ok_and(|k| verify_connector_proof(&k, from, local, proof))
+        });
+        if !known {
+            return Err(Refusal::Unauthorized);
+        }
+        r.expire(now);
+        r.take(from).map(Response::RotationEnvelope).ok_or(Refusal::NotFound)
     }
 
     /// Transfère le compte de `old` à `new` et révoque `old`.
@@ -2092,6 +2132,10 @@ impl NodeService {
         let Some(mut acc) = self.users.remove(&old) else {
             return;
         };
+        // Ancien sel : il authentifie encore `FetchRotation`.
+        let mut salts = vec![hex::encode(&acc.salt)];
+        salts.extend(self.salts.previous_salt(&hex::encode(old), now).map(hex::encode));
+        self.rotations.insert(old, crate::rotation::Rotated { salts, at: now, envelopes: Vec::new() });
         acc.salt = new_salt;
         self.users.insert(new, acc);
         self.usage.lock().unwrap().rename_user(&old, &new);
@@ -2679,6 +2723,7 @@ pub fn body_kind(b: &Body) -> &'static str {
         Body::PurgeRoots { .. } => "PurgeRoots",
         Body::BlockStatus { .. } => "BlockStatus",
         Body::RotateUser { .. } => "RotateUser",
+        Body::FetchRotation => "FetchRotation",
         Body::Set2fa { .. } => "Set2fa",
         Body::Remove2fa { .. } => "Remove2fa",
         Body::GetMfaChallenge { .. } => "GetMfaChallenge",

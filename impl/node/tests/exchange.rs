@@ -623,7 +623,7 @@ fn rotation_moves_the_account_and_revokes_the_old_identity() {
     );
     let new = [0x77; 32];
     assert!(matches!(
-        call(&mut s, Body::RotateUser { new_user_id: new.to_vec(), new_salt: vec![9; 16], code: String::new(), assertion: None }),
+        call(&mut s, Body::RotateUser { new_user_id: new.to_vec(), new_salt: vec![9; 16], code: String::new(), assertion: None, envelopes: Vec::new() }),
         Response::Deferred { .. }
     ));
     assert!(s.users.contains_key(&pk(&USER)), "rien avant l'échéance");
@@ -640,6 +640,44 @@ fn rotation_moves_the_account_and_revokes_the_old_identity() {
         call(&mut s, Body::GetBlock { hash: h.to_vec() }),
         Response::Failure(Refusal::Unauthorized)
     );
+}
+
+/// Enveloppes de rotation (`securite.incidents-compromissions
+/// #autres-appareils`) : remises une fois, au seul appareil destinataire
+/// authentifié sous l'ancienne identité, pendant 30 jours.
+#[test]
+fn a_rotation_envelope_is_given_once_to_its_device_only() {
+    use s3m_protocol::rotation::{RotationEnvelope, CIPHERTEXT_LEN, ENVELOPE_TTL_S};
+    let env = |d: &[u8]| RotationEnvelope { device_peer_id: d.to_vec(), ephemeral_pub: vec![2; 32], ciphertext: vec![3; CIPHERTEXT_LEN] };
+    let rotate = |envelopes| Body::RotateUser { new_user_id: vec![0x77; 32], new_salt: vec![9; 16], code: String::new(), assertion: None, envelopes };
+    let call = |s: &mut NodeService, from: &[u8], body: Body, now: u64| s.handle(from, None, b"n", user_req(&NODE, body, from, b"n"), now);
+    let mut s = service_with_user(NODE, 1 << 20);
+    let unauthorized = Response::Failure(Refusal::Unauthorized);
+    let bad = RotationEnvelope { ciphertext: vec![3; 5], ..env(b"b") };
+    assert_eq!(call(&mut s, b"a", rotate(vec![bad]), NOW), Response::Failure(Refusal::Malformed));
+    // Identité pas remplacée : rien à remettre, et ce n'est pas « NotFound ».
+    assert_eq!(call(&mut s, b"b", Body::FetchRotation, NOW), unauthorized);
+    // Différée sans 2FA : les enveloppes attendent avec l'opération.
+    assert!(matches!(call(&mut s, b"a", rotate(vec![env(b"b"), env(b"d")]), NOW), Response::Deferred { .. }));
+    assert_eq!(call(&mut s, b"b", Body::FetchRotation, NOW), unauthorized);
+    let at = NOW + s3m_node::user2fa::DEFER_S;
+    assert_eq!(s.run_due_ops(at), 1);
+    // Conservées par un redémarrage du Nœud.
+    let state = s3m_node::daemon::SavedState::capture(&s, &Default::default());
+    let state: s3m_node::daemon::SavedState = serde_json::from_slice(&serde_json::to_vec(&state).unwrap()).unwrap();
+    let mut s = NodeService::new(NODE);
+    state.restore(&mut s).unwrap();
+    // Autre appareil : remplacée, sans enveloppe pour lui.
+    assert_eq!(call(&mut s, b"c", Body::FetchRotation, at), Response::Failure(Refusal::NotFound));
+    // Preuve d'une autre connexion : refusée.
+    let stolen = user_req(&NODE, Body::FetchRotation, b"b", b"n");
+    assert_eq!(s.handle(b"c", None, b"n", stolen, at), unauthorized);
+    assert_eq!(call(&mut s, b"b", Body::FetchRotation, at), Response::RotationEnvelope(env(b"b")));
+    assert_eq!(call(&mut s, b"b", Body::FetchRotation, at), Response::Failure(Refusal::NotFound), "effacée");
+    // Seule requête acceptée pour l'ancienne identité.
+    assert_eq!(call(&mut s, b"d", Body::ListPending, at), unauthorized);
+    assert_eq!(call(&mut s, b"d", Body::FetchRotation, at + ENVELOPE_TTL_S), Response::Failure(Refusal::NotFound), "30 jours");
+    assert!(s.rotations.values().all(|r| r.envelopes.is_empty()));
 }
 
 /// Maintenance déclarée par un partenaire : tolérée 24 h au plus, une fois
@@ -675,7 +713,7 @@ fn twofa_guards_identity_rotation_and_deferred_operations_can_be_cancelled() {
         s.handle(b"c", None, b"n", user_req(&NODE, body, b"c", b"n"), NOW)
     };
     // Sans 2FA : différé, prévenu, annulable.
-    let r = call(&mut s, Body::RotateUser { new_user_id: vec![0x61; 32], new_salt: vec![1; 16], code: String::new(), assertion: None });
+    let r = call(&mut s, Body::RotateUser { new_user_id: vec![0x61; 32], new_salt: vec![1; 16], code: String::new(), assertion: None, envelopes: Vec::new() });
     let Response::Deferred { id, due_at } = r else { panic!("{r:?}") };
     assert_eq!(due_at, NOW + DEFER_S);
     assert_eq!(s.channel.outbox.sent.len(), 1, "appareils prévenus");
@@ -691,7 +729,7 @@ fn twofa_guards_identity_rotation_and_deferred_operations_can_be_cancelled() {
     assert_eq!(call(&mut s, set("000000".into())), Response::Failure(Refusal::Unauthorized));
     assert_eq!(call(&mut s, set(code(NOW))), Response::Ack { freed: 0 });
     // Avec 2FA : sans code, refus (le pirate ne peut ni différer ni changer).
-    let rot = |c: &str| Body::RotateUser { new_user_id: vec![0x62; 32], new_salt: vec![2; 16], code: c.into(), assertion: None };
+    let rot = |c: &str| Body::RotateUser { new_user_id: vec![0x62; 32], new_salt: vec![2; 16], code: c.into(), assertion: None, envelopes: Vec::new() };
     assert_eq!(call(&mut s, rot("")), Response::Failure(Refusal::Unauthorized));
     assert_eq!(call(&mut s, Body::PurgeRoots { before: 0, code: String::new(), assertion: None }), Response::Failure(Refusal::Unauthorized));
     // Saisies qui ne sont pas un code à 6 chiffres : refusées, pas comptées.
@@ -764,7 +802,7 @@ fn a_lost_mfa_refuses_what_it_protected() {
     let call = |s: &mut NodeService, body: Body| s.handle(b"c", None, b"n", user_req(&NODE, body, b"c", b"n"), NOW);
     s.twofa_unknown.insert(s.users.keys().next().copied().unwrap());
     let refused = Response::Failure(Refusal::Unauthorized);
-    let rot = Body::RotateUser { new_user_id: vec![0x61; 32], new_salt: vec![1; 16], code: String::new(), assertion: None };
+    let rot = Body::RotateUser { new_user_id: vec![0x61; 32], new_salt: vec![1; 16], code: String::new(), assertion: None, envelopes: Vec::new() };
     let set = Body::Set2fa { secret: vec![9; 20], code: "123456".into(), recovery: vec![], current: String::new(), assertion: None };
     for b in [rot, set, Body::PurgeRoots { before: 0, code: String::new(), assertion: None }] {
         assert_eq!(call(&mut s, b), refused);
@@ -981,7 +1019,7 @@ mod security_keys {
         // Changement d'identité : la clé suit le compte.
         let (new, salt) = (pk(&[0x66; 32]), vec![1u8; 16]);
         let a = sign(&mut s, &mut k, Op::Rotate, &[&new[..], &salt[..]].concat());
-        let r = Body::RotateUser { new_user_id: new.to_vec(), new_salt: salt, code: String::new(), assertion: Some(a) };
+        let r = Body::RotateUser { new_user_id: new.to_vec(), new_salt: salt, code: String::new(), assertion: Some(a), envelopes: Vec::new() };
         assert_eq!(call(&mut s, r), ACK);
         assert_eq!(s.twofa[&new].keys.len(), 1);
     }

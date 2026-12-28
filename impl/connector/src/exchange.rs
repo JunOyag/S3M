@@ -559,6 +559,7 @@ impl NodeSession {
         new_user: &[u8; 32],
         new_salt: &[u8],
         f: &Factor,
+        envelopes: Vec<s3m_protocol::rotation::RotationEnvelope>,
     ) -> Result<Option<(u64, u64)>, ExchangeError> {
         match self
             .call(Body::RotateUser {
@@ -566,12 +567,26 @@ impl NodeSession {
                 new_salt: new_salt.to_vec(),
                 code: f.code.clone(),
                 assertion: f.assertion.clone(),
+                envelopes,
             })
             .await?
         {
             Response::Ack { .. } => Ok(None),
             Response::Deferred { id, due_at } => Ok(Some((id, due_at))),
             _ => Err(ExchangeError::Unexpected),
+        }
+    }
+
+    /// Identité remplacée depuis un autre appareil ? `Ok(Some)` : enveloppe
+    /// de cet appareil ; `Ok(None)` : remplacée, sans enveloppe pour lui ;
+    /// `Refused(Unauthorized)` : pas remplacée
+    /// (`securite.incidents-compromissions#autres-appareils`).
+    pub async fn fetch_rotation(&self) -> Result<Option<s3m_protocol::rotation::RotationEnvelope>, ExchangeError> {
+        match self.call(Body::FetchRotation).await {
+            Ok(Response::RotationEnvelope(e)) => Ok(Some(e)),
+            Err(ExchangeError::Refused(Refusal::NotFound)) => Ok(None),
+            Err(e) => Err(e),
+            Ok(_) => Err(ExchangeError::Unexpected),
         }
     }
 

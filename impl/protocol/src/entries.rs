@@ -80,6 +80,9 @@ pub struct NodeEntryParams<'a> {
     pub name: Option<&'a str>,
     /// Configuration du Nœud, déjà chiffrée ([`crate::node_config::seal`]).
     pub config_ciphertext: Option<&'a [u8]>,
+    /// `SignedMigrationPointer` sérialisé : Nœud de remplacement
+    /// (`securite.incidents-compromissions`).
+    pub migration_pointer: Option<&'a [u8]>,
 }
 
 /// Enveloppe signée de l'entrée Node.
@@ -112,6 +115,16 @@ pub fn node_entry_envelope(
         .filter(|n| !n.is_empty())
         .map(|n| b.create_string(&n));
     let config = p.config_ciphertext.map(|c| b.create_vector(c));
+    let pointer = match p.migration_pointer {
+        Some(x) => {
+            let bad = DhtError::Format("SignedMigrationPointer");
+            let t = flatbuffers::root::<fb::SignedMigrationPointer>(x).map_err(|_| bad)?;
+            let payload = t.payload().map(|v| b.create_vector(v.bytes()));
+            let signature = t.signature().map(|v| b.create_vector(v.bytes()));
+            Some(fb::SignedMigrationPointer::create(&mut b, &fb::SignedMigrationPointerArgs { payload, signature }))
+        }
+        None => None,
+    };
     let e = fb::NodeEntry::create(
         &mut b,
         &fb::NodeEntryArgs {
@@ -120,7 +133,7 @@ pub fn node_entry_envelope(
             timestamp: p.timestamp,
             vdf_proof: Some(proof),
             pub_node_recovery: Some(rec),
-            migration_pointer: None,
+            migration_pointer: pointer,
             snapshot_ciphertext: ct,
             addrs: Some(addrs),
             pub_node_announce: announce,

@@ -97,3 +97,48 @@ async fn node_entry_is_published_cached_proof_reused_and_republished_on_schedule
     publish_if_due(&dht, &seed, &pub_node, &[7; 32], addr(), &proof, None, &state, 1_004).await;
     assert_eq!(state.lock().unwrap().published_at, Some(1_003), "inchangée : rien à publier");
 }
+
+/// Nœud de remplacement (`securite.incidents-compromissions
+/// #annonce-remplacement`) : pointeur signé par la clé de secours, publié
+/// dans l'entrée de l'ancien Nœud ; `seq` croissant, retrait possible.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_replacement_node_is_published_replaced_and_withdrawn() {
+    use s3m_node::exchange::successor_from_node_entry;
+    use s3m_node::incidents::{node_identity as identity, Replacement};
+    let me = identity(&[3; 64], 0).unwrap();
+    let (pub_node, recovery) = (pk(&me.node_seed), pk(&me.recovery_seed));
+    let want = node_identity(&pub_node).unwrap();
+    let dht = DhtNode::start(DhtConfig {
+        node_seed: me.node_seed,
+        listen: "/ip4/127.0.0.1/tcp/0".parse().unwrap(),
+        bootstrap: vec![],
+        vdf: Arc::new(move |id, _| Ok(*id == want)),
+        clock: Arc::new(|| 1_000),
+    })
+    .await
+    .unwrap();
+    let dir = std::env::temp_dir().join(format!("p2p-replacement-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let proof = VdfProof { y: vec![1; 100], pi: vec![2; 100] };
+    let state = Mutex::new(NodeEntryState::default());
+    let (b, c) = ([8u8; 32], [9u8; 32]);
+    for (i, (to, seq)) in [(None, 0), (Some(b), 1), (Some(c), 2), (None, 3), (Some(b), 4)].into_iter().enumerate() {
+        let now = 1_000 + i as u64;
+        if i > 0 {
+            assert_eq!(Replacement::announce(&dir, &me.recovery_seed, &pub_node, to.as_ref(), now).unwrap().seq, seq);
+        }
+        state.lock().unwrap().replacement = Replacement::load(&dir).bytes();
+        publish_if_due(&dht, &me.node_seed, &pub_node, &recovery, ("203.0.113.9".into(), 4002), &proof, None, &state, now).await;
+        assert_eq!(state.lock().unwrap().published_at, Some(now), "republiée sans attendre l'échéance");
+        let env = dht.get(pub_node.to_vec()).await.unwrap().unwrap();
+        assert_eq!(successor_from_node_entry(&env, &pub_node), to);
+    }
+    // Signé par une autre clé (celle du Nœud, compromise) : ignoré.
+    Replacement::announce(&dir, &me.node_seed, &pub_node, Some(&c), 1_010).unwrap();
+    state.lock().unwrap().replacement = Replacement::load(&dir).bytes();
+    publish_if_due(&dht, &me.node_seed, &pub_node, &recovery, ("203.0.113.9".into(), 4002), &proof, None, &state, 1_010).await;
+    let env = dht.get(pub_node.to_vec()).await.unwrap().unwrap();
+    assert_eq!(successor_from_node_entry(&env, &pub_node), None);
+    let _ = std::fs::remove_dir_all(&dir);
+}

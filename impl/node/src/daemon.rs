@@ -485,6 +485,9 @@ pub struct SavedState {
     /// Identités révoquées après rotation.
     #[serde(default)]
     pub revoked_users: Vec<String>,
+    /// Rotations d'identité, par ancienne identité (hex).
+    #[serde(default)]
+    pub rotations: std::collections::BTreeMap<String, crate::rotation::Rotated>,
     /// Gel des suppressions après un saut d'horloge.
     #[serde(default)]
     pub clock_freeze: Option<crate::clock_guard::Freeze>,
@@ -571,6 +574,7 @@ impl SavedState {
             mfa_in_secrets: false,
             saved_at: system_clock()(),
             revoked_users: sorted(s.revoked_users.iter().map(|i| hx(i))),
+            rotations: s.rotations.iter().map(|(u, r)| (hx(u), r.clone())).collect(),
             clock_freeze: s.clock_freeze.clone(),
             last_silent_purge: s.last_silent_purge,
             last_store_check: s.last_store_check,
@@ -746,6 +750,9 @@ impl SavedState {
         }
         for u in &self.revoked_users {
             s.revoked_users.insert(unhex32(u)?);
+        }
+        for (u, r) in &self.rotations {
+            s.rotations.insert(unhex32(u)?, r.clone());
         }
         s.clock_freeze = self.clock_freeze.clone();
         s.last_silent_purge = self.last_silent_purge;
@@ -1123,7 +1130,7 @@ pub fn status(sh: &Shared, now: u64) -> Value {
     v["pages"] = json!([
         { "id": "accueil", "titre": "Accueil", "résumé": true, "carte": true,
           "sections": ["opérations critiques en attente", "horloge", "alertes matérielles", "maintenance", "restauration", "alertes d'intégrité signalées", "santé du nœud", "équilibre du stockage", "identité"], "actions": ["restart_node"] },
-        { "id": "securite", "titre": "Sécurité", "sections": ["opérations critiques en attente", "2FA du nœud", "clés de sécurité du nœud", "phrase secrète du Nœud"], "actions": [] },
+        { "id": "securite", "titre": "Sécurité", "sections": ["opérations critiques en attente", "2FA du nœud", "clés de sécurité du nœud", "phrase secrète du Nœud", "remplacement de ce nœud"], "actions": [] },
         { "id": "utilisateurs", "titre": "Utilisateurs", "groupe": "Utilisateurs",
           "sections": ["utilisateurs rattachés", "rattachement automatique", "historique des versions"], "actions": [] },
         { "id": "messages", "titre": "Messages", "groupe": "Utilisateurs",
@@ -1152,6 +1159,7 @@ pub fn status(sh: &Shared, now: u64) -> Value {
         { "id": "diagnostic", "titre": "Diagnostic", "groupe": "Système", "expert": true, "autres": true,
           "sections": ["processus", "configuration", "migration"], "actions": [] }
     ]);
+    v["remplacement de ce nœud"] = replacement_status(sh);
     node2fa_status(sh, &mut v);
     // En-tête : la page est celle du Nœud lui-même.
     v["moteur"] = json!("noeud");
@@ -2967,6 +2975,49 @@ fn twofa_gate(sh: &Shared, caller: Caller, name: &str, v: &Value) -> Option<Resu
         "Sans code 2FA : « {label} » sera exécutée dans 72 h, sauf annulation (« Opérations critiques en attente »)") })))
 }
 
+/// Annonce, ou retrait de l'annonce, d'un Nœud de remplacement
+/// (`securite.incidents-compromissions#annonce-remplacement`).
+fn replacement_action(sh: &Shared, name: &str, v: &Value) -> Result<Value, String> {
+    use crate::incidents::Replacement;
+    let me = sh.service.lock().unwrap().node_id();
+    let words = sh.phrase.split_whitespace().collect::<Vec<_>>().join(" ");
+    let seed = mnemonic_to_seed(&words, "").map_err(|e| e.to_string())?;
+    let recovery = crate::incidents::node_identity(&seed, sh.config.identity_index).map_err(|e| e.to_string())?.recovery_seed;
+    let new = match name {
+        "withdraw_replacement" => None,
+        _ => {
+            let n = unhex32(field(v, "nœud de remplacement")?.trim()).map_err(|_| "identifiant du nouveau Nœud : 64 caractères hexadécimaux attendus")?;
+            if n == me {
+                return Err("c'est l'identifiant de ce Nœud : indiquez celui du nouveau".into());
+            }
+            Some(n)
+        }
+    };
+    Replacement::announce(&sh.config.data_dir, &recovery, &me, new.as_ref(), unix_now()).map_err(|e| e.to_string())?;
+    // Republication sans attendre l'échéance.
+    sh.schedule.set_due(Job::NodeEntry, Some(unix_now()));
+    Ok(json!({ "ok": true, "message": if new.is_some() {
+        "Remplacement annoncé : l'annuaire sera mis à jour dans la minute. Laissez ce Nœud allumé jusqu'à ce que vos utilisateurs aient migré."
+    } else {
+        "Annonce de remplacement retirée : l'annuaire sera mis à jour dans la minute"
+    } }))
+}
+
+fn replacement_status(sh: &Shared) -> Value {
+    let r = crate::incidents::Replacement::load(&sh.config.data_dir);
+    let mut content = json!({ "_note": "Si ce Nœud est remplacé (clé compromise, machine changée), annoncez ici son successeur. Chaque utilisateur verra l'empreinte du nouveau Nœud et décidera lui-même de le rejoindre : communiquez-la-lui aussi par un autre moyen. Si la phrase secrète de ce Nœud a pu être volée, envoyez plutôt une alerte (page Messages)." });
+    let mut forms = vec![json!({ "nom": "announce_replacement", "libellé": "Annoncer le remplacement", "style": "secondary",
+        "champs": ["nœud de remplacement"], "valeurs": { "nœud de remplacement": r.to },
+        "aide": { "nœud de remplacement": "Identifiant du nouveau Nœud (64 caractères), déjà démarré et publié dans l'annuaire : page Identité de son tableau de bord" },
+        "confirmer": "Annoncer ce Nœud comme remplaçant à tous vos utilisateurs ?" })];
+    if let Some(to) = unhex32(&r.to).ok().filter(|_| !r.pointer.is_empty()) {
+        content["nœud de remplacement annoncé"] = json!(s3m_protocol::pseudo::fingerprint(&to));
+        content["annoncé le"] = json!(format!("le {}", r.announced_at));
+        forms.push(json!({ "nom": "withdraw_replacement", "libellé": "Retirer l'annonce", "style": "secondary", "champs": [] }));
+    }
+    json!({ "_contenu": content, "_formulaires": forms })
+}
+
 /// Actions critiques échues : exécutées (un brouillon de volumes modifié
 /// depuis la demande abandonne l'opération).
 pub fn run_due_node_ops(sh: &Shared, now: u64) -> schedule::Tally {
@@ -3174,6 +3225,9 @@ fn act_from(sh: &Shared, caller: Caller, name: &str, v: Value) -> Result<Value, 
 }
 
 fn act_inner(sh: &Shared, name: &str, v: Value) -> Result<Value, String> {
+    if matches!(name, "announce_replacement" | "withdraw_replacement") {
+        return replacement_action(sh, name, &v);
+    }
     if name == "disable_node_2fa" {
         sh.node2fa.lock().unwrap().remove_totp();
         twofa_save(sh)?;
@@ -4735,6 +4789,7 @@ pub async fn start_with(
                         e.announce = announce;
                         e.name = name;
                         e.config = config;
+                        e.replacement = crate::incidents::Replacement::load(&sh.config.data_dir).bytes();
                     }
                     publish_entry(
                         &dht,

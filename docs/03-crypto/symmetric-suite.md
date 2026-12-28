@@ -152,6 +152,7 @@ L'unicité fait l'objet d'un test unitaire du noyau (`impl/core`,
 | `"share-content"` | `K_share_content` | secret du partage `S` | — | — | [`protocols.partage`](../04-protocols/partage.md#cles) |
 | `"share-signing"` | graine de `sig_priv_share` | `priv_user` | — | `share_id` | [`protocols.partage`](../04-protocols/partage.md#cles) |
 | `"share-invite"` | clé de l'invitation d'un Utilisateur S3m | secret partagé X25519 (éphémère × destinataire) | — | clé publique éphémère | [`protocols.partage`](../04-protocols/partage.md#destinataire) |
+| `"rotation-envelope"` | clé de l'enveloppe de rotation remise à un autre appareil | secret partagé X25519 (éphémère × appareil) | — | clé publique éphémère | [`securite.incidents-compromissions`](../05-securite/incidents-compromissions.md#autres-appareils) |
 | `"master-key-wrap"` | `K_wrap` | `master_key[version_courante]` | — | `u16(version_wrappée)`, `u16(version_courante)` | cette page |
 | `"node-snapshot"` | `K_node_snapshot` (blocs du snapshot du NodeManifest) | `priv_node` | sel du snapshot (16 o) | `u32(index_du_bloc)` | [`deploiement.disaster-recovery`](../07-deploiement/disaster-recovery.md#snapshot) |
 | `"node-config"` | `K_node_config` (secrets locaux et configuration publiée du Nœud) | `priv_node` | — | — | [`deploiement.configuration-noeud`](../07-deploiement/configuration-noeud.md#cle) |

@@ -574,8 +574,16 @@ fn unhex(s: &str, len: usize) -> Result<Vec<u8>, DaemonError> {
     Ok(v)
 }
 
+/// Graine Ed25519 de l'identité réseau de l'appareil auprès de `pub_node`.
+pub(crate) fn network_seed(device: &[u8; 32], pub_node: &[u8; 32]) -> [u8; 32] {
+    let mut seed = s3m_protocol::network::tag_bytes(b"s3m/appareil-libp2p");
+    seed.extend_from_slice(device);
+    seed.extend_from_slice(pub_node);
+    s3m_core::symmetric_suite::hash_sha256(&seed)
+}
+
 /// Clé anonyme de l'appareil (`grant_priv`), créée au premier démarrage.
-fn device_key(dir: &Path) -> Result<[u8; 32], DaemonError> {
+pub(crate) fn device_key(dir: &Path) -> Result<[u8; 32], DaemonError> {
     let p = dir.join("device.key");
     match std::fs::read(&p) {
         Ok(b) => b
@@ -1391,6 +1399,11 @@ fn simple_pages(sh: &Shared, v: &mut Value, new_phrase: bool, setup: bool) {
     }
     if v.get("remplacement de mon nœud annoncé").is_some() {
         accueil.insert(0, "remplacement de mon nœud annoncé");
+    }
+    for s in crate::rotation::SECTIONS {
+        if v.get(s).is_some() {
+            accueil.insert(0, s);
+        }
     }
     if v.get("opérations de sécurité en attente").is_some() {
         accueil.insert(0, "opérations de sécurité en attente");
@@ -3681,6 +3694,7 @@ pub fn rotate_identity(sh: &Arc<Shared>, v: &Value) -> Result<Value, String> {
     let factor = Factor::of(v)?;
     let crate::mfa::Rotation { words: new_words, salt, .. } = sh.mfa.rotation(&factor)?;
     let (_, new_pub) = user_keys(&new_words, 0).map_err(|e| e.to_string())?;
+    let envelopes = crate::rotation::envelopes(sh, v, &new_words, &new_pub, &salt)?;
     let (cur_keys, cur_version) = match &sh.drive {
         Some(d) => {
             let d = d.lock().unwrap();
@@ -3737,7 +3751,7 @@ pub fn rotate_identity(sh: &Arc<Shared>, v: &Value) -> Result<Value, String> {
         forget_pending(&sh.config.data_dir);
         return Err(e);
     }
-    match rt.block_on(sh.session.rotate_user(&new_pub, &salt, &factor)) {
+    match rt.block_on(sh.session.rotate_user(&new_pub, &salt, &factor, envelopes)) {
         Err(e) => {
             restore_keys(sh);
             // Refus : rien n'a changé. Coupure : `rotation_tick` tranchera.
@@ -3759,7 +3773,8 @@ pub fn rotate_identity(sh: &Arc<Shared>, v: &Value) -> Result<Value, String> {
         }
         Ok(None) => {}
     }
-    apply_rotation(sh, &new_words, &salt, Some(&kc))?;
+    apply_rotation(sh, &new_words, &salt, Some(&kc), None)?;
+    let _ = std::fs::write(sh.config.data_dir.join(NEW_PHRASE_FILE), hex::encode(new_pub));
     // Redémarrage différé : la réponse (et la phrase) parvient d'abord à
     // la page.
     let later = sh.clone();
@@ -3886,6 +3901,7 @@ fn security_status(sh: &Shared, v: &mut Value) {
     let (totp, has_keys) = sec.as_ref().map(|s| (s.totp, !s.keys.is_empty())).unwrap_or_default();
     v["mes clés de sécurité"] = crate::mfa::status(sh);
     migration_status(sh, v);
+    crate::rotation::status(sh, v);
     v["mes appareils"] = devices_status(sh);
     if sec.is_some() && !enabled && setup.is_none() {
         // Après les bandeaux plus urgents (modification massive, audit).
@@ -4161,8 +4177,10 @@ pub fn local_date(t: u64) -> String {
 
 /// Écriture locale de la nouvelle identité (le Nœud a transféré le compte) ;
 /// `kc` : trousseau déjà écrit dans l'espace, sinon calculé ici et écrit
-/// dans l'espace au redémarrage (`ensure_tree_keychain`).
-fn apply_rotation(sh: &Shared, new_words: &str, salt: &[u8; 16], kc: Option<&crate::keychain::Keychain>) -> Result<(), String> {
+/// dans l'espace au redémarrage (`ensure_tree_keychain`). `version` : clé
+/// maîtresse courante de la nouvelle identité, si le Nœud l'a donnée (un
+/// appareil peut avoir manqué plusieurs rotations).
+pub(crate) fn apply_rotation(sh: &Shared, new_words: &str, salt: &[u8; 16], kc: Option<&crate::keychain::Keychain>, version: Option<u16>) -> Result<(), String> {
     let path = sh.config.source.clone().ok_or("fichier de configuration inconnu")?;
     let kc = match kc {
         Some(k) => k.clone(),
@@ -4177,8 +4195,9 @@ fn apply_rotation(sh: &Shared, new_words: &str, salt: &[u8; 16], kc: Option<&cra
                     ([(KEY_VERSION, m)].into(), KEY_VERSION)
                 }
             };
-            let new_master = master_key(new_words, cur_version + 1).map_err(|e| e.to_string())?;
-            crate::keychain::Keychain::wrap(&cur_keys, &new_master, cur_version + 1)?
+            let next = version.unwrap_or(0).max(cur_version + 1);
+            let new_master = master_key(new_words, next).map_err(|e| e.to_string())?;
+            crate::keychain::Keychain::wrap(&cur_keys, &new_master, next)?
         }
     };
     let seed = &sh.config.seed_file;
@@ -4201,10 +4220,6 @@ fn apply_rotation(sh: &Shared, new_words: &str, salt: &[u8; 16], kc: Option<&cra
         let _ = std::fs::write(dir.join("attach.salt"), hex::encode(salt));
     }
     kc.save(&sh.config.data_dir).map_err(|e| e.to_string())?;
-    // Phrase réaffichée après le redémarrage tant qu'elle n'est pas
-    // confirmée notée.
-    let (_, new_user) = user_keys(new_words, 0).map_err(|e| e.to_string())?;
-    let _ = std::fs::write(sh.config.data_dir.join(NEW_PHRASE_FILE), hex::encode(new_user));
     forget_pending(&sh.config.data_dir);
     Ok(())
 }
@@ -4234,7 +4249,10 @@ pub async fn rotation_tick(sh: &Shared) {
                     false => pending.words.clone(),
                     true => s3m_protocol::vault::read(&sh.config.data_dir.join(PENDING_PHRASE_FILE)).map_err(|e| e.to_string())?,
                 };
-                apply_rotation(sh, &words, &salt, None)
+                apply_rotation(sh, &words, &salt, None, None)?;
+                let (_, new_user) = user_keys(&words, 0).map_err(|e| e.to_string())?;
+                let _ = std::fs::write(sh.config.data_dir.join(NEW_PHRASE_FILE), hex::encode(new_user));
+                Ok::<(), String>(())
             });
             match r {
                 Ok(()) => {
@@ -4248,9 +4266,30 @@ pub async fn rotation_tick(sh: &Shared) {
     }
 }
 
+/// Réécrit le trousseau absent de l'espace, seulement si l'espace local est
+/// celui du Nœud et que rien n'attend : écrit plus tôt, il ferait une copie
+/// de conflit avec celui d'un autre appareil.
+pub async fn keep_tree_keychain(sh: &Arc<Shared>) {
+    let Some(d) = &sh.drive else { return };
+    if !sh.config.data_dir.join(crate::keychain::FILE).exists() {
+        return;
+    }
+    let ours = with_drive(d, |g| {
+        let missing = g.pending() == 0 && matches!(g.stat(crate::keychain::TREE_PATH), Ok(None));
+        missing.then(|| g.root_hash())
+    });
+    let Some(ours) = ours.await else { return };
+    let read = sh.session.commit_root(&[0u8; 32], &[0u8; 32]);
+    if !matches!(tokio::time::timeout(Duration::from_secs(10), read).await, Ok(Ok((_, cur))) if cur == ours) {
+        return;
+    }
+    let s = sh.clone();
+    let _ = tokio::task::spawn_blocking(move || ensure_tree_keychain(&s)).await;
+}
+
 /// Trousseau absent de l'espace alors que l'appareil le détient : réécrit
 /// (rotation différée, ou fichier supprimé).
-pub fn ensure_tree_keychain(sh: &Shared) {
+fn ensure_tree_keychain(sh: &Shared) {
     let Some(d) = &sh.drive else { return };
     let Some(kc) = crate::keychain::Keychain::load(&sh.config.data_dir) else { return };
     let mut d = d.lock().unwrap();
@@ -5034,6 +5073,14 @@ pub async fn watch_once(sh: &Shared) {
         let a = sh.attach.lock().unwrap();
         !a.in_progress && now >= a.last_attempt + 600
     };
+    // Identité remplacée depuis un autre appareil : nouvelle identité reçue,
+    // ou phrase à saisir ; jamais une nouvelle demande de rattachement.
+    if refused && crate::rotation::replaced_tick(sh).await {
+        let mut h = sh.health.lock().unwrap();
+        h.reachable = Some(false);
+        h.refused = true;
+        return;
+    }
     if refused && sh.config.auto_attach && retry {
         {
             let mut a = sh.attach.lock().unwrap();
@@ -5363,10 +5410,7 @@ pub async fn start(
     // ses appareils (alerte de nouvel appareil) sans pouvoir les relier à
     // ceux vus par un autre Nœud.
     let device = device_key(&config.data_dir)?;
-    let mut seed = s3m_protocol::network::tag_bytes(b"s3m/appareil-libp2p");
-    seed.extend_from_slice(&device);
-    seed.extend_from_slice(&pub_node);
-    let keypair = libp2p::identity::Keypair::ed25519_from_bytes(s3m_core::symmetric_suite::hash_sha256(&seed))
+    let keypair = libp2p::identity::Keypair::ed25519_from_bytes(network_seed(&device, &pub_node))
         .map_err(|e| DaemonError::Config(e.to_string()))?;
     let client = BlockClient::start_with(keypair)?;
     let session = NodeSession::new(client, addr, &priv_user, &pub_user, &pub_node, &salt)?;
@@ -5568,6 +5612,7 @@ pub async fn start(
                 "purge_versions" => purge_versions(&sh, &v),
                 "set_log_retention" => set_log_retention(&sh, &v),
                 "rotate_identity" => rotate_identity(&sh, &v),
+                n if crate::rotation::ACTIONS.contains(&n) => crate::rotation::action(&sh, name, &v),
                 "rename_device" | "forget_device" => device_action(&sh, name, &v),
                 s3m_protocol::phrase_proof::OPEN_ACTION | "prepare_2fa" | "cancel_2fa_setup" | "confirm_2fa" | "remove_2fa" | "cancel_pending" | "forget_2fa" | "ignore_migration" => {
                     security_action(&sh, name, &v)
@@ -5643,7 +5688,6 @@ pub async fn start(
     if shared.drive.is_some() {
         adopt_known_root(&shared).await;
         ensure_keys(&shared);
-        ensure_tree_keychain(&shared);
         mount_drive(&shared);
         spawn_tracked(&shared, watch_mass_change(shared.clone()));
         // Écriture différée : synchronisation quand un fichier modifié
@@ -5729,6 +5773,7 @@ pub async fn start(
                 }
                 if reachable && !sh.paused.load(std::sync::atomic::Ordering::Relaxed) {
                     follow_remote_root(&sh).await;
+                    keep_tree_keychain(&sh).await;
                 } else if reachable && sh.held_freeze.load(std::sync::atomic::Ordering::Relaxed) {
                     watch_held_freeze(&sh).await;
                 }

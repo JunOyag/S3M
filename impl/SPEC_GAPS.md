@@ -11,7 +11,7 @@ Liste tenue à jour à chaque arbitrage ; le détail est dans l'entrée citée.
 
 Arbitrés le 2026-12-16, travail à faire (tâches de code distinctes) :
 **Modules testés mais jamais appelés par les binaires** (à implémenter et
-tester) ; **`network.reseaux` — Protocoles libp2p standard sur QUIC** (règle
+tester ; fait le 2026-12-28 pour `securite.incidents-compromissions`) ; **`network.reseaux` — Protocoles libp2p standard sur QUIC** (règle
 actuelle gardée, test à écrire).
 
 Arbitré et fait le 2026-12-22 : **`protocols.echange-blocs` — Purge des
@@ -1019,6 +1019,44 @@ enveloppe : message explicite et reprise des modifications après saisie.
 `docs/05-securite/incidents-compromissions.md#autres-appareils` ; schémas
 `RotationEnvelope`, `FetchRotation`.
 
+## securite.incidents-compromissions — Enveloppe de rotation non authentifiée
+
+**Constat** (2026-12-28, avant l'écriture du code) : `RotationEnvelope`
+n'était que chiffrée pour la clé publique de l'appareil, que le Nœud
+connaît (`PeerId`). Un Nœud malveillant pouvait donc refuser l'ancienne
+identité, remettre une enveloppe de sa fabrication, faire adopter une
+phrase qu'il connaît et lire les fichiers écrits ensuite.
+
+**Question** : comment l'appareil sait-il que l'enveloppe vient de son
+propriétaire ?
+
+**Impact si non résolu** : le Nœud principal pourrait lire les données de
+ses Utilisateurs (invariant NOD-14).
+
+**Résolution** (orchestrateur, 2026-12-28) : signature Ed25519 de l'ancienne
+identité dans le contenu chiffré, vérifiée avant toute application ; aucune
+structure du schéma ne change. Reste assumé : la personne qui détient
+l'ancienne phrase peut signer (limite déjà admise par la page, atténuée par
+le 2FA et le délai de 72 h). Précision de lecture : « signalé par une
+alerte » se lit à la lettre, tout appareil annoncé par un message
+« nouvel appareil » est décoché d'office, même s'il porte un nom.
+
+## securite.incidents-compromissions — Aucun geste pour annoncer un Nœud de remplacement
+
+**Constat** (2026-12-28) : la page dit que l'opérateur « signe et publie »
+le pointeur de migration, sans dire où ni comment ; aucun binaire ne
+l'émettait (entrée « Modules testés mais jamais appelés par les binaires »).
+
+**Question** : quel geste, avec quelle protection, et que devient l'ancien
+Nœud ?
+
+**Impact si non résolu** : mécanisme de remplacement inutilisable.
+
+**Résolution** (orchestrateur, 2026-12-28, en application de l'arbitrage de
+l'utilisateur du 2026-12-16 « à implémenter et tester ») : action critique du
+tableau de bord, retrait possible, ancien Nœud laissé en service.
+`docs/05-securite/incidents-compromissions.md#annonce-remplacement`.
+
 ## protocols.partage — Partages faits avant une rotation d'identité
 
 **Constat** (2026-12-09, lecture du code) : `share_reader` exige que
@@ -1139,6 +1177,13 @@ binaires et testés sur ce chemin (invariants de dispersion dans
 `dispersal_engine.rs`, réparation et scrubbing, restauration, émission du
 pointeur de migration signé), une tâche de code par id. Statuts inchangés
 (`in_progress`) jusque-là.
+
+**Fait** (2026-12-28) pour `securite.incidents-compromissions` : le Nœud
+émet le pointeur (`incidents.rs`, publié par `publish.rs`) ;
+`connector/src/incidents.rs`, doublon de `daemon::rotate_identity`, est
+supprimé. La page demandait encore « index suivant si seule une clé dérivée a
+fuité », contre `#rotation-user` : une nouvelle phrase est toujours créée, ce
+qui couvre les deux cas. Restent les trois autres ids.
 
 ## Banc de bout en bout — Campagne du 2026-12-09 verte avec des correctifs non intégrés
 

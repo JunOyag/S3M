@@ -60,7 +60,9 @@ fn every_request_and_response_roundtrips() {
             new_user_id: vec![5; 32],
             new_salt: vec![6; 16],
             code: String::new(), assertion: None,
+            envelopes: vec![s3m_protocol::rotation::RotationEnvelope { device_peer_id: vec![1; 38], ephemeral_pub: vec![2; 32], ciphertext: vec![3; 60] }],
         },
+        Body::FetchRotation,
         Body::RenewGrant {
             grant_pub: vec![6; 32],
         },

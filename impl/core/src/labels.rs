@@ -50,6 +50,8 @@ pub const SHARE_CONTENT: &str = "share-content";
 pub const SHARE_SIGNING: &str = "share-signing";
 /// Clé d'une invitation de partage — protocols.partage.
 pub const SHARE_INVITE: &str = "share-invite";
+/// Clé d'une enveloppe de rotation — securite.incidents-compromissions.
+pub const ROTATION_ENVELOPE: &str = "rotation-envelope";
 /// `K_wrap` — crypto.symmetric-suite.
 pub const MASTER_KEY_WRAP: &str = "master-key-wrap";
 /// Preuve d'authentification Connecteur → Nœud — protocols.echange-blocs.
@@ -61,13 +63,14 @@ pub const ADMIN_TOTP: &str = "admin-totp";
 /// `K_node_config` — deploiement.configuration-noeud.
 pub const NODE_CONFIG: &str = "node-config";
 
-/// Les 22 étiquettes KDF du registre — source du test d'unicité.
-pub const ALL_KDF_LABELS: [&str; 22] = [
+/// Les 23 étiquettes KDF du registre — source du test d'unicité.
+pub const ALL_KDF_LABELS: [&str; 23] = [
     ELEMENT,
     CHILD_WRAP,
     SHARE_CONTENT,
     SHARE_SIGNING,
     SHARE_INVITE,
+    ROTATION_ENVELOPE,
     ATTACH,
     DISPERSAL_SIGNING,
     DISPERSAL_CONTENT,

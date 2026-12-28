@@ -49,6 +49,7 @@ pub mod network;
 pub mod node_config;
 pub mod phrase_proof;
 pub mod pseudo;
+pub mod rotation;
 pub mod share;
 pub mod snapshot;
 pub mod usage;

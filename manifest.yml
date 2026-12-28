@@ -1437,7 +1437,12 @@ pages:
       - history::a_past_version_is_browsed_restored_then_purged
       - exchange::rotation_moves_the_account_and_revokes_the_old_identity
       - disk_faults::blocks_change_owner_on_identity_rotation
-      - incidents::user_rotation_keeps_old_blocks_readable_without_reencryption
+      - rotation::other_devices_follow_the_rotation_and_keep_their_pending_changes
+      - rotation::only_the_device_opens_its_envelope
+      - rotation::an_envelope_forged_by_the_node_is_refused
+      - exchange::a_rotation_envelope_is_given_once_to_its_device_only
+      - publish::a_replacement_node_is_published_replaced_and_withdrawn
+      - daemon::the_operator_announces_then_withdraws_a_replacement_node
       - incidents::node_rotation_publishes_a_pointer_signed_by_the_old_recovery_key
       - dht::migration_pointer_rules
       - phrase_proof::four_right_words_prove_the_phrase_and_consume_the_question

@@ -1316,7 +1316,7 @@ entries:
       le 2026-11-20.
   securite.incidents-compromissions:
     kind: narrative
-    status: in_progress
+    status: done
     owner: claude-code
     tests:
       - rotation::a_compromised_phrase_is_replaced_without_losing_files
@@ -1337,7 +1337,12 @@ entries:
       - history::a_past_version_is_browsed_restored_then_purged
       - exchange::rotation_moves_the_account_and_revokes_the_old_identity
       - disk_faults::blocks_change_owner_on_identity_rotation
-      - incidents::user_rotation_keeps_old_blocks_readable_without_reencryption
+      - rotation::other_devices_follow_the_rotation_and_keep_their_pending_changes
+      - rotation::only_the_device_opens_its_envelope
+      - rotation::an_envelope_forged_by_the_node_is_refused
+      - exchange::a_rotation_envelope_is_given_once_to_its_device_only
+      - publish::a_replacement_node_is_published_replaced_and_withdrawn
+      - daemon::the_operator_announces_then_withdraws_a_replacement_node
       - incidents::node_rotation_publishes_a_pointer_signed_by_the_old_recovery_key
       - dht::migration_pointer_rules
       - phrase_proof::four_right_words_prove_the_phrase_and_consume_the_question
@@ -1351,19 +1356,19 @@ entries:
       - code_2fa::only_plausible_codes_are_tried
       - phrase_proof::draw_gives_four_distinct_positions_in_range
     notes: >-
-      Resynchronisation du 2026-12-16 : node::incidents (sign_migration_pointer) et connector::incidents (rotate_user_identity) ne sont appelés par aucun binaire ; la rotation d'identité passe par connector daemon::rotate_identity (rotation::*) (SPEC_GAPS « Modules testés mais jamais appelés par les binaires »).
-      connector : impl/connector/src/incidents.rs, rotation User (index
-      suivant ou nouvelle mnémonique, nouvelle master_key, re-wrap plat de la
-      chaîne, anciens blocs lisibles sans rechiffrement). node :
-      impl/node/src/incidents.rs, identité suivante et clé de secours miroir
-      de la même seed, migration_pointer signé par l'ancienne clé de secours
-      (vérification, séquence et suivi d'un seul saut déjà couverts par
-      network.dht-directory et network.bootstrap). Purge des absents à 6 mois
-      : protocols.volatilite-reparation. 2026-12-02 : preuve de la phrase
-      avant le 2FA (4 mots, grille, 5 échecs → 15 min ; partie commune
-      impl/protocol/src/phrase_proof.rs, Nœud et Connecteur), ancienne
-      phrase plus conservée après une rotation.
-      Rouvert le 2026-12-09 (SPEC_GAPS) : autres appareils mis à jour sans ressaisir la phrase (RotationEnvelope, FetchRotation), message sans enveloppe.
+      connector : rotation User par daemon::rotate_identity (nouvelle
+      phrase, re-wrap plat des anciennes clés dans keychain.rs, anciens blocs
+      lisibles sans rechiffrement) ; rotation.rs, autres appareils mis à jour
+      sans ressaisir la phrase (enveloppe signée par l'ancienne identité,
+      FetchRotation, modifications en attente gardées). node : incidents.rs,
+      annonce d'un Nœud de remplacement (action critique, pointeur signé par
+      la clé de secours, publié dans l'entrée du Nœud, retrait possible) ;
+      rotation.rs, enveloppes gardées 30 jours et remises une fois. Purge des
+      absents à 6 mois : protocols.volatilite-reparation. 2026-12-02 : preuve
+      de la phrase avant le 2FA (impl/protocol/src/phrase_proof.rs), ancienne
+      phrase plus conservée après une rotation. Terminé le 2026-12-28 ;
+      connector/src/incidents.rs, doublon jamais appelé, supprimé. Partages
+      après une rotation : protocols.partage.
   securite.integrite-autoreparation:
     kind: narrative
     status: in_progress

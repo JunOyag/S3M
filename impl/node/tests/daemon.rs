@@ -231,7 +231,7 @@ async fn node_starts_serves_a_guarded_dashboard_and_persists_its_state() {
     // Page « Sécurité », entre l'accueil et les utilisateurs.
     let ids: Vec<&str> = pages.iter().take(3).map(|p| p["id"].as_str().unwrap()).collect();
     assert_eq!(ids, ["accueil", "securite", "utilisateurs"]);
-    assert_eq!(pages[1]["sections"], serde_json::json!(["opérations critiques en attente", "2FA du nœud", "clés de sécurité du nœud", "phrase secrète du Nœud"]));
+    assert_eq!(pages[1]["sections"], serde_json::json!(["opérations critiques en attente", "2FA du nœud", "clés de sécurité du nœud", "phrase secrète du Nœud", "remplacement de ce nœud"]));
     let shown = pages.iter().filter(|p| p["sections"].as_array().unwrap().iter().any(|s| s == "2FA du nœud" || s == "clés de sécurité du nœud" || s == "phrase secrète du Nœud"));
     assert_eq!(shown.count(), 1, "sur cette page seulement");
     // Réglages de `node.json` compris (ce test n'a pas de fichier source).
@@ -478,6 +478,45 @@ async fn critical_actions_need_the_node_2fa_or_wait_72_hours() {
     act(&sh, "disable_node_2fa", serde_json::json!({})).unwrap();
     run_due_node_ops(&sh, now + 80 * 3600);
     assert_eq!(admin_secret(&sh), None);
+}
+
+/// Annonce d'un Nœud de remplacement (`securite.incidents-compromissions
+/// #annonce-remplacement`) : action critique, différée sans 2FA ; pointeur
+/// signé par la clé de secours de la phrase du Nœud ; retrait.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_operator_announces_then_withdraws_a_replacement_node() {
+    use s3m_node::incidents::Replacement;
+    use serde_json::json;
+    let dir = temp_dir("remplacement");
+    let (sh, _url) = start(config(&dir)).await.unwrap();
+    let now = clock();
+    let me = sh.service.lock().unwrap().node_id();
+    let new = [9u8; 32];
+    let shown = |k: &str| status(&sh, now)["remplacement de ce nœud"]["_contenu"].get(k).cloned();
+    let ask = |v| act(&sh, "announce_replacement", v).unwrap();
+    // Sans code : rien avant 72 h.
+    assert!(ask(json!({ "nœud de remplacement": hex::encode(new) }))["message"].as_str().unwrap().contains("72 h"));
+    assert_eq!(Replacement::load(&sh.config.data_dir), Replacement::default());
+    run_due_node_ops(&sh, now + 73 * 3600);
+    let r = Replacement::load(&sh.config.data_dir);
+    assert_eq!((r.seq, r.to.clone()), (1, hex::encode(new)));
+    let recovery = node_recovery_pub(&sh.phrase, sh.config.identity_index).unwrap();
+    let bytes = r.bytes().unwrap();
+    let p = flatbuffers::root::<s3m_protocol::fb::dht::SignedMigrationPointer>(&bytes).unwrap();
+    assert_eq!(s3m_protocol::dht::verify_migration_pointer(p, &recovery, &me, None).unwrap(), new);
+    assert_eq!(shown("nœud de remplacement annoncé").unwrap(), s3m_protocol::pseudo::fingerprint(&new));
+    s3m_protocol::i18n::assert_no_french(&status(&sh, now)["remplacement de ce nœud"]);
+    // Son propre identifiant, ou une saisie illisible : refusés.
+    for bad in [hex::encode(me), "abc".into()] {
+        ask(json!({ "nœud de remplacement": bad }));
+        run_due_node_ops(&sh, now + 73 * 3600);
+        assert_eq!(Replacement::load(&sh.config.data_dir), r);
+    }
+    act(&sh, "withdraw_replacement", json!({})).unwrap();
+    run_due_node_ops(&sh, now + 73 * 3600);
+    let w = Replacement::load(&sh.config.data_dir);
+    assert_eq!((w.seq, w.bytes()), (2, None));
+    assert!(shown("nœud de remplacement annoncé").is_none());
 }
 
 /// Mots demandés par la preuve de la phrase, ajoutés à `v`.

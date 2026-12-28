@@ -11,10 +11,11 @@ verified_by: []
 
 - **Absence/Échec PoS (timeout)** : purge après 6 mois hors-ligne — voir
   [`protocols.volatilite-reparation`](../04-protocols/volatilite-reparation.md).
-- **Compromission clé User** : nouvelle identité User (index suivant si seule
-  une clé dérivée a fuité, nouvelle phrase mnémonique si la seed elle-même
-  a fuité — règle complète sur
-  [`crypto.identity-derivation`](../03-crypto/identity-derivation.md)),
+- **Compromission clé User** : nouvelle identité User. La règle générale
+  ([`crypto.identity-derivation`](../03-crypto/identity-derivation.md)) admet
+  l'index suivant si seule une clé dérivée a fuité ; le Connecteur crée
+  toujours une nouvelle phrase, qui couvre les deux cas
+  ([rotation](#rotation-user)) ;
   re-wrap de la chaîne de clés maîtresses ([`crypto.master-key-chain`](../03-crypto/master-key-chain.md))
   et réémission de l'entrée DHT. Les blocs existants ne sont **pas**
   rechiffrés.
@@ -74,16 +75,26 @@ appareils passent à la nouvelle identité **sans ressaisir la phrase** :
    [« nouvel appareil »](#nouvel-appareil) est décoché, avec son
    empreinte. L'utilisateur n'a qu'à confirmer.
 2. **Enveloppes** : pour chaque appareil coché, le Connecteur chiffre
-   l'entropie de la nouvelle phrase et le nouveau sel pour la clé publique
+   l'entropie de la nouvelle phrase, le nouveau sel et son propre
+   identifiant d'appareil pour la clé publique
    de l'identité réseau de cet appareil auprès du Nœud (conversion
    Ed25519 → X25519 de [`crypto.k-attach`](../03-crypto/k-attach.md)) :
-   `RotationEnvelope`, jointe à `RotateUser`
+   `RotationEnvelope`, jointe à `RotateUser`. L'enveloppe contient aussi une
+   signature de l'**ancienne** identité (`priv_user`, étiquette
+   `s3m/sig/rotation-envelope/v1`) sur l'ancien et le nouvel identifiant,
+   l'appareil destinataire, la clé éphémère, l'entropie, le sel et
+   l'appareil d'origine (`device_id`, pour afficher son nom) : sans
+   elle, un Nœud malveillant, qui connaît la clé publique de l'appareil,
+   pourrait lui faire adopter une phrase de son choix et lire ses futurs
+   fichiers (ajout du 2026-12-28)
    ([`protocols.echange-blocs`](../04-protocols/echange-blocs.md)). Le
    Nœud les garde **30 jours** sans pouvoir les lire.
 3. **Réception** : refusé sous l'ancienne identité, l'appareil envoie
    `FetchRotation`, seule requête encore acceptée pour elle ; le Nœud ne
    remet l'enveloppe qu'au `PeerId` destinataire, authentifié par Noise,
-   puis l'efface. L'appareil l'ouvre avec sa clé locale et applique la
+   puis l'efface. L'appareil la garde (chiffrée) jusqu'à la fin de
+   l'opération, l'ouvre avec sa clé locale, vérifie la signature de
+   l'ancienne identité (sinon l'enveloppe est ignorée) et applique la
    rotation sur place, comme une rotation différée : même espace local,
    modifications en attente envoyées ensuite sous la nouvelle identité.
    Il affiche « Identité renouvelée depuis <appareil> », sans phrase à
@@ -272,6 +283,22 @@ invalide leur attachement simultanément, nécessitant une réattache complète.
 4. **Continuité réseau** : si la même machine/IP/port est conservée, le
    nouveau Nœud peut être joignable à la même adresse sous sa nouvelle
    identité.
+
+### Annonce par l'opérateur {: #annonce-remplacement }
+
+Ajout du 2026-12-28 (`impl/SPEC_GAPS.md`) : la page Sécurité du tableau de
+bord du Nœud porte « Annoncer le remplacement ». L'opérateur installe
+d'abord le nouveau Nœud (autre dossier de données, identité à l'index
+suivant ou nouvelle phrase), puis saisit son identifiant sur l'ancien. Le
+Nœud signe le pointeur avec `priv_node_recovery`, dérivée de la phrase
+qu'il détient, et republie son entrée dans la minute.
+
+- **Action critique** du [2FA du Nœud](../07-deploiement/packaging.md#2fa-noeud) :
+  code ou clé de sécurité, sinon différée de 72 h et annulable.
+- **L'ancien Nœud continue de servir** : la migration de chaque Utilisateur
+  lit ses blocs chez lui.
+- **Retrait** : l'entrée est republiée sans pointeur ; `seq` est conservé et
+  la prochaine annonce prend le suivant.
 
 ### Limite fondamentale {: #limite-fondamentale }
 
