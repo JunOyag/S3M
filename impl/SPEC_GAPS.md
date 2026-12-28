@@ -9,9 +9,9 @@ improvisation silencieuse.
 
 Liste tenue à jour à chaque arbitrage ; le détail est dans l'entrée citée.
 
-À confirmer par l'utilisateur : **`network.reseaux` — Protocoles libp2p
-standard sur QUIC** (test écrit le 2026-12-28 ; il montre qu'un relais est
-servi avant Identify, règle gardée faute d'abus constaté).
+Arbitré le 2026-12-16, confirmé et fait le 2026-12-28 : **`network.reseaux` —
+Protocoles libp2p standard sur QUIC** (un relais est servi avant Identify,
+10 à 12 s ; règle gardée, filtrage seulement si un abus est constaté).
 
 Arbitré le 2026-12-16 et fait le 2026-12-28 : **Modules testés mais jamais
 appelés par les binaires** (cinq modules, quatre ids).
@@ -38,7 +38,7 @@ Arbitrés le 2026-12-23 et faits (2026-12-24) :
 — Trois ajouts**. Restent à essayer sur du matériel réel : Safari et Firefox,
 une clé USB FIDO2, température et limite de conteneur sous Linux.
 
-Encore ouvertes : aucune autre.
+Encore ouvertes : aucune.
 
 Format d'entrée :
 
@@ -896,6 +896,8 @@ pas l'absence de service. Le filtrage en amont n'est pas ajouté : la décision
 ci-dessus le réserve à un abus constaté. S'il est voulu, retenir les flux
 relais et AutoNAT entrants jusqu'à l'Identify, sans les refuser (un pair
 légitime demande sa réservation dès la connexion).
+
+**Confirmé** (utilisateur, 2026-12-28, au vu de cette mesure) : règle gardée.
 
 **Constaté au passage** : le test « même réseau, QUIC » passait par la
 connexion TCP déjà ouverte, sur une adresse QUIC inexistante. Corrigé.
