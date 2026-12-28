@@ -1,8 +1,13 @@
-# impl/node — placeholder
+# impl/node — Nœud (Rust natif)
 
-Ne pas implémenter avant que tous les ids `component: core` de la Phase 0
-(`impl/layers.yml`) soient à `status: done` dans `impl/status.yml`.
+Exécutable `s3m-node` : stocke les blocs, les disperse chez des partenaires et
+sert les Connecteurs. Lie `impl/core` et `impl/protocol`.
 
-Quand la Phase 1/2 démarre : `cargo init --name s3m-node`,
-dépendance locale sur `../core` (path dependency), `rust-libp2p` pour la
-couche réseau (voir impl/TECH_STACK.md).
+- **Quoi lire** : l'en-tête `//!` de chaque fichier de `src/` nomme l'id de
+  spec qu'il réalise ; l'avancement par id est dans `impl/status.yml`.
+- **Tableau de bord** : `dashboard/`, embarqué dans l'exécutable. `i18n.js` est
+  généré par `impl/connector/dashboard/i18n/build.py`.
+- **Installation et réglages** : `docs/07-deploiement/packaging.md`.
+
+Tests : `cargo test`. Option `vdf` : preuve de travail réelle (dépendances de
+compilation dans `impl/TECH_STACK.md`).
