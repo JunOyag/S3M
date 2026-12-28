@@ -459,6 +459,13 @@ Preuve locale seulement (`tests/integration/resultats/`), un seul hôte.
 | `20261228-112154` | `18f3bf0` | campagne complète, 15 scénarios | **14 scénarios sur 15, 92 cas sur 93** ; seul échec CLI-01 (banc en retard : `s3m-connector` sans argument sert l'assistant), corrigé par `0108306` |
 | `20261228-132046` | `18f3bf0`, banc corrigé | rejeu ciblé | `api_et_cli` réussi, `compte` réussi 2 fois sur 2, `partner_offline_timeout` réussi 2 fois sur 2 |
 | `20261228-142321` | `b14c304` (`K_attach` hybride) | `api_et_cli`, `compte` | **22 cas sur 22** |
+| `20261228-145705` | `9fc7a20` (post-quantique complet, identités neuves) | campagne complète, 15 scénarios | **14 scénarios sur 15, 92 cas sur 93** ; seul échec ADM-01 (banc en retard : il testait le sel du rattachement manuel, champ supprimé) |
+| `20261228-165448` | `9fc7a20`, banc corrigé | `administration_noeud` | **10 cas sur 10** |
+
+Tests unitaires et d'intégration sur le même code (`cargo test`, Windows) :
+`impl/core` 91, `impl/protocol` 138, `impl/node` 281 (+2 ignorés),
+`impl/connector` 202, aucun échec ; `impl/core` `vdf` vert sous Docker.
+Variantes `folder` et `tray` compilées, tests non exécutés.
 
 ROT-01 et ABS-03, intermittents en décembre, n'ont pas été reproduits. Leur
 cause reste non établie.
