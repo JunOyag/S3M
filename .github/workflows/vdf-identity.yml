@@ -30,10 +30,14 @@ jobs:
     # plateforme (page docs § « Calibration de T ») ; le reste du budget est
     # la compilation C++ de chiavdf au premier build.
     timeout-minutes: 45
+    # GitHub manque de Mac à puce Apple (arm64) depuis novembre 2026 : le
+    # travail y est souvent annulé sans avoir démarré. Son résultat est donc
+    # informatif ; macOS est vérifié sur Intel, groupe de machines séparé.
+    continue-on-error: ${{ matrix.os == 'macos-latest' }}
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, ubuntu-latest, ubuntu-24.04-arm, macos-latest]
+        os: [windows-latest, ubuntu-latest, ubuntu-24.04-arm, macos-26-intel, macos-latest]
     defaults:
       run:
         working-directory: impl/core
