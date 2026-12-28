@@ -260,6 +260,9 @@ pages:
     section: "§8.5"
     fbs: "schemas/network/DhtEnvelope.fbs#KeyUpgradePayload"
     refs: [network.SignedKeyUpgrade, agilite.migration-vehicule]
+    verified_by:
+      - schemas::every_generated_table_builds_and_verifies
+      - key_upgrade::a_notice_needs_both_signatures_and_the_retained_key
 
   - id: network.SignedKeyUpgrade
     kind: schema
@@ -268,6 +271,10 @@ pages:
     section: "§8.5"
     fbs: "schemas/network/DhtEnvelope.fbs#SignedKeyUpgrade"
     refs: [network.KeyUpgradePayload, network.NodeEntry, agilite.migration-vehicule]
+    verified_by:
+      - schemas::every_generated_table_builds_and_verifies
+      - key_upgrade::a_notice_needs_both_signatures_and_the_retained_key
+      - key_upgrade::the_first_valid_notice_of_a_list_is_followed
 
   - id: network.NodeSnapshotPointer
     kind: schema
@@ -1145,6 +1152,7 @@ pages:
       - write_queue::merged_view_and_persistence_roundtrip
       - drive::idle_device_follows_the_root_written_by_another_device
       - drive::conflict_is_resolved_by_replaying_local_changes_on_the_new_root
+      - rotation::other_devices_follow_the_rotation_and_keep_their_pending_changes
 
   - id: protocols.quota-sync
     kind: narrative
@@ -1152,7 +1160,6 @@ pages:
     title: "Gestion du Quota à la Synchronisation"
     section: "§3.12.3"
     refs: [protocols.write-queue, node.UserQuota]
-      - rotation::other_devices_follow_the_rotation_and_keep_their_pending_changes
     verified_by:
       - quota_sync::writes_are_integrated_by_timestamp_across_connectors_until_quota
       - quota_sync::duplicate_blocks_do_not_consume_quota
@@ -1472,6 +1479,7 @@ pages:
       - exchange::rotation_moves_the_account_and_revokes_the_old_identity
       - disk_faults::blocks_change_owner_on_identity_rotation
       - rotation::other_devices_follow_the_rotation_and_keep_their_pending_changes
+      - rotation::a_version_written_just_before_the_rotation_stays_readable
       - rotation::the_keychain_folder_is_hidden_and_reserved
       - cloud_folder::folder_shows_placeholders_hydrates_and_records_local_changes
       - rotation::only_the_device_opens_its_envelope
@@ -1480,7 +1488,6 @@ pages:
       - publish::a_replacement_node_is_published_replaced_and_withdrawn
       - daemon::the_operator_announces_then_withdraws_a_replacement_node
       - incidents::node_rotation_publishes_a_pointer_signed_by_the_old_recovery_key
-      - rotation::a_version_written_just_before_the_rotation_stays_readable
       - dht::migration_pointer_rules
       - phrase_proof::four_right_words_prove_the_phrase_and_consume_the_question
       - phrase_proof::four_letters_suffice_and_case_is_ignored

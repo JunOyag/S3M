@@ -1467,9 +1467,11 @@ entries:
       (bash impl/protocol/gen.sh), lié par le Nœud et le Connecteur.
   network.KeyUpgradePayload:
     kind: schema
-    status: not_started
-    owner: null
-    tests: []
+    status: done
+    owner: claude-code
+    tests:
+      - schemas::every_generated_table_builds_and_verifies
+      - key_upgrade::a_notice_needs_both_signatures_and_the_retained_key
     notes: ""
   network.MigrationPointerPayload:
     kind: schema
@@ -1502,9 +1504,11 @@ entries:
       (bash impl/protocol/gen.sh), lié par le Nœud et le Connecteur.
   network.SignedKeyUpgrade:
     kind: schema
-    status: not_started
-    owner: null
-    tests: []
+    status: done
+    owner: claude-code
+    tests:
+      - schemas::every_generated_table_builds_and_verifies
+      - key_upgrade::a_notice_needs_both_signatures_and_the_retained_key
     notes: ""
   network.SignedMigrationPointer:
     kind: schema

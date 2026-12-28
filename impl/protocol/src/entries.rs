@@ -137,6 +137,7 @@ pub fn node_entry_envelope(
             pub_node_announce: announce,
             name,
             config_ciphertext: config,
+            key_upgrades: None,
         },
     );
     fb::finish_node_entry_buffer(&mut b, e);
