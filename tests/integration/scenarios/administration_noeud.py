@@ -25,7 +25,7 @@ def run(w, case):
     def _():
         h.refused("set_quota", "utilisateur inconnu", user_id="00" * 32, quota_bytes=1 << 30)
         h.refused("set_quota", "quota supérieur au disque", user_id=c.user_id, quota_bytes=1 << 50)
-        h.refused("attach_user", "sel trop court", user_id="11" * 32, salt="00", quota_bytes=1 << 20)
+        h.refused("attach_user", "identifiant trop court", user_id="11" * 31, quota_bytes=1 << 20)
         h.refused("add_partner", "adresse invalide", node_id="22" * 32, addr="pas une adresse")
         h.refused("volume_draft_add", "capacité absente", chemin="/data/vol2")
         h.refused("volume_apply", "liste vide")
