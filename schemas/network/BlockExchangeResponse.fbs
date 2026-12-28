@@ -15,7 +15,8 @@ enum ErrorCode : ubyte {
   Maintenance = 7,     // Nœud en maintenance après la perte d'un volume (securite.integrite-autoreparation#maintenance)
   Migrated = 8,        // Utilisateur parti vers un autre Nœud (Failure.migration_notice ; protocols.migration-noeud)
   SaltRotated = 9,     // preuve sous l'ancien sel d'attachement, période de transition (Failure.new_salt ; securite.rotation-attachement)
-  SpaceFrozen = 10     // ajout du 2026-12-11 : espace bloqué après une modification massive (Failure.mass_change ; protocols.historique-versions#blocage)
+  SpaceFrozen = 10,    // ajout du 2026-12-11 : espace bloqué après une modification massive (Failure.mass_change ; protocols.historique-versions#blocage)
+  UpgradeRequired = 11 // ajout du 2026-12-28 : logiciel du demandeur trop ancien (agilite.migration-vehicule)
 }
 
 // Ajout du 2026-12-11 (protocols.historique-versions#modification-massive) :
@@ -292,6 +293,9 @@ union ResponseBody {
 table BlockResponse {
   version: uint16 = 1;
   body: ResponseBody;
+  // Ajouts du 2026-12-28 (agilite.migration-vehicule), hors transition : absents.
+  algorithms: [ubyte];              // key_algorithm compris par l'émetteur ; absent : 2 seul
+  key_upgrades: [S3m.Dht.SignedKeyUpgrade]; // avis de l'émetteur, 4 au plus
 }
 
 root_type BlockResponse;

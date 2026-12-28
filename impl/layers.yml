@@ -180,4 +180,6 @@ phases:
       - { id: agilite.k-attach-kem,         component: core }
       - { id: agilite.signature-mldsa,       component: core }
       - { id: agilite.tag-hybride,            component: core }
-      - { id: agilite.migration-vehicule,      component: node+connector }
+      - { id: network.KeyUpgradePayload,       component: protocol }
+      - { id: network.SignedKeyUpgrade,        component: protocol, depends_on: [network.KeyUpgradePayload] }
+      - { id: agilite.migration-vehicule,      component: node+connector, depends_on: [agilite.tag-hybride, agilite.signature-mldsa, network.SignedKeyUpgrade, securite.rotation-attachement, protocols.canal-noeud] }

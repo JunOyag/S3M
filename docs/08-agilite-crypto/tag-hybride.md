@@ -22,8 +22,11 @@ pas en production, aucune identité ni donnée existante n'est à convertir. Il
 n'y a donc ni option, ni négociation, ni double format. Un format unique
 écarte aussi les attaques par repli vers l'algorithme le plus faible.
 
-Le tag reste écrit pour permettre un changement ultérieur. Les tags 0 et 1
-sont rejetés « algorithme non supporté », tout autre tag « inconnu ».
+Le tag reste écrit pour permettre un changement ultérieur. Deux formats ne
+coexisteront que pendant une **transition datée**, toujours sans négociation :
+[`agilite.migration-vehicule`](migration-vehicule.md). Les tags 0 et 1 sont
+rejetés « algorithme non supporté ». Un tag supérieur à 2 est rejeté « plus
+récent : mise à jour nécessaire ».
 
 ## Pourquoi hybride
 

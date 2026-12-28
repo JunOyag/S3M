@@ -253,6 +253,22 @@ pages:
       - schemas::node_entry_roundtrips_with_vdf_proof_and_migration_pointer
       - schemas::every_generated_table_builds_and_verifies
 
+  - id: network.KeyUpgradePayload
+    kind: schema
+    path: 02-schemas/network/KeyUpgradePayload.md
+    title: "KeyUpgradePayload"
+    section: "§8.5"
+    fbs: "schemas/network/DhtEnvelope.fbs#KeyUpgradePayload"
+    refs: [network.SignedKeyUpgrade, agilite.migration-vehicule]
+
+  - id: network.SignedKeyUpgrade
+    kind: schema
+    path: 02-schemas/network/SignedKeyUpgrade.md
+    title: "SignedKeyUpgrade"
+    section: "§8.5"
+    fbs: "schemas/network/DhtEnvelope.fbs#SignedKeyUpgrade"
+    refs: [network.KeyUpgradePayload, network.NodeEntry, agilite.migration-vehicule]
+
   - id: network.NodeSnapshotPointer
     kind: schema
     path: 02-schemas/network/NodeSnapshotPointer.md
@@ -1871,9 +1887,6 @@ pages:
   - id: agilite.migration-vehicule
     kind: narrative
     path: 08-agilite-crypto/migration-vehicule.md
-    title: "Véhicule de Migration (Réutilisation)"
+    title: "Changement d'algorithme"
     section: "§8.5"
-    refs: [securite.incidents-compromissions, crypto.master-key-chain]
-    verified_by:
-      - rotation::a_compromised_phrase_is_replaced_without_losing_files
-      - master_key_chain_vectors::flat_rewrap_then_resolve_recovers_historical_keys
+    refs: [agilite.tag-hybride, agilite.signature-mldsa, network.SignedKeyUpgrade, network.dht-directory, protocols.canal-noeud, protocols.echange-blocs, securite.rotation-attachement, securite.incidents-compromissions, deploiement.packaging]

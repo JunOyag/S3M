@@ -36,6 +36,7 @@ table NodeEntry {
   pub_node_announce: [ubyte];     // ajout 2026-11-21 (protocols.canal-noeud) : clé d'annonce, hors seed (32 o) ; retenue par le Connecteur au premier rattachement
   name: string;                   // ajout 2026-11-21 (deploiement.pseudos) : nom choisi par l'opérateur, 64 o au plus, jamais une preuve
   config_ciphertext: [ubyte];     // ajout 2026-12-23 (deploiement.configuration-noeud) : nonce ‖ chiffré ‖ tag de NodeConfigBackup sous K_node_config
+  key_upgrades: [SignedKeyUpgrade]; // ajout 2026-12-28 (agilite.migration-vehicule) : avis de priv_node et de priv_node_recovery ; 4 au plus
 }
 
 root_type NodeEntry;

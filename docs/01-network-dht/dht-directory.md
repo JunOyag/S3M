@@ -73,10 +73,12 @@ le protocole Kademlia devient `/s3m/<réseau>/kad/1.0.0`.
 | `EmergencyEntry` | `sig_pub_emergency` (en clair dans le payload) | `"s3m/sig/emergency-entry/v1"` |
 | `MigrationPointerPayload` | `pub_node_recovery` | `"s3m/sig/migration-pointer/v1"` |
 | `AlertEntry` | `pub_node_announce` (en clair dans le payload) | `"s3m/sig/alert-entry/v1"` |
+| `KeyUpgradePayload` | ancienne **et** nouvelle clé | `"s3m/sig/key-upgrade/v1"` |
 
 `pub_node` est une identité : la clé hybride jointe à la signature doit
 porter cette clé Ed25519. Un pair qui détient déjà l'entrée d'un Nœud refuse
-celle qui viendrait d'une **autre clé hybride**. Les autres clés de la table
+celle qui viendrait d'une **autre clé hybride**, sauf
+[avis de changement de clé](../08-agilite-crypto/migration-vehicule.md#avis) valide. Les autres clés de la table
 sont des identifiants de clé hybride (32 octets), voir
 [`agilite.signature-mldsa`](../08-agilite-crypto/signature-mldsa.md#identites).
 
@@ -86,7 +88,8 @@ sont des identifiants de clé hybride (32 octets), voir
 - Les tags **0** (Ed25519 / X25519) et **1** (ML-DSA / ML-KEM) sont reconnus et
   rejetés par une erreur dédiée « algorithme non supporté », distincte de
   « signature invalide ».
-- Un tag inconnu (ex. 255) est rejeté.
+- Un tag supérieur, inconnu, est rejeté « plus récent : mise à jour nécessaire »
+  ([`agilite.migration-vehicule`](../08-agilite-crypto/migration-vehicule.md#information)).
 - Un tag différent entre l'identité marquée de la preuve VDF
   ([`network.vdf-identity`](vdf-identity.md#identite-marquee)) et
   l'enveloppe est rejeté comme **incohérent**.

@@ -29,14 +29,13 @@ entries:
       Fait le 2026-12-28 : contrainte traitée par agilite.k-attach-kem.
   agilite.migration-vehicule:
     kind: narrative
-    status: done
-    owner: claude-code
-    tests:
-      - rotation::a_compromised_phrase_is_replaced_without_losing_files
-      - master_key_chain_vectors::flat_rewrap_then_resolve_recovers_historical_keys
+    status: not_started
+    owner: null
+    tests: []
     notes: >-
-      Fait le 2026-12-28 : aucun code propre, la page réutilise le changement
-      d'identité existant. Aucune identité à convertir (pas de production).
+      Spec refaite le 2026-12-28 (même identité, avis signé, jour J). À coder
+      avant la production : le socle (section « À livrer avant la production »).
+      La bascule viendra avec un nouvel algorithme.
   agilite.signature-mldsa:
     kind: narrative
     status: done
@@ -1464,6 +1463,12 @@ entries:
     notes: >-
       Type Rust généré par flatc 23.5.26 dans impl/protocol/src/generated
       (bash impl/protocol/gen.sh), lié par le Nœud et le Connecteur.
+  network.KeyUpgradePayload:
+    kind: schema
+    status: not_started
+    owner: null
+    tests: []
+    notes: ""
   network.MigrationPointerPayload:
     kind: schema
     status: done
@@ -1493,6 +1498,12 @@ entries:
     notes: >-
       Type Rust généré par flatc 23.5.26 dans impl/protocol/src/generated
       (bash impl/protocol/gen.sh), lié par le Nœud et le Connecteur.
+  network.SignedKeyUpgrade:
+    kind: schema
+    status: not_started
+    owner: null
+    tests: []
+    notes: ""
   network.SignedMigrationPointer:
     kind: schema
     status: done

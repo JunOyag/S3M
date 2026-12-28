@@ -91,6 +91,24 @@ n'apporterait rien contre qui casse Ed25519.
 8. Ordre : briques du noyau, puis `K_attach`, puis signatures. Une page de
    spec passe au tag 2 avec l'étape qui la met en service.
 
+## `agilite.migration-vehicule` — Changement d'algorithme sans changer d'identité
+
+**Constat** (2026-12-28) : la page renvoyait à la procédure d'une identité
+compromise : nouvelle phrase, nouvel identifiant de Nœud. Rien sur la
+coexistence de logiciels à jour et anciens, alors que `agilite.tag-hybride`
+excluait tout double format.
+**Question** : quelle procédure simple pour l'Utilisateur, comment le Nœud
+l'informe-t-il, que deviennent les partenaires non migrés ?
+**Impact si non résolu** : un logiciel déjà installé ne peut pas apprendre ces
+règles après coup.
+**Résolution** (validée par l'utilisateur, 2026-12-28) : même identité, clés
+dérivées des mêmes graines, avis signé par l'ancienne et la nouvelle clé, date
+unique au moins 6 mois après la mise à jour, sans négociation. Un Connecteur à
+jour garde 6 mois un Nœud en retard, avec avertissement. Un partenaire en
+retard est traité comme silencieux. Précisé à la rédaction : la clé de secours
+signe son propre avis ; un partenaire en retard peut toujours relire ses
+fragments. Remplacer Ed25519 reste hors de cette page.
+
 ## Phases 3 à 5 — Protocole d'échange de blocs non spécifié
 
 **Constat** (2026-11-19) : la spec décrit ce que s'échangent le Connecteur,

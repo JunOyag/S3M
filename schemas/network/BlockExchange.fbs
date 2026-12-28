@@ -4,6 +4,7 @@
 // partenaire (secours). Protocole libp2p "/s3m/blocks/1".
 // Source: protocols.echange-blocs (fonctionnalité ajoutée le 2026-11-20)
 include "NodeMessage.fbs";
+include "DhtEnvelope.fbs";
 namespace S3m.Exchange;
 
 // Autorisation de lecture de secours émise par un Nœud au profit d'une clé
@@ -487,6 +488,9 @@ table BlockRequest {
   version: uint16 = 1;
   credential: Credential;     // absent entre Nœuds partenaires (identité Noise)
   body: RequestBody;
+  // Ajouts du 2026-12-28 (agilite.migration-vehicule), hors transition : absents.
+  algorithms: [ubyte];        // key_algorithm compris par l'émetteur ; absent : 2 seul
+  key_upgrades: [S3m.Dht.SignedKeyUpgrade]; // avis de l'émetteur, 4 au plus
 }
 
 root_type BlockRequest;
