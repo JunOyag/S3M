@@ -465,7 +465,7 @@ Preuve locale seulement (`tests/integration/resultats/`), un seul hôte.
 Tests unitaires et d'intégration sur le même code (`cargo test`, Windows) :
 `impl/core` 91, `impl/protocol` 138, `impl/node` 281 (+2 ignorés),
 `impl/connector` 202, aucun échec ; `impl/core` `vdf` vert sous Docker.
-Variantes `folder` et `tray` compilées, tests non exécutés.
+Variantes du Connecteur : `folder` 205, `tray` 205, aucun échec.
 
 ROT-01 et ABS-03, intermittents en décembre, n'ont pas été reproduits. Leur
 cause reste non établie.
