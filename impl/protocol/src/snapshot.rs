@@ -185,7 +185,6 @@ pub fn encode_manifest(s: &SnapshotDesc) -> Vec<u8> {
                     pending_ops: ops,
                     previous_salt: prev,
                     salt_rotated_at: u.salt_rotated_at,
-                    ..Default::default()
                 },
             )
         })

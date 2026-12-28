@@ -2,6 +2,9 @@
 //! (`protocols.partage#apres-rotation`, `#changement-noeud`) : annuaire, Nœud
 //! et Connecteurs réels sur 127.0.0.1.
 
+#[path = "../../core/tests/support/attach.rs"]
+mod attach;
+
 use std::path::Path;
 use std::sync::Arc;
 
@@ -37,7 +40,7 @@ async fn world(name: &str) -> World {
     let _ = std::fs::remove_dir_all(&dir);
     let mut ns = NodeService::new(NODE);
     for m in [ALICE, BOB] {
-        let account = UserAccount { salt: SALT.to_vec(), quota_bytes: 1 << 30, used_bytes: 0, root: [0; 32] };
+        let account = UserAccount { salt: attach::attachment(&user_keys(m, 0).unwrap().0, &NODE, &SALT), quota_bytes: 1 << 30, used_bytes: 0, root: [0; 32] };
         ns.users.insert(user_keys(m, 0).unwrap().1, account);
     }
     let service = Arc::new(ServiceLock::new(ns));
@@ -285,7 +288,7 @@ async fn a_new_node_is_followed_only_when_the_former_one_confirms_the_move() {
     };
     w.service.lock().unwrap().migrations.departed.insert(
         hex::encode(user),
-        s3m_node::migration::Departed { salt: hex::encode(SALT), notice: hex::encode(sign_notice(&alice, &notice)), at: NOW },
+        s3m_node::migration::Departed { salt: hex::encode(attach::attachment(&alice, &NODE, &SALT)), notice: hex::encode(sign_notice(&alice, &notice)), at: NOW },
     );
     refresh_until(&bob, "départ confirmé", |r| r.warning.is_none()).await;
     assert_eq!((got().warning, got().node, got().pointer.unwrap().seq), (None, hex::encode(new_node), 2));

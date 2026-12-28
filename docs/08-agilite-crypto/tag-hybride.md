@@ -35,10 +35,9 @@ derniers, ML-KEM et ML-DSA protégeraient toujours. Voir
 
 ## Mise en service {: #mise-en-service }
 
-Les briques sont dans le noyau. Leur branchement se fait en deux étapes :
-`K_attach`, puis les signatures. **Tant qu'une étape n'est pas faite, les
-pages concernées décrivent encore le tag 0**, qui reste ce que le code
-applique.
+`K_attach` est hybride depuis le 2026-12-28. Les signatures suivent : **tant
+qu'elles ne sont pas branchées, les pages concernées décrivent encore le tag
+0**, qui reste ce que le code applique.
 
 <!-- GENERATED:BACKLINKS:START (ne pas éditer, voir gen_docs.py) -->
 

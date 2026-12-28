@@ -2611,12 +2611,12 @@ pub fn refresh_capacity(sh: &Shared) {
 fn users_buttons(v: &mut Value) {
     let forms = json!([
         { "nom": "attach_user", "libellé": "Ajouter un utilisateur", "panneau": { "titre": "Ajouter un utilisateur",
-            "texte": ["Rattachement manuel : l'utilisateur vous communique son identifiant et son sel, affichés par l'assistant de S3m."],
+            "texte": ["Rattachement manuel : l'utilisateur vous communique son identifiant, affiché par l'assistant de S3m."],
             "formulaires": [{ "nom": "attach_user", "libellé": "Rattacher",
-                "champs": ["user_id", "salt", "quota (Gio)"],
-                "libellés": { "user_id": "identifiant de l'utilisateur", "salt": "sel d'attachement" },
+                "champs": ["user_id", "quota (Gio)"],
+                "libellés": { "user_id": "identifiant de l'utilisateur" },
                 "types": { "quota (Gio)": "number" },
-                "aide": { "user_id": "Affiché par l'assistant de S3m de l'utilisateur", "salt": "Affiché à côté de l'identifiant (32 caractères)" } }] } }
+                "aide": { "user_id": "Affiché par l'assistant de S3m de l'utilisateur" } }] } }
     ]);
     let rows = v["utilisateurs rattachés"].take();
     v["utilisateurs rattachés"] = json!({ "_contenu": rows, "_formulaires": forms });
@@ -3401,21 +3401,17 @@ fn act_inner(sh: &Shared, name: &str, v: Value) -> Result<Value, String> {
     match name {
         "attach_user" => {
             let id = unhex32(field(&v, "user_id")?)?;
-            let salt = hex::decode(field(&v, "salt")?).map_err(|e| e.to_string())?;
-            if salt.len() != 16 {
-                return Err("sel de 16 octets attendu".into());
-            }
             let quota_bytes = gib(&v, "quota (Gio)")?
                 .or(number(&v, "quota_bytes").ok())
                 .ok_or("quota manquant")?;
             quota_room(&s, &id, quota_bytes)?;
             let e = s.users.entry(id).or_insert(UserAccount {
-                salt: salt.clone(),
+                // L'attachement vient de l'Utilisateur, à son premier contact.
+                salt: Vec::new(),
                 quota_bytes,
                 used_bytes: 0,
                 root: [0; 32],
             });
-            e.salt = salt;
             e.quota_bytes = quota_bytes;
         }
         "add_partner" => {

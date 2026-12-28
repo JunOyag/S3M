@@ -271,6 +271,12 @@ table UsageReport {
   rescue: [RescueUsage];
 }
 
+// NodeKeys (ajout du 2026-12-28, agilite.k-attach-kem)
+table NodeKeysReply {
+  keys: [ubyte];                    // clé publique ML-KEM-768 du Nœud (1 184 o)
+  signature: [ubyte];               // par priv_node sur L("s3m/sig/node-keys/v1") ‖ keys
+}
+
 union ResponseBody {
   Failure, BlockData, Stored, RootState, FragmentReceipt, ChallengeResponse,
   Ack, GrantIssued, ProbeReply, PartnershipAnswer, Attached, OwnershipAnswer,
@@ -279,7 +285,8 @@ union ResponseBody {
   MigrationProgress,
   RotationEnvelope,
   UsageReport,
-  MfaChallenge
+  MfaChallenge,
+  NodeKeysReply
 }
 
 table BlockResponse {

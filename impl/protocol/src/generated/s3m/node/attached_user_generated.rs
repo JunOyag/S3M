@@ -29,17 +29,15 @@ impl<'a> AttachedUser<'a> {
   pub const VT_USER_ID: flatbuffers::VOffsetT = 4;
   pub const VT_SALT: flatbuffers::VOffsetT = 6;
   pub const VT_ATTACHED_AT: flatbuffers::VOffsetT = 8;
-  pub const VT_KEY_ALGORITHM: flatbuffers::VOffsetT = 10;
-  pub const VT_KEM_CIPHERTEXT: flatbuffers::VOffsetT = 12;
-  pub const VT_ROOT: flatbuffers::VOffsetT = 14;
-  pub const VT_ROOT_SEAL: flatbuffers::VOffsetT = 16;
-  pub const VT_TWOFA_SECRET: flatbuffers::VOffsetT = 18;
-  pub const VT_TWOFA_RECOVERY: flatbuffers::VOffsetT = 20;
-  pub const VT_TWOFA_LAST_STEP: flatbuffers::VOffsetT = 22;
-  pub const VT_PENDING_OPS: flatbuffers::VOffsetT = 24;
-  pub const VT_PREVIOUS_SALT: flatbuffers::VOffsetT = 26;
-  pub const VT_SALT_ROTATED_AT: flatbuffers::VOffsetT = 28;
-  pub const VT_SECURITY_KEYS: flatbuffers::VOffsetT = 30;
+  pub const VT_ROOT: flatbuffers::VOffsetT = 10;
+  pub const VT_ROOT_SEAL: flatbuffers::VOffsetT = 12;
+  pub const VT_TWOFA_SECRET: flatbuffers::VOffsetT = 14;
+  pub const VT_TWOFA_RECOVERY: flatbuffers::VOffsetT = 16;
+  pub const VT_TWOFA_LAST_STEP: flatbuffers::VOffsetT = 18;
+  pub const VT_PENDING_OPS: flatbuffers::VOffsetT = 20;
+  pub const VT_PREVIOUS_SALT: flatbuffers::VOffsetT = 22;
+  pub const VT_SALT_ROTATED_AT: flatbuffers::VOffsetT = 24;
+  pub const VT_SECURITY_KEYS: flatbuffers::VOffsetT = 26;
 
   #[inline]
   pub unsafe fn init_from_table(table: flatbuffers::Table<'a>) -> Self {
@@ -61,10 +59,8 @@ impl<'a> AttachedUser<'a> {
     if let Some(x) = args.twofa_secret { builder.add_twofa_secret(x); }
     if let Some(x) = args.root_seal { builder.add_root_seal(x); }
     if let Some(x) = args.root { builder.add_root(x); }
-    if let Some(x) = args.kem_ciphertext { builder.add_kem_ciphertext(x); }
     if let Some(x) = args.salt { builder.add_salt(x); }
     if let Some(x) = args.user_id { builder.add_user_id(x); }
-    builder.add_key_algorithm(args.key_algorithm);
     builder.finish()
   }
 
@@ -89,20 +85,6 @@ impl<'a> AttachedUser<'a> {
     // Created from valid Table for this object
     // which contains a valid value in this slot
     unsafe { self._tab.get::<u64>(AttachedUser::VT_ATTACHED_AT, Some(0)).unwrap()}
-  }
-  #[inline]
-  pub fn key_algorithm(&self) -> u8 {
-    // Safety:
-    // Created from valid Table for this object
-    // which contains a valid value in this slot
-    unsafe { self._tab.get::<u8>(AttachedUser::VT_KEY_ALGORITHM, Some(0)).unwrap()}
-  }
-  #[inline]
-  pub fn kem_ciphertext(&self) -> Option<flatbuffers::Vector<'a, u8>> {
-    // Safety:
-    // Created from valid Table for this object
-    // which contains a valid value in this slot
-    unsafe { self._tab.get::<flatbuffers::ForwardsUOffset<flatbuffers::Vector<'a, u8>>>(AttachedUser::VT_KEM_CIPHERTEXT, None)}
   }
   #[inline]
   pub fn root(&self) -> Option<flatbuffers::Vector<'a, u8>> {
@@ -179,8 +161,6 @@ impl flatbuffers::Verifiable for AttachedUser<'_> {
      .visit_field::<flatbuffers::ForwardsUOffset<flatbuffers::Vector<'_, u8>>>("user_id", Self::VT_USER_ID, false)?
      .visit_field::<flatbuffers::ForwardsUOffset<flatbuffers::Vector<'_, u8>>>("salt", Self::VT_SALT, false)?
      .visit_field::<u64>("attached_at", Self::VT_ATTACHED_AT, false)?
-     .visit_field::<u8>("key_algorithm", Self::VT_KEY_ALGORITHM, false)?
-     .visit_field::<flatbuffers::ForwardsUOffset<flatbuffers::Vector<'_, u8>>>("kem_ciphertext", Self::VT_KEM_CIPHERTEXT, false)?
      .visit_field::<flatbuffers::ForwardsUOffset<flatbuffers::Vector<'_, u8>>>("root", Self::VT_ROOT, false)?
      .visit_field::<flatbuffers::ForwardsUOffset<flatbuffers::Vector<'_, u8>>>("root_seal", Self::VT_ROOT_SEAL, false)?
      .visit_field::<flatbuffers::ForwardsUOffset<flatbuffers::Vector<'_, u8>>>("twofa_secret", Self::VT_TWOFA_SECRET, false)?
@@ -198,8 +178,6 @@ pub struct AttachedUserArgs<'a> {
     pub user_id: Option<flatbuffers::WIPOffset<flatbuffers::Vector<'a, u8>>>,
     pub salt: Option<flatbuffers::WIPOffset<flatbuffers::Vector<'a, u8>>>,
     pub attached_at: u64,
-    pub key_algorithm: u8,
-    pub kem_ciphertext: Option<flatbuffers::WIPOffset<flatbuffers::Vector<'a, u8>>>,
     pub root: Option<flatbuffers::WIPOffset<flatbuffers::Vector<'a, u8>>>,
     pub root_seal: Option<flatbuffers::WIPOffset<flatbuffers::Vector<'a, u8>>>,
     pub twofa_secret: Option<flatbuffers::WIPOffset<flatbuffers::Vector<'a, u8>>>,
@@ -217,8 +195,6 @@ impl<'a> Default for AttachedUserArgs<'a> {
       user_id: None,
       salt: None,
       attached_at: 0,
-      key_algorithm: 0,
-      kem_ciphertext: None,
       root: None,
       root_seal: None,
       twofa_secret: None,
@@ -248,14 +224,6 @@ impl<'a: 'b, 'b> AttachedUserBuilder<'a, 'b> {
   #[inline]
   pub fn add_attached_at(&mut self, attached_at: u64) {
     self.fbb_.push_slot::<u64>(AttachedUser::VT_ATTACHED_AT, attached_at, 0);
-  }
-  #[inline]
-  pub fn add_key_algorithm(&mut self, key_algorithm: u8) {
-    self.fbb_.push_slot::<u8>(AttachedUser::VT_KEY_ALGORITHM, key_algorithm, 0);
-  }
-  #[inline]
-  pub fn add_kem_ciphertext(&mut self, kem_ciphertext: flatbuffers::WIPOffset<flatbuffers::Vector<'b , u8>>) {
-    self.fbb_.push_slot_always::<flatbuffers::WIPOffset<_>>(AttachedUser::VT_KEM_CIPHERTEXT, kem_ciphertext);
   }
   #[inline]
   pub fn add_root(&mut self, root: flatbuffers::WIPOffset<flatbuffers::Vector<'b , u8>>) {
@@ -314,8 +282,6 @@ impl core::fmt::Debug for AttachedUser<'_> {
       ds.field("user_id", &self.user_id());
       ds.field("salt", &self.salt());
       ds.field("attached_at", &self.attached_at());
-      ds.field("key_algorithm", &self.key_algorithm());
-      ds.field("kem_ciphertext", &self.kem_ciphertext());
       ds.field("root", &self.root());
       ds.field("root_seal", &self.root_seal());
       ds.field("twofa_secret", &self.twofa_secret());

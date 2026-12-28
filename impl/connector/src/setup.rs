@@ -575,6 +575,7 @@ fn lookup(
                         node_id: id,
                         addr: node_addr(&c, &id).await?,
                         salt: None,
+                        node_keys: Vec::new(),
                         label: s3m_protocol::pseudo::fingerprint(&id[..]),
                     })
                 }
@@ -584,6 +585,11 @@ fn lookup(
         let mut s = state.lock().unwrap();
         match r {
             Ok(h) => {
+                // Clé du Nœud lue dans l'entrée User : ce qu'il gardait se
+                // relit même s'il est éteint.
+                if !h.node_keys.is_empty() {
+                    let _ = crate::exchange::save_node_keys(&dir.join("data"), &h.node_id, &h.node_keys);
+                }
                 if let Some(salt) = h.salt.filter(|x| x.len() == 16) {
                     let salt = hex::encode(salt);
                     if std::fs::write(dir.join("attach.salt"), &salt).is_ok() {
@@ -823,7 +829,7 @@ fn setup_page(dir: PathBuf) -> Result<(StatusFn, ActionFn, oneshot::Receiver<Pat
                 },
                 "nœuds trouvés sur le réseau local": {
                     "_contenu": if !found.is_empty() { json!(found) } else if s.scanning { json!("recherche en cours…") } else { json!("aucun (le Nœud est-il allumé, sur le même réseau, annonce locale active ?)") },
-                    "_note": format!("Votre Nœud garde vos fichiers et les protège en les répartissant chez ses partenaires. Choisissez de préférence un Nœud qui « accepte de nouveaux utilisateurs » : son opérateur a ouvert le rattachement automatique et il lui reste de la place, vous êtes rattaché tout de suite.{} Un Nœud « Fermé au rattachement automatique » peut quand même vous accueillir sur invitation : transmettez à son opérateur l'identifiant et le sel affichés plus bas. Un Nœud « à configurer » vient d'être installé : son propriétaire l'ouvre avec son code d'appairage.",
+                    "_note": format!("Votre Nœud garde vos fichiers et les protège en les répartissant chez ses partenaires. Choisissez de préférence un Nœud qui « accepte de nouveaux utilisateurs » : son opérateur a ouvert le rattachement automatique et il lui reste de la place, vous êtes rattaché tout de suite.{} Un Nœud « Fermé au rattachement automatique » peut quand même vous accueillir sur invitation : transmettez à son opérateur l'identifiant affiché plus bas. Un Nœud « à configurer » vient d'être installé : son propriétaire l'ouvre avec son code d'appairage.",
                         if closed > 0 { format!(" {closed} Nœud(s) trouvé(s) sont fermés au rattachement automatique.") } else { String::new() }),
                     "_formulaires": [
                         { "nom": "scan", "libellé": "Rechercher à nouveau", "style": "secondary", "champs": [] },
@@ -831,7 +837,6 @@ fn setup_page(dir: PathBuf) -> Result<(StatusFn, ActionFn, oneshot::Receiver<Pat
                 },
                 "si le Nœud n'accepte pas le rattachement automatique, transmettez à son opérateur": {
                     "user_id": p.user_id,
-                    "salt": p.salt,
                 },
                 "démarrer": {
                     "_contenu": { "nœud choisi": s.selected.clone().unwrap_or_else(|| "aucun : choisissez-en un dans la liste ou saisissez son adresse ci-dessous".into()) },

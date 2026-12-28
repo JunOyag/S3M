@@ -3,6 +3,9 @@
 //! reconstruction de toutes les données depuis la seule DHT et la parité
 //! des partenaires (perte totale du Nœud).
 
+#[path = "../../core/tests/support/attach.rs"]
+mod attach;
+
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
@@ -98,7 +101,7 @@ async fn node_disperses_publishes_and_data_survives_total_node_loss() {
     service.users.insert(
         pk(&USER),
         UserAccount {
-            salt: SALT.to_vec(),
+            salt: attach::attachment(&USER, &NODE, &SALT),
             quota_bytes: 1 << 30,
             used_bytes: 0,
             root: [0; 32],
@@ -175,7 +178,7 @@ async fn node_disperses_publishes_and_data_survives_total_node_loss() {
     assert_eq!((r.stripes_dispersed, r.published), (0, 0));
 
     // Perte totale du Nœud : DHT + parité des partenaires suffisent.
-    let k_attach = derive_k_attach_as_node(&NODE, &pk(&USER), &SALT).unwrap();
+    let k_attach = derive_k_attach_as_node(&NODE, &pk(&USER), &attach::attachment(&USER, &NODE, &SALT)).unwrap();
     let env = fabric
         .dht
         .get(dispersal_dht_key(&k_attach).to_vec())
@@ -384,7 +387,7 @@ async fn only_touched_index_nodes_are_reemitted_and_publication_is_batched() {
     }
     service.users.insert(
         pk(&USER),
-        UserAccount { salt: SALT.to_vec(), quota_bytes: 1 << 34, used_bytes: 0, root: [0; 32] },
+        UserAccount { salt: attach::attachment(&USER, &NODE, &SALT), quota_bytes: 1 << 34, used_bytes: 0, root: [0; 32] },
     );
     let service = Arc::new(s3m_node::service_lock::ServiceLock::new(service));
     let mut n = 0u32;
@@ -446,7 +449,7 @@ async fn only_touched_index_nodes_are_reemitted_and_publication_is_batched() {
     assert_eq!(r.purged, 8, "{r:?}");
 
     // Catalogue publié lisible : deux feuilles, 66 stripes.
-    let k_attach = derive_k_attach_as_node(&NODE, &pk(&USER), &SALT).unwrap();
+    let k_attach = derive_k_attach_as_node(&NODE, &pk(&USER), &attach::attachment(&USER, &NODE, &SALT)).unwrap();
     let env = fabric.dht.get(dispersal_dht_key(&k_attach).to_vec()).await.unwrap().unwrap();
     let pointer = open_dispersal_entry(&k_attach, &env).unwrap();
     let kdc = derive_k_dispersal_content(&k_attach).unwrap();
@@ -486,12 +489,12 @@ async fn only_touched_index_nodes_are_reemitted_and_publication_is_batched() {
     let fresh = s3m_node::service_lock::ServiceLock::new(NodeService::new(NODE));
     fresh.lock().unwrap().users.insert(
         pk(&USER),
-        UserAccount { salt: SALT.to_vec(), quota_bytes: 1 << 34, used_bytes: 0, root: [0; 32] },
+        UserAccount { salt: attach::attachment(&USER, &NODE, &SALT), quota_bytes: 1 << 34, used_bytes: 0, root: [0; 32] },
     );
     let addrs = Mutex::new(fabric.addrs.lock().unwrap().clone());
     let net = s3m_node::recovery::Net { server: &fabric.server, dht: &fabric.dht, cfg: &cfg, addrs: &addrs };
     let mut restored = DispersalState::default();
-    s3m_node::recovery::restore_user(&fresh, &mut restored, &net, pk(&USER), &SALT, 2_000).await.unwrap();
+    s3m_node::recovery::restore_user(&fresh, &mut restored, &net, pk(&USER), &attach::attachment(&USER, &NODE, &SALT), 2_000).await.unwrap();
     let (a, b) = (&state.users[&me].tree, &restored.users[&me].tree);
     let shape = |t: &IndexTree| t.levels.iter().map(|l| l.iter().map(|g| (g.members.clone(), g.digest.clone(), g.stripe.clone())).collect::<Vec<_>>()).collect::<Vec<_>>();
     let ids = |t: &IndexTree| t.levels.iter().flatten().map(|g| g.uid.to_string()).collect::<Vec<_>>();
@@ -508,7 +511,7 @@ async fn only_touched_index_nodes_are_reemitted_and_publication_is_batched() {
     reconcile(&service, &mut lost, 1_900);
     assert_eq!(lost.users[&me].pending.len(), 2 * 68, "tous les blocs en attente");
     let blocks_before = service.lock().unwrap().store.hashes(Space::UserBlock, &pk(&USER)).len();
-    let n = s3m_node::recovery::resume_user(&service, &mut lost, &net, pk(&USER), &SALT, 1_900)
+    let n = s3m_node::recovery::resume_user(&service, &mut lost, &net, pk(&USER), &attach::attachment(&USER, &NODE, &SALT), 1_900)
         .await
         .unwrap();
     assert_eq!(n, Some(67), "stripes du catalogue publié");
@@ -525,8 +528,8 @@ async fn only_touched_index_nodes_are_reemitted_and_publication_is_batched() {
     assert_eq!(service.lock().unwrap().store.hashes(Space::UserBlock, &pk(&USER)).len(), blocks_before, "rien de relu");
     // Pas de catalogue publié : rien à reprendre.
     let other = [0x41; 32];
-    service.lock().unwrap().users.insert(pk(&other), UserAccount { salt: SALT.to_vec(), quota_bytes: 1 << 20, used_bytes: 0, root: [0; 32] });
-    let none = s3m_node::recovery::resume_user(&service, &mut lost, &net, pk(&other), &SALT, 1_900).await.unwrap();
+    service.lock().unwrap().users.insert(pk(&other), UserAccount { salt: attach::attachment(&USER, &NODE, &SALT), quota_bytes: 1 << 20, used_bytes: 0, root: [0; 32] });
+    let none = s3m_node::recovery::resume_user(&service, &mut lost, &net, pk(&other), &attach::attachment(&other, &NODE, &SALT), 1_900).await.unwrap();
     assert_eq!(none, None);
     drop(servers);
 }

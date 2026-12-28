@@ -135,7 +135,6 @@ L'unicité fait l'objet d'un test unitaire du noyau (`impl/core`,
 
 | Étiquette | Dérivée | Secret (IKM) | Sel | Entrées publiques | Page |
 |---|---|---|---|---|---|
-| `"attach"` | `K_attach` | secret partagé X25519 | sel d'attachement | — | [`crypto.k-attach`](k-attach.md) |
 | `"mlkem768-keygen"` | graine ML-KEM-768 du Nœud (deux moitiés de 32 o) | `priv_node` | — | `u8(moitié)` | [`agilite.k-attach-kem`](../08-agilite-crypto/k-attach-kem.md#cle-noeud) |
 | `"mlkem768-encaps"` | aléa d'encapsulation du Connecteur | `priv_user` | sel d'attachement | `pub_node_kem` | [`agilite.k-attach-kem`](../08-agilite-crypto/k-attach-kem.md#derivation) |
 | `"attach-hybrid"` | `K_attach` hybride | secret X25519 ‖ secret ML-KEM | sel d'attachement | `pub_node_kem`, `kem_ciphertext` | [`agilite.k-attach-kem`](../08-agilite-crypto/k-attach-kem.md#derivation) |
@@ -163,9 +162,8 @@ L'unicité fait l'objet d'un test unitaire du noyau (`impl/core`,
 | `"admin-totp"` | **ancien** secret TOTP du Nœud (20 premiers octets) : secret aléatoire depuis le 2026-12-23, dérivation gardée pour convertir les Nœuds existants | `priv_node` | — | `u32(numéro_de_série)` | [`deploiement.appairage-admin`](../07-deploiement/appairage-admin.md#administration) |
 | `"connector-auth"` | preuve d'authentification Connecteur → Nœud | `K_attach` | — | `PeerId` du Connecteur, `PeerId` du Nœud | [`protocols.echange-blocs`](../04-protocols/echange-blocs.md) |
 
-- `K_attach` n'est plus une exception : la V2 lui donnait un `info` vide, la
-  V3 lui attribue l'étiquette `"attach"`. La variante hybride a la sienne,
-  `"attach-hybrid"`.
+- `K_attach` porte l'étiquette `"attach-hybrid"`. `"attach"`, sa version
+  X25519 seule, est retirée depuis le 2026-12-28 et jamais réutilisable.
 - `"master-key-wrap"` est aussi un contexte d'AAD : les deux registres sont
   distincts (l'un qualifie une dérivation, l'autre un chiffré), la
   coïncidence est sans effet.

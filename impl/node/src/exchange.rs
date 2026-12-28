@@ -18,7 +18,7 @@ use libp2p::multiaddr::Protocol;
 use libp2p::request_response::{self, OutboundRequestId, ProtocolSupport};
 use libp2p::swarm::SwarmEvent;
 use libp2p::{identity, tcp, yamux, Multiaddr, PeerId, StreamProtocol, Swarm};
-use s3m_core::k_attach::derive_k_attach_as_node;
+use s3m_core::k_attach::{derive_k_attach_as_node, ATTACHMENT_LEN, SALT_LEN};
 use s3m_core::symmetric_suite::hash_sha256;
 use s3m_protocol::dht::verify_migration_pointer;
 use s3m_protocol::exchange::*;
@@ -35,6 +35,8 @@ use crate::tombstones::{apply_received, PartnerLedger, TombstoneError, Tombstone
 /// Utilisateur rattaché (`node.AttachedUser`), vu du service d'échange.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UserAccount {
+    /// Attachement : sel ‖ `kem_ciphertext` ; vide : ajouté par l'opérateur,
+    /// en attente du premier contact (`protocols.partenariat-automatique#manuel`).
     pub salt: Vec<u8>,
     pub quota_bytes: u64,
     pub used_bytes: u64,
@@ -236,9 +238,17 @@ pub fn unpack_bits(bytes: &[u8], n: usize) -> Vec<bool> {
         .collect()
 }
 
+/// Sel seul d'un attachement `sel ‖ kem_ciphertext` : ce que le Nœud rend aux
+/// appareils, qui recalculent le reste.
+fn salt_only(attachment: &[u8]) -> Vec<u8> {
+    attachment[..attachment.len().min(SALT_LEN)].to_vec()
+}
+
 pub struct NodeService {
     priv_node: [u8; 32],
     node_id: Id,
+    /// Réponse à `NodeKeys`, signée une fois.
+    node_keys: Response,
     /// Anciens `node_id` couverts par les autorisations émises (migration).
     pub previous_node_ids: Vec<Id>,
     pub users: HashMap<Id, UserAccount>,
@@ -424,6 +434,7 @@ impl NodeService {
         Self {
             priv_node,
             node_id,
+            node_keys: s3m_protocol::exchange::signed_node_keys(&priv_node).expect("clé ML-KEM dérivable"),
             previous_node_ids: Vec::new(),
             users: HashMap::new(),
             store,
@@ -712,7 +723,7 @@ impl NodeService {
                 let ok = derive_k_attach_as_node(&self.priv_node, &u, &old)
                     .is_ok_and(|k| verify_connector_proof(&k, from, local, proof));
                 if ok {
-                    return Response::SaltRotated { new_salt: acc.salt.clone() };
+                    return Response::SaltRotated { new_salt: salt_only(&acc.salt) };
                 }
             }
         }
@@ -990,7 +1001,7 @@ impl NodeService {
                 let key = hex::encode(u);
                 let acc = self.users.get_mut(&u).ok_or(Refusal::Unauthorized)?;
                 // Jamais un sel déjà utilisé (`#transition`).
-                if new_salt.len() != 16 || new_salt == acc.salt || self.salts.was_used(&key, &new_salt) {
+                if new_salt.len() != ATTACHMENT_LEN || salt_only(&new_salt) == salt_only(&acc.salt) || self.salts.was_used(&key, &new_salt) {
                     return Err(Refusal::Malformed);
                 }
                 let old = std::mem::replace(&mut acc.salt, new_salt);
@@ -1073,7 +1084,7 @@ impl NodeService {
                     return Err(Refusal::Malformed);
                 }
                 let new = id32(&new_user_id)?;
-                if new_salt.len() != 16
+                if new_salt.len() != ATTACHMENT_LEN
                     || new == old
                     || self.users.contains_key(&new)
                     || self.revoked_users.contains(&new)
@@ -1081,7 +1092,7 @@ impl NodeService {
                     return Err(Refusal::Unauthorized);
                 }
                 // MFA : un facteur exigé ; sans MFA : différé et annulable.
-                let params = [&new[..], &new_salt[..]].concat();
+                let params = [&new[..], &new_salt[..SALT_LEN]].concat();
                 match self.mfa_check(&old, from, MfaOperation::Rotate, &params, &code, assertion.as_ref(), now) {
                     Some(Ok(())) => {
                         self.rotate_user(old, new, new_salt, now);
@@ -1563,6 +1574,7 @@ impl NodeService {
                     owned: pack_bits(&bits),
                 })
             }
+            Body::NodeKeys => Ok(self.node_keys.clone()),
             Body::Probe { nonce } => Ok(Response::ProbeReply {
                 nonce,
                 node_name: self.name.clone(),
@@ -1590,6 +1602,18 @@ impl NodeService {
                 if self.revoked_users.contains(&pub_user) {
                     return Err(Refusal::Unauthorized);
                 }
+                // Ajouté par l'opérateur : le premier attachement prouvé par cet
+                // Utilisateur est retenu (`#manuel`).
+                if self.users.get(&pub_user).is_some_and(|a| a.salt.is_empty()) {
+                    let k = derive_k_attach_as_node(&self.priv_node, &pub_user, &salt)
+                        .map_err(|_| Refusal::Unauthorized)?;
+                    if !verify_connector_proof(&k, from, local, proof) {
+                        return Err(Refusal::Unauthorized);
+                    }
+                    let acc = self.users.get_mut(&pub_user).ok_or(Refusal::Unauthorized)?;
+                    acc.salt = salt;
+                    return Ok(Response::Attached { quota_bytes: acc.quota_bytes, salt: Vec::new() });
+                }
                 if self.users.contains_key(&pub_user) {
                     // Déjà rattaché : réponse idempotente si l'identifiant est bon.
                     if self.user(cred, from, local).is_ok() {
@@ -1605,20 +1629,17 @@ impl NodeService {
                     // (`protocols.partenariat-automatique#sel-retrouve`).
                     let k = derive_k_attach_as_node(&self.priv_node, &pub_user, &salt)
                         .map_err(|_| Refusal::Unauthorized)?;
-                    if salt.len() != 16 || !verify_connector_proof(&k, from, local, proof) {
+                    if !verify_connector_proof(&k, from, local, proof) {
                         return Err(Refusal::Unauthorized);
                     }
                     self.migrations.keep_on_return(&pub_user);
                     let acc = &self.users[&pub_user];
                     return Ok(Response::Attached {
                         quota_bytes: acc.quota_bytes,
-                        salt: acc.salt.clone(),
+                        salt: salt_only(&acc.salt),
                     });
                 }
                 let p = self.attach_policy;
-                if salt.len() != 16 {
-                    return Err(Refusal::Unauthorized);
-                }
                 let k = derive_k_attach_as_node(&self.priv_node, &pub_user, &salt)
                     .map_err(|_| Refusal::Unauthorized)?;
                 if !verify_connector_proof(&k, from, local, proof) {
@@ -2774,6 +2795,7 @@ pub fn body_kind(b: &Body) -> &'static str {
         Body::Tombstone { .. } => "Tombstone",
         Body::OwnershipQuery { .. } => "OwnershipQuery",
         Body::Probe { .. } => "Probe",
+        Body::NodeKeys => "NodeKeys",
         Body::ProposePartnership { .. } => "ProposePartnership",
         Body::Attach { .. } => "Attach",
         Body::EmergencyPut { .. } => "EmergencyPut",

@@ -2,6 +2,9 @@
 //! l'espace rétabli à une version ; ancienne version imposée par le Nœud
 //! refusée.
 
+#[path = "../../core/tests/support/attach.rs"]
+mod attach;
+
 use std::sync::Arc;
 
 use s3m_connector::daemon::*;
@@ -30,7 +33,7 @@ async fn the_whole_space_goes_back_and_a_node_rollback_is_refused() {
     ns.users.insert(
         pub_user,
         UserAccount {
-            salt: salt.to_vec(),
+            salt: attach::attachment(&user_keys(MNEMONIC, 0).unwrap().0, &NODE, &salt),
             quota_bytes: 1 << 30,
             used_bytes: 0,
             root: [0; 32],

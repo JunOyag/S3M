@@ -1,6 +1,9 @@
 //! Nœud recréé sans restauration : la racine du Connecteur n'est pas
 //! transmise et l'Utilisateur est invité à créer une nouvelle identité.
 
+#[path = "../../core/tests/support/attach.rs"]
+mod attach;
+
 use std::sync::Arc;
 
 use s3m_connector::daemon::*;
@@ -39,7 +42,7 @@ async fn a_root_unknown_to_the_node_is_not_committed() {
     ns.users.insert(
         pub_user,
         UserAccount {
-            salt: salt.to_vec(),
+            salt: attach::attachment(&user_keys(MNEMONIC, 0).unwrap().0, &NODE, &salt),
             quota_bytes: 1 << 30,
             used_bytes: 0,
             root: [0; 32],

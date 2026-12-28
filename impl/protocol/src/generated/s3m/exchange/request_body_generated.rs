@@ -12,10 +12,10 @@ use super::*;
 #[deprecated(since = "2.0.0", note = "Use associated constants instead. This will no longer be generated in 2021.")]
 pub const ENUM_MIN_REQUEST_BODY: u8 = 0;
 #[deprecated(since = "2.0.0", note = "Use associated constants instead. This will no longer be generated in 2021.")]
-pub const ENUM_MAX_REQUEST_BODY: u8 = 46;
+pub const ENUM_MAX_REQUEST_BODY: u8 = 47;
 #[deprecated(since = "2.0.0", note = "Use associated constants instead. This will no longer be generated in 2021.")]
 #[allow(non_camel_case_types)]
-pub const ENUM_VALUES_REQUEST_BODY: [RequestBody; 47] = [
+pub const ENUM_VALUES_REQUEST_BODY: [RequestBody; 48] = [
   RequestBody::NONE,
   RequestBody::GetBlock,
   RequestBody::PutBlock,
@@ -63,6 +63,7 @@ pub const ENUM_VALUES_REQUEST_BODY: [RequestBody; 47] = [
   RequestBody::GetMfaChallenge,
   RequestBody::AddSecurityKey,
   RequestBody::RemoveSecurityKey,
+  RequestBody::NodeKeys,
 ];
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
@@ -117,9 +118,10 @@ impl RequestBody {
   pub const GetMfaChallenge: Self = Self(44);
   pub const AddSecurityKey: Self = Self(45);
   pub const RemoveSecurityKey: Self = Self(46);
+  pub const NodeKeys: Self = Self(47);
 
   pub const ENUM_MIN: u8 = 0;
-  pub const ENUM_MAX: u8 = 46;
+  pub const ENUM_MAX: u8 = 47;
   pub const ENUM_VALUES: &'static [Self] = &[
     Self::NONE,
     Self::GetBlock,
@@ -168,6 +170,7 @@ impl RequestBody {
     Self::GetMfaChallenge,
     Self::AddSecurityKey,
     Self::RemoveSecurityKey,
+    Self::NodeKeys,
   ];
   /// Returns the variant's name or "" if unknown.
   pub fn variant_name(self) -> Option<&'static str> {
@@ -219,6 +222,7 @@ impl RequestBody {
       Self::GetMfaChallenge => Some("GetMfaChallenge"),
       Self::AddSecurityKey => Some("AddSecurityKey"),
       Self::RemoveSecurityKey => Some("RemoveSecurityKey"),
+      Self::NodeKeys => Some("NodeKeys"),
       _ => None,
     }
   }

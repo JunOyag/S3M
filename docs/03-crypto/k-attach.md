@@ -17,26 +17,33 @@ donné. Chiffre exclusivement le contenu du
 
 ## Dérivation
 
-Les identités (`priv_user`/`pub_user`, `priv_node`/`pub_node`) sont des paires
-Ed25519. Pour éviter de mélanger primitives de signature et d'échange de
-clé, chaque partie convertit sa paire en X25519 avant l'échange :
+`K_attach` combine deux secrets, l'un classique (X25519), l'autre
+post-quantique (ML-KEM-768) :
+
+```
+K_attach = KDF(X25519(…) ‖ secret_ML-KEM, "attach-hybrid", salt, pub_node_kem, kem_ciphertext)
+```
+
+Le détail de la partie ML-KEM (clé du Nœud, aléa dérivé, chiffré) est dans
+[`agilite.k-attach-kem`](../08-agilite-crypto/k-attach-kem.md#derivation).
+
+Pour la partie X25519, les identités (`priv_user`/`pub_user`,
+`priv_node`/`pub_node`) sont des paires Ed25519. Pour éviter de mélanger
+primitives de signature et d'échange de clé, chaque partie convertit sa
+paire avant l'échange :
 
 ```
 priv_user_x25519 = ed25519_to_x25519(priv_user)
 pub_node_x25519  = ed25519_to_x25519(pub_node)
-K_attach = KDF(X25519(priv_user_x25519, pub_node_x25519), "attach", salt)
 ```
 
-Instanciation selon la [convention KDF](symmetric-suite.md#kdf-hkdf-sha256) : IKM = secret partagé X25519, étiquette
-`"attach"`, sel d'attachement, aucune entrée publique. La V2 donnait à
-cette dérivation un `info` vide ; l'étiquette `"attach"` lui est ajoutée
-en V3 pour la séparation de domaines.
-
-Côté Nœud, calcul symétrique avec ses propres clés. Le `salt` est fixé par
-le **Connecteur** au moment de l'attachement — stocké côté Nœud dans
-[`node.AttachedUser`](../02-schemas/node/AttachedUser.md), côté Connecteur
-dans l'historique `attachments` de l'entrée DHT User (voir
-[`network.dht-directory`](../01-network-dht/dht-directory.md)). Il peut
+Le `salt` (16 octets) est fixé par le **Connecteur** au moment de
+l'attachement. Il remet au Nœud l'**attachement** `salt ‖ kem_ciphertext`
+(1 104 octets), conservé dans
+[`node.AttachedUser`](../02-schemas/node/AttachedUser.md). De son côté, il
+garde le `salt` et la clé ML-KEM du Nœud dans l'historique `attachments` de
+l'entrée DHT User (voir
+[`network.dht-directory`](../01-network-dht/dht-directory.md)). Le sel peut
 être renouvelé sans changer d'identité
 ([`securite.rotation-attachement`](../05-securite/rotation-attachement.md)).
 
@@ -51,7 +58,7 @@ dans l'historique `attachments` de l'entrée DHT User (voir
 
 `pub_user` est stocké directement comme `user_id` dans
 [`node.AttachedUser`](../02-schemas/node/AttachedUser.md) (pas un identifiant
-opaque séparé), et `salt` y est également conservé. Le Nœud dispose donc
+opaque séparé), et l'attachement y est également conservé. Le Nœud dispose donc
 localement des deux seules données externes nécessaires : aucune requête DHT
 n'est requise pour re-dériver `K_attach` à tout moment.
 
@@ -76,13 +83,6 @@ détaillées sur leur propre page plutôt que redites ici :
   l'arbre d'index (`K_dispersal_content` / `K_dispersal_block`)
 - espace de secours (`K_emergency_content`, `sig_priv_emergency`) — voir
   [`protocols.espace-secours`](../04-protocols/espace-secours.md)
-
-## Migration post-quantique
-
-Le redesign de `K_attach` en mode KEM (ML-KEM) casse une propriété implicite
-de cette page (re-dérivation gratuite côté Connecteur) — traité séparément
-dans [`agilite.k-attach-kem`](../08-agilite-crypto/k-attach-kem.md) pour ne
-pas alourdir la description du schéma de référence ci-dessus.
 
 <!-- GENERATED:BACKLINKS:START (ne pas éditer, voir gen_docs.py) -->
 

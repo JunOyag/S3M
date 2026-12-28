@@ -2,6 +2,9 @@
 //! challenges sous autorisation de secours chez un vrai partenaire, règles
 //! du verdict.
 
+#[path = "../../core/tests/support/attach.rs"]
+mod attach;
+
 use std::collections::HashSet;
 use std::sync::Arc;
 
@@ -47,7 +50,7 @@ async fn connector_recomputes_a_fragment_and_challenges_the_listed_partner() {
     let mut ns = NodeService::new(NODE);
     ns.users.insert(
         pk(&USER),
-        UserAccount { salt: SALT.to_vec(), quota_bytes: 1 << 20, used_bytes: 0, root: [0; 32] },
+        UserAccount { salt: attach::attachment(&USER, &NODE, &SALT), quota_bytes: 1 << 20, used_bytes: 0, root: [0; 32] },
     );
     let (node, node_addr) = server(NODE, ns).await;
     let mut ps = NodeService::new(PARTNER);

@@ -10,7 +10,6 @@ mod generated {
     pub const FX_MASTER_KEY_HEX: &str = "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f";
     pub const FX_ENC_SALT_HEX: &str = "a0a1a2a3a4a5a6a7a8a9aaabacadaeaf";
     pub const FX_NODE_SALT_HEX: &str = "b0b1b2b3b4b5b6b7b8b9babbbcbdbebf";
-    pub const FX_ATTACH_SALT_HEX: &str = "d0d1d2d3d4d5d6d7d8d9dadbdcdddedf";
     pub const FX_K_ATTACH_HEX: &str = "404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f";
     pub const FX_PRIV_USER_HEX: &str = "606162636465666768696a6b6c6d6e6f707172737475767778797a7b7c7d7e7f";
     pub const FX_PUB_USER_HEX: &str = "808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9f";
@@ -27,7 +26,6 @@ mod generated {
     pub const K_WRAP_HEX: &str = "dc5e39e6cedf4a1ea528db6745621de378647cb5331f0b77f55628559fc9cb41";
     pub const WRAP_CT_HEX: &str = "7534848dfc55a3f18885f98be9498dedb5dcbedaff328b75d41356f98cb9b54804266f4e7dd5ec8bdc5ac2ff321116ba";
     pub const X25519_SHARED_HEX: &str = "4a5d9d5ba4ce2de1728e3bf480350f25e07e21c947d19e3376f09b3c1e161742";
-    pub const K_ATTACH_HEX: &str = "9ba165bc3dd61e9722fefb7b90e1bd33b54913fcbc1d071446e6e47d2d420968";
     pub const SIG_PRIV_DISPERSAL_HEX: &str = "b6c84ba7b64c50d35c00395930ab703bb315336624170c20cd9767cac5d587a6";
     pub const K_DISPERSAL_CONTENT_HEX: &str = "8f3b6eace5a085bfa378b8eb73f9c54ca55a782f70f0beaae6bf1652fc7e1c1d";
     pub const K_DISPERSAL_BLOCK_HEX: &str = "65fddbfd25d82009b788a6c9dfa4934753bc205930e43f28a9553b062670c05e";

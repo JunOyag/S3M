@@ -2,6 +2,9 @@
 //! (`deploiement.disaster-recovery`) : quatre partenaires réels et un pair
 //! DHT d'amorçage sur TCP local ; le Nœud d'origine disparaît.
 
+#[path = "../../core/tests/support/attach.rs"]
+mod attach;
+
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
@@ -98,7 +101,7 @@ async fn node_restored_from_seed_alone_recovers_users_partners_and_every_block()
     service.users.insert(
         pk(&USER),
         UserAccount {
-            salt: vec![7; 16],
+            salt: attach::attachment(&USER, &NODE, &[7; 16]),
             quota_bytes: 1 << 30,
             used_bytes: 0,
             root: [5; 32],
@@ -211,7 +214,7 @@ async fn node_restored_from_seed_alone_recovers_users_partners_and_every_block()
         let (o, d) = s.store.get(Space::UserBlock, &hash_sha256(b)).unwrap();
         assert_eq!((o, &d), (pk(&USER), b));
     }
-    assert_eq!(s.users[&pk(&USER)].salt, vec![7; 16]);
+    assert_eq!(s.users[&pk(&USER)].salt, attach::attachment(&USER, &NODE, &[7; 16]));
     assert_eq!(s.users[&pk(&USER)].used_bytes, 3 * 65_536);
     assert!(s.adopt_next_root.contains(&pk(&USER)));
     assert_eq!(s.twofa.get(&pk(&USER)), Some(&twofa));
@@ -258,16 +261,16 @@ async fn node_restored_from_seed_alone_recovers_users_partners_and_every_block()
     // Reprise à la reconnexion : la fiche de dispersion existe pour ce
     // Nœud avec ce sel seulement.
     let third = s3m_node::service_lock::ServiceLock::new(NodeService::new(NODE));
-    assert!(was_attached(&third, &dht2, &pk(&USER), &[7; 16])
+    assert!(was_attached(&third, &dht2, &pk(&USER), &attach::attachment(&USER, &NODE, &[7; 16]))
         .await
         .unwrap());
-    assert!(!was_attached(&third, &dht2, &pk(&USER), &[8; 16])
+    assert!(!was_attached(&third, &dht2, &pk(&USER), &attach::attachment(&USER, &NODE, &[8; 16]))
         .await
         .unwrap());
     third.lock().unwrap().users.insert(
         pk(&USER),
         UserAccount {
-            salt: vec![7; 16],
+            salt: attach::attachment(&USER, &NODE, &[7; 16]),
             quota_bytes: 1 << 30,
             used_bytes: 0,
             root: [0; 32],
@@ -282,7 +285,7 @@ async fn node_restored_from_seed_alone_recovers_users_partners_and_every_block()
     };
     let mut st3 = DispersalState::default();
     st3.users.entry(hex::encode(pk(&USER))).or_default().pending = vec!["ab".into()];
-    let r = restore_user(&third, &mut st3, &net, pk(&USER), &[7; 16], 3_000)
+    let r = restore_user(&third, &mut st3, &net, pk(&USER), &attach::attachment(&USER, &NODE, &[7; 16]), 3_000)
         .await
         .unwrap();
     assert_eq!(r, (2, 3));
@@ -299,7 +302,7 @@ async fn node_restored_from_seed_alone_recovers_users_partners_and_every_block()
         assert!(v["texte"].as_str().unwrap().contains("reste environ 3 min"), "{v}");
     }
     // Un second essai ne compte rien deux fois ; l'attente est gardée.
-    restore_user(&third, &mut st3, &net, pk(&USER), &[7; 16], 3_100)
+    restore_user(&third, &mut st3, &net, pk(&USER), &attach::attachment(&USER, &NODE, &[7; 16]), 3_100)
         .await
         .unwrap();
     let t = third.lock().unwrap();

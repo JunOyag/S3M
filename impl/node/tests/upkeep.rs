@@ -3,6 +3,9 @@
 //! `securite.integrite-autoreparation`) : un Nœud et six partenaires réels
 //! sur TCP local — fraude, absence, corruption locale.
 
+#[path = "../../core/tests/support/attach.rs"]
+mod attach;
+
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
@@ -77,7 +80,7 @@ async fn fraud_absence_and_local_corruption_are_repaired_automatically() {
     service.users.insert(
         pk(&USER),
         UserAccount {
-            salt: vec![7; 16],
+            salt: attach::attachment(&USER, &NODE, &[7; 16]),
             quota_bytes: 1 << 30,
             used_bytes: 0,
             root: [0; 32],
@@ -270,7 +273,7 @@ async fn unplaced_fragments_are_completed_at_the_next_cycle() {
     service.users.insert(
         pk(&USER),
         UserAccount {
-            salt: vec![7; 16],
+            salt: attach::attachment(&USER, &NODE, &[7; 16]),
             quota_bytes: 1 << 30,
             used_bytes: 0,
             root: [0; 32],
@@ -494,7 +497,7 @@ async fn orphan_fragments_are_reconciled_and_full_partners_are_not_failures() {
         partners.push((pk(&seed), ps));
         servers.push(s);
     }
-    service.users.insert(pk(&USER), UserAccount { salt: vec![7; 16], quota_bytes: 1 << 30, used_bytes: 0, root: [0; 32] });
+    service.users.insert(pk(&USER), UserAccount { salt: attach::attachment(&USER, &NODE, &[7; 16]), quota_bytes: 1 << 30, used_bytes: 0, root: [0; 32] });
     let service = Arc::new(s3m_node::service_lock::ServiceLock::new(service));
     for b in [block(1), block(2)] {
         let mut s = service.lock().unwrap();

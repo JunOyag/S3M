@@ -2,6 +2,9 @@
 //! illisibles (`protocols.integrite-lecture`), sur le chemin que suivent les
 //! exécutables : lecture, signalement au Nœud, bloc renvoyé.
 
+#[path = "../../core/tests/support/attach.rs"]
+mod attach;
+
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -126,7 +129,7 @@ async fn the_node_checks_the_report_then_replaces_its_altered_copy() {
     let mut ns = NodeService::new(NODE);
     ns.store = Box::new(PhysicalStore::open(dir.join("node.sqlite"), vec![volume]).unwrap());
     let user = user_keys(MNEMONIC, 0).unwrap().1;
-    ns.users.insert(user, UserAccount { salt: vec![7; 16], quota_bytes: 1 << 30, used_bytes: 0, root: [0; 32] });
+    ns.users.insert(user, UserAccount { salt: attach::attachment(&user_keys(MNEMONIC, 0).unwrap().0, &NODE, &[7; 16]), quota_bytes: 1 << 30, used_bytes: 0, root: [0; 32] });
     let service = Arc::new(ServiceLock::new(ns));
     let now = Arc::new(std::sync::atomic::AtomicU64::new(1_000_000));
     let t = now.clone();

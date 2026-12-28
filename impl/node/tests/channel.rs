@@ -1,6 +1,8 @@
 //! Tests de `protocols.canal-noeud`, côté Nœud.
 
-use s3m_core::k_attach::derive_k_attach_as_user;
+#[path = "../../core/tests/support/attach.rs"]
+mod attach;
+
 use s3m_node::channel::*;
 use s3m_node::exchange::*;
 use s3m_protocol::exchange::*;
@@ -18,7 +20,7 @@ fn pk(s: &[u8; 32]) -> Id {
 }
 
 fn user_req(body: Body) -> Request {
-    let k = derive_k_attach_as_user(&USER, &pk(&NODE), &SALT).unwrap();
+    let k = attach::k_attach(&USER, &NODE, &SALT);
     Request {
         credential: Some(Credential::User {
             user_id: pk(&USER).to_vec(),
@@ -68,7 +70,7 @@ fn attached_user_reads_node_messages_and_posts_within_the_daily_limit() {
     s.users.insert(
         pk(&USER),
         UserAccount {
-            salt: SALT.to_vec(),
+            salt: attach::attachment(&USER, &NODE, &SALT),
             quota_bytes: 1 << 20,
             used_bytes: 0,
             root: [0; 32],
@@ -148,7 +150,7 @@ fn user_messages_take_4_kib_of_quota_until_pruned_or_deleted() {
     s.users.insert(
         pk(&USER),
         UserAccount {
-            salt: SALT.to_vec(),
+            salt: attach::attachment(&USER, &NODE, &SALT),
             quota_bytes: 2 * MESSAGE_COST_BYTES + 10,
             used_bytes: 0,
             root: [0; 32],

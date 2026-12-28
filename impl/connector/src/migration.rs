@@ -41,10 +41,11 @@ pub enum MigrationError {
 pub fn prepare_handoff(
     priv_user: &[u8; 32],
     old_pub_node: &[u8; 32],
+    old_node_keys: &[u8],
     old_salt: &[u8],
     old_dispersal_envelope: &[u8],
 ) -> Result<Handoff, MigrationError> {
-    let k_attach = derive_k_attach_as_user(priv_user, old_pub_node, old_salt)?;
+    let k_attach = derive_k_attach_as_user(priv_user, old_pub_node, old_node_keys, old_salt)?.0;
     let env = flatbuffers::root::<fb::DhtEnvelope>(old_dispersal_envelope)
         .map_err(|_| MigrationError::Format("DhtEnvelope"))?;
     let payload = env

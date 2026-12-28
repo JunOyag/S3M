@@ -147,5 +147,6 @@
 ["integrity.last", "dernière réparation", "last repair", "마지막 복구"],
 ["integrity.damaged", "fichiers endommagés", "damaged files", "손상된 파일"],
 ["integrity.console_sent", "bloc altéré chez le Nœud : version reconstruite renvoyée", "block altered on the Node: rebuilt version sent back", "노드의 블록이 손상됨: 재구성한 버전을 다시 보냈습니다"],
-["contacts.full", "carnet plein : 200 contacts au plus", "contact list full: 200 contacts at most", "연락처가 가득 참: 최대 200개"]
+["contacts.full", "carnet plein : 200 contacts au plus", "contact list full: 200 contacts at most", "연락처가 가득 참: 최대 200개"],
+["error.node_keys", "clé du Nœud absente ou non signée par lui", "Node key missing or not signed by it", "노드 키가 없거나 노드가 서명하지 않음"]
 ]

@@ -1,6 +1,9 @@
 //! `securite.mfa` côté Connecteur : le tableau de bord présente les défis du
 //! Nœud à une clé (logicielle ici) et lui transmet les réponses.
 
+#[path = "../../core/tests/support/attach.rs"]
+mod attach;
+
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -48,7 +51,7 @@ async fn pair_with(d: &Path, addr: Option<String>) -> (Service, BlockServer, Arc
     std::fs::write(d.join("user.seed"), MNEMONIC).unwrap();
     let (_, user) = user_keys(MNEMONIC, 0).unwrap();
     let mut ns = NodeService::new(NODE);
-    ns.users.insert(user, UserAccount { salt: vec![7; 16], quota_bytes: 1 << 30, used_bytes: 0, root: [0; 32] });
+    ns.users.insert(user, UserAccount { salt: attach::attachment(&user_keys(MNEMONIC, 0).unwrap().0, &NODE, &[7; 16]), quota_bytes: 1 << 30, used_bytes: 0, root: [0; 32] });
     let service = Arc::new(ServiceLock::new(ns));
     let clock: Arc<dyn Fn() -> u64 + Send + Sync> = Arc::new(|| NOW);
     let node = BlockServer::start(NODE, "/ip4/127.0.0.1/tcp/0".parse().unwrap(), service.clone(), clock.clone()).await.unwrap();

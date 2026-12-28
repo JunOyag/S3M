@@ -865,6 +865,21 @@ impl<'a> BlockRequest<'a> {
     }
   }
 
+  #[inline]
+  #[allow(non_snake_case)]
+  pub fn body_as_node_keys(&self) -> Option<NodeKeys<'a>> {
+    if self.body_type() == RequestBody::NodeKeys {
+      self.body().map(|t| {
+       // Safety:
+       // Created from a valid Table for this object
+       // Which contains a valid union in this slot
+       unsafe { NodeKeys::init_from_table(t) }
+     })
+    } else {
+      None
+    }
+  }
+
 }
 
 impl flatbuffers::Verifiable for BlockRequest<'_> {
@@ -934,6 +949,7 @@ impl flatbuffers::Verifiable for BlockRequest<'_> {
           RequestBody::GetMfaChallenge => v.verify_union_variant::<flatbuffers::ForwardsUOffset<GetMfaChallenge>>("RequestBody::GetMfaChallenge", pos),
           RequestBody::AddSecurityKey => v.verify_union_variant::<flatbuffers::ForwardsUOffset<AddSecurityKey>>("RequestBody::AddSecurityKey", pos),
           RequestBody::RemoveSecurityKey => v.verify_union_variant::<flatbuffers::ForwardsUOffset<RemoveSecurityKey>>("RequestBody::RemoveSecurityKey", pos),
+          RequestBody::NodeKeys => v.verify_union_variant::<flatbuffers::ForwardsUOffset<NodeKeys>>("RequestBody::NodeKeys", pos),
           _ => Ok(()),
         }
      })?
@@ -1373,6 +1389,13 @@ impl core::fmt::Debug for BlockRequest<'_> {
         },
         RequestBody::RemoveSecurityKey => {
           if let Some(x) = self.body_as_remove_security_key() {
+            ds.field("body", &x)
+          } else {
+            ds.field("body", &"InvalidFlatbuffer: Union discriminant does not match value.")
+          }
+        },
+        RequestBody::NodeKeys => {
+          if let Some(x) = self.body_as_node_keys() {
             ds.field("body", &x)
           } else {
             ds.field("body", &"InvalidFlatbuffer: Union discriminant does not match value.")

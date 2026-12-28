@@ -118,6 +118,15 @@ même si la politique le refuse
 ([`deploiement.disaster-recovery`](../07-deploiement/disaster-recovery.md#reprise)) ;
 le Connecteur le renvoie toutes les 10 minutes tant qu'il est refusé.
 
+### Rattachement manuel {: #manuel }
+
+Révisé le 2026-12-28. L'opérateur saisit l'**identifiant** de l'Utilisateur et
+son quota, rien d'autre : l'attachement, trop long pour être recopié, vient du
+Connecteur. Le Connecteur refusé envoie un `Attach` sans preuve VDF. Si
+l'Utilisateur a été ajouté et n'est encore jamais venu, le Nœud vérifie
+l'identifiant `UserCredential`, qui exige `priv_user`, puis retient cet
+attachement. Un `Attach` ultérieur ne le remplace plus.
+
 ### Sel retrouvé {: #sel-retrouve }
 
 Ajout du 2026-11-25. Un appareil neuf sans entrée User tire un nouveau sel ;

@@ -76,7 +76,13 @@ n'apporterait rien contre qui casse Ed25519.
    `sig_pub_*` et les clés de recherche gardent leur taille.
 4. Bibliothèque `aws-lc-rs`, dérogation au critère « auditée » notée dans
    `impl/TECH_STACK.md`, contrôle croisé par une seconde implémentation.
-5. Ordre : briques du noyau, puis `K_attach`, puis signatures. Une page de
+5. Rattachement manuel : l'opérateur ne saisit plus que l'identifiant. Le
+   chiffré ML-KEM (1 088 octets) ne se recopie pas ; l'attachement vient du
+   Connecteur, prouvé par `priv_user`
+   (`protocols.partenariat-automatique#manuel`).
+6. Invitations de partage, enveloppes de rotation et transport `libp2p` restent
+   en X25519 (`agilite.k-attach-kem#limites`).
+7. Ordre : briques du noyau, puis `K_attach`, puis signatures. Une page de
    spec passe au tag 2 avec l'étape qui la met en service.
 
 ## Phases 3 à 5 — Protocole d'échange de blocs non spécifié

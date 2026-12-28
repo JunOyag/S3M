@@ -2,6 +2,9 @@
 //! l'entrée User (`deploiement.contacts`) : annuaire, Nœud et Connecteurs
 //! réels sur 127.0.0.1.
 
+#[path = "../../core/tests/support/attach.rs"]
+mod attach;
+
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering::SeqCst};
 use std::sync::Arc;
@@ -88,7 +91,7 @@ async fn contacts_follow_the_identity_on_all_its_devices() {
     let dir = std::env::temp_dir().join(format!("p2p-contacts-sync-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let mut ns = NodeService::new(NODE);
-    let account = UserAccount { salt: SALT.to_vec(), quota_bytes: 1 << 30, used_bytes: 0, root: [0; 32] };
+    let account = UserAccount { salt: attach::attachment(&user_keys(ALICE, 0).unwrap().0, &NODE, &SALT), quota_bytes: 1 << 30, used_bytes: 0, root: [0; 32] };
     ns.users.insert(user_keys(ALICE, 0).unwrap().1, account);
     let node = BlockServer::start(NODE, "/ip4/127.0.0.1/tcp/0".parse().unwrap(), Arc::new(ServiceLock::new(ns)), clock()).await.unwrap();
     let dht = DhtNode::start(DhtConfig {

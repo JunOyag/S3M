@@ -2,6 +2,9 @@
 //! (`securite.integrite-autoreparation#maintenance`) — un Nœud sur disque
 //! réel et six partenaires sur TCP local.
 
+#[path = "../../core/tests/support/attach.rs"]
+mod attach;
+
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -92,7 +95,7 @@ async fn network(service: NodeService) -> Net {
     service.users.insert(
         pk(&USER),
         UserAccount {
-            salt: vec![7; 16],
+            salt: attach::attachment(&USER, &NODE, &[7; 16]),
             quota_bytes: 1 << 30,
             used_bytes: 0,
             root: [0; 32],
@@ -273,7 +276,7 @@ fn a_block_sent_again_only_replaces_an_altered_copy_of_the_same_user() {
     let mut s = NodeService::new(NODE);
     let other = [0x77; 32];
     for u in [pk(&USER), other] {
-        s.users.insert(u, UserAccount { salt: vec![7; 16], quota_bytes: 1 << 20, used_bytes: 0, root: [0; 32] });
+        s.users.insert(u, UserAccount { salt: attach::attachment(&USER, &NODE, &[7; 16]), quota_bytes: 1 << 20, used_bytes: 0, root: [0; 32] });
     }
     let b = block(5);
     let h = s.put_user_block(&pk(&USER), &b).unwrap();

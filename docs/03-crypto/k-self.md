@@ -25,7 +25,7 @@ un schéma de chemins fixe — voir
 
 Auto-chiffre, dans l'entrée DHT publique du User (voir
 [`network.dht-directory`](../01-network-dht/dht-directory.md)), la **liste
-complète des tuples d'attachement** `{node_id, salt, timestamp,
+complète des tuples d'attachement** `{node_id, salt, node_keys, timestamp,
 inactivity_detected_at}` — l'attachement courant et tous les précédents.
 Seul le User (via sa seed BIP-39) peut déchiffrer cette liste.
 
@@ -35,7 +35,7 @@ Permet une reconstruction complète même en cas de perte totale de
 l'appareil du Connecteur :
 
 1. Identité User → entrée DHT.
-2. Déchiffrement de la liste `{node_id, salt, timestamp,
+2. Déchiffrement de la liste `{node_id, salt, node_keys, timestamp,
    inactivity_detected_at}` avec `K_self`.
 3. Dérivation de [`crypto.k-attach`](k-attach.md) pour l'attachement voulu
    (courant ou passé).

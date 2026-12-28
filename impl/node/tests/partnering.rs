@@ -1,10 +1,12 @@
 //! Partenariats et rattachements automatiques
 //! (`protocols.partenariat-automatique`), géolocalisation de la carte.
 
+#[path = "../../core/tests/support/attach.rs"]
+mod attach;
+
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
-use s3m_core::k_attach::derive_k_attach_as_user;
 use s3m_core::keys::{derive_sig_priv_user, derive_sig_pub_user};
 use s3m_core::vdf::VdfProof;
 use s3m_node::dht_directory::{DhtConfig, DhtNode};
@@ -175,7 +177,7 @@ fn proposals_are_accepted_within_policy_and_verified_entries_only() {
 
 fn attach_req(user: &[u8; 32], salt: [u8; 16], sig_seed: Option<[u8; 32]>) -> Request {
     let pub_user = pk(user);
-    let k = derive_k_attach_as_user(user, &pk(&B), &salt).unwrap();
+    let k = attach::k_attach(user, &B, &salt);
     let sig_priv = sig_seed.unwrap_or_else(|| derive_sig_priv_user(user, &pub_user).unwrap());
     let sig_pub = derive_sig_pub_user(&sig_priv);
     Request {
@@ -184,13 +186,58 @@ fn attach_req(user: &[u8; 32], salt: [u8; 16], sig_seed: Option<[u8; 32]>) -> Re
             proof: connector_proof(&k, b"c", b"n").to_vec(),
         }),
         body: Body::Attach {
-            salt: salt.to_vec(),
+            salt: attach::attachment(user, &B, &salt),
             sig_pub_user: sig_pub.to_vec(),
             vdf_y: vec![1; 100],
             vdf_pi: vec![2; 100],
             signature: attach_signature(&sig_priv, &pub_user, &pk(&B)),
         },
     }
+}
+
+/// Rattachement manuel (`protocols.partenariat-automatique#manuel`) :
+/// l'opérateur ne connaît que l'identifiant, l'attachement vient ensuite.
+#[test]
+fn a_user_added_by_the_operator_attaches_at_first_contact_without_proof() {
+    let mut b = NodeService::new(B);
+    let added = UserAccount { salt: Vec::new(), quota_bytes: 500, used_bytes: 0, root: [0; 32] };
+    b.users.insert(pk(&USER), added);
+    let bare = |user: &[u8; 32], salt| {
+        let mut r = attach_req(user, salt, None);
+        let Body::Attach { sig_pub_user, vdf_y, vdf_pi, signature, .. } = &mut r.body else { unreachable!() };
+        *sig_pub_user = vec![0; 32];
+        (*vdf_y, *vdf_pi, *signature) = Default::default();
+        r
+    };
+    // Un autre ne prend pas sa place, même en se disant lui.
+    let mut thief = bare(&[0x41; 32], [2; 16]);
+    let Some(Credential::User { user_id, .. }) = &mut thief.credential else { unreachable!() };
+    *user_id = pk(&USER).to_vec();
+    assert_eq!(b.handle(b"c", None, b"n", thief, NOW), Response::Failure(Refusal::Unauthorized));
+    assert_eq!(b.handle(b"c", None, b"n", bare(&[0x41; 32], [2; 16]), NOW), Response::Failure(Refusal::Unauthorized));
+    let r = b.handle(b"c", None, b"n", bare(&USER, [1; 16]), NOW);
+    assert_eq!(r, Response::Attached { quota_bytes: 500, salt: vec![] });
+    assert_eq!(b.users[&pk(&USER)].salt, attach::attachment(&USER, &B, &[1; 16]));
+    // Un second contact sous un autre sel ne remplace plus rien.
+    let r = b.handle(b"c", None, b"n", bare(&USER, [3; 16]), NOW);
+    assert_eq!(r, Response::Attached { quota_bytes: 500, salt: vec![1; 16] });
+}
+
+/// `agilite.k-attach-kem#cle-noeud` : clé rendue à tous, signée par le Nœud.
+#[test]
+fn the_node_serves_its_signed_kem_key_to_anyone() {
+    use s3m_protocol::exchange::verify_node_keys;
+    let mut b = NodeService::new(B);
+    let Response::NodeKeys { mut keys, signature } =
+        b.handle(b"c", None, b"n", Request { credential: None, body: Body::NodeKeys }, NOW)
+    else {
+        panic!()
+    };
+    assert_eq!(keys, s3m_core::hybrid::node_kem_public(&B).unwrap());
+    assert!(verify_node_keys(&pk(&B), &keys, &signature));
+    assert!(!verify_node_keys(&pk(&USER), &keys, &signature), "autre Nœud");
+    keys[0] ^= 1;
+    assert!(!verify_node_keys(&pk(&B), &keys, &signature), "clé remplacée");
 }
 
 #[test]
@@ -213,7 +260,7 @@ fn users_attach_automatically_within_quota_budget_with_one_use_vdf_identities() 
     let r = b.handle(b"c", None, b"n", attach_req(&USER, [1; 16], None), NOW);
     assert_eq!(r, Response::Attached { quota_bytes: 1_000, salt: vec![] });
     assert!(b.auto_attached.contains(&pk(&USER)));
-    assert_eq!(b.users[&pk(&USER)].salt, vec![1; 16]);
+    assert_eq!(b.users[&pk(&USER)].salt, attach::attachment(&USER, &B, &[1; 16]));
     // Déjà rattaché : idempotent.
     let r = b.handle(b"c", None, b"n", attach_req(&USER, [1; 16], None), NOW);
     assert_eq!(r, Response::Attached { quota_bytes: 1_000, salt: vec![] });
@@ -221,7 +268,7 @@ fn users_attach_automatically_within_quota_budget_with_one_use_vdf_identities() 
     // rien ne change (`protocols.partenariat-automatique#sel-retrouve`).
     let r = b.handle(b"c", None, b"n", attach_req(&USER, [9; 16], None), NOW);
     assert_eq!(r, Response::Attached { quota_bytes: 1_000, salt: vec![1; 16] });
-    assert_eq!(b.users[&pk(&USER)].salt, vec![1; 16]);
+    assert_eq!(b.users[&pk(&USER)].salt, attach::attachment(&USER, &B, &[1; 16]));
     // Preuve d'une autre connexion : refus.
     let r = b.handle(b"x", None, b"n", attach_req(&USER, [9; 16], None), NOW);
     assert_eq!(r, Response::Failure(Refusal::Unauthorized));

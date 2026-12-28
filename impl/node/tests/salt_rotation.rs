@@ -1,10 +1,13 @@
 //! Rotation du sel d'attachement (`securite.rotation-attachement`, partie
 //! node) : un Nœud et sept partenaires réels sur TCP local.
 
+#[path = "../../core/tests/support/attach.rs"]
+mod attach;
+
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
-use s3m_core::k_attach::{derive_k_attach_as_node, derive_k_attach_as_user};
+use s3m_core::k_attach::derive_k_attach_as_node;
 use s3m_core::symmetric_suite::hash_sha256;
 use s3m_node::chunk_store::Space;
 use s3m_node::dht_directory::{DhtConfig, DhtNode};
@@ -33,11 +36,11 @@ fn block(seed: u8) -> Vec<u8> {
 }
 
 fn account(salt: &[u8]) -> UserAccount {
-    UserAccount { salt: salt.to_vec(), quota_bytes: 1 << 30, used_bytes: 0, root: [0; 32] }
+    UserAccount { salt: attach::attachment(&USER, &NODE, salt), quota_bytes: 1 << 30, used_bytes: 0, root: [0; 32] }
 }
 
 fn call(s: &mut NodeService, salt: &[u8], body: Body, now: u64) -> Response {
-    let k = derive_k_attach_as_user(&USER, &pk(&NODE), salt).unwrap();
+    let k = attach::k_attach(&USER, &NODE, salt);
     let req = Request {
         credential: Some(Credential::User {
             user_id: pk(&USER).to_vec(),
@@ -49,7 +52,7 @@ fn call(s: &mut NodeService, salt: &[u8], body: Body, now: u64) -> Response {
 }
 
 fn rotate(salt: &[u8]) -> Body {
-    Body::RotateAttachment { new_salt: salt.to_vec() }
+    Body::RotateAttachment { new_salt: attach::attachment(&USER, &NODE, salt) }
 }
 
 #[test]
@@ -62,10 +65,10 @@ fn new_salt_replaces_the_old_one_which_only_points_to_it_for_thirty_days() {
     let get = || Body::GetBlock { hash: h.to_vec() };
 
     // Sel mal formé, ou identique : refusé.
-    assert_eq!(call(&mut s, &SALT, rotate(&[1; 8]), NOW), Response::Failure(Refusal::Malformed));
+    assert_eq!(call(&mut s, &SALT, Body::RotateAttachment { new_salt: vec![1; 16] }, NOW), Response::Failure(Refusal::Malformed));
     assert_eq!(call(&mut s, &SALT, rotate(&SALT), NOW), Response::Failure(Refusal::Malformed));
     assert_eq!(call(&mut s, &SALT, rotate(&NEW_SALT), NOW), Response::Ack { freed: 0 });
-    assert_eq!(s.users[&pk(&USER)].salt, NEW_SALT.to_vec());
+    assert_eq!(s.users[&pk(&USER)].salt, attach::attachment(&USER, &NODE, &NEW_SALT));
     // Tous les appareils sont prévenus par le Nœud.
     assert!(s.channel.outbox.sent.iter().any(|(m, _)| m.recipient == Some(pk(&USER))), "message aux appareils");
 
@@ -84,7 +87,7 @@ fn new_salt_replaces_the_old_one_which_only_points_to_it_for_thirty_days() {
     assert_eq!(call(&mut s, &NEW_SALT, rotate(&SALT), NOW + 120), Response::Failure(Refusal::Malformed));
     // Une autre identité ne reçoit rien.
     let other = [0x41; 32];
-    let k = derive_k_attach_as_user(&other, &pk(&NODE), &SALT).unwrap();
+    let k = attach::k_attach(&other, &NODE, &SALT);
     let req = Request {
         credential: Some(Credential::User { user_id: pk(&USER).to_vec(), proof: connector_proof(&k, b"c", b"n").to_vec() }),
         body: get(),
@@ -169,7 +172,7 @@ async fn catalogue_is_reissued_and_old_index_purged_only_after_a_snapshot_then_f
     assert_eq!(call(&mut service.lock().unwrap(), &SALT, rotate(&NEW_SALT), t), Response::Ack { freed: 0 });
     let r = run_cycle(&service, &mut state, &fabric, &cfg, t).await;
     assert_eq!(r.published, 1, "{r:?}");
-    let k_new = derive_k_attach_as_node(&NODE, &pk(&USER), &NEW_SALT).unwrap();
+    let k_new = derive_k_attach_as_node(&NODE, &pk(&USER), &attach::attachment(&USER, &NODE, &NEW_SALT)).unwrap();
     let env = dht.get(dispersal_dht_key(&k_new).to_vec()).await.unwrap().expect("nouvelle entrée");
     open_dispersal_entry(&k_new, &env).expect("lisible sous la nouvelle clé");
     let d = &state.users[&user];

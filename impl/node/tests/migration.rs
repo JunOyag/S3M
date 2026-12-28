@@ -4,10 +4,13 @@
 //! ou reconstruction depuis la parité chez ses partenaires s'il est
 //! injoignable.
 
+#[path = "../../core/tests/support/attach.rs"]
+mod attach;
+
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
-use s3m_core::k_attach::{derive_k_attach_as_node, derive_k_attach_as_user};
+use s3m_core::k_attach::derive_k_attach_as_node;
 use s3m_core::k_dispersal::derive_k_dispersal_content;
 use s3m_core::symmetric_suite::hash_sha256;
 use s3m_node::chunk_store::Space;
@@ -33,12 +36,14 @@ fn pk(s: &[u8; 32]) -> Id {
     ed25519_dalek::SigningKey::from_bytes(s).verifying_key().to_bytes()
 }
 
+/// Compte de `USER` chez l'ancien Nœud (`SALT`) ou le nouveau (`NEW_SALT`).
 fn account(salt: &[u8]) -> UserAccount {
-    UserAccount { salt: salt.to_vec(), quota_bytes: 1 << 30, used_bytes: 0, root: [0; 32] }
+    let node = if salt == SALT { &OLD } else { &NEW };
+    UserAccount { salt: attach::attachment(&USER, node, salt), quota_bytes: 1 << 30, used_bytes: 0, root: [0; 32] }
 }
 
 fn user_req(node: &[u8; 32], salt: &[u8], body: Body) -> Request {
-    let k = derive_k_attach_as_user(&USER, &pk(node), salt).unwrap();
+    let k = attach::k_attach(&USER, node, salt);
     Request {
         credential: Some(Credential::User {
             user_id: pk(&USER).to_vec(),
@@ -248,7 +253,7 @@ fn new_node_tracks_the_migration_until_the_switch_or_its_cancellation() {
     assert!(s.migrations.cancelled.contains(&hex::encode(pk(&USER))));
     // Nouvel essai avant l'effacement par le démon : le compte et les blocs
     // reçus sont gardés, jamais effacés sous lui.
-    let attach = Body::Attach { salt: NEW_SALT.to_vec(), sig_pub_user: vec![0; 32], vdf_y: vec![], vdf_pi: vec![], signature: vec![] };
+    let attach = Body::Attach { salt: attach::attachment(&USER, &NEW, &NEW_SALT), sig_pub_user: vec![0; 32], vdf_y: vec![], vdf_pi: vec![], signature: vec![] };
     assert!(matches!(call(&mut s, &NEW, &NEW_SALT, attach, NOW + 6), Response::Attached { .. }));
     assert!(s.migrations.forget.is_empty(), "compte gardé pour le nouvel essai");
 
@@ -417,7 +422,7 @@ async fn new_node_gets_every_block_directly_or_rebuilds_it_from_parity() {
     let p = progress(&second, NOW + 1);
     assert!(p.needs_handoff && p.state == State::Transferring, "{p:?}");
     // Le Connecteur transmet le catalogue et sa délégation de secours.
-    let k_attach = derive_k_attach_as_node(&OLD, &pk(&USER), &SALT).unwrap();
+    let k_attach = derive_k_attach_as_node(&OLD, &pk(&USER), &attach::attachment(&USER, &OLD, &SALT)).unwrap();
     let kdc = derive_k_dispersal_content(&k_attach).unwrap();
     let g = issue_grant(&OLD, &pk(&DEVICE), NOW, &[]);
     let d = delegate(&DEVICE, g, &pk(&NEW), NOW + 86_400);

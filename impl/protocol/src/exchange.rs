@@ -41,6 +41,7 @@ pub const SIG_LABEL_RESCUE_SESSION: &str = "s3m/sig/rescue-session/v1";
 pub const SIG_LABEL_RESCUE_DELEGATION: &str = "s3m/sig/rescue-delegation/v1";
 pub const SIG_LABEL_FRAGMENT_RECEIPT: &str = "s3m/sig/fragment-receipt/v1";
 pub const SIG_LABEL_ATTACH: &str = "s3m/sig/attach/v1";
+pub const SIG_LABEL_NODE_KEYS: &str = "s3m/sig/node-keys/v1";
 pub const SIG_LABEL_EMERGENCY_DEPOSIT: &str = "s3m/sig/emergency-deposit/v1";
 pub const SIG_LABEL_EMERGENCY_RELEASE: &str = "s3m/sig/emergency-release/v1";
 /// Nombre maximal de hashes d'un `EmergencyRelease`.
@@ -296,6 +297,8 @@ pub enum Body {
         /// Retire le TOTP seul (il doit rester une clé).
         totp_only: bool,
     },
+    /// Clé ML-KEM du Nœud, sans identifiant (`agilite.k-attach-kem#cle-noeud`).
+    NodeKeys,
     /// Défi WebAuthn pour une opération (`securite.mfa#verification`).
     GetMfaChallenge {
         operation: MfaOperation,
@@ -634,6 +637,11 @@ pub enum Response {
         keys: Vec<KeyInfo>,
         /// TOTP actif.
         totp: bool,
+    },
+    /// Réponse à `NodeKeys` (`agilite.k-attach-kem#cle-noeud`).
+    NodeKeys {
+        keys: Vec<u8>,
+        signature: Vec<u8>,
     },
     /// Réponse à `GetMfaChallenge`.
     MfaChallenge {
@@ -1053,6 +1061,10 @@ pub fn encode_request(r: &Request) -> Vec<u8> {
             let a = assertion.as_ref().map(|a| a.to_fb(&mut b));
             let o = fb::Remove2fa::create(&mut b, &fb::Remove2faArgs { code: c, assertion: a, totp_only: *totp_only });
             (fb::RequestBody::Remove2fa, o.as_union_value())
+        }
+        Body::NodeKeys => {
+            let o = fb::NodeKeys::create(&mut b, &fb::NodeKeysArgs {});
+            (fb::RequestBody::NodeKeys, o.as_union_value())
         }
         Body::GetMfaChallenge { operation, binding } => {
             let v = b.create_vector(binding);
@@ -1545,6 +1557,7 @@ pub fn decode_request(buf: &[u8]) -> Result<Request, Refusal> {
             let x = r.body_as_remove_2fa().ok_or(m)?;
             Body::Remove2fa { code: text(x.code()), assertion: assertion(x.assertion()), totp_only: x.totp_only() }
         }
+        fb::RequestBody::NodeKeys => Body::NodeKeys,
         fb::RequestBody::GetMfaChallenge => {
             let x = r.body_as_get_mfa_challenge().ok_or(m)?;
             Body::GetMfaChallenge {
@@ -1878,6 +1891,11 @@ pub fn encode_response(r: &Response) -> Vec<u8> {
         Response::Deferred { id, due_at } => {
             let o = fb::Deferred::create(&mut b, &fb::DeferredArgs { id: *id, due_at: *due_at });
             (fb::ResponseBody::Deferred, o.as_union_value())
+        }
+        Response::NodeKeys { keys, signature } => {
+            let (k, s) = (b.create_vector(keys), b.create_vector(signature));
+            let o = fb::NodeKeysReply::create(&mut b, &fb::NodeKeysReplyArgs { keys: Some(k), signature: Some(s) });
+            (fb::ResponseBody::NodeKeysReply, o.as_union_value())
         }
         Response::MfaChallenge { nonce, expires_at } => {
             let n = b.create_vector(nonce);
@@ -2232,6 +2250,10 @@ pub fn decode_response(buf: &[u8]) -> Result<Response, Refusal> {
         fb::ResponseBody::Deferred => {
             let x = r.body_as_deferred().ok_or(m)?;
             Response::Deferred { id: x.id(), due_at: x.due_at() }
+        }
+        fb::ResponseBody::NodeKeysReply => {
+            let x = r.body_as_node_keys_reply().ok_or(m)?;
+            Response::NodeKeys { keys: bytes(x.keys()), signature: bytes(x.signature()) }
         }
         fb::ResponseBody::MfaChallenge => {
             let x = r.body_as_mfa_challenge().ok_or(m)?;
@@ -2609,6 +2631,18 @@ fn attach_payload(pub_user: &Id, node_id: &Id) -> Vec<u8> {
 }
 
 /// Signature de `sig_priv_user` liant l'identité VDF à `pub_user` et au Nœud.
+/// Clé ML-KEM du Nœud, signée par lui : réponse à `NodeKeys`.
+pub fn signed_node_keys(priv_node: &[u8; 32]) -> Result<Response, s3m_core::CoreError> {
+    let keys = s3m_core::hybrid::node_kem_public(priv_node)?;
+    let signature = sign(priv_node, SIG_LABEL_NODE_KEYS, &keys).to_vec();
+    Ok(Response::NodeKeys { keys, signature })
+}
+
+/// La clé reçue est-elle bien celle du Nœud `node_id` ?
+pub fn verify_node_keys(node_id: &Id, keys: &[u8], signature: &[u8]) -> bool {
+    keys.len() == s3m_core::hybrid::KEM_PUBLIC_LEN && verify_signature(node_id, SIG_LABEL_NODE_KEYS, keys, signature).is_ok()
+}
+
 pub fn attach_signature(sig_priv_user: &[u8; 32], pub_user: &Id, node_id: &Id) -> Vec<u8> {
     sign(
         sig_priv_user,

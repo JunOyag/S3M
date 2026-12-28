@@ -383,6 +383,9 @@ modification consomme du quota pour toujours.
 
 ## Partenariats et rattachements automatiques
 
+`NodeKeys` (ajout du 2026-12-28), sans identifiant : clé ML-KEM signée du
+Nœud, voir [`agilite.k-attach-kem`](../08-agilite-crypto/k-attach-kem.md#cle-noeud).
+
 `Probe`, `ProposePartnership` et `Attach` (ajouts du 2026-11-20) : voir
 [`protocols.partenariat-automatique`](partenariat-automatique.md).
 

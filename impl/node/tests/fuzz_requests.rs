@@ -2,7 +2,9 @@
 //! tests NOD-19) : champs aléatoires sous un identifiant valide, requêtes
 //! altérées : jamais de panique.
 
-use s3m_core::k_attach::derive_k_attach_as_user;
+#[path = "../../core/tests/support/attach.rs"]
+mod attach;
+
 use s3m_node::exchange::{NodeService, UserAccount};
 use s3m_protocol::exchange::*;
 
@@ -31,7 +33,7 @@ fn pk(s: &[u8; 32]) -> [u8; 32] {
 }
 
 fn credential() -> Credential {
-    let k = derive_k_attach_as_user(&USER, &pk(&NODE), &SALT).unwrap();
+    let k = attach::k_attach(&USER, &NODE, &SALT);
     Credential::User {
         user_id: pk(&USER).to_vec(),
         proof: connector_proof(&k, b"c", b"n").to_vec(),
@@ -64,7 +66,7 @@ fn random_requests_never_panic_the_node() {
     let reset = |s: &mut NodeService| {
         s.users.clear();
         s.revoked_users.clear();
-        s.users.insert(pk(&USER), UserAccount { salt: SALT.to_vec(), quota_bytes: 1 << 24, used_bytes: 0, root: [0; 32] });
+        s.users.insert(pk(&USER), UserAccount { salt: attach::attachment(&USER, &NODE, &SALT), quota_bytes: 1 << 24, used_bytes: 0, root: [0; 32] });
     };
     reset(&mut s);
     let mut r = Rng(0xfeed_face_1234_5678);

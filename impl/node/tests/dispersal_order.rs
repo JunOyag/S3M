@@ -2,6 +2,9 @@
 //! qu'exécute `s3m-node` : dispersion ascendante, seuil k + 2, publication en
 //! dernier, purge différée, reprise.
 
+#[path = "../../core/tests/support/attach.rs"]
+mod attach;
+
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Mutex;
 
@@ -88,7 +91,7 @@ fn node() -> (ServiceLock<NodeService>, Mem) {
     let mut s = NodeService::new(NODE);
     s.partner_policy.filler = false;
     s.partner_policy.trust_initial_blocks = 100_000;
-    s.users.insert(pk(&USER), UserAccount { salt: vec![7; 16], quota_bytes: 1 << 34, used_bytes: 0, root: [0; 32] });
+    s.users.insert(pk(&USER), UserAccount { salt: attach::attachment(&USER, &NODE, &[7; 16]), quota_bytes: 1 << 34, used_bytes: 0, root: [0; 32] });
     let mut seeds = HashMap::new();
     for i in 0..N as u8 {
         let seed = [0x60 + i; 32];

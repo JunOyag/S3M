@@ -1,6 +1,9 @@
 //! Historique des versions (`protocols.historique-versions`) : version
 //! passée parcourue, lue, restaurée ; blocs gardés puis libérés à la purge.
 
+#[path = "../../core/tests/support/attach.rs"]
+mod attach;
+
 use std::sync::Arc;
 
 use s3m_connector::daemon::*;
@@ -29,7 +32,7 @@ async fn a_past_version_is_browsed_restored_then_purged() {
     ns.users.insert(
         pub_user,
         UserAccount {
-            salt: salt.to_vec(),
+            salt: attach::attachment(&user_keys(MNEMONIC, 0).unwrap().0, &NODE, &salt),
             quota_bytes: 1 << 30,
             used_bytes: 0,
             root: [0; 32],

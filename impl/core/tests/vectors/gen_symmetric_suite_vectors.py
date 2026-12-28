@@ -37,7 +37,6 @@ FX = {
     "MASTER_KEY": bytes(range(0x00, 0x20)),
     "ENC_SALT": bytes(range(0xA0, 0xB0)),           # 16 o
     "NODE_SALT": bytes(range(0xB0, 0xC0)),          # 16 o (sel d'IndexNode)
-    "ATTACH_SALT": bytes(range(0xD0, 0xE0)),        # 16 o
     "K_ATTACH": bytes(range(0x40, 0x60)),
     "PRIV_USER": bytes(range(0x60, 0x80)),
     "PUB_USER": bytes(range(0x80, 0xA0)),
@@ -81,7 +80,6 @@ assert len(V["WRAP_CT"]) == 48
 shared = X25519PrivateKey.from_private_bytes(FX["X25519_PRIV"]).exchange(
     X25519PublicKey.from_public_bytes(FX["X25519_PUB"]))
 V["X25519_SHARED"] = shared
-V["K_ATTACH"] = kdf(shared, "attach", FX["ATTACH_SALT"])
 V["SIG_PRIV_DISPERSAL"] = kdf(FX["K_ATTACH"], "dispersal-signing")
 V["K_DISPERSAL_CONTENT"] = kdf(FX["K_ATTACH"], "dispersal-content")
 V["K_DISPERSAL_BLOCK"] = kdf(V["K_DISPERSAL_CONTENT"], "dispersal-block", FX["NODE_SALT"])

@@ -2519,6 +2519,9 @@ fn save_dht_peers(dir: &std::path::Path, peers: &[Multiaddr]) {
 /// modification massive, contacts (`deploiement.contacts#publication`).
 fn adopt_published(sh: &Shared, p: &UserPlain) {
     adopt_devices(sh, &p.devices);
+    if let Some(a) = p.attachments.iter().find(|a| a.node_id == sh.pub_node) {
+        sh.session.adopt_node_keys(&a.node_keys);
+    }
     adopt_mass_threshold(sh, (p.mass_change_threshold, p.mass_change_threshold_at));
     let mut c = sh.contacts.lock().unwrap();
     if c.adopt(&p.contacts, (sh.clock)()) {
@@ -2556,6 +2559,11 @@ pub async fn publish_user_entry(
     let devices = sh.devices.lock().unwrap().clone();
     let contacts = sh.contacts.lock().unwrap().records();
     let threshold = *sh.mass_threshold.lock().unwrap();
+    // Nœud jamais joint depuis cet appareil : la clé publiée par un autre.
+    let node_keys = sh.session.node_keys().or_else(|| {
+        let a = entry.as_ref()?.attachments.iter().find(|a| a.node_id == sh.pub_node)?;
+        Some(a.node_keys.clone())
+    });
     let plain = UserPlain {
         fs_root_hash,
         encryption_salt,
@@ -2563,6 +2571,7 @@ pub async fn publish_user_entry(
         attachments: vec![Attachment {
             node_id: sh.pub_node,
             salt: salt.to_vec(),
+            node_keys: node_keys.unwrap_or_default(),
             timestamp: since,
             inactivity_detected_at: inactivity,
             node_label: names.node_label,
@@ -3724,7 +3733,7 @@ pub fn rotate_identity(sh: &Arc<Shared>, v: &Value) -> Result<Value, String> {
     rotation_confirmed(v)?;
     let factor = Factor::of(v)?;
     let crate::mfa::Rotation { words: new_words, salt, .. } = sh.mfa.rotation(&factor)?;
-    let (_, new_pub) = user_keys(&new_words, 0).map_err(|e| e.to_string())?;
+    let (new_priv, new_pub) = user_keys(&new_words, 0).map_err(|e| e.to_string())?;
     let envelopes = crate::rotation::envelopes(sh, v, &new_words, &new_pub, &salt)?;
     let (cur_keys, cur_version) = match &sh.drive {
         Some(d) => {
@@ -3782,7 +3791,7 @@ pub fn rotate_identity(sh: &Arc<Shared>, v: &Value) -> Result<Value, String> {
         forget_pending(&sh.config.data_dir);
         return Err(e);
     }
-    match rt.block_on(sh.session.rotate_user(&new_pub, &salt, &factor, envelopes)) {
+    match rt.block_on(sh.session.rotate_user((&new_priv, &new_pub), &salt, &factor, envelopes)) {
         Err(e) => {
             restore_keys(sh);
             // Refus : rien n'a changé. Coupure : `rotation_tick` tranchera.
@@ -4883,7 +4892,7 @@ async fn auto_attach(sh: &Shared) -> Result<u64, String> {
     let signature = s3m_protocol::exchange::attach_signature(&sig_priv, &sh.pub_user, &sh.pub_node);
     let (quota, salt) = sh
         .session
-        .attach(&sh.salt, &sig_pub, &proof, signature)
+        .attach(&sig_pub, &proof, signature)
         .await
         .map_err(|e| e.to_string())?;
     if salt.len() == 16 && salt != sh.salt {
@@ -5080,6 +5089,25 @@ pub async fn watch_once(sh: &Shared) {
         h.reachable = Some(false);
         h.refused = true;
         return;
+    }
+    // Ajouté par l'opérateur, ou connu sous un autre sel : aucune preuve à
+    // calculer (`protocols.partenariat-automatique#manuel`).
+    let mut refused = refused;
+    if refused {
+        if let Ok((quota, salt)) = sh.session.attach_known().await {
+            if salt.len() == 16 && salt != sh.salt {
+                if let Err(e) = adopt_attach_salt(sh, &salt) {
+                    sh.attach.lock().unwrap().last_error = Some(e);
+                }
+                return;
+            }
+            let mut a = sh.attach.lock().unwrap();
+            (a.attached_quota, a.last_error) = (Some(quota), None);
+            refused = false;
+        }
+        if !refused {
+            probe = sh.session.probe().await;
+        }
     }
     if refused && sh.config.auto_attach && retry {
         {
@@ -5413,7 +5441,7 @@ pub async fn start(
     let keypair = libp2p::identity::Keypair::ed25519_from_bytes(network_seed(&device, &pub_node))
         .map_err(|e| DaemonError::Config(e.to_string()))?;
     let client = BlockClient::start_with(keypair)?;
-    let session = NodeSession::new(client, addr, &priv_user, &pub_user, &pub_node, &salt)?;
+    let session = NodeSession::new(client, addr, &priv_user, &pub_user, &pub_node, &salt)?.with_keys_dir(&config.data_dir);
     let device_id: [u8; 16] = {
         let mut s = s3m_protocol::network::tag_bytes(b"s3m/appareil-id");
         s.extend_from_slice(&device);
@@ -6975,7 +7003,7 @@ fn deposit_identity(
         sig_pub_user: s3m_core::keys::derive_sig_pub_user(&sig_priv_user),
         sig_priv_user,
         proof,
-        keys: s3m_protocol::emergency::emergency_keys(&sh.session.k_attach())
+        keys: s3m_protocol::emergency::emergency_keys(&sh.session.k_attach().map_err(|e| e.to_string())?)
             .map_err(|e| e.to_string())?,
     })
 }
@@ -7067,7 +7095,7 @@ async fn publish_manifest(
     now: u64,
 ) -> Result<u64, String> {
     use s3m_protocol::emergency::{emergency_entry_envelope, merge_manifest, open_emergency_entry};
-    let k = sh.session.k_attach();
+    let k = sh.session.k_attach().map_err(|e| e.to_string())?;
     let key = s3m_protocol::dht::emergency_dht_key(&k).to_vec();
     let mut last = String::new();
     for _ in 0..2 {
@@ -7124,7 +7152,7 @@ async fn reconcile_emergency(sh: &Arc<Shared>, drive: &Arc<Mutex<Drive>>, now: u
     if deposits.is_empty() {
         return;
     }
-    let Ok(keys) = s3m_protocol::emergency::emergency_keys(&sh.session.k_attach()) else {
+    let Some(keys) = sh.session.k_attach().ok().and_then(|k| s3m_protocol::emergency::emergency_keys(&k).ok()) else {
         return;
     };
     let client = sh.session.client().clone();
@@ -7187,7 +7215,7 @@ async fn emergency_tracking_tick(sh: &Shared, now: u64, reachable: bool) {
     let Some(dht) = sh.dht.get().cloned() else {
         return;
     };
-    let k = sh.session.k_attach();
+    let Ok(k) = sh.session.k_attach() else { return };
     let key = s3m_protocol::dht::emergency_dht_key(&k).to_vec();
     let m = match dht.get(key).await {
         Ok(Some(env)) => match s3m_protocol::emergency::open_emergency_entry(&k, &env) {
@@ -7282,7 +7310,7 @@ async fn adopt_from_manifest(sh: &Arc<Shared>, drive: &Arc<Mutex<Drive>>, now: u
     let Some(dht) = sh.dht.get().cloned() else {
         return;
     };
-    let k = sh.session.k_attach();
+    let Ok(k) = sh.session.k_attach() else { return };
     let key = s3m_protocol::dht::emergency_dht_key(&k).to_vec();
     let Some(env) = dht.get(key).await.ok().flatten() else {
         return;
@@ -7294,7 +7322,7 @@ async fn adopt_from_manifest(sh: &Arc<Shared>, drive: &Arc<Mutex<Drive>>, now: u
     let Some(change) = m.pending_root(&root).copied() else {
         return;
     };
-    let Ok(keys) = s3m_protocol::emergency::emergency_keys(&sh.session.k_attach()) else {
+    let Some(keys) = sh.session.k_attach().ok().and_then(|k| s3m_protocol::emergency::emergency_keys(&k).ok()) else {
         return;
     };
     let client = sh.session.client().clone();
@@ -7404,7 +7432,9 @@ fn session_for(sh: &Shared, node_id: &[u8; 32], addr: &str, salt: &[u8]) -> Resu
     let keypair = libp2p::identity::Keypair::ed25519_from_bytes(s3m_core::symmetric_suite::hash_sha256(&seed))
         .map_err(|e| e.to_string())?;
     let client = BlockClient::start_with(keypair).map_err(|e| e.to_string())?;
-    NodeSession::new(client, with_p2p(addr, node_id)?, &sh.priv_user, &sh.pub_user, node_id, salt).map_err(|e| e.to_string())
+    NodeSession::new(client, with_p2p(addr, node_id)?, &sh.priv_user, &sh.pub_user, node_id, salt)
+        .map(|s| s.with_keys_dir(&sh.config.data_dir))
+        .map_err(|e| e.to_string())
 }
 
 /// Session vers le nouveau Nœud de la tâche (gardée d'un tour à l'autre).
@@ -7924,7 +7954,7 @@ async fn attach_new_node(sh: &Shared, new: &NodeSession, new_id: &[u8; 32], job:
     let signature = s3m_protocol::exchange::attach_signature(&sig_priv, &sh.pub_user, new_id);
     let salt: [u8; 16] = unhex_n(&job.new_salt)?;
     let (_, known) = new
-        .attach(&salt, &sig_pub, &proof, signature)
+        .attach(&sig_pub, &proof, signature)
         .await
         .map_err(|e| format!("rattachement au nouveau Nœud refusé : {e}"))?;
     if known.len() == 16 && known != salt {
@@ -7942,7 +7972,7 @@ const NO_CATALOG: &str = "aucun catalogue de dispersion publié par votre Nœud 
 /// nouveau Nœud (`protocols.migration-noeud#reconstruction`) : jamais
 /// l'ancien `K_attach` ni `sig_priv_dispersal`.
 async fn send_handoff(sh: &Shared, new: &NodeSession, new_id: &[u8; 32], now: u64) -> Result<(), String> {
-    let k_attach = sh.session.k_attach();
+    let k_attach = sh.session.k_attach().map_err(|e| e.to_string())?;
     // Annuaire, sinon la dernière référence gardée sur l'appareil.
     let env = crate::rescue::dispersal_entry(sh, &k_attach).await.map_err(|_| NO_CATALOG.to_string())?;
     let pointer = s3m_protocol::dispersal::open_dispersal_entry(&k_attach, &env).map_err(|e| e.to_string())?;

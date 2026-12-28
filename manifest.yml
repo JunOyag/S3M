@@ -806,7 +806,7 @@ pages:
     path: 03-crypto/k-attach.md
     title: "K_attach — Métadonnées de Dispersion"
     section: "§3.8"
-    refs: [dispersal.DispersalManifest, node.AttachedUser, network.dht-directory, securite.rotation-attachement]
+    refs: [dispersal.DispersalManifest, node.AttachedUser, network.dht-directory, securite.rotation-attachement, agilite.k-attach-kem]
     verified_by:
       - rfc_vectors::x25519_dh_matches_rfc7748_vectors
       - rfc_vectors::ed25519_key_derivation_matches_rfc8032_vectors
@@ -815,7 +815,7 @@ pages:
       - rfc_vectors::k_attach_is_symmetric_between_user_and_node
       - rfc_vectors::k_attach_derivation_is_deterministic_and_salt_dependent
       - rfc_vectors::sig_priv_dispersal_is_deterministic_and_domain_separated
-      - rfc_vectors::k_attach_matches_generated_vector
+      - rfc_vectors::x25519_shared_secret_matches_generated_vector
       - rfc_vectors::sig_priv_dispersal_matches_generated_vector
 
   - id: crypto.k-dispersal
@@ -1011,6 +1011,7 @@ pages:
     section: "§3.3"
     refs: [protocols.echange-blocs, network.dht-directory, network.vdf-identity, securite.pos-challenges, securite.blacklist-fraude, protocols.volatilite-reparation, protocols.dispersion-transactionnelle, node.PartnerAccount, node.AttachedUser, crypto.k-attach, deploiement.packaging, protocols.suppression-dispersal, crypto.k-self]
     verified_by:
+      - partnering::a_user_added_by_the_operator_attaches_at_first_contact_without_proof
       - inactivity::zero_means_eternal_and_the_minimum_is_180_days
       - inactivity::auto_attached_users_follow_the_policy_and_manual_ones_are_eternal
       - inactivity::a_stopped_node_gives_its_downtime_back
@@ -1824,6 +1825,9 @@ pages:
     title: "Contrainte Structurelle : un KEM n'est pas un NIKE"
     section: "§8.1"
     refs: [crypto.k-attach]
+    verified_by:
+      - hybrid::both_sides_agree_and_the_user_needs_only_the_phrase
+      - hybrid::each_half_of_the_exchange_counts
 
   - id: agilite.k-attach-kem
     kind: narrative
@@ -1831,6 +1835,13 @@ pages:
     title: "Redesign de K_attach en mode KEM"
     section: "§8.2"
     refs: [crypto.k-attach, node.AttachedUser, agilite.kem-vs-nike]
+    verified_by:
+      - hybrid::both_sides_agree_and_the_user_needs_only_the_phrase
+      - hybrid::each_half_of_the_exchange_counts
+      - hybrid::a_second_implementation_agrees
+      - rfc_vectors::k_attach_is_symmetric_between_user_and_node
+      - partnering::the_node_serves_its_signed_kem_key_to_anyone
+      - exchange::the_node_kem_key_is_checked_kept_and_reread_while_the_node_is_off
 
   - id: agilite.signature-mldsa
     kind: narrative

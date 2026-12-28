@@ -192,9 +192,8 @@ async fn node_starts_serves_a_guarded_dashboard_and_persists_its_state() {
 
     // Action du dashboard : rattachement d'un utilisateur.
     let body = format!(
-        r#"{{"user_id":"{}","salt":"{}","quota_bytes":"200000"}}"#,
-        "11".repeat(32),
-        "22".repeat(16)
+        r#"{{"user_id":"{}","quota_bytes":"200000"}}"#,
+        "11".repeat(32)
     );
     let post = format!(
         "POST /api/action/attach_user HTTP/1.1\r\nHost: localhost:{port}\r\n{auth}Content-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",

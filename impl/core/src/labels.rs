@@ -16,8 +16,6 @@
 /// Préfixe brut, en tête de tout `info` HKDF du protocole.
 pub const KDF_PREFIX: &str = "s3m/kdf/v1";
 
-/// `K_attach` — crypto.k-attach.
-pub const ATTACH: &str = "attach";
 /// `sig_priv_dispersal` — crypto.k-attach.
 pub const DISPERSAL_SIGNING: &str = "dispersal-signing";
 /// `K_dispersal_content` — crypto.k-dispersal.
@@ -72,8 +70,8 @@ pub const ATTACH_HYBRID: &str = "attach-hybrid";
 /// Graine ML-DSA-65 associée à une graine Ed25519 — agilite.signature-mldsa.
 pub const MLDSA_KEYGEN: &str = "mldsa65-keygen";
 
-/// Les 27 étiquettes KDF du registre — source du test d'unicité.
-pub const ALL_KDF_LABELS: [&str; 27] = [
+/// Les 26 étiquettes KDF du registre — source du test d'unicité.
+pub const ALL_KDF_LABELS: [&str; 26] = [
     KEM_KEYGEN,
     KEM_ENCAPS,
     ATTACH_HYBRID,
@@ -84,7 +82,6 @@ pub const ALL_KDF_LABELS: [&str; 27] = [
     SHARE_SIGNING,
     SHARE_INVITE,
     ROTATION_ENVELOPE,
-    ATTACH,
     DISPERSAL_SIGNING,
     DISPERSAL_CONTENT,
     DISPERSAL_BLOCK,
@@ -104,7 +101,8 @@ pub const ALL_KDF_LABELS: [&str; 27] = [
 ];
 
 /// Étiquettes retirées en V3 — jamais réutilisables (test `tests/labels.rs`).
-pub const RETIRED_LABELS: [&str; 3] = [
+pub const RETIRED_LABELS: [&str; 4] = [
+    "attach",
     "s3m/block/v1",
     "s3m/synthetic-nonce/v1",
     "s3m/master-key-wrap/v1",

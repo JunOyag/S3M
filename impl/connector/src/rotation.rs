@@ -254,13 +254,14 @@ pub fn action(sh: &Shared, name: &str, v: &Value) -> Result<Value, String> {
 /// maîtresse d'après la racine courante.
 async fn attachment(sh: &Shared, priv_user: &[u8; 32], pub_user: &[u8; 32]) -> Result<([u8; 16], Option<u16>), String> {
     let session = |salt: &[u8]| {
-        NodeSession::new(sh.session.client().clone(), sh.session.node_addr(), priv_user, pub_user, &sh.pub_node, salt).map_err(|e| e.to_string())
+        NodeSession::new(sh.session.client().clone(), sh.session.node_addr(), priv_user, pub_user, &sh.pub_node, salt)
+            .map(|s| s.with_keys_of(&sh.session))
+            .map_err(|e| e.to_string())
     };
     // Aucune preuve d'identité jointe : le Nœud ne répond que s'il connaît
     // déjà cette identité.
     let guess: [u8; 16] = random()?;
-    let none = s3m_core::vdf::VdfProof { y: Vec::new(), pi: Vec::new() };
-    let (_, salt) = session(&guess)?.attach(&guess, &[0; 32], &none, Vec::new()).await.map_err(|e| match e {
+    let (_, salt) = session(&guess)?.attach_known().await.map_err(|e| match e {
         ExchangeError::Refused(Refusal::Unauthorized) => "votre Nœud ne connaît pas cette phrase : ce n'est pas celle de la nouvelle identité".to_string(),
         e => e.to_string(),
     })?;

@@ -153,7 +153,10 @@ pub fn node_entry_envelope(
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Attachment {
     pub node_id: [u8; 32],
+    /// Sel seul (16 o).
     pub salt: Vec<u8>,
+    /// Clé ML-KEM du Nœud (`agilite.k-attach-kem#re-derivation`).
+    pub node_keys: Vec<u8>,
     pub timestamp: u64,
     pub inactivity_detected_at: u64,
     /// Nom donné au Nœud par l'Utilisateur (`deploiement.pseudos`).
@@ -300,6 +303,7 @@ fn build_user_plain(u: &UserPlain, padding: usize) -> Vec<u8> {
         .map(|a| {
             let n = b.create_vector(&a.node_id);
             let s = b.create_vector(&a.salt);
+            let k = b.create_vector(&a.node_keys);
             let label = crate::pseudo::sanitize(&a.node_label);
             let label = (!label.is_empty()).then(|| b.create_string(&label));
             fb::AttachmentRecord::create(
@@ -309,8 +313,8 @@ fn build_user_plain(u: &UserPlain, padding: usize) -> Vec<u8> {
                     salt: Some(s),
                     timestamp: a.timestamp,
                     inactivity_detected_at: a.inactivity_detected_at,
+                    node_keys: Some(k),
                     node_label: label,
-                    ..Default::default()
                 },
             )
         })
@@ -457,6 +461,7 @@ pub fn open_user_entry(priv_user: &[u8; 32], envelope: &[u8]) -> Result<UserPlai
                         Ok(Attachment {
                             node_id: arr32(a.node_id())?,
                             salt: a.salt().map(|s| s.bytes().to_vec()).unwrap_or_default(),
+                            node_keys: a.node_keys().map(|s| s.bytes().to_vec()).unwrap_or_default(),
                             timestamp: a.timestamp(),
                             inactivity_detected_at: a.inactivity_detected_at(),
                             node_label: crate::pseudo::sanitize(a.node_label().unwrap_or_default()),

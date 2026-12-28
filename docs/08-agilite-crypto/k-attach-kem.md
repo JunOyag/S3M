@@ -23,6 +23,12 @@ graine = KDF(priv_node, "mlkem768-keygen", —, u8(0)) ‖ KDF(priv_node, "mlkem
 `pub_node_kem` fait 1 184 octets. La paire se retrouve depuis la phrase du
 Nœud : rien de plus à sauvegarder.
 
+Le Connecteur la demande au Nœud (`NodeKeys`, sans identifiant) avant son
+premier rattachement. La réponse est signée par `priv_node` sous le libellé
+`"s3m/sig/node-keys/v1"` ; une clé que le Nœud attendu n'a pas signée est
+refusée. Il la garde ensuite sur l'appareil et la publie avec l'attachement
+([`network.AttachmentRecord`](../02-schemas/network/AttachmentRecord.md)).
+
 ## Dérivation {: #derivation }
 
 ```
@@ -37,12 +43,15 @@ secret_pq = ML-KEM-768.Decaps(priv_node_kem, kem_ciphertext)
 K_attach = KDF(X25519(…) ‖ secret_pq, "attach-hybrid", salt, pub_node_kem, kem_ciphertext)
 ```
 
-- `kem_ciphertext` (1 088 octets) est remis au Nœud à l'attachement et à
-  chaque renouvellement du sel. Le Nœud le conserve à côté du `salt` : il
+- `salt ‖ kem_ciphertext` (1 104 octets) est remis au Nœud à l'attachement, à
+  chaque renouvellement du sel et à chaque changement d'identité. Le Nœud le conserve : il
   redérive `K_attach` localement, sans nouvel échange.
 - Un `kem_ciphertext` altéré ne produit pas d'erreur : ML-KEM rend alors un
   autre secret, donc un autre `K_attach`, et la preuve d'authentification du
   Connecteur échoue.
+
+- Le Nœud ne rend aux appareils que le sel (`Attached`, `SaltRotated`) : ils
+  recalculent le reste.
 
 ## Le Connecteur ne conserve aucun secret {: #re-derivation }
 
@@ -60,6 +69,14 @@ anciens Nœuds dont l'entrée DHT a expiré.
 - FIPS 203 demande un aléa venant d'un générateur approuvé : cette
   dérivation s'en écarte volontairement. S3m ne revendique pas la
   conformité FIPS.
+
+## Ce qui reste classique {: #limites }
+
+Deux échanges emploient encore X25519 seul : l'invitation d'un Utilisateur à
+un partage et l'enveloppe de rotation remise à un autre appareil. Le
+chiffrement de transport (Noise, QUIC) dépend de `libp2p`. Un trafic
+enregistré aujourd'hui y reste exposé à un futur ordinateur quantique ; les
+fichiers, chiffrés avec des clés symétriques, ne le sont pas par ce biais.
 
 <!-- GENERATED:BACKLINKS:START (ne pas éditer, voir gen_docs.py) -->
 

@@ -1,6 +1,9 @@
 //! Rattachement automatique (`protocols.partenariat-automatique`) : un
 //! Connecteur jamais rattaché se rattache seul à un vrai Nœud qui l'autorise.
 
+#[path = "../../core/tests/support/attach.rs"]
+mod attach;
+
 use std::sync::Arc;
 
 use s3m_connector::daemon::*;
@@ -122,7 +125,7 @@ async fn unattached_connector_attaches_itself_with_the_node_policy_quota() {
     let (_, pub_user) = user_keys(MNEMONIC, 0).unwrap();
     let s = ns.lock().unwrap();
     assert!(s.auto_attached.contains(&pub_user));
-    assert_eq!(s.users[&pub_user].salt, vec![9; 16]);
+    assert_eq!(s.users[&pub_user].salt, attach::attachment(&user_keys(MNEMONIC, 0).unwrap().0, &NODE, &[9; 16]));
     assert!(
         s.last_user_ip.contains_key(&pub_user),
         "adresse vue pour la carte"

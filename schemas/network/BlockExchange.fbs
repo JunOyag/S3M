@@ -173,7 +173,7 @@ table ProposePartnership {
 // Connecteur → Nœud : rattachement automatique (credential UserCredential
 // calculé avec le K_attach de ce sel).
 table Attach {
-  salt: [ubyte];              // sel d'attachement (16 o)
+  salt: [ubyte];              // attachement (1 104 o) : sel (16 o) ‖ kem_ciphertext (1 088 o)
   sig_pub_user: [ubyte];      // identité VDF du User (32 o)
   vdf_y: [ubyte];
   vdf_pi: [ubyte];
@@ -276,7 +276,7 @@ table BlockStatus {
 // l'ancienne est révoquée. Réponse : Ack.
 table RotateUser {
   new_user_id: [ubyte];       // pub_user de la nouvelle identité
-  new_salt: [ubyte];          // sel du nouvel attachement (16 o)
+  new_salt: [ubyte];          // nouvel attachement (1 104 o) : sel ‖ kem_ciphertext
   // Ajout du 2026-11-26 : code 2FA ou de secours ; vide sans 2FA :
   // rotation différée de 72 h (securite.incidents-compromissions#2fa).
   code: string;
@@ -395,7 +395,7 @@ table ConcludeMigration {
 // Nœud (UserCredential sous le sel courant) : nouveau sel d'attachement.
 // Réponse : Ack.
 table RotateAttachment {
-  new_salt: [ubyte];          // 16 o d'un CSPRNG
+  new_salt: [ubyte];          // nouvel attachement (1 104 o) : sel (16 o d'un CSPRNG) ‖ kem_ciphertext
 }
 
 // Ajout du 2026-12-10 (protocols.mesures-flux) : Connecteur → son Nœud
@@ -459,6 +459,11 @@ table RemoveSecurityKey {
   assertion: SecurityKeyAssertion;
 }
 
+// Ajout du 2026-12-28 (agilite.k-attach-kem) : clé ML-KEM du Nœud, demandée
+// sans identifiant avant le premier rattachement. Réponse : NodeKeysReply.
+table NodeKeys {
+}
+
 union RequestBody {
   GetBlock, PutBlock, CommitRoot, ReportIncident, RenewGrant, Delegate,
   StoreFragment, Challenge, FetchFragment, Tombstone,
@@ -473,7 +478,8 @@ union RequestBody {
   RotateAttachment, FetchRotation,
   GetUsage,
   FreezeSpace, UnfreezeSpace,
-  GetMfaChallenge, AddSecurityKey, RemoveSecurityKey
+  GetMfaChallenge, AddSecurityKey, RemoveSecurityKey,
+  NodeKeys
 }
 
 // Requête : une par flux libp2p request-response.

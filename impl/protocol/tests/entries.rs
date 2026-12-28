@@ -93,6 +93,7 @@ fn user_entry_is_accepted_and_opens_with_the_user_key_only() {
         attachments: vec![Attachment {
             node_id: [4; 32],
             salt: vec![5; 16],
+            node_keys: vec![6; 1184],
             timestamp: 10,
             inactivity_detected_at: 0,
             node_label: "Maison".into(),

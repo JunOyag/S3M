@@ -1,11 +1,14 @@
 //! `protocols.migration-noeud` de bout en bout : ancien Nœud, Connecteur,
 //! nouveau Nœud.
 
+#[path = "../../core/tests/support/attach.rs"]
+mod attach;
+
 use flatbuffers::FlatBufferBuilder;
 use s3m_connector::migration::prepare_handoff;
 use s3m_core::erasure::encode_parity;
 use s3m_core::k_attach::{
-    derive_k_attach_as_node, derive_k_attach_as_user, derive_sig_priv_dispersal,
+    derive_k_attach_as_node, derive_sig_priv_dispersal,
 };
 use s3m_core::k_dispersal::derive_k_dispersal_content;
 use s3m_node::migration::{new_sig_priv_dispersal, rebuild_stripe};
@@ -81,14 +84,14 @@ fn old_dispersal_envelope(k_attach: &[u8; 32]) -> Vec<u8> {
 #[test]
 fn connector_hands_off_root_and_content_key_but_never_k_attach() {
     let old_salt = [0x11; 16];
-    let old_k_attach = derive_k_attach_as_node(&OLD_NODE, &pubkey(&USER), &old_salt).unwrap();
+    let old_k_attach = derive_k_attach_as_node(&OLD_NODE, &pubkey(&USER), &attach::attachment(&USER, &OLD_NODE, &old_salt)).unwrap();
     assert_eq!(
         old_k_attach,
-        derive_k_attach_as_user(&USER, &pubkey(&OLD_NODE), &old_salt).unwrap()
+        attach::k_attach(&USER, &OLD_NODE, &old_salt)
     );
     let env = old_dispersal_envelope(&old_k_attach);
 
-    let h = prepare_handoff(&USER, &pubkey(&OLD_NODE), &old_salt, &env).unwrap();
+    let h = prepare_handoff(&USER, &pubkey(&OLD_NODE), &s3m_core::hybrid::node_kem_public(&OLD_NODE).unwrap(), &old_salt, &env).unwrap();
     assert_eq!(h.dispersal_root_hash, vec![0xBB; 32]);
     assert_eq!(
         h.root_partners,
@@ -139,9 +142,9 @@ fn new_node_rebuilds_from_parity_and_signs_with_its_own_key() {
     let old_salt = [0x11; 16];
     let new_salt = [0x22; 16];
     let old_sig = derive_sig_priv_dispersal(
-        &derive_k_attach_as_node(&OLD_NODE, &pubkey(&USER), &old_salt).unwrap(),
+        &derive_k_attach_as_node(&OLD_NODE, &pubkey(&USER), &attach::attachment(&USER, &OLD_NODE, &old_salt)).unwrap(),
     )
     .unwrap();
-    let new_sig = new_sig_priv_dispersal(&NEW_NODE, &pubkey(&USER), &new_salt).unwrap();
+    let new_sig = new_sig_priv_dispersal(&NEW_NODE, &pubkey(&USER), &attach::attachment(&USER, &NEW_NODE, &new_salt)).unwrap();
     assert_ne!(old_sig, new_sig);
 }
