@@ -78,8 +78,11 @@ vérification de signature ou au contrôle AEAD.
   10 s est fermée ; un pair qui présente celui de l'autre réseau est fermé
   aussitôt et refusé pour la durée de la session. Tous les swarms S3m
   (Nœud, Connecteur, clients DHT) présentent donc Identify. Limite connue :
-  pendant ces 10 s, les protocoles libp2p standard restent accessibles à un
-  pair non identifié (`impl/SPEC_GAPS.md`).
+  pendant ces 10 s (12 s au plus, contrôle toutes les 2 s), les protocoles
+  libp2p standard servent un pair non identifié. Mesuré le 2026-12-28 : une
+  réservation de relais est accordée en 20 ms et AutoNAT répond. La
+  réservation tombe avec la connexion ; aucune donnée S3m n'est accessible
+  (`impl/SPEC_GAPS.md`).
 
 ### Annuaire
 
@@ -147,7 +150,8 @@ affiché dans les tableaux de bord (« Réseau »).
 1. Même phrase, deux réseaux : `node_id`, `pub_user` et `PeerId` différents.
 2. Poignée de main TCP entre un Nœud mainnet et un Nœud testnet : échec.
 3. Connexion QUIC entre réseaux : fermée après Identify, aucune requête
-   servie.
+   S3m servie ; pair sans Identify : coupé à l'échéance, réservation de
+   relais comprise.
 4. Entrée DHT signée sur l'autre réseau : rejetée.
 5. Bloc chiffré sur l'autre réseau : indéchiffrable.
 6. Données d'un réseau, programme lancé sur l'autre : refus de démarrer.

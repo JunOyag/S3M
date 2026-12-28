@@ -151,6 +151,7 @@ pages:
       - network::protocols_and_noise_prologue_are_specific_to_each_network
       - network::each_network_has_its_trusted_bootstrap_list
       - network::nodes_of_different_networks_cannot_talk
+      - network::a_peer_without_identify_is_cut_at_the_deadline_with_its_reservation
       - network::data_of_the_other_network_is_refused
       - network::data_and_volumes_live_in_a_folder_per_network
       - network::trusted_bootstrap_addresses_are_valid_multiaddrs_with_a_peer_id
