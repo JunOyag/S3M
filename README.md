@@ -1,28 +1,34 @@
 # S3M — votre stockage en essaim, déjà prêt pour l'ère quantique
 
-> **Volé aujourd'hui, déchiffré demain ? S3M prend les devants.** Son chiffrement hybride associe la
-> cryptographie éprouvée (X25519, Ed25519) à ses successeurs post-quantiques (ML-KEM-768, ML-DSA-65) :
-> il faut casser **les deux** pour en venir à bout.
+**Votre NAS peut brûler. Pas vos fichiers.**
 
-S3M est un stockage de fichiers décentralisé, pour ceux qui font déjà tourner un NAS, un VPS ou un
-Raspberry Pi. Vos fichiers sont chiffrés sur votre poste (le **Connecteur**), gardés en entier par une
-machine de votre choix (le **Nœud**), puis dispersés chez des Nœuds partenaires (l'**essaim**).
+S3M chiffre vos fichiers sur votre ordinateur, en garde une copie complète sur votre serveur (NAS, VPS ou
+Raspberry Pi), puis en disperse des fragments illisibles sur 12 autres serveurs, tenus par d'autres
+utilisateurs. Perdez le vôtre et 8 de ces 12 serveurs : tout se reconstruit, avec 24 mots que vous seul
+détenez. Et parce qu'une donnée volée aujourd'hui peut être déchiffrée demain, la protection de vos fichiers
+est **déjà post-quantique**. Pas de compte, pas d'abonnement : vous prêtez de l'espace disque, l'essaim
+protège vos données.
 
 **[Présentation illustrée](docs/PRESENTATION.md)** · **[Spécification](docs/index.md)** ·
 [Spécification en un seul document](ST-S3M-2026-V3.md) · [Compiler et lancer](#développement)
 
-## Idées directrices
+## Points forts
 
-- **Post-quantique hybride** : la clé partagée avec votre Nœud et les signatures combinent chacune un
-  algorithme classique et un post-quantique. Ce n'est pas une option : c'est le
-  [seul mode accepté](docs/08-agilite-crypto/tag-hybride.md).
-- **Zero-knowledge** : ni votre Nœud ni ses partenaires ne peuvent lire vos fichiers. Les clés viennent
-  d'une phrase de 24 mots que vous seul détenez.
-- **Souveraineté** : pas de compte ni d'hébergeur imposé. Vous pouvez changer de Nœud en gardant votre
-  identité.
-- **Résilience** : 4 blocs de données donnent 12 fragments, chez 12 partenaires distincts. 4 fragments
-  suffisent à tout reconstruire, même si le Nœud est détruit.
-- **Troc** : pas de facture au Go. Vous hébergez pour les autres environ 3 fois ce que vous protégez.
+- **Résiste au pire** : incendie, vol, disque mort. Chaque groupe de 4 blocs donne 12 fragments, répartis
+  sur 12 serveurs différents. 4 fragments suffisent à le reconstruire, même sans votre serveur.
+- **Illisible pour les autres** : vos fichiers sont chiffrés avant de quitter votre ordinateur. Ni votre
+  serveur ni les autres ne peuvent les lire.
+- **Post-quantique dès maintenant** : les algorithmes ML-KEM et ML-DSA s'ajoutent aux classiques X25519 et
+  Ed25519. Il faudrait casser les deux familles. Ce [mode hybride](docs/08-agilite-crypto/tag-hybride.md)
+  est toujours actif, sans rien à régler.
+- **Du troc, pas une facture** : pour 1 Go protégé, vous hébergez environ 3 Go de fragments pour les autres.
+- **Aucun verrouillage** : ni compte, ni hébergeur imposé. Vous changez de serveur en gardant votre identité.
+- **Continue sans votre serveur** : s'il tombe en panne, vos modifications sont déposées, chiffrées, sur des
+  [serveurs de secours](docs/04-protocols/espace-secours.md) jusqu'à son retour.
+
+**Vocabulaire** : dans la suite, l'application sur votre ordinateur s'appelle le **Connecteur**, votre serveur
+est un **Nœud**, les serveurs qui gardent vos fragments sont vos **partenaires**, et l'ensemble forme
+l'**essaim**.
 
 ## Limites à connaître
 
@@ -31,8 +37,8 @@ machine de votre choix (le **Nœud**), puis dispersés chez des Nœuds partenair
 - **Aucune récupération** si vous perdez la phrase et tous vos appareils.
 - **Métadonnées visibles** : votre Nœud voit volumes, horaires et adresse IP ; l'adresse des Nœuds est
   publique. Un poste infecté voit tout ce que vous ouvrez.
-- **Post-quantique, pas encore partout** : le transport (Noise, QUIC) et les invitations de partage
-  restent classiques. Vos fichiers sont chiffrés avant l'envoi, mais un dossier **partagé** n'est pas
+- **Post-quantique, pas encore partout** : le transport (Noise, QUIC), les invitations de partage et la
+  remise de nouvelles clés à vos autres appareils (rotation) restent classiques. Vos fichiers sont chiffrés avant l'envoi, mais un dossier **partagé** n'est pas
   mieux protégé que son invitation ([détail](docs/08-agilite-crypto/k-attach-kem.md#limites)).
 - **C'est vous l'administrateur** : NAT, disques, alertes, mises à jour.
 - **Pas d'API compatible S3**. Le lecteur existe sous Windows et Linux, le dossier synchronisé sous
