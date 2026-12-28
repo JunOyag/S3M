@@ -622,9 +622,11 @@ def find_form(v, name):
 
 
 def proof_words(box, action, phrase):
-    """Réponses aux 4 mots de la phrase demandés avant une action sensible."""
+    """Réponses aux 4 mots de la phrase demandés avant une action sensible :
+    comme la page, ouvre la grille (`phrase_challenge`), qui tire les positions."""
+    check(find_form(box.status(), action).get("preuve_phrase"), f"{action} : mots de la phrase demandés")
     words = phrase.split()
-    return {f"mot {p}": words[p - 1] for p in find_form(box.status(), action)["preuve_phrase"]}
+    return {f"mot {p}": words[p - 1] for p in box.act("phrase_challenge")["données"]["positions"]}
 
 
 _USED = set()
