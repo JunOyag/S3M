@@ -796,6 +796,20 @@ impl NodeService {
         Ok(g.owner_user_id)
     }
 
+    /// Avis de migration du propriétaire d'un partage, au destinataire qui
+    /// vérifie un changement de Nœud (`protocols.partage#changement-noeud`) :
+    /// ce Nœud atteste ainsi que l'avis lui a été remis.
+    fn share_owner_notice(&mut self, grant: &[u8], signature: &[u8], now: u64) -> Result<Response, Refusal> {
+        let g = s3m_protocol::share::verify_grant(grant, signature).map_err(|_| Refusal::Unauthorized)?;
+        if !self.limiter.allow(&g.share_id, now) {
+            return Err(Refusal::RateLimited);
+        }
+        let (owner, _) = self.current_identity(&g.owner_user_id);
+        let departed = self.migrations.departed.get(&hex::encode(owner)).and_then(|d| hex::decode(&d.notice).ok());
+        let notice = departed.or_else(|| self.migrations.frozen_notice(&owner)).ok_or(Refusal::NotFound)?;
+        Ok(Response::Migrated { notice })
+    }
+
     /// Nouveau Nœud lisant chez l'ancien sous l'autorisation de
     /// l'Utilisateur : vérifications avant tout accès disque, débit borné
     /// par `migration_id` (`protocols.echange-blocs#migration`).
@@ -891,6 +905,9 @@ impl NodeService {
                 Ok(Response::MigrationProgress(m.progress(now)))
             }
             Body::MigrationStatus => {
+                if let Some(Credential::Share { grant, signature }) = cred {
+                    return self.share_owner_notice(grant, signature, now);
+                }
                 let u = self.user(cred, from, local)?;
                 let m = self.migrations.incoming.get(&hex::encode(u)).ok_or(Refusal::NotFound)?;
                 Ok(Response::MigrationProgress(m.progress(now)))
@@ -1069,7 +1086,7 @@ impl NodeService {
                     Some(Ok(())) => {
                         self.rotate_user(old, new, new_salt, now);
                         self.keep_envelopes(&old, envelopes);
-                        Ok(Response::Ack { freed: 0 })
+                        Ok(self.succession(&old))
                     }
                     Some(Err(e)) => Err(e),
                     None => Ok(self.defer(
@@ -2110,7 +2127,7 @@ impl NodeService {
 
     /// Enveloppe d'un appareil d'une identité révoquée par rotation, remise
     /// une fois (`securite.incidents-compromissions#autres-appareils`).
-    /// `NotFound` : identité bien remplacée, rien pour cet appareil.
+    /// Sans enveloppe (ou déjà remise) : la succession signée.
     fn fetch_rotation(&mut self, cred: Option<&Credential>, from: &[u8], local: &[u8], now: u64) -> Result<Response, Refusal> {
         let Some(Credential::User { user_id, proof }) = cred else {
             return Err(Refusal::Unauthorized);
@@ -2124,7 +2141,29 @@ impl NodeService {
             return Err(Refusal::Unauthorized);
         }
         r.expire(now);
-        r.take(from).map(Response::RotationEnvelope).ok_or(Refusal::NotFound)
+        Ok(match r.take(from) {
+            Some(e) => Response::RotationEnvelope(e),
+            None => self.succession(&old),
+        })
+    }
+
+    /// Identité actuelle d'une identité remplacée, et date du dernier
+    /// remplacement ; elle-même sinon.
+    fn current_identity(&self, u: &Id) -> (Id, u64) {
+        let (mut cur, mut at) = (*u, 0);
+        // Une identité révoquée ne revient jamais : pas de cycle.
+        while let Some((r, to)) = self.rotations.get(&cur).and_then(|r| Some((r, unhex_id(&r.to)?))) {
+            (cur, at) = (to, r.at);
+        }
+        (cur, at)
+    }
+
+    /// Succession « `old` → identité actuelle », signée par ce Nœud, même
+    /// après plusieurs rotations (`protocols.partage#apres-rotation`).
+    fn succession(&self, old: &Id) -> Response {
+        let (new_user_id, rotated_at) = self.current_identity(old);
+        let s = s3m_protocol::share::Succession { old_user_id: *old, new_user_id, rotated_at };
+        Response::UserSuccession(s3m_protocol::share::sign_succession(&self.priv_node, &s))
     }
 
     /// Transfère le compte de `old` à `new` et révoque `old`.
@@ -2135,7 +2174,7 @@ impl NodeService {
         // Ancien sel : il authentifie encore `FetchRotation`.
         let mut salts = vec![hex::encode(&acc.salt)];
         salts.extend(self.salts.previous_salt(&hex::encode(old), now).map(hex::encode));
-        self.rotations.insert(old, crate::rotation::Rotated { salts, at: now, envelopes: Vec::new() });
+        self.rotations.insert(old, crate::rotation::Rotated { salts, at: now, to: hex::encode(new), envelopes: Vec::new() });
         acc.salt = new_salt;
         self.users.insert(new, acc);
         self.usage.lock().unwrap().rename_user(&old, &new);
@@ -2743,6 +2782,10 @@ pub fn body_kind(b: &Body) -> &'static str {
         Body::FreezeSpace { .. } => "FreezeSpace",
         Body::UnfreezeSpace { .. } => "UnfreezeSpace",
     }
+}
+
+fn unhex_id(s: &str) -> Option<Id> {
+    hex::decode(s).ok()?.try_into().ok()
 }
 
 /// Sert une requête entrante (hors de la boucle réseau : l'attente du

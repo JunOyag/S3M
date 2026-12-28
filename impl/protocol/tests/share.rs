@@ -46,8 +46,9 @@ fn pointer_is_readable_with_the_token_and_bound_to_the_owner_key() {
         owner_label: "Alice".into(),
         grant: (vec![1], vec![2]),
         revoked: false,
+        owner_successions: vec![],
     };
-    let env = share_entry_envelope(&OWNER, &token, &p, 1, NOW, &[1; 12]).unwrap();
+    let env = share_entry_envelope(&signing_seed(&OWNER, &token.secret), &token, &p, 1, NOW, &[1; 12]).unwrap();
     assert_eq!(open_share_entry(&env, &token, NOW).unwrap(), (1, p.clone()));
     // Les pairs n'acceptent l'entrée que sous la clé liée au propriétaire.
     let vdf = |_: &[u8; s3m_core::vdf::TAGGED_IDENTITY_LEN], _: &s3m_core::vdf::VdfProof| Ok(false);
@@ -55,7 +56,7 @@ fn pointer_is_readable_with_the_token_and_bound_to_the_owner_key() {
     assert!(accept_record(&[0; 32], &env, None, NOW, &vdf).is_err());
     // Un destinataire (sans la clé du propriétaire) ne peut pas réécrire.
     let forged = share_entry_envelope(
-        &BOB,
+        &signing_seed(&BOB, &[7; 32]),
         &ShareToken {
             sig_pub: token.sig_pub,
             ..ShareToken::new(&BOB, [7; 32])
@@ -68,7 +69,7 @@ fn pointer_is_readable_with_the_token_and_bound_to_the_owner_key() {
     .unwrap();
     assert!(open_share_entry(&forged, &token, NOW).is_err());
     // Seq : une entrée plus ancienne ne remplace pas la plus récente.
-    let newer = share_entry_envelope(&OWNER, &token, &p, 3, NOW, &[3; 12]).unwrap();
+    let newer = share_entry_envelope(&signing_seed(&OWNER, &token.secret), &token, &p, 3, NOW, &[3; 12]).unwrap();
     assert!(accept_record(&token.dht_key(), &env, Some(&newer), NOW, &vdf).is_err());
     // Mauvais secret : illisible.
     assert!(open_share_entry(
@@ -118,4 +119,34 @@ fn share_requests_roundtrip() {
         },
     };
     assert_eq!(decode_request(&encode_request(&r)).unwrap(), r);
+}
+
+/// Succession d'identité (`#apres-rotation`) : signée par le Nœud, suivie dans
+/// l'ordre depuis le propriétaire connu ; celle d'un tiers est ignorée.
+#[test]
+fn owner_successions_are_followed_only_when_signed_by_the_node() {
+    const NODE: [u8; 32] = [0x33; 32];
+    let node = pk(&NODE);
+    let s = |k: &[u8; 32], old: u8, new: u8| {
+        sign_succession(k, &Succession { old_user_id: [old; 32], new_user_id: [new; 32], rotated_at: NOW })
+    };
+    let list = vec![s(&NODE, 1, 2), s(&NODE, 2, 3)];
+    assert_eq!(open_succession(&list[0], &node).unwrap(), Succession { old_user_id: [1; 32], new_user_id: [2; 32], rotated_at: NOW });
+    assert_eq!(follow_successions(&[1; 32], &node, &list), [3; 32]);
+    assert_eq!(follow_successions(&[2; 32], &node, &list), [3; 32], "première déjà connue");
+    assert_eq!(follow_successions(&[9; 32], &node, &list), [9; 32]);
+    // Forgée par qui détient l'ancienne phrase : pas la clé du Nœud.
+    let forged = vec![s(&OWNER, 1, 6)];
+    assert!(open_succession(&forged[0], &node).is_err());
+    assert_eq!(follow_successions(&[1; 32], &node, &forged), [1; 32]);
+    assert!(open_succession(b"x", &node).is_err());
+    // Dans le pointeur, et réponse du Nœud.
+    let token = ShareToken::new(&OWNER, [7; 32]);
+    let p = SharePointer { share_id: token.share_id(), owner_successions: list.clone(), ..Default::default() };
+    let seed = signing_seed(&OWNER, &token.secret);
+    assert_eq!(ShareToken::with_seed(&seed, token.secret), token);
+    let env = share_entry_envelope(&seed, &token, &p, 1, NOW, &[1; 12]).unwrap();
+    assert_eq!(open_share_entry(&env, &token, NOW).unwrap().1.owner_successions, list);
+    let r = Response::UserSuccession(list[0].clone());
+    assert_eq!(decode_response(&encode_response(&r)).unwrap(), r);
 }

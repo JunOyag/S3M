@@ -73,13 +73,24 @@ pub fn install_tree(sh: &Arc<Shared>) {
 /// partages reçus.
 pub async fn tick(sh: &Arc<Shared>) {
     let Some(dht) = sh.dht.get() else { return };
+    let _turn = sh.share_turn.lock().await;
     let now = (sh.clock)();
-    let given = sh.shares.lock().unwrap().given.clone();
-    for (i, mut g) in given.into_iter().enumerate() {
+    let given = {
+        let s = sh.shares.lock().unwrap();
+        // Identité remplacée : republiés après le redémarrage, sous la nouvelle.
+        if s.owned_by(&sh.pub_user) { s.given.clone() } else { Vec::new() }
+    };
+    let here = format!("{} {}", hex::encode(sh.pub_node), sh.config.node.addr);
+    let put_back = |g: &GivenShare| {
+        if let Some(x) = sh.shares.lock().unwrap().given.iter_mut().find(|x| x.id == g.id) {
+            x.published(g);
+        }
+    };
+    for mut g in given {
         if g.revoke_done {
             continue;
         }
-        let Some(token) = g.token(&sh.priv_user) else {
+        let (Some(token), Some(seed)) = (g.token(&sh.priv_user), g.seed(&sh.priv_user)) else {
             continue;
         };
         if g.expires_at != 0 && now >= g.expires_at {
@@ -100,13 +111,15 @@ pub async fn tick(sh: &Arc<Shared>) {
             // Élément supprimé de l'espace : le partage s'arrête.
             g.revoked = true;
         }
-        if !g.publish_due(element.as_ref().map(|e| &e.first_block_hash), now) {
+        // Autre Nœud ou autre adresse : les destinataires lisent là-bas.
+        let moved = g.published_from != here;
+        if !moved && !g.publish_due(element.as_ref().map(|e| &e.first_block_hash), now) {
             continue;
         }
         let share_id = token.share_id();
         if g.revoked && sh.session.revoke_share(&share_id).await.is_err() {
             g.last_error = Some("retrait pas encore transmis au Nœud (injoignable ?)".into());
-            sh.shares.lock().unwrap().given[i] = g;
+            put_back(&g);
             continue;
         }
         let grant = sign_grant(
@@ -139,10 +152,18 @@ pub async fn tick(sh: &Arc<Shared>) {
             owner_label: sh.names.lock().unwrap().pseudo.clone(),
             grant,
             revoked: g.revoked,
+            owner_successions: g.successions.iter().filter_map(|s| hex::decode(s).ok()).collect(),
         };
-        let seq = g.seq + 1;
+        // Au-dessus de la version en place : qui détient l'ancienne phrase a pu
+        // en poser une plus récente, et l'annuaire ignore sans le dire une
+        // version dépassée.
+        let theirs = match dht.get(token.dht_key().to_vec()).await {
+            Ok(Some(env)) => open_share_entry(&env, &token, now).map_or(0, |(s, _)| s),
+            _ => 0,
+        };
+        let seq = g.seq.max(theirs).saturating_add(1);
         let result =
-            match share_entry_envelope(&sh.priv_user, &token, &pointer, seq, now, &random()) {
+            match share_entry_envelope(&seed, &token, &pointer, seq, now, &random()) {
                 Ok(env) => dht
                     .put(token.dht_key().to_vec(), env)
                     .await
@@ -153,16 +174,17 @@ pub async fn tick(sh: &Arc<Shared>) {
             Ok(()) => {
                 g.seq = seq;
                 g.published_at = now;
+                g.published_from = here.clone();
                 g.published_first = hex::encode(pointer.first_block_hash);
                 g.revoke_done = g.revoked;
                 g.last_error = None;
             }
             Err(e) => g.last_error = Some(e),
         }
-        sh.shares.lock().unwrap().given[i] = g;
+        put_back(&g);
     }
     let received = sh.shares.lock().unwrap().received.clone();
-    for (i, mut r) in received.into_iter().enumerate() {
+    for mut r in received {
         if now < r.refreshed_at.saturating_add(crate::shares::REFRESH_S) {
             continue;
         }
@@ -172,11 +194,18 @@ pub async fn tick(sh: &Arc<Shared>) {
             Ok(Some(env)) => match open_share_entry(&env, &token, now) {
                 Ok((seq, p)) => {
                     if r.pointer.as_ref().is_none_or(|c| seq >= c.seq) {
-                        let c = CachedPointer::of(seq, &p);
-                        if r.folder.is_empty() {
-                            r.folder = crate::shares::folder_name(&c);
+                        match verify_sender(sh, &r, &token.share_id(), &p).await {
+                            Ok((owner, node)) => {
+                                let c = CachedPointer::of(seq, &p);
+                                if r.folder.is_empty() {
+                                    r.folder = crate::shares::folder_name(&c);
+                                }
+                                r.pointer = Some(c);
+                                (r.owner, r.node) = (hex::encode(owner), hex::encode(node));
+                                r.warning = None;
+                            }
+                            Err(w) => r.warning = Some(w.into()),
                         }
-                        r.pointer = Some(c);
                     }
                     r.last_error = None;
                 }
@@ -188,12 +217,60 @@ pub async fn tick(sh: &Arc<Shared>) {
             }
             Err(e) => r.last_error = Some(e.to_string()),
         }
-        if let Some(slot) = sh.shares.lock().unwrap().received.get_mut(i) {
+        if let Some(slot) = sh.shares.lock().unwrap().received.iter_mut().find(|x| x.id == r.id) {
             *slot = r;
         }
     }
     let store = sh.shares.lock().unwrap().clone();
     save(sh, &store);
+}
+
+/// Pointeur ignoré : ni le propriétaire retenu, ni un successeur attesté.
+const SUSPECT: &str = "partage modifié par un tiers ? Dernière mise à jour ignorée. Demandez confirmation au propriétaire ; s'il confirme, retirez ce partage puis ajoutez-le de nouveau.";
+/// Changement de Nœud pas encore confirmé par l'ancien.
+const UNCONFIRMED: &str = "le propriétaire a changé de Nœud, mais l'ancien ne répond pas pour le confirmer. Nouvel essai automatique. Si cela dure, demandez confirmation au propriétaire, puis retirez ce partage et ajoutez-le de nouveau.";
+/// Changements de Nœud suivis au plus en une fois.
+const MAX_MOVES: usize = 8;
+
+/// Propriétaire et Nœud du pointeur `p`, prouvés depuis ceux retenus : par les
+/// successions signées par le Nœud (`protocols.partage#apres-rotation`), par
+/// l'avis de migration que l'ancien Nœud confirme (`#changement-noeud`).
+async fn verify_sender(sh: &Shared, r: &ReceivedShare, id: &[u8; 32], p: &SharePointer) -> Result<([u8; 32], [u8; 32]), &'static str> {
+    use crate::shares::{check_sender, Sender};
+    let id32 = |s: &str| <[u8; 32]>::try_from(hex::decode(s).ok()?).ok();
+    let grant = r.pointer.as_ref().and_then(|c| Some((hex::decode(&c.grant).ok()?, hex::decode(&c.grant_signature).ok()?)));
+    // Partage reçu avant cette règle : retenus d'après son autorisation.
+    let cached = || grant.as_ref().and_then(|(g, s)| s3m_protocol::share::verify_grant(g, s).ok()).map(|g| (g.owner_user_id, g.node_id));
+    let mut known = id32(&r.owner).zip(id32(&r.node)).or_else(cached);
+    let mut addrs = r.pointer.as_ref().map(|c| c.node_addrs.clone()).unwrap_or_default();
+    for _ in 0..MAX_MOVES {
+        let (owner, node) = match check_sender(known, id, p) {
+            Sender::Proven { owner, node } => return Ok((owner, node)),
+            Sender::Suspect => return Err(SUSPECT),
+            Sender::Moved { owner, node } => (owner, node),
+        };
+        let (Some(client), Some((grant, signature))) = (&sh.share_client, &grant) else { return Err(UNCONFIRMED) };
+        let mut notice = None;
+        for a in &addrs {
+            // L'adresse doit désigner le Nœud retenu : la connexion l'authentifie.
+            let Some(addr) = a.parse().ok().filter(|a| crate::exchange::node_of(a) == Some(node)) else { continue };
+            let cred = Credential::Share { grant: grant.clone(), signature: signature.clone() };
+            match client.request(addr, Request { credential: Some(cred), body: Body::MigrationStatus }).await {
+                Ok(Response::Migrated { notice: n }) => notice = Some(n),
+                // Le Nœud répond et ne connaît aucun départ.
+                Err(crate::exchange::ExchangeError::Refused(Refusal::NotFound | Refusal::Unauthorized)) => return Err(SUSPECT),
+                _ => continue,
+            }
+            break;
+        }
+        let n = s3m_protocol::migration::open_notice(&notice.ok_or(UNCONFIRMED)?, &owner).map_err(|_| SUSPECT)?;
+        if n.old_node_id != node {
+            return Err(SUSPECT);
+        }
+        known = Some((owner, n.new_node_id));
+        addrs = n.new_node_addrs;
+    }
+    Err(SUSPECT)
 }
 
 fn spawn_tick(sh: &Arc<Shared>) {
@@ -331,10 +408,58 @@ fn new_share(
     Ok((g, shared_text))
 }
 
+/// Section « renouveler les partages », une fois après une rotation.
+pub const RENEWAL: &str = "renouveler les partages";
+
+/// Nouveau secret pour chaque partage actif : l'ancien est retiré, les
+/// nouvelles invitations et les nouveaux liens sont à transmettre.
+fn renew(sh: &Arc<Shared>, now: u64) -> Result<Value, String> {
+    let contacts = sh.contacts.lock().unwrap().clone();
+    let (store, texts) = {
+        let mut s = sh.shares.lock().unwrap();
+        if !s.owned_by(&sh.pub_user) {
+            return Err(RESTARTING.into());
+        }
+        let mut texts = Vec::new();
+        let mut new = Vec::new();
+        for g in s.given.iter().filter(|g| !g.revoked && (g.expires_at == 0 || now < g.expires_at)) {
+            let recipient: Option<[u8; 32]> = g.recipient.as_deref().and_then(|r| hex::decode(r).ok()?.try_into().ok());
+            let (mut n, text) = new_share(sh, g.path.clone(), g.is_dir, recipient, 0, now)?;
+            n.expires_at = g.expires_at;
+            let who = g.recipient.as_ref().map(|r| format!(" → {}", contacts.display(r))).unwrap_or_default();
+            texts.push(format!("{}{who}\n{text}", g.path));
+            new.push(n);
+        }
+        s.given.iter_mut().for_each(|g| g.revoked = true);
+        s.given.extend(new);
+        s.offer_renewal = false;
+        (s.clone(), texts)
+    };
+    save(sh, &store);
+    spawn_tick(sh);
+    Ok(json!({ "ok": true, "message": "Partages renouvelés : les anciens sont retirés", "révéler": {
+        "titre": "Nouvelles invitations et nouveaux liens",
+        "texte": ["Transmettez à chaque destinataire son nouveau lien ou sa nouvelle invitation : les anciens ne donnent plus accès. La page Partages les réaffiche."],
+        "à copier": texts.join("\n\n"), "fermer": "Fermer" } }))
+}
+
+/// Entre une rotation d'identité et le redémarrage sous la nouvelle.
+const RESTARTING: &str = "changement d'identité en cours : réessayez dans une minute";
+
 /// Sections et actions de la page « Partages ».
 pub fn status(sh: &Shared, v: &mut Value) {
     let contacts = sh.contacts.lock().unwrap().clone();
     let store = sh.shares.lock().unwrap().clone();
+    if store.offer_renewal && store.owned_by(&sh.pub_user) && store.given.iter().any(|g| !g.revoked) {
+        v[RENEWAL] = json!({
+            "_contenu": { "_note": "Votre identité a changé ; vos partages continuent, vos destinataires n'ont rien à faire. Si quelqu'un a pu lire vos partages avec l'ancienne phrase, renouvelez-les : chaque partage reçoit un nouveau lien ou une nouvelle invitation, à transmettre de nouveau." },
+            "_formulaires": [
+                { "nom": "renew_shares", "libellé": "Renouveler les partages", "champs": [],
+                  "confirmer": "Renouveler tous les partages ? Les liens et invitations actuels ne donneront plus accès : vous devrez transmettre les nouveaux." },
+                { "nom": "keep_shares", "libellé": "Garder les partages actuels", "style": "secondary", "champs": [] }
+            ],
+        });
+    }
     v["partages donnés"] = json!(store
         .given
         .iter()
@@ -402,6 +527,7 @@ pub fn status(sh: &Shared, v: &mut Value) {
                 .and_then(|p| visible.iter().find(|(_, x)| x == p).map(|(n, _)| n.clone()))
                 .unwrap_or_else(|| p.map(|p| p.name.clone()).unwrap_or_else(|| "—".into()));
             let state = match (p, &r.last_error) {
+                _ if r.warning.is_some() => format!("à vérifier : {}", r.warning.as_deref().unwrap_or_default()),
                 (Some(p), _) if p.revoked => "retiré par son propriétaire".to_string(),
                 (Some(_), _) => format!("dans « {} »", SHARED_DIR.trim_start_matches('/')),
                 (None, Some(e)) => format!("en attente : {e}"),
@@ -453,7 +579,21 @@ pub fn action(sh: &Arc<Shared>, name: &str, v: &Value) -> Option<Result<Value, S
             .to_string()
     };
     let now = (sh.clock)();
+    let given = matches!(name, "create_share" | "reshare_share" | "revoke_share");
+    if given && !sh.shares.lock().unwrap().owned_by(&sh.pub_user) {
+        return Some(Err(RESTARTING.into()));
+    }
     Some(match name {
+        "renew_shares" => renew(sh, now),
+        "keep_shares" => {
+            let store = {
+                let mut s = sh.shares.lock().unwrap();
+                s.offer_renewal = false;
+                s.clone()
+            };
+            save(sh, &store);
+            Ok(json!({ "ok": true, "message": "Partages actuels gardés" }))
+        }
         "drive_browse" => drive_browse(sh, &text("chemin")),
         "create_share" => (|| {
             let drive = sh.drive.clone().ok_or("pas de lecteur")?;

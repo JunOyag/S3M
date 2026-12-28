@@ -642,6 +642,10 @@ pub enum Response {
     },
     /// Réponse à `FetchRotation`.
     RotationEnvelope(RotationEnvelope),
+    /// `Ack` d'une identité remplacée, avec la succession signée par le Nœud
+    /// (`SignedUserSuccession`) : réponse à `RotateUser` exécuté, et à
+    /// `FetchRotation` sans enveloppe (`protocols.partage#apres-rotation`).
+    UserSuccession(Vec<u8>),
     /// Réponse à `ListDevices`.
     DeviceList {
         devices: Vec<DeviceSeen>,
@@ -1724,6 +1728,11 @@ pub fn encode_response(r: &Response) -> Vec<u8> {
             let o = fb::Ack::create(&mut b, &fb::AckArgs { freed: *freed, ..Default::default() });
             (fb::ResponseBody::Ack, o.as_union_value())
         }
+        Response::UserSuccession(s) => {
+            let s = b.create_vector(s);
+            let o = fb::Ack::create(&mut b, &fb::AckArgs { user_succession: Some(s), ..Default::default() });
+            (fb::ResponseBody::Ack, o.as_union_value())
+        }
         Response::GrantIssued(g) => {
             let g = signed_grant_fb(&mut b, g);
             let o = fb::GrantIssued::create(&mut b, &fb::GrantIssuedArgs { grant: Some(g) });
@@ -2131,9 +2140,13 @@ pub fn decode_response(buf: &[u8]) -> Result<Response, Refusal> {
         fb::ResponseBody::ChallengeResponse => {
             Response::ChallengeResponse(bytes(r.body_as_challenge_response().ok_or(m)?.digest()))
         }
-        fb::ResponseBody::Ack => Response::Ack {
-            freed: r.body_as_ack().ok_or(m)?.freed(),
-        },
+        fb::ResponseBody::Ack => {
+            let a = r.body_as_ack().ok_or(m)?;
+            match a.user_succession() {
+                Some(s) if !s.is_empty() => Response::UserSuccession(s.bytes().to_vec()),
+                _ => Response::Ack { freed: a.freed() },
+            }
+        }
         fb::ResponseBody::ProbeReply => {
             let x = r.body_as_probe_reply().ok_or(m)?;
             Response::ProbeReply {

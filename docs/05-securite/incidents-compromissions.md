@@ -112,7 +112,8 @@ n'est pas coché d'office.
 Les partages continuent sans interruption
 ([`protocols.partage#apres-rotation`](../04-protocols/partage.md#apres-rotation)) :
 le Nœud joint à sa réponse (`Ack.user_succession`) une succession
-d'identité qu'il signe.
+d'identité qu'il signe. Il la remet aussi à `FetchRotation` quand il n'a pas,
+ou plus, d'enveloppe pour l'appareil.
 
 ## 2FA de l'Utilisateur et opérations différées {: #2fa }
 

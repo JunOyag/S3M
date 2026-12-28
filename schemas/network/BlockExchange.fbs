@@ -299,7 +299,8 @@ table RotationEnvelope {
 
 // Ajout du 2026-12-09 : appareil dont l'identité a été révoquée par une
 // rotation → son Nœud, sous l'ancienne identité (seule requête encore
-// acceptée pour elle). Réponse : RotationEnvelope, ou Failure NotFound.
+// acceptée pour elle). Réponse : RotationEnvelope, une fois ; sinon Ack avec
+// user_succession (protocols.partage#apres-rotation).
 table FetchRotation {
 }
 

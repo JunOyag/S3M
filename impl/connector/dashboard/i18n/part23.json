@@ -122,5 +122,17 @@
 ["replacement.err_self", "c'est l'identifiant de ce Nœud : indiquez celui du nouveau", "this is this Node's own identifier: enter the new one's", "이 노드 자신의 식별자입니다. 새 노드의 식별자를 입력하세요"],
 ["replacement.op", "annonce d'un Nœud de remplacement", "announcement of a replacement Node", "교체 노드 알림"],
 ["replacement.op_withdraw", "retrait de l'annonce de remplacement", "withdrawal of the replacement announcement", "교체 알림 철회"],
-["replacement.announced_on", "annoncé le", "announced on", "알린 날짜"]
+["replacement.announced_on", "annoncé le", "announced on", "알린 날짜"],
+["shares.renewal", "renouveler les partages", "renew shares", "공유 갱신"],
+["shares.renew", "Renouveler les partages", "Renew the shares", "공유 갱신하기"],
+["shares.keep", "Garder les partages actuels", "Keep the current shares", "현재 공유 유지"],
+["shares.renewal_note", "Votre identité a changé ; vos partages continuent, vos destinataires n'ont rien à faire. Si quelqu'un a pu lire vos partages avec l'ancienne phrase, renouvelez-les : chaque partage reçoit un nouveau lien ou une nouvelle invitation, à transmettre de nouveau.", "Your identity has changed; your shares continue and your recipients have nothing to do. If someone may have read your shares with the old phrase, renew them: each share gets a new link or invitation, to be sent again.", "ID가 변경되었습니다. 공유는 계속되며 받는 사람은 아무것도 할 필요가 없습니다. 누군가 이전 문구로 공유를 읽었을 수 있다면 갱신하세요. 각 공유에 새 링크나 초대가 만들어지며 다시 전달해야 합니다."],
+["shares.renew_confirm", "Renouveler tous les partages ? Les liens et invitations actuels ne donneront plus accès : vous devrez transmettre les nouveaux.", "Renew all shares? The current links and invitations will no longer give access: you will have to send the new ones.", "모든 공유를 갱신하시겠습니까? 현재 링크와 초대로는 더 이상 접근할 수 없으며 새 것을 전달해야 합니다."],
+["shares.renewed", "Partages renouvelés : les anciens sont retirés", "Shares renewed: the old ones are withdrawn", "공유를 갱신했습니다. 이전 공유는 철회되었습니다"],
+["shares.kept", "Partages actuels gardés", "Current shares kept", "현재 공유를 유지합니다"],
+["shares.new_texts", "Nouvelles invitations et nouveaux liens", "New invitations and new links", "새 초대 및 새 링크"],
+["shares.new_texts_help", "Transmettez à chaque destinataire son nouveau lien ou sa nouvelle invitation : les anciens ne donnent plus accès. La page Partages les réaffiche.", "Send each recipient their new link or invitation: the old ones no longer give access. The Shares page shows them again.", "각 받는 사람에게 새 링크나 초대를 전달하세요. 이전 것으로는 더 이상 접근할 수 없습니다. 공유 페이지에서 다시 볼 수 있습니다."],
+["shares.restarting", "changement d'identité en cours : réessayez dans une minute", "identity change in progress: try again in a minute", "ID 변경 중: 1분 후 다시 시도하세요"],
+["shares.suspect", "partage modifié par un tiers ? Dernière mise à jour ignorée. Demandez confirmation au propriétaire ; s'il confirme, retirez ce partage puis ajoutez-le de nouveau.", "share modified by a third party? Latest update ignored. Ask the owner to confirm; if they do, remove this share and add it again.", "제3자가 공유를 수정했을까요? 최신 업데이트를 무시했습니다. 소유자에게 확인을 요청하고, 확인되면 이 공유를 제거한 후 다시 추가하세요."],
+["shares.unconfirmed", "le propriétaire a changé de Nœud, mais l'ancien ne répond pas pour le confirmer. Nouvel essai automatique. Si cela dure, demandez confirmation au propriétaire, puis retirez ce partage et ajoutez-le de nouveau.", "the owner has moved to another Node, but the former one does not answer to confirm it. It will be retried automatically. If this lasts, ask the owner to confirm, then remove this share and add it again.", "소유자가 노드를 변경했지만 이전 노드가 확인 응답을 하지 않습니다. 자동으로 다시 시도합니다. 계속되면 소유자에게 확인한 후 이 공유를 제거하고 다시 추가하세요."]
 ]

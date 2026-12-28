@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::drive::{DriveError, Meta, SharedTree};
 use crate::fs::{child_key, read_directory_elem, read_file_elem, BlockHash, Entry};
-use s3m_protocol::share::{SharePointer, ShareToken};
+use s3m_protocol::share::{follow_successions, signing_seed, SharePointer, ShareToken};
 
 /// Fichier des partages, dans le répertoire de données.
 pub const SHARES_FILE: &str = "shares.json";
@@ -53,11 +53,44 @@ pub struct GivenShare {
     /// Retrait publié (pointeur `revoked`) et transmis au Nœud.
     pub revoke_done: bool,
     pub last_error: Option<String>,
+    /// Graine de `sig_priv_share` (hex) d'un partage créé sous une identité
+    /// remplacée depuis (`#apres-rotation`) ; vide : dérivée de la courante.
+    #[serde(default)]
+    pub sign_seed: String,
+    /// Successions d'identité signées par le Nœud (hex), depuis la création.
+    #[serde(default)]
+    pub successions: Vec<String>,
+    /// Nœud et adresse du dernier pointeur publié (`#changement-noeud`).
+    #[serde(default)]
+    pub published_from: String,
 }
 
 impl GivenShare {
+    /// Graine de signature du pointeur.
+    pub fn seed(&self, priv_user: &[u8; 32]) -> Option<[u8; 32]> {
+        match self.sign_seed.is_empty() {
+            true => Some(signing_seed(priv_user, &arr(&self.secret)?)),
+            false => arr(&self.sign_seed),
+        }
+    }
+
     pub fn token(&self, priv_user: &[u8; 32]) -> Option<ShareToken> {
-        Some(ShareToken::new(priv_user, arr(&self.secret)?))
+        Some(ShareToken::with_seed(&self.seed(priv_user)?, arr(&self.secret)?))
+    }
+
+    /// Reporte le résultat d'une publication, sans toucher au reste : le
+    /// partage a pu changer pendant l'appel réseau.
+    pub fn published(&mut self, g: &GivenShare) {
+        self.seq = self.seq.max(g.seq);
+        self.revoked |= g.revoked;
+        self.revoke_done |= g.revoke_done;
+        self.last_error = g.last_error.clone();
+        // Identité remplacée entre-temps : à republier.
+        if self.sign_seed == g.sign_seed && self.successions == g.successions {
+            self.published_at = g.published_at;
+            self.published_first = g.published_first.clone();
+            self.published_from = g.published_from.clone();
+        }
     }
 
     /// Publication due : élément changé, republication périodique, ou
@@ -136,6 +169,26 @@ pub struct ReceivedShare {
     /// renomme pas (vide : calculé).
     #[serde(default)]
     pub folder: String,
+    /// Propriétaire et Nœud retenus (hex), lus à la première lecture puis
+    /// changés sur preuve seulement (`protocols.partage#apres-rotation`).
+    #[serde(default)]
+    pub owner: String,
+    #[serde(default)]
+    pub node: String,
+    /// Dernier pointeur pas accepté : pourquoi.
+    #[serde(default)]
+    pub warning: Option<String>,
+}
+
+/// Suite à donner au pointeur d'un partage reçu.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Sender {
+    /// Propriétaire et Nœud prouvés.
+    Proven { owner: [u8; 32], node: [u8; 32] },
+    /// Autre Nœud : l'avis de migration de `owner` est à demander à `node`.
+    Moved { owner: [u8; 32], node: [u8; 32] },
+    /// Ni le propriétaire retenu, ni un successeur attesté par son Nœud.
+    Suspect,
 }
 
 /// Nom proposé pour un partage reçu : `propriétaire — nom`.
@@ -166,14 +219,65 @@ impl ReceivedShare {
     }
 }
 
+/// Vérifie l'expéditeur du pointeur `p` depuis le propriétaire et le Nœud
+/// retenus (`None` : première lecture). Qui détient l'ancienne phrase peut
+/// signer un pointeur et une autorisation, pas une succession du Nœud.
+pub fn check_sender(known: Option<([u8; 32], [u8; 32])>, id: &[u8; 32], p: &SharePointer) -> Sender {
+    let Ok(g) = s3m_protocol::share::verify_grant(&p.grant.0, &p.grant.1) else {
+        return Sender::Suspect;
+    };
+    if g.node_id != p.node_id || g.share_id != *id || p.share_id != *id {
+        return Sender::Suspect;
+    }
+    let (owner, node) = known.unwrap_or((g.owner_user_id, g.node_id));
+    let owner = follow_successions(&owner, &node, &p.owner_successions);
+    match (node == g.node_id, owner == g.owner_user_id) {
+        (true, true) => Sender::Proven { owner, node },
+        (true, false) => Sender::Suspect,
+        (false, _) => Sender::Moved { owner, node },
+    }
+}
+
 /// État des partages, conservé dans `shares.json`.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ShareStore {
     pub given: Vec<GivenShare>,
     pub received: Vec<ReceivedShare>,
+    /// Identité (hex) à laquelle les partages donnés sont passés ; vide :
+    /// jamais remplacée. Une autre identité n'y touche pas.
+    #[serde(default)]
+    pub owner: String,
+    /// « Renouveler les partages » proposé, une fois après une rotation.
+    #[serde(default)]
+    pub offer_renewal: bool,
 }
 
 impl ShareStore {
+    /// Rotation d'identité : garde la graine de signature de chaque partage
+    /// donné (pas l'ancienne phrase), ajoute la succession signée par le Nœud
+    /// et demande la republication. Répétable sans effet de plus.
+    pub fn rotate(&mut self, old_priv: &[u8; 32], new_user: &[u8; 32], succession: &[u8]) {
+        for g in self.given.iter_mut().filter(|g| !g.revoke_done) {
+            if let Some(seed) = g.seed(old_priv) {
+                g.sign_seed = hx(&seed);
+            }
+            let s = hx(succession);
+            if !s.is_empty() && !g.successions.contains(&s) {
+                g.successions.push(s);
+            }
+            g.published_at = 0;
+            g.published_first.clear();
+            self.offer_renewal |= !g.revoked;
+        }
+        self.owner = hx(new_user);
+    }
+
+    /// Partages donnés gérés par `user` ? Non entre une rotation et le
+    /// redémarrage sous la nouvelle identité.
+    pub fn owned_by(&self, user: &[u8; 32]) -> bool {
+        self.owner.is_empty() || self.owner == hx(user)
+    }
+
     pub fn load(dir: &Path) -> Self {
         std::fs::read(dir.join(SHARES_FILE))
             .ok()

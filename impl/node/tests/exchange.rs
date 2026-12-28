@@ -667,17 +667,26 @@ fn a_rotation_envelope_is_given_once_to_its_device_only() {
     let state: s3m_node::daemon::SavedState = serde_json::from_slice(&serde_json::to_vec(&state).unwrap()).unwrap();
     let mut s = NodeService::new(NODE);
     state.restore(&mut s).unwrap();
-    // Autre appareil : remplacée, sans enveloppe pour lui.
-    assert_eq!(call(&mut s, b"c", Body::FetchRotation, at), Response::Failure(Refusal::NotFound));
+    // Autre appareil : remplacée, sans enveloppe pour lui ; la succession
+    // signée par le Nœud (`protocols.partage#apres-rotation`).
+    let succession = |new: Id, at: u64| {
+        let s = s3m_protocol::share::Succession { old_user_id: pk(&USER), new_user_id: new, rotated_at: at };
+        Response::UserSuccession(s3m_protocol::share::sign_succession(&NODE, &s))
+    };
+    let replaced = succession([0x77; 32], at);
+    assert_eq!(call(&mut s, b"c", Body::FetchRotation, at), replaced);
     // Preuve d'une autre connexion : refusée.
     let stolen = user_req(&NODE, Body::FetchRotation, b"b", b"n");
     assert_eq!(s.handle(b"c", None, b"n", stolen, at), unauthorized);
     assert_eq!(call(&mut s, b"b", Body::FetchRotation, at), Response::RotationEnvelope(env(b"b")));
-    assert_eq!(call(&mut s, b"b", Body::FetchRotation, at), Response::Failure(Refusal::NotFound), "effacée");
+    assert_eq!(call(&mut s, b"b", Body::FetchRotation, at), replaced, "effacée");
     // Seule requête acceptée pour l'ancienne identité.
     assert_eq!(call(&mut s, b"d", Body::ListPending, at), unauthorized);
-    assert_eq!(call(&mut s, b"d", Body::FetchRotation, at + ENVELOPE_TTL_S), Response::Failure(Refusal::NotFound), "30 jours");
+    assert_eq!(call(&mut s, b"d", Body::FetchRotation, at + ENVELOPE_TTL_S), replaced, "30 jours");
     assert!(s.rotations.values().all(|r| r.envelopes.is_empty()));
+    // Seconde rotation manquée : succession directe vers l'identité actuelle.
+    s.rotate_user([0x77; 32], [0x78; 32], vec![1; 16], at + 5);
+    assert_eq!(call(&mut s, b"c", Body::FetchRotation, at + 6), succession([0x78; 32], at + 5));
 }
 
 /// Maintenance déclarée par un partenaire : tolérée 24 h au plus, une fois
@@ -747,7 +756,7 @@ fn twofa_guards_identity_rotation_and_deferred_operations_can_be_cancelled() {
     let mut later = s.twofa[&pk(&USER)].clone();
     assert!(later.verify(&code(NOW + 900), NOW + 900).is_ok(), "blocage fini");
     // Code de secours : accepté malgré le blocage, une seule fois.
-    assert_eq!(call(&mut s, rot("abcd efgh")), Response::Ack { freed: 0 });
+    assert!(matches!(call(&mut s, rot("abcd efgh")), Response::UserSuccession(_)));
     assert!(s.users.contains_key(&[0x62; 32]) && s.twofa.contains_key(&[0x62; 32]), "le 2FA suit le compte");
     assert!(s.twofa[&[0x62; 32]].recovery.is_empty());
     assert_eq!(s.twofa[&[0x62; 32]].locked_until, 0, "blocage levé");
@@ -1020,7 +1029,7 @@ mod security_keys {
         let (new, salt) = (pk(&[0x66; 32]), vec![1u8; 16]);
         let a = sign(&mut s, &mut k, Op::Rotate, &[&new[..], &salt[..]].concat());
         let r = Body::RotateUser { new_user_id: new.to_vec(), new_salt: salt, code: String::new(), assertion: Some(a), envelopes: Vec::new() };
-        assert_eq!(call(&mut s, r), ACK);
+        assert!(matches!(call(&mut s, r), Response::UserSuccession(_)));
         assert_eq!(s.twofa[&new].keys.len(), 1);
     }
 

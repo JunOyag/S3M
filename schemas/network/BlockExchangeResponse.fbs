@@ -75,7 +75,7 @@ table ChallengeResponse {
 // ReportIncident, Delegate, Tombstone, EmergencyRelease
 table Ack {
   freed: uint64;
-  // Ajout du 2026-12-09 : réponse à un RotateUser exécuté,
+  // Ajout du 2026-12-09 : réponse à un RotateUser exécuté, ou à FetchRotation sans enveloppe,
   // SignedUserSuccession sérialisé (protocols.partage#apres-rotation).
   user_succession: [ubyte];
 }

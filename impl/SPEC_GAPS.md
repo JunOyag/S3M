@@ -1084,6 +1084,20 @@ phrase) ; « Renouveler les partages » proposé une fois.
 `docs/04-protocols/partage.md#apres-rotation` ; schémas `UserSuccession`,
 `SharePointer.owner_successions`, `Ack.user_succession`.
 
+**Fait et précisé** (orchestrateur, 2026-12-28) :
+
+- La succession n'était remise que dans la réponse à un `RotateUser` exécuté
+  aussitôt : jamais après une rotation différée, ni aux autres appareils, qui
+  ont chacun leurs partages. `FetchRotation` la remet aussi, sans changement
+  de schéma.
+- La page demandait « un avis de migration valide » pour accepter un autre
+  Nœud, sans dire comment le destinataire l'obtient : il le demande à
+  l'ancien Nœud (`partage.md#changement-noeud`).
+- Après un changement de Nœud, un partage n'était republié qu'à la
+  modification de l'élément ou au bout de 30 jours : corrigé.
+- Les contacts gardent encore l'ancien identifiant : à traiter avec
+  `network.ContactRecord`.
+
 ## protocols.echange-blocs — Validation confirmée perdue après un arrêt brutal du Nœud
 
 **Constat** (2026-12-09, campagne de bout en bout, cas CHA-01 et CHA-03,

@@ -262,6 +262,20 @@ fn peer_of(addr: &Multiaddr) -> Option<PeerId> {
     }
 }
 
+/// Nœud (`pub_node`) désigné par une adresse `…/p2p/<PeerId>`.
+pub fn node_of(addr: &Multiaddr) -> Option<[u8; 32]> {
+    crate::usage::node_id_of(&peer_of(addr)?)
+}
+
+/// Suite d'un changement d'identité demandé au Nœud.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RotateOutcome {
+    /// Fait ; succession signée par le Nœud (`protocols.partage#apres-rotation`).
+    Done(Vec<u8>),
+    /// Programmé, sans 2FA.
+    Deferred { id: u64, due_at: u64 },
+}
+
 async fn run(
     mut swarm: Swarm<Behaviour>,
     mut rx: mpsc::Receiver<Box<(Multiaddr, Vec<u8>, Reply)>>,
@@ -553,14 +567,13 @@ impl NodeSession {
 
     /// Transfère le compte à une nouvelle identité et révoque celle-ci
     /// (`securite.incidents-compromissions#rotation-user`).
-    /// `Ok(None)` : fait ; `Ok(Some((id, échéance)))` : différé sans 2FA.
     pub async fn rotate_user(
         &self,
         new_user: &[u8; 32],
         new_salt: &[u8],
         f: &Factor,
         envelopes: Vec<s3m_protocol::rotation::RotationEnvelope>,
-    ) -> Result<Option<(u64, u64)>, ExchangeError> {
+    ) -> Result<RotateOutcome, ExchangeError> {
         match self
             .call(Body::RotateUser {
                 new_user_id: new_user.to_vec(),
@@ -571,8 +584,9 @@ impl NodeSession {
             })
             .await?
         {
-            Response::Ack { .. } => Ok(None),
-            Response::Deferred { id, due_at } => Ok(Some((id, due_at))),
+            Response::UserSuccession(s) => Ok(RotateOutcome::Done(s)),
+            Response::Ack { .. } => Ok(RotateOutcome::Done(Vec::new())),
+            Response::Deferred { id, due_at } => Ok(RotateOutcome::Deferred { id, due_at }),
             _ => Err(ExchangeError::Unexpected),
         }
     }
@@ -582,11 +596,21 @@ impl NodeSession {
     /// `Refused(Unauthorized)` : pas remplacée
     /// (`securite.incidents-compromissions#autres-appareils`).
     pub async fn fetch_rotation(&self) -> Result<Option<s3m_protocol::rotation::RotationEnvelope>, ExchangeError> {
+        match self.call(Body::FetchRotation).await? {
+            Response::RotationEnvelope(e) => Ok(Some(e)),
+            Response::UserSuccession(_) => Ok(None),
+            _ => Err(ExchangeError::Unexpected),
+        }
+    }
+
+    /// Succession signée de l'ancienne identité vers l'actuelle, demandée
+    /// sous l'ancienne une fois l'enveloppe reçue. Vide si le Nœud refuse.
+    pub async fn fetch_succession(&self) -> Result<Vec<u8>, ExchangeError> {
         match self.call(Body::FetchRotation).await {
-            Ok(Response::RotationEnvelope(e)) => Ok(Some(e)),
-            Err(ExchangeError::Refused(Refusal::NotFound)) => Ok(None),
-            Err(e) => Err(e),
+            Ok(Response::UserSuccession(s)) => Ok(s),
             Ok(_) => Err(ExchangeError::Unexpected),
+            Err(ExchangeError::Refused(_)) => Ok(Vec::new()),
+            Err(e) => Err(e),
         }
     }
 

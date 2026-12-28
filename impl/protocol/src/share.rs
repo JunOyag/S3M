@@ -16,6 +16,10 @@ use crate::fb::{dht as fbd, exchange as fb};
 
 /// Libellé de signature d'une autorisation de partage.
 pub const SIG_LABEL_SHARE_GRANT: &str = "s3m/sig/share-grant/v1";
+/// Libellé de signature d'une succession d'identité, par le Nœud.
+pub const SIG_LABEL_USER_SUCCESSION: &str = "s3m/sig/user-succession/v1";
+/// Successions lues au plus dans un pointeur.
+pub const MAX_SUCCESSIONS: usize = 64;
 /// Préfixe d'un lien de partage.
 pub const LINK_PREFIX: &str = "s3m://partage#";
 /// Préfixe d'une invitation chiffrée pour un Utilisateur S3m.
@@ -79,6 +83,62 @@ pub fn verify_grant(bytes: &[u8], signature: &[u8]) -> Result<ShareGrant, DhtErr
     Ok(g)
 }
 
+/// Succession « ancienne → nouvelle identité » attestée par un Nœud
+/// (`protocols.partage#apres-rotation`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Succession {
+    pub old_user_id: Id,
+    pub new_user_id: Id,
+    pub rotated_at: u64,
+}
+
+/// `SignedUserSuccession` sérialisé, signé par `priv_node`.
+pub fn sign_succession(priv_node: &[u8; 32], s: &Succession) -> Vec<u8> {
+    let node = ed25519_dalek::SigningKey::from_bytes(priv_node).verifying_key().to_bytes();
+    let mut b = FlatBufferBuilder::new();
+    let n = b.create_vector(&node);
+    let old = b.create_vector(&s.old_user_id);
+    let new = b.create_vector(&s.new_user_id);
+    let t = fb::UserSuccession::create(
+        &mut b,
+        &fb::UserSuccessionArgs { node_id: Some(n), old_user_id: Some(old), new_user_id: Some(new), rotated_at: s.rotated_at },
+    );
+    b.finish_minimal(t);
+    let body = b.finished_data().to_vec();
+    let signature = sign(priv_node, SIG_LABEL_USER_SUCCESSION, &body);
+    let mut b = FlatBufferBuilder::new();
+    let body = b.create_vector(&body);
+    let sig = b.create_vector(&signature);
+    let t = fb::SignedUserSuccession::create(
+        &mut b,
+        &fb::SignedUserSuccessionArgs { succession: Some(body), signature: Some(sig) },
+    );
+    b.finish_minimal(t);
+    b.finished_data().to_vec()
+}
+
+/// Succession signée par `node`, sinon erreur.
+pub fn open_succession(signed: &[u8], node: &Id) -> Result<Succession, DhtError> {
+    let bad = |_| DhtError::Format("UserSuccession");
+    let t = flatbuffers::root::<fb::SignedUserSuccession>(signed).map_err(bad)?;
+    let body = t.succession().map(|v| v.bytes()).unwrap_or_default();
+    verify_signature(node, SIG_LABEL_USER_SUCCESSION, body, t.signature().map(|v| v.bytes()).unwrap_or_default())?;
+    let s = flatbuffers::root::<fb::UserSuccession>(body).map_err(bad)?;
+    if id32(s.node_id())? != *node {
+        return Err(DhtError::BadSignature);
+    }
+    Ok(Succession { old_user_id: id32(s.old_user_id())?, new_user_id: id32(s.new_user_id())?, rotated_at: s.rotated_at() })
+}
+
+/// Identité atteinte depuis `owner` par les successions signées par `node` ;
+/// les autres sont ignorées.
+pub fn follow_successions(owner: &Id, node: &Id, list: &[Vec<u8>]) -> Id {
+    list.iter().filter_map(|s| open_succession(s, node).ok()).fold(*owner, |cur, s| match s.old_user_id == cur {
+        true => s.new_user_id,
+        false => cur,
+    })
+}
+
 /// Contenu chiffré d'un partage.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SharePointer {
@@ -96,6 +156,9 @@ pub struct SharePointer {
     /// `SignedShareGrant` : `(octets, signature)`.
     pub grant: (Vec<u8>, Vec<u8>),
     pub revoked: bool,
+    /// Successions d'identité du propriétaire (`SignedUserSuccession`), de la
+    /// plus ancienne à la plus récente.
+    pub owner_successions: Vec<Vec<u8>>,
 }
 
 fn signed_grant_bytes(g: &(Vec<u8>, Vec<u8>)) -> Vec<u8> {
@@ -135,6 +198,15 @@ fn pointer_bytes(p: &SharePointer) -> Vec<u8> {
     let addrs = b.create_vector(&addrs);
     let label = b.create_string(&p.owner_label);
     let grant = b.create_vector(&signed_grant_bytes(&p.grant));
+    let list: Vec<_> = p
+        .owner_successions
+        .iter()
+        .map(|s| {
+            let s = b.create_vector(s);
+            fbd::OwnerSuccession::create(&mut b, &fbd::OwnerSuccessionArgs { signed: Some(s) })
+        })
+        .collect();
+    let successions = (!list.is_empty()).then(|| b.create_vector(&list));
     let t = fbd::SharePointer::create(
         &mut b,
         &fbd::SharePointerArgs {
@@ -150,7 +222,7 @@ fn pointer_bytes(p: &SharePointer) -> Vec<u8> {
             owner_label: Some(label),
             grant: Some(grant),
             revoked: p.revoked,
-            ..Default::default()
+            owner_successions: successions,
         },
     );
     b.finish_minimal(t);
@@ -176,6 +248,10 @@ fn pointer_of(bytes: &[u8]) -> Result<SharePointer, DhtError> {
         owner_label: t.owner_label().unwrap_or_default().to_string(),
         grant: signed_grant_of(t.grant().map(|v| v.bytes()).unwrap_or_default())?,
         revoked: t.revoked(),
+        owner_successions: t
+            .owner_successions()
+            .map(|v| v.iter().take(MAX_SUCCESSIONS).filter_map(|s| Some(s.signed()?.bytes().to_vec())).collect())
+            .unwrap_or_default(),
     })
 }
 
@@ -191,8 +267,13 @@ impl ShareToken {
     /// Jeton d'un nouveau partage : `S` tiré par l'appelant, clé de
     /// signature dérivée de `priv_user`.
     pub fn new(priv_user: &[u8; 32], secret: Id) -> Self {
-        let seed = signing_seed(priv_user, &secret);
-        let sig_pub = ed25519_dalek::SigningKey::from_bytes(&seed)
+        Self::with_seed(&signing_seed(priv_user, &secret), secret)
+    }
+
+    /// Jeton d'un partage dont la graine de signature est gardée (créé sous
+    /// une identité remplacée depuis).
+    pub fn with_seed(seed: &[u8; 32], secret: Id) -> Self {
+        let sig_pub = ed25519_dalek::SigningKey::from_bytes(seed)
             .verifying_key()
             .to_bytes();
         ShareToken { secret, sig_pub }
@@ -258,9 +339,9 @@ pub fn signing_seed(priv_user: &[u8; 32], secret: &Id) -> [u8; 32] {
 }
 
 /// Enveloppe DHT du pointeur : `seq` strictement croissant, signée par la
-/// clé du propriétaire pour ce partage.
+/// clé du propriétaire pour ce partage (`signing_seed`).
 pub fn share_entry_envelope(
-    priv_user: &[u8; 32],
+    seed: &[u8; 32],
     token: &ShareToken,
     pointer: &SharePointer,
     seq: u64,
@@ -288,10 +369,9 @@ pub fn share_entry_envelope(
     );
     fbd::finish_share_entry_buffer(&mut b, e);
     let payload = b.finished_data().to_vec();
-    let seed = signing_seed(priv_user, &token.secret);
     Ok(build_envelope(
         &payload,
-        &sign(&seed, EntryKind::Share.signature_label(), &payload),
+        &sign(seed, EntryKind::Share.signature_label(), &payload),
     ))
 }
 

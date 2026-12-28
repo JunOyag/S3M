@@ -128,24 +128,51 @@ les partages continuent sans interruption, rien à faire pour personne).
 - **Succession attestée** : le pointeur porte, dans `owner_successions`,
   la succession « ancienne → nouvelle identité » signée par le Nœud
   (`SignedUserSuccession`, [`protocols.echange-blocs`](echange-blocs.md)).
+  Elle est remise avec l'exécution de `RotateUser`, puis à tout appareil
+  qui la demande sous l'ancienne identité (`FetchRotation`, une fois son
+  enveloppe reçue) : rotation différée de 72 h, autres appareils. Après
+  plusieurs rotations manquées, elle mène directement à l'identité
+  actuelle.
   Le Nœud accepte l'autorisation re-signée : son signataire est un de ses
-  Utilisateurs.
+  Utilisateurs. L'ancienne autorisation est refusée dès la rotation : la
+  lecture reprend quand le Connecteur a redémarré et que le destinataire
+  a relu l'annuaire (quelques minutes).
 - **Vérification par le destinataire** : son Connecteur retient, pour
   chaque partage reçu, le propriétaire et le Nœud lus à la première
   lecture. Il n'accepte un nouveau propriétaire que si chaque succession
   est signée par ce Nœud et enchaîne depuis le propriétaire retenu, et un
   autre Nœud que s'il est annoncé par un avis de migration valide
-  ([`protocols.migration-noeud#bascule`](migration-noeud.md#bascule)).
-  Sinon, le pointeur est ignoré et le destinataire averti (« partage
+  ([changement de Nœud](#changement-noeud)). Sinon, le pointeur est ignoré et le destinataire averti (« partage
   modifié par un tiers ? »). Le tiers qui détient l'ancienne phrase peut
-  signer un pointeur, mais pas une succession du Nœud.
+  signer un pointeur, mais pas une succession du Nœud. Le propriétaire
+  publie toujours au-dessus de la version en place dans l'annuaire : une
+  version posée par ce tiers ne bloque pas les siennes.
 - **Limite et option** : avec l'ancienne phrase, le tiers a pu lire
   l'espace local, donc les secrets `S` des partages : il peut lire ce qui
   est partagé jusqu'au retrait. Après la rotation, l'Explorateur affiche
   une fois : « Vos partages continuent. Si quelqu'un a pu lire vos
-  partages, renouvelez-les » ; « Renouveler les partages » tire un
+  partages, renouvelez-les » (accueil et page Partages) ; « Renouveler les partages » tire un
   nouveau secret par partage, retire l'ancien et prépare les nouvelles
   invitations et liens à transmettre.
+
+## Changement de Nœud du propriétaire {: #changement-noeud }
+
+Ajout du 2026-12-28. Le Connecteur du propriétaire republie ses pointeurs
+dès que son Nœud, ou l'adresse de celui-ci, change, sans attendre une
+modification de l'élément. Le destinataire vérifie ce changement auprès du
+Nœud qu'il a retenu, à la dernière adresse connue de celui-ci : il envoie
+`MigrationStatus` avec son autorisation de partage (`ShareCredential`) et
+reçoit l'avis de migration signé par le propriétaire
+(`SignedMigrationNotice`), gardé 6 mois par l'ancien Nœud.
+
+- Avis valide : le nouveau Nœud est retenu. Plusieurs changements
+  successifs sont suivis l'un après l'autre (8 au plus).
+- L'ancien Nœud répond qu'il ne connaît aucun départ : pointeur ignoré,
+  destinataire averti comme ci-dessus.
+- L'ancien Nœud ne répond pas : pointeur gardé en attente, nouvel essai
+  automatique. S'il a disparu pour de bon, le destinataire demande
+  confirmation au propriétaire, retire le partage et l'ajoute de nouveau
+  (le propriétaire et le Nœud sont alors retenus à nouveau).
 
 ## Retrait {: #retrait }
 

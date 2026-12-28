@@ -1904,7 +1904,7 @@ entries:
     notes: "Entrée DHT Share (protocol/src/share.rs, dht.rs : liaison clé ↔ sig_pub_share)."
   protocols.partage:
     kind: narrative
-    status: in_progress
+    status: done
     owner: claude-code
     tests:
       - share_keys::share_keys_match_vectors_and_invites_open_only_for_their_recipient
@@ -1916,13 +1916,21 @@ entries:
       - shares::pointer_is_republished_when_the_element_changes_or_monthly
       - fs_structure::a_directory_key_alone_reads_its_files
       - shares::received_folder_name_survives_owner_rename
+      - share::owner_successions_are_followed_only_when_signed_by_the_node
+      - exchange::a_rotation_envelope_is_given_once_to_its_device_only
+      - share_rotation::shares_survive_the_rotation_and_the_old_phrase_cannot_forge_them
+      - share_rotation::a_new_node_is_followed_only_when_the_former_one_confirms_the_move
     notes: >-
       Étape 1 livrée le 2026-11-22 (lecture seule, Utilisateur S3m ou lien
       S3m) : core::share, protocol::share, Nœud (ShareCredential,
       RevokeShare, débit), Connecteur (shares.rs, share_ops.rs, page
-      Partages, dossier « Partagés avec moi »). Pas encore essayé de bout en
-      bout sur le réseau réel (annuaire + Nœud du propriétaire).
-      Rouvert le 2026-12-09 (SPEC_GAPS) : continuité après rotation d'identité (re-signature, succession attestée par le Nœud, vérification par les destinataires, « Renouveler les partages »).
+      Partages, dossier « Partagés avec moi »).
+      Terminé le 2026-12-28 : continuité après une rotation d'identité
+      (graines de signature gardées, succession attestée par le Nœud,
+      vérification par les destinataires, « Renouveler les partages »),
+      changement de Nœud du propriétaire confirmé par l'ancien, republication
+      immédiate ; essayé de bout en bout avec annuaire, Nœud et Connecteurs
+      réels en local (share_rotation::*). Pas encore essayé sur Internet.
   protocols.canal-noeud:
     kind: narrative
     status: done

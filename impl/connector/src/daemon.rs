@@ -914,6 +914,8 @@ pub struct Shared {
     pub shares: Arc<Mutex<crate::shares::ShareStore>>,
     /// Contacts (`contacts.json`).
     pub contacts: Mutex<crate::contacts::Contacts>,
+    /// Un seul tour de partages à la fois : deux prendraient le même `seq`.
+    pub share_turn: tokio::sync::Mutex<()>,
     /// Client des Nœuds des propriétaires de partages reçus.
     pub share_client: Option<Arc<crate::exchange::BlockClient>>,
     /// Démarrage du Connecteur (instant Unix).
@@ -1298,7 +1300,7 @@ fn full_status(sh: &Shared) -> Value {
           "sections": ["accès aux fichiers", "historique des versions", "libération d'espace", "toujours sur cet appareil", "lecteur", "file d'écriture", "blocs pas encore dispersés", "dernier nettoyage"],
           "actions": ["sync_now", "release_old_versions"] },
         { "id": "partages", "titre": "Partages", "groupe": "Fichiers",
-          "sections": ["partages donnés", "partages reçus"], "actions": [] },
+          "sections": [crate::share_ops::RENEWAL, "partages donnés", "partages reçus"], "actions": [] },
         { "id": "contacts", "titre": "Contacts", "groupe": "Fichiers", "sections": ["contacts", "mon identifiant"],
           "actions": [] },
         { "id": "noeud", "titre": "Mon Nœud", "groupe": "Mon Nœud",
@@ -1400,7 +1402,7 @@ fn simple_pages(sh: &Shared, v: &mut Value, new_phrase: bool, setup: bool) {
     if v.get("remplacement de mon nœud annoncé").is_some() {
         accueil.insert(0, "remplacement de mon nœud annoncé");
     }
-    for s in crate::rotation::SECTIONS {
+    for s in [crate::share_ops::RENEWAL].into_iter().chain(crate::rotation::SECTIONS) {
         if v.get(s).is_some() {
             accueil.insert(0, s);
         }
@@ -1423,7 +1425,7 @@ fn simple_pages(sh: &Shared, v: &mut Value, new_phrase: bool, setup: bool) {
         json!({ "id": "fichiers", "titre": "Synchronisation", "groupe": "Fichiers",
                 "sections": ["accès aux fichiers", "libération d'espace", "historique des versions"], "actions": ["sync_now"] }),
         json!({ "id": "partages", "titre": "Partages", "groupe": "Fichiers",
-                "sections": ["partages donnés", "partages reçus"], "actions": [] }),
+                "sections": [crate::share_ops::RENEWAL, "partages donnés", "partages reçus"], "actions": [] }),
         json!({ "id": "contacts", "titre": "Contacts", "groupe": "Fichiers",
                 "sections": ["contacts", "mon identifiant"], "actions": [] }),
         json!({ "id": "noeud", "titre": "Mon Nœud", "groupe": "Mon Nœud",
@@ -2900,7 +2902,7 @@ pub fn health_status(sh: &Shared) -> Value {
         let broken = s
             .received
             .iter()
-            .filter(|r| r.pointer.is_none() && r.last_error.is_some())
+            .filter(|r| r.warning.is_some() || (r.pointer.is_none() && r.last_error.is_some()))
             .count();
         (s.received.len(), broken)
     };
@@ -3760,7 +3762,7 @@ pub fn rotate_identity(sh: &Arc<Shared>, v: &Value) -> Result<Value, String> {
             }
             return Err(factor.refused(e));
         }
-        Ok(Some((id, due))) => {
+        Ok(crate::exchange::RotateOutcome::Deferred { id, due_at: due }) => {
             // Sans 2FA : programmé ; appliqué ici quand le Nœud l'exécute.
             if let Ok(rt) = tokio::runtime::Handle::try_current() {
                 security_refresh(sh, &rt);
@@ -3771,9 +3773,8 @@ pub fn rotate_identity(sh: &Arc<Shared>, v: &Value) -> Result<Value, String> {
                 "message": format!("Changement d'identité programmé le {} (dans 72 h) : sans 2FA, votre Nœud attend ce délai, pendant lequel tous vos appareils sont prévenus et peuvent l'annuler (Mon compte). Notez dès maintenant la nouvelle phrase ci-dessous ; elle ne servira qu'après le changement.", local_date(due)),
                 "24 mots": new_words, "fermer": "J'ai noté ma nouvelle phrase" }));
         }
-        Ok(None) => {}
+        Ok(crate::exchange::RotateOutcome::Done(succession)) => apply_rotation(sh, &new_words, &salt, Some(&kc), None, &succession)?,
     }
-    apply_rotation(sh, &new_words, &salt, Some(&kc), None)?;
     let _ = std::fs::write(sh.config.data_dir.join(NEW_PHRASE_FILE), hex::encode(new_pub));
     // Redémarrage différé : la réponse (et la phrase) parvient d'abord à
     // la page.
@@ -4179,8 +4180,9 @@ pub fn local_date(t: u64) -> String {
 /// `kc` : trousseau déjà écrit dans l'espace, sinon calculé ici et écrit
 /// dans l'espace au redémarrage (`ensure_tree_keychain`). `version` : clé
 /// maîtresse courante de la nouvelle identité, si le Nœud l'a donnée (un
-/// appareil peut avoir manqué plusieurs rotations).
-pub(crate) fn apply_rotation(sh: &Shared, new_words: &str, salt: &[u8; 16], kc: Option<&crate::keychain::Keychain>, version: Option<u16>) -> Result<(), String> {
+/// appareil peut avoir manqué plusieurs rotations). `succession` : signée par
+/// le Nœud, pour les partages donnés (`protocols.partage#apres-rotation`).
+pub(crate) fn apply_rotation(sh: &Shared, new_words: &str, salt: &[u8; 16], kc: Option<&crate::keychain::Keychain>, version: Option<u16>, succession: &[u8]) -> Result<(), String> {
     let path = sh.config.source.clone().ok_or("fichier de configuration inconnu")?;
     let kc = match kc {
         Some(k) => k.clone(),
@@ -4200,6 +4202,14 @@ pub(crate) fn apply_rotation(sh: &Shared, new_words: &str, salt: &[u8; 16], kc: 
             crate::keychain::Keychain::wrap(&cur_keys, &new_master, next)?
         }
     };
+    // Partages avant la phrase : interrompu entre les deux, tout est rejoué.
+    let (_, new_user) = user_keys(new_words, 0).map_err(|e| e.to_string())?;
+    let shares = {
+        let mut s = sh.shares.lock().unwrap();
+        s.rotate(&sh.priv_user, &new_user, succession);
+        s.clone()
+    };
+    shares.save(&sh.config.data_dir).map_err(|e| e.to_string())?;
     let seed = &sh.config.seed_file;
     // Nouvelle identité : nouvelle preuve. L'ancienne part d'abord : elle
     // ferait refuser la nouvelle phrase (`setup::foreign_phrase`).
@@ -4244,12 +4254,14 @@ pub async fn rotation_tick(sh: &Shared) {
         Err(crate::exchange::ExchangeError::Refused(s3m_protocol::exchange::Refusal::Unauthorized)) => {
             // Ancienne identité révoquée : le Nœud a exécuté le changement.
             let Some(salt) = hex::decode(&pending.salt).ok().and_then(|b| <[u8; 16]>::try_from(b).ok()) else { return };
+            // Nœud muet : nouvel essai au tour suivant.
+            let Ok(succession) = sh.session.fetch_succession().await else { return };
             let r = tokio::task::block_in_place(|| {
                 let words = match pending.words.is_empty() {
                     false => pending.words.clone(),
                     true => s3m_protocol::vault::read(&sh.config.data_dir.join(PENDING_PHRASE_FILE)).map_err(|e| e.to_string())?,
                 };
-                apply_rotation(sh, &words, &salt, None, None)?;
+                apply_rotation(sh, &words, &salt, None, None, &succession)?;
                 let (_, new_user) = user_keys(&words, 0).map_err(|e| e.to_string())?;
                 let _ = std::fs::write(sh.config.data_dir.join(NEW_PHRASE_FILE), hex::encode(new_user));
                 Ok::<(), String>(())
@@ -5526,6 +5538,7 @@ pub async fn start(
         names: Mutex::new(load_names(&config).unwrap_or_default()),
         shares: crate::share_ops::load(&config.data_dir),
         contacts: Mutex::new(crate::contacts::Contacts::load(&config.data_dir).for_identity(&pub_user)),
+        share_turn: Default::default(),
         share_client: crate::exchange::BlockClient::start().ok().map(Arc::new),
         started_at: clock(),
         tasks: Mutex::new(Vec::new()),

@@ -164,7 +164,9 @@ pub async fn replaced_tick(sh: &Shared) -> bool {
                 let _ = std::fs::remove_file(file(sh, RECEIVED_FILE));
             }
             Ok((words, id)) => {
-                let r = tokio::task::block_in_place(|| apply_rotation(sh, &words, &id.salt, None, None));
+                // Enveloppe gardée : Nœud muet, nouvel essai au tour suivant.
+                let Ok(succession) = sh.session.fetch_succession().await else { return true };
+                let r = tokio::task::block_in_place(|| apply_rotation(sh, &words, &id.salt, None, None, &succession));
                 if let Err(e) = r {
                     // Enveloppe gardée : nouvel essai au tour suivant.
                     eprintln!("{}", s3m_protocol::i18n::tr(&format!("changement d'identité : {e}")));
@@ -241,7 +243,8 @@ pub fn action(sh: &Shared, name: &str, v: &Value) -> Result<Value, String> {
     }
     let rt = tokio::runtime::Handle::try_current().map_err(|e| e.to_string())?;
     let (salt, version) = rt.block_on(attachment(sh, &priv_user, &pub_user))?;
-    apply_rotation(sh, &words, &salt, None, version)?;
+    let succession = rt.block_on(sh.session.fetch_succession()).map_err(|e| e.to_string())?;
+    apply_rotation(sh, &words, &salt, None, version, &succession)?;
     done(sh);
     Ok(json!({ "ok": true, "message": "Nouvelle identité en place : cet appareil redémarre avec elle" }))
 }

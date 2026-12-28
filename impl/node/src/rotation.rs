@@ -40,6 +40,9 @@ pub struct Rotated {
     /// `FetchRotation`.
     pub salts: Vec<String>,
     pub at: u64,
+    /// Identité qui l'a remplacée (hex).
+    #[serde(default)]
+    pub to: String,
     #[serde(default)]
     pub envelopes: Vec<Stored>,
 }
