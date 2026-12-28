@@ -1,0 +1,42 @@
+# Tests de network.vdf-identity sur Mac à puce Apple, à part de
+# vdf-identity.yml : GitHub manque de ces machines depuis novembre 2026 et
+# annule souvent le travail sans l'avoir démarré, ce que `continue-on-error`
+# n'ignore pas. Un échec « not acquired by Runner » n'est donc pas un défaut
+# du code. À remettre à chaque push avant de publier une version macOS.
+name: network.vdf-identity (macOS)
+
+on:
+  schedule:
+    - cron: '23 3 * * 0'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  vdf-smoke:
+    name: vdf-smoke (macos-latest)
+    runs-on: macos-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: impl/core
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Installer Rust (stable)
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: gmp et cmake (keg-only)
+        run: brew install gmp cmake
+
+      - name: CPATH et LIBRARY_PATH vers le préfixe gmp
+        run: |
+          echo "CPATH=$(brew --prefix gmp)/include" >> "$GITHUB_ENV"
+          echo "LIBRARY_PATH=$(brew --prefix gmp)/lib" >> "$GITHUB_ENV"
+
+      - name: Tests (feature vdf)
+        run: cargo test --features vdf

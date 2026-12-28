@@ -6,6 +6,7 @@
 # se construit ni en WASM, ni sur une machine de développement Windows sans
 # droits administrateur. Dépendances par plateforme : impl/TECH_STACK.md,
 # section « Environnement de build et CI (chiavdf) ».
+# macOS : vdf-macos.yml, à part.
 name: network.vdf-identity
 
 on:
@@ -30,15 +31,10 @@ jobs:
     # plateforme (page docs § « Calibration de T ») ; le reste du budget est
     # la compilation C++ de chiavdf au premier build.
     timeout-minutes: 45
-    # GitHub manque de Mac à puce Apple (arm64) depuis novembre 2026 : le
-    # travail y est souvent annulé sans avoir démarré. Son résultat est donc
-    # informatif, à rendre bloquant avant de publier une version macOS. Pas de
-    # Mac Intel : abandonné par Homebrew (2026), puis par GitHub (2027).
-    continue-on-error: ${{ matrix.os == 'macos-latest' }}
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, ubuntu-latest, ubuntu-24.04-arm, macos-latest]
+        os: [windows-latest, ubuntu-latest, ubuntu-24.04-arm]
     defaults:
       run:
         working-directory: impl/core
@@ -51,16 +47,6 @@ jobs:
       - name: Linux — cmake, GMP, libclang
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y cmake libgmp-dev libclang-dev
-
-      - name: macOS — gmp et cmake (keg-only)
-        if: runner.os == 'macOS'
-        run: brew install gmp cmake
-
-      - name: macOS — CPATH et LIBRARY_PATH vers le préfixe gmp
-        if: runner.os == 'macOS'
-        run: |
-          echo "CPATH=$(brew --prefix gmp)/include" >> "$GITHUB_ENV"
-          echo "LIBRARY_PATH=$(brew --prefix gmp)/lib" >> "$GITHUB_ENV"
 
       - name: Windows — LLVM/libclang pour bindgen (ne pas écraser INCLUDE)
         if: runner.os == 'Windows'

@@ -149,8 +149,8 @@ Constatées à la lecture de la crate (`lib.rs`) et validées en CI :
 
 La crate compile du C++ par CMake et génère ses bindings avec `bindgen`
 (libclang). Plateformes validées en CI (GitHub Actions : `windows-latest`,
-`ubuntu-latest`, `ubuntu-24.04-arm`, et `macos-latest` à
-titre informatif, faute de machines arm64 disponibles chez GitHub) :
+`ubuntu-latest`, `ubuntu-24.04-arm` à chaque push ; `macos-latest` une fois par semaine,
+`vdf-macos.yml`, faute de machines arm64 disponibles chez GitHub) :
 
 | Plateforme | Dépendances de build |
 |---|---|
