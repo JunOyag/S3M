@@ -5226,7 +5226,8 @@ pub fn note(sh: &Shared, msg: impl Into<String>) {
             .append(true)
             .open(sh.config.data_dir.join(JOURNAL_FILE))
         {
-            let _ = writeln!(f, "{now} {}", msg.replace('\n', " "));
+            // Une seule écriture : deux tâches ne mélangent pas leurs lignes.
+            let _ = f.write_all(format!("{now} {}\n", msg.replace('\n', " ")).as_bytes());
         }
     }
     let mut j = sh.journal.lock().unwrap();

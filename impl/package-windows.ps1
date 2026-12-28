@@ -46,6 +46,11 @@ $flags += "--remap-path-prefix=$env:USERPROFILE=/home"
 $flags += "--remap-path-prefix=$(Split-Path -Parent $here)=/s3m"
 $flags += "--remap-path-prefix=$cargoHome=/cargo"
 $env:CARGO_ENCODED_RUSTFLAGS = $flags -join [char]0x1f
+# Meme chose pour les sources C liees (aws-lc : __FILE__ des messages
+# d'erreur), qui recoivent leur dossier en forme longue ou courte (CARGO~1).
+# MSVC n'a pas d'autre option ; sans effet sur le code produit.
+$short = (New-Object -ComObject Scripting.FileSystemObject).GetFolder($cargoHome).ShortPath
+$env:CFLAGS = "$env:CFLAGS /d1trimfile:$cargoHome\ /d1trimfile:$short\".Trim()
 
 function Build-Bin([string]$crate, [string]$features, [string]$bin) {
     Write-Host "== $bin ($features)"
