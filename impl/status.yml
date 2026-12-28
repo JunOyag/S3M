@@ -2018,13 +2018,18 @@ entries:
       Écrit et relu dans l'entrée User (impl/protocol/src/entries.rs) : fusion, marques de 90 jours, 200 au plus, complément à 4 Kio. Usage par le Connecteur : deploiement.contacts.
   deploiement.contacts:
     kind: narrative
-    status: in_progress
+    status: done
     owner: claude-code
     tests:
       - contacts::contacts_are_added_edited_resolved_and_removed
       - contacts::own_identifier_is_never_a_contact
+      - contacts::two_devices_end_with_the_same_contacts
+      - contacts::at_most_200_contacts_and_marks_give_way
+      - contacts::a_contact_keeps_its_name_after_renewing_its_identity
+      - contacts_sync::contacts_follow_the_identity_on_all_its_devices
+      - share_rotation::shares_survive_the_rotation_and_the_old_phrase_cannot_forge_them
     notes: >-
-      Resynchronisation du 2026-12-16 : carnet local livré (impl/connector/src/contacts.rs, contacts.json par identité ; page Contacts, import/export, fusion d'un import, son propre identifiant refusé — commits c1c20c5, b8842d5, 4d77fba). Reste : publication dans l'entrée User (impl/protocol/src/entries.rs écrit contacts: None, « pas encore publiés »), fusion entre appareils, marques de suppression, limite de 200, complément à 4 Kio (#stockage, #fusion, #publication, #taille).
+      Carnet local (impl/connector/src/contacts.rs, contacts.json), publié et fusionné par l'entrée User (publish.rs, daemon.rs publish_user_entry), marques, 200 au plus, suivi d'une rotation d'identité (share_ops.rs), messages de l'annuaire jusqu'à 64 Kio (Nœud et Connecteur). Non essayé entre deux machines réelles ni dans la campagne de bout en bout.
   deploiement.pseudos:
     kind: narrative
     status: done

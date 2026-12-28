@@ -1097,8 +1097,33 @@ phrase) ; « Renouveler les partages » proposé une fois.
   l'ancien Nœud (`partage.md#changement-noeud`).
 - Après un changement de Nœud, un partage n'était republié qu'à la
   modification de l'élément ou au bout de 30 jours : corrigé.
-- Les contacts gardent encore l'ancien identifiant : à traiter avec
-  `network.ContactRecord`.
+- Les contacts gardaient encore l'ancien identifiant : réglé le 2026-12-28,
+  voir « `deploiement.contacts` — Cas non couverts par la page ».
+
+## deploiement.contacts — Cas non couverts par la page
+
+**Constat** (2026-12-28, implémentation) : la page ne disait pas quoi faire
+quand la fusion dépasse 200 contacts, quand deux appareils publient au même
+moment, quand un contact renouvelle son identité, ni quelle racine publier
+quand seul un contact change. Elle demandait une relecture toutes les
+10 minutes, alors que la même entrée est déjà relue toutes les 5 minutes
+pour les appareils.
+
+**Arbitrage** (2026-12-28, orchestrateur) :
+
+- Au-delà de 200, l'appareil garde tout et publie les 200 plus récents ;
+  supprimer des contacts sans le dire serait pire.
+- Une entrée à laquelle il manque un changement local est republiée ; une
+  entrée plus fournie ne l'est pas (sinon, republication sans fin).
+- Un contact suit la succession signée par son Nœud, comme les partages.
+- Une racine locale inchangée cède à celle déjà publiée par un autre
+  appareil.
+- Une seule relecture, toutes les 5 minutes.
+
+**Constaté au passage et corrigé** : un changement de pseudo, de nom
+d'appareil ou de seuil n'était publié qu'à la prochaine modification de
+fichier ; la limite de 64 Kio par message, inscrite dans la spec depuis le
+2026-11-23, n'était réglée ni sur le Nœud ni sur le Connecteur.
 
 ## protocols.echange-blocs — Validation confirmée perdue après un arrêt brutal du Nœud
 

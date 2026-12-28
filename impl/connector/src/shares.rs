@@ -144,6 +144,12 @@ impl CachedPointer {
         }
     }
 
+    /// Propriétaire (hex) lu dans l'autorisation signée.
+    pub fn owner(&self) -> Option<String> {
+        let (g, s) = (hex::decode(&self.grant).ok()?, hex::decode(&self.grant_signature).ok()?);
+        Some(hx(&s3m_protocol::share::verify_grant(&g, &s).ok()?.owner_user_id))
+    }
+
     fn meta(&self) -> Meta {
         Meta {
             is_dir: self.is_dir,

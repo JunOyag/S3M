@@ -173,7 +173,10 @@ Les durées sont des **constantes de protocole en secondes fixes** ;
   republication et sans suppression** — elle expire à l'issue de cette
   durée.
 - **User** : durée de vie de 315 360 000 s ; republication **réactive** à
-  chaque écriture confirmée qui change `fs_root_hash`, et **de secours**
+  chaque écriture confirmée qui change `fs_root_hash` et à chaque
+  changement des contacts, appareils, noms ou seuil qu'elle porte
+  ([`deploiement.contacts`](../07-deploiement/contacts.md#publication)), et
+  **de secours**
   après 31 536 000 s sans écriture — voir
   [`network.bootstrap`](bootstrap.md) pour l'usage de la comparaison de
   timestamp au chemin rapide.

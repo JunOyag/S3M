@@ -341,6 +341,7 @@ pub async fn start(cfg: NetConfig) -> Result<NodeNet, String> {
             kcfg.set_record_filtering(kad::StoreInserts::FilterBoth);
             kcfg.set_publication_interval(None);
             kcfg.set_record_ttl(None);
+            kcfg.set_max_packet_size(s3m_protocol::dht::MAX_KAD_MESSAGE);
             // Index par adresse IP publique (`network.decouverte-noeuds`).
             kcfg.set_provider_record_ttl(Some(crate::dht_directory::PROVIDER_TTL));
             kcfg.set_provider_publication_interval(Some(crate::dht_directory::PROVIDER_REPUBLISH));

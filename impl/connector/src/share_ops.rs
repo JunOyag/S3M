@@ -200,6 +200,9 @@ pub async fn tick(sh: &Arc<Shared>) {
                                 if r.folder.is_empty() {
                                     r.folder = crate::shares::folder_name(&c);
                                 }
+                                // Expéditeur passé à une nouvelle identité : le contact suit.
+                                let old = if r.owner.is_empty() { r.pointer.as_ref().and_then(CachedPointer::owner).unwrap_or_default() } else { r.owner.clone() };
+                                follow_contact(sh, &old, &hex::encode(owner), now);
                                 r.pointer = Some(c);
                                 (r.owner, r.node) = (hex::encode(owner), hex::encode(node));
                                 r.warning = None;
@@ -223,6 +226,17 @@ pub async fn tick(sh: &Arc<Shared>) {
     }
     let store = sh.shares.lock().unwrap().clone();
     save(sh, &store);
+}
+
+/// Le contact qui a renouvelé son identité (succession signée par son Nœud)
+/// garde son pseudo sous son nouvel identifiant (`deploiement.contacts#rotation`).
+fn follow_contact(sh: &Shared, old: &str, new: &str, now: u64) {
+    let mut c = sh.contacts.lock().unwrap();
+    if c.follow(old, new, now) {
+        if let Err(e) = c.save(&sh.config.data_dir) {
+            eprintln!("contacts.json : {e}");
+        }
+    }
 }
 
 /// Pointeur ignoré : ni le propriétaire retenu, ni un successeur attesté.

@@ -169,6 +169,8 @@ async fn shares_survive_the_rotation_and_the_old_phrase_cannot_forge_them() {
     assert_eq!(read_shared(&bob).await.as_deref(), Some("avant"));
     let pinned = |sh: &Shared| sh.shares.lock().unwrap().received[0].owner.clone();
     assert_eq!(pinned(&bob), hex::encode(old_user), "retenu à la première lecture");
+    let (bob2, id) = (bob.clone(), hex::encode(old_user));
+    blocking(move || contact_action(&bob2, "add_contact", &json!({ "pseudo": "Alice", "identifiant": id }))).await.unwrap();
 
     // Rotation différée (sans 2FA), exécutée par le Nœud 72 h plus tard.
     let s = alice.clone();
@@ -195,6 +197,9 @@ async fn shares_survive_the_rotation_and_the_old_phrase_cannot_forge_them() {
     refresh_until(&bob, "successeur attesté par le Nœud", |r| r.owner == hex::encode(new_user)).await;
     assert_eq!(read_shared(&bob).await.as_deref(), Some("après"));
     assert_eq!(bob.shares.lock().unwrap().received[0].warning, None);
+    let contacts = s3m_connector::contacts::Contacts::load(&bob.config.data_dir);
+    assert_eq!(contacts.pseudo_of(&hex::encode(new_user)).as_deref(), Some("Alice"), "le contact suit la rotation");
+    assert_eq!(contacts.pseudo_of(&hex::encode(old_user)), None);
 
     // Un tiers signe un pointeur avec l'ancienne phrase : ignoré, signalé.
     let g = alice.shares.lock().unwrap().given[0].clone();

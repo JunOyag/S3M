@@ -2515,6 +2515,73 @@ fn save_dht_peers(dir: &std::path::Path, peers: &[Multiaddr]) {
     }
 }
 
+/// Reprend ce que les autres appareils ont publié : appareils, seuil de
+/// modification massive, contacts (`deploiement.contacts#publication`).
+fn adopt_published(sh: &Shared, p: &UserPlain) {
+    adopt_devices(sh, &p.devices);
+    adopt_mass_threshold(sh, (p.mass_change_threshold, p.mass_change_threshold_at));
+    let mut c = sh.contacts.lock().unwrap();
+    if c.adopt(&p.contacts, (sh.clock)()) {
+        if let Err(e) = c.save(&sh.config.data_dir) {
+            journal_line(sh, &format!("contacts.json : {e}"));
+        }
+    }
+}
+
+/// Un tour de publication de l'entrée User (toutes les 30 s : une rafale de
+/// modifications ne publie qu'une fois). `reread` : relit d'abord ce que les
+/// autres appareils ont publié.
+pub async fn publish_user_entry(
+    sh: &Arc<Shared>,
+    client: &DhtClient,
+    proof: &s3m_core::vdf::VdfProof,
+    salt: &[u8],
+    since: u64,
+    reread: bool,
+) {
+    let entry = if reread { read_user_entry(client, &sh.priv_user, &sh.pub_user).await } else { None };
+    if let Some(p) = &entry {
+        adopt_published(sh, p);
+    }
+    let root = match &sh.drive {
+        Some(d) => Some(with_drive(d, |g| g.root()).await),
+        None => None,
+    };
+    let (fs_root_hash, encryption_salt, key_version) = match root {
+        Some(r) => (r.fs_root_hash, r.encryption_salt, r.key_version),
+        None => ([0; 32], [0; 16], KEY_VERSION),
+    };
+    let inactivity = sh.health.lock().unwrap().inactivity_detected_at.unwrap_or(0);
+    let names = sh.names.lock().unwrap().clone();
+    let devices = sh.devices.lock().unwrap().clone();
+    let contacts = sh.contacts.lock().unwrap().records();
+    let threshold = *sh.mass_threshold.lock().unwrap();
+    let plain = UserPlain {
+        fs_root_hash,
+        encryption_salt,
+        key_version,
+        attachments: vec![Attachment {
+            node_id: sh.pub_node,
+            salt: salt.to_vec(),
+            timestamp: since,
+            inactivity_detected_at: inactivity,
+            node_label: names.node_label,
+        }],
+        pseudo: names.pseudo,
+        devices,
+        contacts,
+        mass_change_threshold: threshold.0,
+        mass_change_threshold_at: threshold.1,
+    };
+    if entry.is_some_and(|e| crate::publish::lacks(&e, &plain)) {
+        sh.user_entry.lock().unwrap().outdated = true;
+    }
+    let read = publish_if_changed(client, &sh.priv_user, &sh.pub_user, proof, &plain, &sh.user_entry, (sh.clock)()).await;
+    if let Some(p) = read {
+        adopt_published(sh, &p);
+    }
+}
+
 /// Entrée DHT User : restauration de la racine, preuve VDF, publication à
 /// chaque nouvelle racine.
 fn spawn_user_entry(sh: Arc<Shared>, priv_user: [u8; 32], pub_node: [u8; 32], salt: Vec<u8>) {
@@ -2564,8 +2631,7 @@ fn spawn_user_entry(sh: Arc<Shared>, priv_user: [u8; 32], pub_node: [u8; 32], sa
         }
         // Nouvel appareil : racine relue dans l'entrée User publiée.
         if let Some(plain) = read_user_entry(&client, &priv_user, &sh.pub_user).await {
-            adopt_devices(&sh, &plain.devices);
-            adopt_mass_threshold(&sh, (plain.mass_change_threshold, plain.mass_change_threshold_at));
+            adopt_published(&sh, &plain);
             // Nouvel appareil : noms repris de l'entrée User.
             if !sh.names_known.load(std::sync::atomic::Ordering::SeqCst) {
                 let label = plain
@@ -2603,58 +2669,9 @@ fn spawn_user_entry(sh: Arc<Shared>, priv_user: [u8; 32], pub_node: [u8; 32], sa
         let since = attached_at(&sh.config.data_dir, (sh.clock)());
         let mut round = 0u64;
         loop {
-            let root = match &sh.drive {
-                Some(d) => Some(with_drive(d, |g| g.root()).await),
-                None => None,
-            };
-            let (fs_root_hash, encryption_salt, key_version) = match root {
-                Some(r) => (r.fs_root_hash, r.encryption_salt, r.key_version),
-                None => ([0; 32], [0; 16], KEY_VERSION),
-            };
-            let inactivity = sh
-                .health
-                .lock()
-                .unwrap()
-                .inactivity_detected_at
-                .unwrap_or(0);
-            // Appareils des autres : relus toutes les 5 minutes.
+            // Appareils et contacts des autres : relus toutes les 5 minutes.
             round += 1;
-            if round.is_multiple_of(10) {
-                if let Some(p) = read_user_entry(&client, &priv_user, &sh.pub_user).await {
-                    adopt_devices(&sh, &p.devices);
-                    adopt_mass_threshold(&sh, (p.mass_change_threshold, p.mass_change_threshold_at));
-                }
-            }
-            let names = sh.names.lock().unwrap().clone();
-            let devices = sh.devices.lock().unwrap().clone();
-            let threshold = *sh.mass_threshold.lock().unwrap();
-            let plain = UserPlain {
-                fs_root_hash,
-                encryption_salt,
-                key_version,
-                attachments: vec![Attachment {
-                    node_id: pub_node,
-                    salt: salt.clone(),
-                    timestamp: since,
-                    inactivity_detected_at: inactivity,
-                    node_label: names.node_label,
-                }],
-                pseudo: names.pseudo,
-                devices,
-                contacts: Vec::new(),
-                mass_change_threshold: threshold.0,
-                mass_change_threshold_at: threshold.1,
-            };
-            publish_if_changed(
-                &client,
-                &priv_user,
-                &sh.pub_user,
-                &proof,
-                &plain,
-                &sh.user_entry,
-                (sh.clock)(),
-            )
-            .await;
+            publish_user_entry(&sh, &client, &proof, &salt, since, round.is_multiple_of(10)).await;
             tokio::time::sleep(Duration::from_secs(30)).await;
         }
     });
@@ -2823,7 +2840,7 @@ fn qr_svg(text: &str) -> String {
 }
 
 /// Ajout, modification et suppression de contacts.
-fn contact_action(sh: &Shared, name: &str, v: &Value) -> Result<Value, String> {
+pub fn contact_action(sh: &Shared, name: &str, v: &Value) -> Result<Value, String> {
     let text = |k: &str| {
         v.get(k)
             .and_then(|x| x.as_str())
@@ -2841,9 +2858,10 @@ fn contact_action(sh: &Shared, name: &str, v: &Value) -> Result<Value, String> {
             "à copier": me } }),
         );
     }
+    let now = (sh.clock)();
     let mut c = sh.contacts.lock().unwrap();
     if name == "export_contacts" {
-        let text = serde_json::to_string_pretty(&*c).expect("sérialisable");
+        let text = c.export();
         let dir = text_of(v, "dossier");
         if dir.is_empty() {
             return Ok(
@@ -2866,7 +2884,7 @@ fn contact_action(sh: &Shared, name: &str, v: &Value) -> Result<Value, String> {
                 .map_err(|e| format!("fichier illisible : {e}"))?
         };
         let other = crate::contacts::Contacts::parse(&content)?;
-        let (added, skipped) = c.merge(&other);
+        let (added, skipped) = c.merge(&other, now);
         c.save(&sh.config.data_dir).map_err(|e| e.to_string())?;
         return Ok(
             json!({ "ok": true, "message": format!("{added} contact(s) ajouté(s), {skipped} ignoré(s)") }),
@@ -2874,15 +2892,15 @@ fn contact_action(sh: &Shared, name: &str, v: &Value) -> Result<Value, String> {
     }
     let msg = match name {
         "add_contact" => {
-            c.upsert(None, &text("pseudo"), &text("identifiant"))?;
+            c.upsert(None, &text("pseudo"), &text("identifiant"), now)?;
             "Contact ajouté"
         }
         "edit_contact" => {
-            c.upsert(Some(&text("ancien")), &text("pseudo"), &text("identifiant"))?;
+            c.upsert(Some(&text("ancien")), &text("pseudo"), &text("identifiant"), now)?;
             "Contact modifié"
         }
         _ => {
-            if !c.remove(&text("identifiant")) {
+            if !c.remove(&text("identifiant"), now) {
                 return Err("contact introuvable".into());
             }
             "Contact supprimé"

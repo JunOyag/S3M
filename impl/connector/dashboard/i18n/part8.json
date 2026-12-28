@@ -252,7 +252,7 @@
 ["label.applying_the_volume_changes", "application des modifications de volumes", "applying the volume changes", "볼륨 변경 적용"],
 ["label.6_digit_code_from_your_authenticator_app_3", "Code à 6 chiffres de votre application d'authentification : exécution immédiate. Vide : exécution dans 72 h, annulable.", "6-digit code from your authenticator app: runs immediately. Empty: runs in 72 h, cancellable.", "인증 앱의 6자리 코드: 즉시 실행. 비우면 72시간 후 실행되며 취소할 수 있습니다."],
 ["label.node_twofa_not_enabled_the_action_will", "2FA du Nœud non activé : l'action sera exécutée dans 72 h, annulable (activez le 2FA pour agir aussitôt).", "Node 2FA not enabled: the action will run in 72 h, cancellable (enable 2FA to act immediately).", "노드 2단계 인증이 활성화되지 않음: 작업은 72시간 후 실행되며 취소할 수 있습니다(즉시 실행하려면 2단계 인증을 활성화하세요)."],
-["label.empty_local_root_published_entry_kept_files", "racine locale vide : entrée publiée conservée (fichiers d'un autre appareil)", "empty local root: published entry kept (files from another device)", "로컬 루트 비어 있음: 게시된 항목 유지(다른 기기의 파일)"],
+["label.empty_local_root_published_entry_kept_files", "racine locale vide : racine publiée conservée (fichiers d'un autre appareil)", "empty local root: published root kept (files from another device)", "로컬 루트가 비어 있음: 게시된 루트를 유지함(다른 기기의 파일)"],
 ["label.no_backup_published_for_this_seed", "aucune sauvegarde publiée pour cette seed", "no backup published for this seed", "이 시드로 게시된 백업 없음"],
 ["label.s3m_node_2", "S3m Nœud", "S3m Node", "S3m 노드"],
 ["label.encrypted_authenticated", "chiffré, authentifié", "encrypted, authenticated", "암호화 및 인증됨"],

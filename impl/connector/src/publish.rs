@@ -5,8 +5,10 @@
 //!
 //! - Preuve VDF de `0x00 ‖ sig_pub_user` calculée une fois (fil dédié),
 //!   conservée sur disque.
-//! - Publication réactive : à chaque nouvelle racine validée par le Nœud
-//!   (et au premier démarrage), horodatage strictement croissant.
+//! - Publication réactive : à chaque nouvelle racine validée par le Nœud, à
+//!   chaque changement des contacts, appareils, noms ou seuil, et au
+//!   démarrage ; horodatage strictement croissant. L'entrée en place est
+//!   relue et fusionnée juste avant (`deploiement.contacts#fusion`).
 //! - Nouvel appareil : la racine (hash, sel, version) est relue dans
 //!   l'entrée User — la seule phrase de récupération suffit.
 
@@ -15,7 +17,8 @@ use std::path::Path;
 use s3m_core::keys::derive_user_dht_key;
 use s3m_core::vdf::{generate_identity_proof, VdfProof};
 use s3m_protocol::entries::{
-    decode_proof, encode_proof, open_user_entry, user_entry_envelope, user_identity, UserPlain,
+    decode_proof, encode_proof, merge_contacts, merge_devices, merge_mass_change, open_user_entry,
+    published_contacts, user_entry_envelope, user_identity, UserPlain, MAX_CONTACTS,
 };
 
 use crate::dht_directory::DhtClient;
@@ -29,6 +32,11 @@ pub struct UserEntryState {
     pub published_root: Option<[u8; 32]>,
     pub published_at: Option<u64>,
     pub last_timestamp: u64,
+    /// Dernier contenu publié (`comparable`).
+    pub published: Option<UserPlain>,
+    /// Il manque à l'entrée relue un changement de cet appareil (publiée par
+    /// un autre au même moment) : à republier.
+    pub outdated: bool,
     pub restored_from_dht: bool,
     pub last_error: Option<String>,
 }
@@ -72,13 +80,52 @@ pub async fn read_user_entry(
     priv_user: &[u8; 32],
     pub_user: &[u8; 32],
 ) -> Option<UserPlain> {
-    let key = derive_user_dht_key(priv_user, pub_user).ok()?;
-    let env = client.get(key.to_vec()).await.ok()??;
-    open_user_entry(priv_user, &env).ok()
+    Some(read_dated_user_entry(client, priv_user, pub_user).await?.1)
 }
 
-/// Publie l'entrée User si la racine a changé depuis la dernière
-/// publication (ou si rien n'a encore été publié).
+/// Comme [`read_user_entry`], précédée de son horodatage.
+async fn read_dated_user_entry(
+    client: &DhtClient,
+    priv_user: &[u8; 32],
+    pub_user: &[u8; 32],
+) -> Option<(u64, UserPlain)> {
+    let key = derive_user_dht_key(priv_user, pub_user).ok()?;
+    let env = client.get(key.to_vec()).await.ok()??;
+    let at = s3m_protocol::dht::inspect_envelope(&env).ok()?.timestamp;
+    Some((at, open_user_entry(priv_user, &env).ok()?))
+}
+
+/// Contenu sans ce qui varie d'un appareil à l'autre ou d'un tour à l'autre
+/// (dates du rattachement), pour décider d'une publication.
+fn comparable(p: &UserPlain) -> UserPlain {
+    let mut p = p.clone();
+    p.contacts = published_contacts(&p.contacts);
+    for a in &mut p.attachments {
+        (a.timestamp, a.inactivity_detected_at) = (0, 0);
+    }
+    p
+}
+
+/// Manque-t-il à l'entrée `entry` un appareil, un contact ou un seuil plus
+/// récent de `mine` ? Ce que l'entrée a en plus ne compte pas : deux
+/// appareils ne se republient donc pas l'un après l'autre sans fin.
+pub fn lacks(entry: &UserPlain, mine: &UserPlain) -> bool {
+    let device = |d: &s3m_protocol::entries::DeviceRec| {
+        !entry.devices.iter().any(|e| e.device_id == d.device_id && e.updated_at >= d.updated_at)
+    };
+    let contact = |c: &s3m_protocol::entries::ContactRec| {
+        !entry.contacts.iter().any(|e| e == c || (e.user_id == c.user_id && e.updated_at > c.updated_at))
+    };
+    mine.devices.iter().any(device)
+        || mine.mass_change_threshold_at > entry.mass_change_threshold_at
+        // Carnet trop grand pour être publié entier : il manque toujours des
+        // contacts, sans que republier y change rien.
+        || (mine.contacts.len() <= MAX_CONTACTS && mine.contacts.iter().any(contact))
+}
+
+/// Publie l'entrée User si son contenu a changé depuis la dernière
+/// publication (ou si rien n'a encore été publié). Rend l'entrée d'un autre
+/// appareil lue et fusionnée au passage, à reprendre dans la copie locale.
 pub async fn publish_if_changed(
     client: &DhtClient,
     priv_user: &[u8; 32],
@@ -87,31 +134,64 @@ pub async fn publish_if_changed(
     plain: &UserPlain,
     state: &std::sync::Mutex<UserEntryState>,
     now: u64,
-) {
-    let ts = {
+) -> Option<UserPlain> {
+    let mine = comparable(plain);
+    let first = {
         let s = state.lock().unwrap();
-        if s.published_root == Some(plain.fs_root_hash) && s.published_at.is_some() {
-            return;
+        if s.published_at.is_some() && !s.outdated && s.published.as_ref() == Some(&mine) {
+            return None;
         }
-        now.max(s.last_timestamp + 1)
+        s.published_at.is_none()
     };
-    // Espace local neuf (nouvel appareil, changement de Nœud) : ne jamais
-    // remplacer une racine publiée par la racine vide, ce qui ferait perdre
-    // la trace des fichiers aux autres appareils.
-    if plain.fs_root_hash == [0u8; 32] {
-        if let Some(cur) = read_user_entry(client, priv_user, pub_user).await {
-            if cur.fs_root_hash != [0u8; 32] {
-                state.lock().unwrap().last_error = Some(
-                    "racine locale vide : entrée publiée conservée (fichiers d'un autre appareil)"
-                        .into(),
-                );
-                return;
-            }
+    let current = read_dated_user_entry(client, priv_user, pub_user).await;
+    let mut out = plain.clone();
+    let mut kept_root = false;
+    if let Some((_, cur)) = &current {
+        out.devices = merge_devices(&plain.devices, &cur.devices);
+        out.contacts = published_contacts(&merge_contacts(&plain.contacts, &cur.contacts, pub_user, now));
+        (out.mass_change_threshold, out.mass_change_threshold_at) = merge_mass_change(
+            (plain.mass_change_threshold, plain.mass_change_threshold_at),
+            (cur.mass_change_threshold, cur.mass_change_threshold_at),
+        );
+        // Espace local neuf (nouvel appareil, changement de Nœud) : ne jamais
+        // remplacer une racine publiée par la racine vide, ce qui ferait perdre
+        // la trace des fichiers aux autres appareils. De même, une racine
+        // inchangée ici cède à celle qu'un autre appareil a publiée depuis.
+        let empty = plain.fs_root_hash == [0; 32];
+        let unchanged = state.lock().unwrap().published_root == Some(plain.fs_root_hash);
+        if cur.fs_root_hash != [0; 32] && cur.fs_root_hash != plain.fs_root_hash && (empty || unchanged) {
+            kept_root = empty;
+            (out.fs_root_hash, out.encryption_salt, out.key_version) =
+                (cur.fs_root_hash, cur.encryption_salt, cur.key_version);
+        }
+        // Un autre appareil a déjà publié la même chose.
+        let same = {
+            let lists = |p: &UserPlain| UserPlain {
+                devices: vec![],
+                contacts: vec![],
+                mass_change_threshold: 0,
+                mass_change_threshold_at: 0,
+                ..comparable(p)
+            };
+            lists(cur) == lists(&out) && !lacks(cur, &out)
+        };
+        if same && !first {
+            let mut s = state.lock().unwrap();
+            s.published_root = Some(plain.fs_root_hash);
+            s.published = Some(mine);
+            s.outdated = false;
+            s.last_error = None;
+            return current.map(|c| c.1);
         }
     }
+    out.contacts = published_contacts(&out.contacts);
+    let ts = {
+        let seen = current.as_ref().map_or(0, |c| c.0 + 1);
+        now.max(state.lock().unwrap().last_timestamp + 1).max(seen)
+    };
     let mut nonce = [0u8; 12];
     getrandom::getrandom(&mut nonce).expect("CSPRNG du système");
-    let result = match user_entry_envelope(priv_user, pub_user, ts, proof, plain, &nonce) {
+    let result = match user_entry_envelope(priv_user, pub_user, ts, proof, &out, &nonce) {
         Err(e) => Err(e.to_string()),
         Ok((key, env)) => client
             .put(key.to_vec(), env)
@@ -122,10 +202,15 @@ pub async fn publish_if_changed(
     match result {
         Ok(()) => {
             s.published_root = Some(plain.fs_root_hash);
+            s.published = Some(mine);
+            s.outdated = false;
             s.published_at = Some(now);
             s.last_timestamp = ts;
-            s.last_error = None;
+            s.last_error = kept_root.then(|| {
+                "racine locale vide : racine publiée conservée (fichiers d'un autre appareil)".into()
+            });
         }
         Err(e) => s.last_error = Some(e),
     }
+    current.map(|c| c.1)
 }

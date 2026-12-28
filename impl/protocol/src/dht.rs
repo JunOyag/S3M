@@ -27,6 +27,9 @@ pub const TTL_SIX_MONTHS_S: u64 = 15_552_000;
 pub const ONE_YEAR_S: u64 = 31_536_000;
 /// « 10 ans » : durée de vie User.
 pub const TTL_TEN_YEARS_S: u64 = 315_360_000;
+/// Message Kademlia au plus, enregistrement compris (`network.dht-directory`,
+/// « Tailles ») : 16 Kio par défaut dans libp2p, trop peu pour les contacts.
+pub const MAX_KAD_MESSAGE: usize = 64 * 1024;
 /// Période de republication (« mensuelle »).
 pub const REPUBLISH_PERIOD_S: u64 = 2_592_000;
 /// Version de protocole portée par l'AAD des blobs (`schema_version`).
