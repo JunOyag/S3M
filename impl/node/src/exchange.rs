@@ -85,6 +85,25 @@ impl PartnerState {
     }
 }
 
+/// Suit un avis de changement de clé d'un partenaire
+/// (`agilite.migration-vehicule#avis`) : seule la clé retenue change, le
+/// compte reste. Sans clé retenue, l'avis n'apporte rien.
+pub fn follow_key_upgrade(
+    st: &mut PartnerState,
+    partner: &Id,
+    list: &[s3m_protocol::key_upgrade::SignedKeyUpgrade],
+    transition: Option<&s3m_protocol::key_upgrade::Transition>,
+    now: u64,
+) -> bool {
+    match s3m_protocol::key_upgrade::successor(list, partner, &st.signer, transition, now) {
+        Some(new) if st.signer != [0; 32] => {
+            st.signer = new;
+            true
+        }
+        _ => false,
+    }
+}
+
 /// Durée maximale d'une maintenance déclarée par un partenaire (s).
 pub const MAINTENANCE_MAX_S: u64 = 86_400;
 /// Une maintenance au plus par cette période (s).
@@ -2768,10 +2787,11 @@ fn peer_of(addr: &Multiaddr) -> Option<PeerId> {
     }
 }
 
-fn decode_frame(f: Frame) -> Result<Response, ExchangeError> {
+/// Réponse décodée et taille reçue.
+fn decode_frame_sized(f: Frame) -> (Result<Response, ExchangeError>, u64) {
     match f {
-        Frame::TooLarge => Err(Refusal::TooLarge.into()),
-        Frame::Data(d) => Ok(decode_response(&d)?),
+        Frame::TooLarge => (Err(Refusal::TooLarge.into()), 0),
+        Frame::Data(d) => (decode_response(&d).map_err(Into::into), d.len() as u64),
     }
 }
 
@@ -2884,6 +2904,12 @@ fn serve(
     let start = std::time::Instant::now();
     let mut sv = service.lock().unwrap();
     let waited = start.elapsed();
+    let upgrades = s3m_protocol::exchange::request_key_upgrades(data);
+    if let (false, Some(st), Some(n)) =
+        (upgrades.is_empty(), node_id_of(&peer).and_then(|n| sv.partners.get_mut(&n)), node_id_of(&peer))
+    {
+        follow_key_upgrade(st, &n, &upgrades, s3m_protocol::key_upgrade::current().as_ref(), now);
+    }
     let r = sv.handle(&peer.to_bytes(), node_id_of(&peer), &local.to_bytes(), req, now);
     if let (Some(u), Some(ip), false) = (user, ip, matches!(r, Response::Failure(_))) {
         if sv.record_user_ips && sv.users.contains_key(&u) {
@@ -3076,16 +3102,15 @@ impl ExchangeLoop {
                     response,
                 } => {
                     if let Some((r, peer, sent, user)) = self.inflight.remove(&request_id) {
+                        let response = decode_frame_sized(response);
                         if let (Some(b), Some(n)) = (&self.usage, node_id_of(&peer)) {
-                            let got = match &response {
-                                Frame::Data(d) => d.len() as u64,
-                                Frame::TooLarge => 0,
-                            };
                             let mut b = b.lock().unwrap();
-                            b.link(&n, user.as_ref(), (self.clock)(), sent, got);
+                            b.link(&n, user.as_ref(), (self.clock)(), sent, response.1);
                             b.set_reachable(&n, true);
+                            let refused = matches!(response.0, Ok(Response::Failure(Refusal::UpgradeRequired)));
+                            b.set_update_required(&n, refused);
                         }
-                        let _ = r.send(decode_frame(response));
+                        let _ = r.send(response.0);
                     }
                 }
             },

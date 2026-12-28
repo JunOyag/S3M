@@ -200,6 +200,10 @@ pub struct UsageBook {
     /// Joignabilité de chaque Nœud contacté, d'après le dernier échange.
     #[serde(default)]
     pub reachable: BTreeMap<String, bool>,
+    /// Nœuds qui jugent ce logiciel trop ancien, d'après leur dernière réponse
+    /// (`agilite.migration-vehicule#information`).
+    #[serde(skip)]
+    pub update_required: std::collections::BTreeSet<Id>,
     #[serde(skip)]
     pub counts: DispersalCounts,
 }
@@ -260,6 +264,13 @@ impl UsageBook {
     /// Issue du dernier échange avec `node`.
     pub fn set_reachable(&mut self, node: &Id, ok: bool) {
         self.reachable.insert(hx(node), ok);
+    }
+
+    pub fn set_update_required(&mut self, node: &Id, required: bool) {
+        match required {
+            true => self.update_required.insert(*node),
+            false => self.update_required.remove(node),
+        };
     }
 
     /// Nœuds de secours connus à la récupération : blocs pas encore repris

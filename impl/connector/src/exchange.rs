@@ -428,6 +428,9 @@ pub struct NodeSession {
     /// Blocage de l'espace d'après la dernière réponse du Nœud
     /// (`protocols.historique-versions#blocage`).
     guard: std::sync::Arc<std::sync::Mutex<SpaceGuard>>,
+    /// Le Nœud juge ce logiciel trop ancien
+    /// (`agilite.migration-vehicule#information`).
+    outdated: std::sync::Arc<std::sync::atomic::AtomicBool>,
 }
 
 /// Blocage de l'espace vu par ce Connecteur (`RootState`, `SpaceFrozen`).
@@ -472,6 +475,7 @@ impl NodeSession {
             down: Default::default(),
             migrated: Default::default(),
             guard: Default::default(),
+            outdated: Default::default(),
         })
     }
 
@@ -788,10 +792,6 @@ impl NodeSession {
         s3m_core::k_self::open_root_descriptor(&self.priv_user, root, &last.1)
     }
 
-    /// Client d'échange de la session (requêtes vers d'autres Nœuds).
-    pub fn client(&self) -> &BlockClient {
-        &self.client
-    }
     /// Changement d'identité, avant que l'ancienne clé soit oubliée : la
     /// racine courante peut venir d'un autre appareil, son descripteur est
     /// alors scellé par l'ancienne identité. `self`, session de la nouvelle,
@@ -808,6 +808,10 @@ impl NodeSession {
         self.commit_root(&cur, &cur).await.map(|_| ())
     }
 
+    /// Client d'échange de la session (requêtes vers d'autres Nœuds).
+    pub fn client(&self) -> &BlockClient {
+        &self.client
+    }
 
     /// `K_attach` de l'attachement (clés de secours).
     /// Erreur tant que le Nœud n'a jamais été joint.
@@ -843,6 +847,11 @@ impl NodeSession {
             Err(ExchangeError::Network(_)) => Some(std::time::Instant::now()),
             _ => None,
         };
+        // Nœud muet : dernier état connu gardé.
+        if matches!(r, Ok(_) | Err(ExchangeError::Refused(_))) {
+            let refused = matches!(r, Err(ExchangeError::Refused(Refusal::UpgradeRequired)));
+            self.outdated.store(refused, std::sync::atomic::Ordering::Relaxed);
+        }
         if let Ok(Response::Migrated { notice }) = &r {
             *self.migrated.lock().unwrap() = Some(notice.clone());
             return Err(ExchangeError::Migrated(notice.clone()));
@@ -861,6 +870,11 @@ impl NodeSession {
             _ => {}
         }
         r
+    }
+
+    /// Dernière réponse du Nœud : ce logiciel est trop ancien pour lui.
+    pub fn update_required(&self) -> bool {
+        self.outdated.load(std::sync::atomic::Ordering::Relaxed)
     }
 
     /// Blocage de l'espace d'après la dernière réponse du Nœud.

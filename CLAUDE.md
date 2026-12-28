@@ -41,6 +41,8 @@ lesquels une session Claude Code se trompe le plus souvent.
 - **Avancement par id** : `impl/status.yml` (source unique ; ne pas le recopier ici).
   Questions de spec encore ouvertes : liste en tête de `impl/SPEC_GAPS.md`.
   Couverture et campagnes d'essais : `impl/CAHIER_DE_TESTS.md`.
+- **Changement d'algorithme** : socle fait, aucune transition ouverte
+  (`docs/08-agilite-crypto/migration-vehicule.md`).
 - **Phase 7 (post-quantique) faite** : mode hybride (tag 2) seul accepté
   (`docs/08-agilite-crypto/tag-hybride.md`).
 - Builds : `cargo test` en local (Windows) ; lecteur : `--features mount` (WinFsp + LLVM) ;

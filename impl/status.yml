@@ -29,13 +29,20 @@ entries:
       Fait le 2026-12-28 : contrainte traitée par agilite.k-attach-kem.
   agilite.migration-vehicule:
     kind: narrative
-    status: not_started
-    owner: null
-    tests: []
+    status: in_progress
+    owner: claude-code
+    tests:
+      - key_upgrade::a_notice_only_goes_forward_and_only_during_the_transition
+      - key_upgrade::the_update_required_refusal_roundtrips
+      - key_upgrade::a_directory_entry_changes_key_only_with_its_notice
+      - update_required::a_node_that_refuses_this_version_is_explained_and_changes_are_kept
+      - update_required::a_partner_that_refuses_this_version_is_noted_until_it_answers
+      - update_required::a_partner_key_upgrade_keeps_its_account
+      - daemon::nodes_refusing_this_version_raise_a_banner
     notes: >-
-      Spec refaite le 2026-12-28 (même identité, avis signé, jour J). À coder
-      avant la production : le socle (section « À livrer avant la production »).
-      La bascule viendra avec un nouvel algorithme.
+      Socle (« À livrer avant la production ») fait le 2026-12-28. La bascule
+      (calendrier, nouvelles clés, recopie des fragments) viendra avec un
+      nouvel algorithme.
   agilite.signature-mldsa:
     kind: narrative
     status: done
@@ -1283,6 +1290,7 @@ entries:
       - write_queue::merged_view_and_persistence_roundtrip
       - drive::idle_device_follows_the_root_written_by_another_device
       - drive::conflict_is_resolved_by_replaying_local_changes_on_the_new_root
+      - rotation::other_devices_follow_the_rotation_and_keep_their_pending_changes
     notes: >-
       impl/connector/src/write_queue.rs : budget Q_max, mise en file sans
       toucher fs_root_hash, update_entry refusé sans écriture préalable de son
@@ -1290,7 +1298,6 @@ entries:
       mutation non confirmée, conflit détecté par base_fs_root_hash et résolu
       dernier-écrit-gagne avec perdant conservé sous suffixe
       .conflit-<modified_at>, vue fusionnée par chemin, persistance au format
-      - rotation::other_devices_follow_the_rotation_and_keep_their_pending_changes
       fs.WriteQueue. Envoi au Nœud derrière ReplaySink (protocole d'échange,
       SPEC_GAPS).
   securite.blacklist-fraude:
@@ -1335,6 +1342,7 @@ entries:
       - exchange::rotation_moves_the_account_and_revokes_the_old_identity
       - disk_faults::blocks_change_owner_on_identity_rotation
       - rotation::other_devices_follow_the_rotation_and_keep_their_pending_changes
+      - rotation::a_version_written_just_before_the_rotation_stays_readable
       - rotation::the_keychain_folder_is_hidden_and_reserved
       - cloud_folder::folder_shows_placeholders_hydrates_and_records_local_changes
       - rotation::only_the_device_opens_its_envelope
@@ -1343,7 +1351,6 @@ entries:
       - publish::a_replacement_node_is_published_replaced_and_withdrawn
       - daemon::the_operator_announces_then_withdraws_a_replacement_node
       - incidents::node_rotation_publishes_a_pointer_signed_by_the_old_recovery_key
-      - rotation::a_version_written_just_before_the_rotation_stays_readable
       - dht::migration_pointer_rules
       - phrase_proof::four_right_words_prove_the_phrase_and_consume_the_question
       - phrase_proof::four_letters_suffice_and_case_is_ignored

@@ -92,8 +92,14 @@ que l'ancien logiciel sait lire jusqu'à J :
 
 Après J, un logiciel trop ancien reçoit le refus `UpgradeRequired`. Il affiche
 « Mise à jour de S3m nécessaire », garde ses modifications en attente et les
-envoie une fois à jour. Une entrée d'annuaire au tag inconnu et plus récent
-donne le même message, pas « signature invalide ».
+envoie une fois à jour. Côté Nœud, le tableau de bord compte les partenaires
+qui le refusent ainsi.
+
+Seul un interlocuteur authentifié par la connexion déclenche ce message. Une
+entrée d'annuaire au tag inconnu et plus récent est refusée avec sa propre
+erreur, « entrée écrite par un logiciel plus récent », sans bandeau : ce tag
+n'est couvert par aucune signature vérifiable, et n'importe qui pourrait
+sinon faire croire à une mise à jour nécessaire.
 
 ## Partenaires non migrés {: #partenaires }
 
@@ -137,7 +143,9 @@ Jusqu'à J + 15 552 000 s, l'ancien algorithme n'est accepté que pour :
 
 Un logiciel déjà installé n'apprendra pas ces règles après coup. La première
 version de production doit donc déjà : annoncer `algorithms`, lire et vérifier
-les avis, comprendre `UpgradeRequired` et un tag plus récent. La bascule
+les avis, comprendre `UpgradeRequired` et un tag plus récent. `algorithms`
+absent vaut « 2 seul » : hors transition, ni ce champ ni `key_upgrades` ne sont
+émis. La bascule
 elle-même (calendrier, nouvelles clés, recopie des fragments) viendra avec le
 nouvel algorithme.
 

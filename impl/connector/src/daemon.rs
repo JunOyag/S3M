@@ -1184,6 +1184,16 @@ fn full_status(sh: &Shared) -> Value {
             "montrer": "audit de la dispersion",
         });
     }
+    // Rien n'est échangé avec le Nœud tant que ce n'est pas fait.
+    if sh.session.update_required() {
+        let mut all = banners(&mut v);
+        all.insert(0, json!({
+            "texte": "Mise à jour de S3m nécessaire",
+            "détail": ["Votre Nœud n'accepte plus cette version de S3m, trop ancienne. Installez la nouvelle version : votre phrase, vos fichiers et vos réglages sont conservés, et les modifications en attente seront envoyées ensuite."],
+            "page": "accueil",
+        }));
+        v["bandeau"] = Value::Array(all);
+    }
     v["santé"] = health_status(sh);
     contacts_status(sh, &mut v);
     if sh.drive.is_some() {
@@ -3113,6 +3123,8 @@ pub fn tray_view(sh: &Shared) -> TrayView {
         )
     } else if blocked == Some(ATTACH_REFUSED) {
         (TrayState::Error, ATTACH_REFUSED_HELP.into())
+    } else if sh.session.update_required() {
+        (TrayState::Error, UPDATE_REQUIRED_TEXT.into())
     } else if h.reachable.is_none() {
         (TrayState::Starting, "Démarrage…".to_string())
     } else if h.rollback {
@@ -3929,6 +3941,10 @@ fn cancel_forms(sh: &Shared, text: &str) -> Vec<Value> {
         .collect()
 }
 
+/// État affiché quand le Nœud refuse ce logiciel, trop ancien
+/// (`agilite.migration-vehicule#information`).
+pub const UPDATE_REQUIRED_TEXT: &str = "Mise à jour de S3m nécessaire : modifications conservées localement";
+
 /// Bandeaux déjà posés dans l'état, retirés pour en compléter la liste.
 fn banners(v: &mut Value) -> Vec<Value> {
     match v["bandeau"].take() {
@@ -4302,6 +4318,15 @@ pub async fn rotation_tick(sh: &Shared) {
             let Some(salt) = hex::decode(&pending.salt).ok().and_then(|b| <[u8; 16]>::try_from(b).ok()) else { return };
             // Nœud muet : nouvel essai au tour suivant.
             let Ok(succession) = sh.session.fetch_succession().await else { return };
+            let words = tokio::task::block_in_place(|| match pending.words.is_empty() {
+                false => Ok(pending.words.clone()),
+                true => s3m_protocol::vault::read(&sh.config.data_dir.join(PENDING_PHRASE_FILE)).map_err(|e| e.to_string()),
+            });
+            if let Ok(w) = &words {
+                if !crate::rotation::carry_root(sh, w, &salt).await {
+                    return;
+                }
+            }
             let r = tokio::task::block_in_place(|| {
                 let words = words?;
                 apply_rotation(sh, &words, &salt, None, None, &succession)?;
@@ -4317,15 +4342,6 @@ pub async fn rotation_tick(sh: &Shared) {
                 Err(e) => eprintln!("{}", s3m_protocol::i18n::tr(&format!("changement d'identité : {e}"))),
             }
         }
-            let words = tokio::task::block_in_place(|| match pending.words.is_empty() {
-                false => Ok(pending.words.clone()),
-                true => s3m_protocol::vault::read(&sh.config.data_dir.join(PENDING_PHRASE_FILE)).map_err(|e| e.to_string()),
-            });
-            if let Ok(w) = &words {
-                if !crate::rotation::carry_root(sh, w, &salt).await {
-                    return;
-                }
-            }
         Err(_) => {}
     }
 }
@@ -4803,6 +4819,7 @@ pub fn sync_drive(sh: &Shared) -> Option<Result<usize, DriveError>> {
             eprintln!("{}", s3m_protocol::i18n::tr(&format!("conflit résolu, copies gardées : {}", copies.join(", "))));
             sh.drive_status.lock().unwrap().conflict_copies = copies;
         }
+        r = drive.sync();
     }
     if r.is_ok() {
         sh.mass_recent.lock().unwrap().add(touched, (sh.clock)());
@@ -4821,7 +4838,6 @@ pub fn sync_drive(sh: &Shared) -> Option<Result<usize, DriveError>> {
         }
         Err(e) => st.last_sync_error = Some(e.to_string()),
     }
-        r = drive.sync();
     drop(st);
     let changed = r.is_ok() && drive.root_hash() != before;
     drop(_held);
