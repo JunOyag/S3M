@@ -267,7 +267,7 @@ entries:
       physique) couvrent le reste de la page.
   deploiement.packaging:
     kind: narrative
-    status: in_progress
+    status: done
     owner: claude-code
     tests:
       - cli::a_second_instance_is_refused_until_the_first_one_ends
@@ -398,7 +398,7 @@ entries:
       puis démarre (cli.rs), jeton et données réservés au compte.
       Application de bureau S3m sous Linux (desktop/) : identités, icône
       (ksni), page « Mes identités », notifications, session, installer.sh.
-      Apparence de l'icône non vérifiée sur de vrais bureaux GNOME et KDE.
+      Apparence de l'icône non vérifiée sur de vrais bureaux GNOME et KDE. Clôture du 2026-12-28 : tout ce que décrit la page est livré ; reste à voir à l'œil cette apparence. À cadrer à part (SPEC_GAPS) : service systemd, paquet .deb.
       2026-12-22 : écran « Planification » du Nœud (#planification) livré :
       relevé à la source des 23 traitements (schedule.rs), historique borné
       relu au démarrage, action locale « planification », écran expert

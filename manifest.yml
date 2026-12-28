@@ -1074,6 +1074,21 @@ pages:
       - drive::files_and_directories_survive_sync_and_are_read_back_from_the_node
       - drive::rename_delete_and_nested_edits_are_copy_on_write
       - drive::concurrent_root_change_is_a_conflict_and_keeps_local_changes
+      - folder_sync::local_file_is_stored_block_by_block
+      - folder_sync::refresh_plan_never_touches_unsaved_local_changes
+      - access_choice::web_access_needs_neither_drive_nor_folder
+      - folder_sync::changes_are_read_after_two_quiet_seconds
+      - cloud_folder::folder_shows_placeholders_hydrates_and_records_local_changes
+      - cloud_folder::a_folder_deleted_elsewhere_leaves_the_disk_and_comes_back_when_undone
+      - drive::a_whole_folder_is_removed_at_once_and_counts_as_a_new_revision
+      - access_choice::access_choice_is_validated_and_the_form_fits_the_platform
+      - access_choice::default_folder_is_never_a_missing_path
+      - access_choice::start_form_takes_everything_typed_in_one_click
+      - access_choice::a_folder_of_another_identity_is_refused
+      - cloud_folder::a_folder_already_connected_is_explained
+      - local_server_stop::open_pages_leave_a_stopped_instance_and_find_the_new_one
+      - daemon::drive_letter_is_normalised_and_system_disk_refused
+      - node_down::requests_to_a_stopped_node_fail_fast_after_the_first_failure
       - drive::the_exec_bit_and_the_date_survive_edits_moves_and_syncs
       - drive::an_exec_bit_set_here_joins_the_content_written_elsewhere
       - drive::a_detached_content_outlives_its_file
@@ -1085,18 +1100,6 @@ pages:
       - fuse::received_shares_are_read_only_and_an_unreachable_node_answers_at_once
       - fuse::mounting_never_hides_files_and_unmounting_always_frees_the_folder
       - fuse::a_mount_left_by_a_crash_is_replaced
-      - folder_sync::local_file_is_stored_block_by_block
-      - folder_sync::refresh_plan_never_touches_unsaved_local_changes
-      - access_choice::web_access_needs_neither_drive_nor_folder
-      - folder_sync::changes_are_read_after_two_quiet_seconds
-      - cloud_folder::folder_shows_placeholders_hydrates_and_records_local_changes
-      - cloud_folder::a_folder_deleted_elsewhere_leaves_the_disk_and_comes_back_when_undone
-      - drive::a_whole_folder_is_removed_at_once_and_counts_as_a_new_revision
-      - access_choice::access_choice_is_validated_and_the_form_fits_the_platform
-      - access_choice::default_folder_is_never_a_missing_path
-      - access_choice::start_form_takes_everything_typed_in_one_click
-      - daemon::drive_letter_is_normalised_and_system_disk_refused
-      - node_down::requests_to_a_stopped_node_fail_fast_after_the_first_failure
 
   - id: protocols.integrite-lecture
     kind: narrative
@@ -1463,7 +1466,8 @@ pages:
       - phrase_proof::four_letters_suffice_and_case_is_ignored
       - phrase_proof::one_wrong_word_fails_without_saying_which_and_redraws
       - phrase_proof::five_failures_lock_for_15_minutes_and_the_lock_survives_serialization
-      - phrase_proof::form_gets_one_field_per_word_and_the_positions
+      - phrase_proof::form_asks_for_the_proof_without_giving_the_positions
+      - phrase_proof::each_opening_asks_other_words_and_openings_are_limited
       - phrase_proof::a_12_word_phrase_is_asked_among_its_12_words
       - daemon::the_2fa_qr_code_needs_four_words_of_the_node_phrase
       - code_2fa::only_plausible_codes_are_tried
@@ -1661,7 +1665,7 @@ pages:
       - schedule::the_store_check_follows_the_turns
       - daemon::the_schedule_answers_during_a_turn
       - daemon::the_schedule_page_is_expert_only
-      - admin::the_schedule_is_refused_remotely
+      - admin::the_schedule_is_served_remotely_to_an_open_session_only
       - clock_guard::a_jump_of_more_than_a_day_is_detected
       - identities::an_identity_can_be_unmounted_and_mounted_again
       - vault::a_passphrase_vault_locks_unlocks_rewrites_and_returns_to_plain
@@ -1669,6 +1673,7 @@ pages:
       - alerts::an_alert_is_sent_when_it_appears_and_again_if_it_comes_back
       - alerts::the_webhook_receives_the_alert_as_json
       - alerts::a_bad_smtp_configuration_is_reported
+      - alerts::mail_failures_say_what_to_fix
       - clock_guard::a_frozen_clock_deletes_nothing_until_confirmed
       - local_api::binding_must_be_loopback
       - local_api::token_is_handed_over_in_the_url_fragment
@@ -1808,6 +1813,8 @@ pages:
       - appairage::a_configured_node_is_administered_with_the_totp_code_only
       - daemon::fixing_the_identity_enables_upnp_and_keeps_mdns
       - appairage::the_remote_dashboard_keeps_the_world_map
+      - appairage::the_admin_address_is_short_and_always_targets_the_known_node
+      - daemon::the_admin_address_to_type_prefers_the_lan
 
   # ------------------------------------------------------------ agilité crypto
   - id: agilite.kem-vs-nike
