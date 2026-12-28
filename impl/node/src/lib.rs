@@ -461,7 +461,7 @@ impl PhysicalStore {
                 slot_index: slot,
             };
             set_slot(&mut container.occupied_bitmap, slot, true);
-            self.write_at(&container, slot, block)?;
+            self.write_new(&container, slot, block)?;
             self.persist_mutation(
                 Mutation::Put {
                     container: container.clone(),
@@ -479,7 +479,6 @@ impl PhysicalStore {
             )?;
             self.containers_cache
                 .insert(container.container_id, container.clone());
-            self.write_bitmap_header(location.container_id)?;
             self.maybe_compact_mutation_log()?;
             return Ok(location);
         }
@@ -491,7 +490,7 @@ impl PhysicalStore {
             slot_index: 0,
         };
         set_slot(&mut container.occupied_bitmap, 0, true);
-        self.write_at(&container, 0, block)?;
+        self.write_new(&container, 0, block)?;
         self.persist_mutation(
             Mutation::Put {
                 container: container.clone(),
@@ -509,7 +508,6 @@ impl PhysicalStore {
         )?;
         self.containers_cache
             .insert(container.container_id, container.clone());
-        self.write_bitmap_header(location.container_id)?;
         self.maybe_compact_mutation_log()?;
         Ok(location)
     }
@@ -1405,11 +1403,24 @@ impl PhysicalStore {
         Ok(volume.mount_path.join(relative))
     }
 
-    fn write_at(
+    fn write_at(&self, container: &ContainerFile, slot_index: u32, block: &[u8]) -> Result<(), StorageError> {
+        self.write_slot(container, slot_index, block, false)
+    }
+
+    /// Bloc neuf : contenu et bitmap (où son bit est déjà mis) écrits
+    /// ensemble, une seule synchronisation du disque, avant la validation en
+    /// base. Arrêt entre les deux : l'en-tête est réécrit d'après la base à
+    /// l'ouverture ; base perdue : l'import relit le bloc, hash vérifié.
+    fn write_new(&self, container: &ContainerFile, slot_index: u32, block: &[u8]) -> Result<(), StorageError> {
+        self.write_slot(container, slot_index, block, true)
+    }
+
+    fn write_slot(
         &self,
         container: &ContainerFile,
         slot_index: u32,
         block: &[u8],
+        with_bitmap: bool,
     ) -> Result<(), StorageError> {
         if slot_index >= container.slot_count {
             return Err(StorageError::InvalidContainer(
@@ -1421,6 +1432,10 @@ impl PhysicalStore {
             let mut file = OpenOptions::new().read(true).write(true).open(&path)?;
             file.seek(SeekFrom::Start(slot_offset(slot_index)))?;
             file.write_all(block)?;
+            if with_bitmap {
+                file.seek(SeekFrom::Start(0))?;
+                file.write_all(&container.occupied_bitmap)?;
+            }
             file.sync_data()
         };
         write().map_err(|e| {
@@ -1938,6 +1953,31 @@ mod tests {
             Some((12, 42)),
             "lowest sequence wins even when a later container has slot zero free"
         );
+    }
+
+    #[test]
+    fn a_confirmed_block_is_in_the_container_header_and_the_database_wins_at_opening() {
+        let (temp, mut store, volumes) = setup(&[SLOT_BYTES * 2]);
+        let user = owner(OwnerType::AttachedUser, b"u");
+        for i in 0..3u8 {
+            store.write_block(&user, &[i + 1], &block(i)).unwrap();
+        }
+        let container = store.containers(&user).unwrap().remove(0);
+        let path = volumes[0].mount_path.join(&container.file_path);
+        // Base perdue : les blocs confirmés se retrouvent par l'en-tête seul.
+        let (slots, next) = crate::volumes::read_slots(&path, 0, 10).unwrap();
+        assert_eq!(slots, vec![(0, block(0)), (1, block(1)), (2, block(2))]);
+        assert_eq!(next, None);
+        // Arrêt après l'écriture du bloc, avant la base : bit de trop effacé à
+        // l'ouverture, slot réutilisé.
+        let mut ahead = container.clone();
+        set_slot(&mut ahead.occupied_bitmap, 3, true);
+        store.write_new(&ahead, 3, &block(9)).unwrap();
+        drop(store);
+        let mut store = PhysicalStore::open(temp.path().join("node.sqlite"), volumes).unwrap();
+        assert_eq!(crate::volumes::read_slots(&path, 0, 10).unwrap().0.len(), 3);
+        assert_eq!(store.write_block(&user, &[4], &block(4)).unwrap().slot_index, 3);
+        assert_eq!(store.read_block(&[4]).unwrap(), Some(block(4)));
     }
 
     #[test]

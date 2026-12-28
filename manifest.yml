@@ -1372,6 +1372,7 @@ pages:
       - tests::layout_limits_and_bitmap_mapping_are_exact
       - tests::allocator_checks_containers_by_sequence_before_slot_index
       - tests::writes_fixed_sparse_container_and_persists_location
+      - tests::a_confirmed_block_is_in_the_container_header_and_the_database_wins_at_opening
       - tests::owners_are_isolated_and_paths_use_type_and_hex_id
       - tests::reuses_first_slot_and_removes_empty_container
       - tests::padding_replacement_keeps_exact_location_and_slot
