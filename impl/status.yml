@@ -1342,6 +1342,7 @@ entries:
       - publish::a_replacement_node_is_published_replaced_and_withdrawn
       - daemon::the_operator_announces_then_withdraws_a_replacement_node
       - incidents::node_rotation_publishes_a_pointer_signed_by_the_old_recovery_key
+      - rotation::a_version_written_just_before_the_rotation_stays_readable
       - dht::migration_pointer_rules
       - phrase_proof::four_right_words_prove_the_phrase_and_consume_the_question
       - phrase_proof::four_letters_suffice_and_case_is_ignored

@@ -2257,9 +2257,9 @@ impl NodeService {
                 m.insert(new, v);
             }
         }
-        // Le descripteur scellé de l'ancienne identité ne s'ouvre plus : le
-        // Connecteur le scelle de nouveau à son premier contact.
-        self.root_seals.remove(&old);
+        // Descripteur gardé, encore scellé par l'ancienne identité : l'appareil
+        // qui change d'identité l'ouvre et le scelle pour la nouvelle.
+        mv(&mut self.root_seals, &old, new);
         mv(&mut self.root_history, &old, new);
         mv(&mut self.root_since, &old, new);
         mv(&mut self.root_by, &old, new);

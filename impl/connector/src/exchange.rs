@@ -792,6 +792,22 @@ impl NodeSession {
     pub fn client(&self) -> &BlockClient {
         &self.client
     }
+    /// Changement d'identité, avant que l'ancienne clé soit oubliée : la
+    /// racine courante peut venir d'un autre appareil, son descripteur est
+    /// alors scellé par l'ancienne identité. `self`, session de la nouvelle,
+    /// le scelle pour elle (`securite.incidents-compromissions#rotation-user`).
+    pub async fn carry_root(&self, old: &NodeSession) -> Result<(), ExchangeError> {
+        let (_, cur) = self.commit_root(&[0; 32], &[0; 32]).await?;
+        let Ok(cur) = BlockHash::try_from(cur.as_slice()) else { return Ok(()) };
+        if cur == [0; 32] || self.root_from_node(&cur).is_some() {
+            return Ok(());
+        }
+        let seal = self.last_seal.lock().unwrap().clone().map(|s| s.1).unwrap_or_default();
+        let Some((salt, version)) = old.open_seal(&cur, &seal) else { return Ok(()) };
+        self.note_root(&cur, &salt, version);
+        self.commit_root(&cur, &cur).await.map(|_| ())
+    }
+
 
     /// `K_attach` de l'attachement (clés de secours).
     /// Erreur tant que le Nœud n'a jamais été joint.

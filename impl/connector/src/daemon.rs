@@ -3812,7 +3812,10 @@ pub fn rotate_identity(sh: &Arc<Shared>, v: &Value) -> Result<Value, String> {
                 "message": format!("Changement d'identité programmé le {} (dans 72 h) : sans 2FA, votre Nœud attend ce délai, pendant lequel tous vos appareils sont prévenus et peuvent l'annuler (Mon compte). Notez dès maintenant la nouvelle phrase ci-dessous ; elle ne servira qu'après le changement.", local_date(due)),
                 "24 mots": new_words, "fermer": "J'ai noté ma nouvelle phrase" }));
         }
-        Ok(crate::exchange::RotateOutcome::Done(succession)) => apply_rotation(sh, &new_words, &salt, Some(&kc), None, &succession)?,
+        Ok(crate::exchange::RotateOutcome::Done(succession)) => {
+            rt.block_on(crate::rotation::carry_root(sh, &new_words, &salt));
+            apply_rotation(sh, &new_words, &salt, Some(&kc), None, &succession)?
+        }
     }
     let _ = std::fs::write(sh.config.data_dir.join(NEW_PHRASE_FILE), hex::encode(new_pub));
     // Redémarrage différé : la réponse (et la phrase) parvient d'abord à
@@ -4298,10 +4301,7 @@ pub async fn rotation_tick(sh: &Shared) {
             // Nœud muet : nouvel essai au tour suivant.
             let Ok(succession) = sh.session.fetch_succession().await else { return };
             let r = tokio::task::block_in_place(|| {
-                let words = match pending.words.is_empty() {
-                    false => pending.words.clone(),
-                    true => s3m_protocol::vault::read(&sh.config.data_dir.join(PENDING_PHRASE_FILE)).map_err(|e| e.to_string())?,
-                };
+                let words = words?;
                 apply_rotation(sh, &words, &salt, None, None, &succession)?;
                 let (_, new_user) = user_keys(&words, 0).map_err(|e| e.to_string())?;
                 let _ = std::fs::write(sh.config.data_dir.join(NEW_PHRASE_FILE), hex::encode(new_user));
@@ -4315,6 +4315,15 @@ pub async fn rotation_tick(sh: &Shared) {
                 Err(e) => eprintln!("{}", s3m_protocol::i18n::tr(&format!("changement d'identité : {e}"))),
             }
         }
+            let words = tokio::task::block_in_place(|| match pending.words.is_empty() {
+                false => Ok(pending.words.clone()),
+                true => s3m_protocol::vault::read(&sh.config.data_dir.join(PENDING_PHRASE_FILE)).map_err(|e| e.to_string()),
+            });
+            if let Ok(w) = &words {
+                if !crate::rotation::carry_root(sh, w, &salt).await {
+                    return;
+                }
+            }
         Err(_) => {}
     }
 }
@@ -4781,13 +4790,16 @@ pub fn sync_drive(sh: &Shared) -> Option<Result<usize, DriveError>> {
     let mut r = drive.sync();
     // Conflit : un autre appareil a écrit. Sa racine (et son sel) est relue
     // dans l'entrée User ; les modifications locales sont rejouées dessus.
-    if matches!(r, Err(DriveError::Conflict)) {
-        if let Some(copies) = resolve_conflict(sh, &mut drive) {
-            if !copies.is_empty() {
-                eprintln!("{}", s3m_protocol::i18n::tr(&format!("conflit résolu, copies gardées : {}", copies.join(", "))));
-                sh.drive_status.lock().unwrap().conflict_copies = copies;
-            }
-            r = drive.sync();
+    // Un appareil peut encore écrire entre-temps : trois essais, puis la
+    // synchronisation suivante reprend.
+    for _ in 0..3 {
+        if !matches!(r, Err(DriveError::Conflict)) {
+            break;
+        }
+        let Some(copies) = resolve_conflict(sh, &mut drive) else { break };
+        if !copies.is_empty() {
+            eprintln!("{}", s3m_protocol::i18n::tr(&format!("conflit résolu, copies gardées : {}", copies.join(", "))));
+            sh.drive_status.lock().unwrap().conflict_copies = copies;
         }
     }
     if r.is_ok() {
@@ -4807,6 +4819,7 @@ pub fn sync_drive(sh: &Shared) -> Option<Result<usize, DriveError>> {
         }
         Err(e) => st.last_sync_error = Some(e.to_string()),
     }
+        r = drive.sync();
     drop(st);
     let changed = r.is_ok() && drive.root_hash() != before;
     drop(_held);

@@ -610,3 +610,64 @@ async fn other_devices_follow_the_rotation_and_keep_their_pending_changes() {
     }
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// Un autre appareil valide une version juste avant l'échéance, l'appareil
+/// d'origine éteint : la nouvelle identité ouvre quand même cette version,
+/// sans attendre le retour de l'autre appareil
+/// (`securite.incidents-compromissions#rotation-user`).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_version_written_just_before_the_rotation_stays_readable() {
+    let dir = std::env::temp_dir().join(format!("p2p-rotation-l-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let (_, old_user) = user_keys(MNEMONIC, 0).unwrap();
+    let salt = [7u8; 16];
+    let mut ns = NodeService::new(NODE);
+    ns.users.insert(old_user, UserAccount { salt: attach::attachment(&user_keys(MNEMONIC, 0).unwrap().0, &NODE, &salt), quota_bytes: 1 << 30, used_bytes: 0, root: [0; 32] });
+    let service = Arc::new(s3m_node::service_lock::ServiceLock::new(ns));
+    let clock: Arc<dyn Fn() -> u64 + Send + Sync> = Arc::new(|| 1_000_000);
+    let node = BlockServer::start(NODE, "/ip4/127.0.0.1/tcp/0".parse().unwrap(), service.clone(), clock).await.unwrap();
+    let addr = node.listen_addr().await.unwrap().to_string();
+    let config = |name: &str| {
+        let d = dir.join(name);
+        std::fs::create_dir_all(&d).unwrap();
+        std::fs::write(d.join("user.seed"), MNEMONIC).unwrap();
+        write_config(&d, &addr, &hex::encode(salt))
+    };
+    let (pa, pb) = (config("a"), config("b"));
+    async fn send(sh: &Arc<Shared>, p: &'static str, t: &'static str) {
+        let s = sh.clone();
+        blocking(move || {
+            put(&s, p, t);
+            sync_drive(&s).unwrap().unwrap()
+        })
+        .await;
+    }
+    let a = open(&pa).await;
+    send(&a, "/a.txt", "de A").await;
+    let s = a.clone();
+    blocking(move || rotate_identity(&s, &json!({ "je confirme": true })).unwrap()).await;
+    stop(a).await;
+    let b = open(&pb).await;
+    watch_once(&b).await;
+    follow_remote_root(&b).await;
+    send(&b, "/b.txt", "de B").await;
+    stop(b).await;
+    assert_eq!(service.lock().unwrap().run_due_ops(1_000_000 + s3m_node::user2fa::DEFER_S), 1);
+
+    let a = open(&pa).await;
+    rotation_tick(&a).await;
+    assert!(a.restart_identity.load(std::sync::atomic::Ordering::SeqCst));
+    stop(a).await;
+    let a = open(&pa).await;
+    assert_ne!(a.pub_user, old_user);
+    send(&a, "/c.txt", "encore A").await;
+    let s = a.clone();
+    blocking(move || {
+        for (p, t) in [("/a.txt", "de A"), ("/b.txt", "de B"), ("/c.txt", "encore A")] {
+            assert_eq!(read(&s, p), t, "{p}");
+        }
+    })
+    .await;
+    stop(a).await;
+    let _ = std::fs::remove_dir_all(&dir);
+}
