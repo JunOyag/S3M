@@ -450,6 +450,19 @@ Tests unitaires (Windows) : `impl/protocol` 114, `impl/node` 191 (+2
 ignorés), `impl/connector` 166, `impl/connector` `tray` 168 ; clippy sans
 avertissement. Campagne complète non rejouée.
 
+### Campagne complète du 2026-12-28
+
+Preuve locale seulement (`tests/integration/resultats/`), un seul hôte.
+
+| Exécution | Code | Périmètre | Résultat |
+|---|---|---|---|
+| `20261228-112154` | `18f3bf0` | campagne complète, 15 scénarios | **14 scénarios sur 15, 92 cas sur 93** ; seul échec CLI-01 (banc en retard : `s3m-connector` sans argument sert l'assistant), corrigé par `0108306` |
+| `20261228-132046` | `18f3bf0`, banc corrigé | rejeu ciblé | `api_et_cli` réussi, `compte` réussi 2 fois sur 2, `partner_offline_timeout` réussi 2 fois sur 2 |
+| `20261228-142321` | `b14c304` (`K_attach` hybride) | `api_et_cli`, `compte` | **22 cas sur 22** |
+
+ROT-01 et ABS-03, intermittents en décembre, n'ont pas été reproduits. Leur
+cause reste non établie.
+
 ## 10. Parcours débutant (mode simple)
 
 À mener avec une personne qui découvre S3m, sans aide, en mode simple ;
