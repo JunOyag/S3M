@@ -9,19 +9,19 @@ verified_by: []
 
 # Véhicule de Migration
 
-Une bascule d'algorithme ne nécessite **aucun nouveau mécanisme** : elle
-réutilise tel quel :
+Le passage au mode hybride n'a demandé **aucune migration** : S3m n'était pas
+en production ([`agilite.tag-hybride`](tag-hybride.md)). Cette page ne sert
+qu'à un **changement d'algorithme ultérieur**, une fois S3m en service. Il
+réutiliserait les mécanismes existants, sans en ajouter :
 
-- la **clé de secours et le `migration_pointer`** déjà spécifiés pour le
-  Nœud — voir
+- **Nœud** : nouvelle identité, annoncée par le `migration_pointer` signé avec
+  la clé de secours — voir
   [`securite.incidents-compromissions`](../05-securite/incidents-compromissions.md) ;
-- le **`master_key_chain`** déjà spécifié pour le User — voir
-  [`crypto.master-key-chain`](../03-crypto/master-key-chain.md).
+- **Utilisateur** : changement d'identité, avec la chaîne des anciennes clés —
+  voir [`crypto.master-key-chain`](../03-crypto/master-key-chain.md).
 
-Une migration d'algorithme est traitée comme une migration d'identité
-volontaire et planifiée, avec la même procédure que pour une compromission
-ou une perte, la seule différence étant que le déclencheur est un choix de
-bascule de version de protocole plutôt qu'un incident.
+La procédure est celle d'une identité compromise ; seul le déclencheur change.
+Les blocs, chiffrés par des clés symétriques, ne sont pas concernés.
 
 <!-- GENERATED:BACKLINKS:START (ne pas éditer, voir gen_docs.py) -->
 

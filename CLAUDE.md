@@ -41,8 +41,8 @@ lesquels une session Claude Code se trompe le plus souvent.
 - **Avancement par id** : `impl/status.yml` (source unique ; ne pas le recopier ici).
   Questions de spec encore ouvertes : liste en tête de `impl/SPEC_GAPS.md`.
   Couverture et campagnes d'essais : `impl/CAHIER_DE_TESTS.md`.
-- **Phase 7 (post-quantique) en cours** : mode hybride (tag 2) seul accepté à terme,
-  branché par étapes (`docs/08-agilite-crypto/tag-hybride.md`).
+- **Phase 7 (post-quantique) faite** : mode hybride (tag 2) seul accepté
+  (`docs/08-agilite-crypto/tag-hybride.md`).
 - Builds : `cargo test` en local (Windows) ; lecteur : `--features mount` (WinFsp + LLVM) ;
   dossier synchronisé : `--features folder` ; application `S3m` (Windows, Linux) : `--features tray` ;
   VDF natif Windows : `--features vdf` (MSVC + CMake + LLVM, DLL MPIR dans le PATH, par

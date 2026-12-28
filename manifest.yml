@@ -1874,3 +1874,6 @@ pages:
     title: "Véhicule de Migration (Réutilisation)"
     section: "§8.5"
     refs: [securite.incidents-compromissions, crypto.master-key-chain]
+    verified_by:
+      - rotation::a_compromised_phrase_is_replaced_without_losing_files
+      - master_key_chain_vectors::flat_rewrap_then_resolve_recovers_historical_keys

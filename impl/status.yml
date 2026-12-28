@@ -29,11 +29,14 @@ entries:
       Fait le 2026-12-28 : contrainte traitée par agilite.k-attach-kem.
   agilite.migration-vehicule:
     kind: narrative
-    status: not_started
-    owner: null
-    tests: []
+    status: done
+    owner: claude-code
+    tests:
+      - rotation::a_compromised_phrase_is_replaced_without_losing_files
+      - master_key_chain_vectors::flat_rewrap_then_resolve_recovers_historical_keys
     notes: >-
-      Après K_attach et les signatures. Aucune identité existante à convertir (2026-12-28).
+      Fait le 2026-12-28 : aucun code propre, la page réutilise le changement
+      d'identité existant. Aucune identité à convertir (pas de production).
   agilite.signature-mldsa:
     kind: narrative
     status: done
