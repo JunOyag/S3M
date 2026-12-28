@@ -244,8 +244,8 @@ Machine de développement (Windows), 32 Mio, blocs de 64 Kio :
 |---|---|---|
 | P1 | L'écriture sur le stockage physique plafonne à 6,6 Mio/s : chaque bloc est synchronisé sur le disque un par un (données, en-tête, journal SQLite) ; un envoi de 1 Gio prend environ 2 min 30 côté Nœud | **En partie corrigé le 2026-12-28** : bloc et en-tête synchronisés ensemble, 2 synchronisations par bloc au lieu de 3 ; 5 mesures alternées avant/après, 6,4 → 9,2 Mio/s en moyenne, même durabilité. Reste : des lots n'auraient d'effet que si le Connecteur envoyait plusieurs blocs à la fois (il attend chaque réponse) ; à cadrer. Piste d'origine : écritures groupées, un `sync` et une transaction par lot de blocs reçus, réponse `Stored` après le lot |
 | P2 | Les scénarios Docker de `tests/integration/` sont des squelettes (pas de Dockerfile) | Images Nœud / Connecteur et scénarios NOD-01, VOL-01, CON-01 automatisés. **Fait** (2026-12-08/09, commits `a02c4dc`, `3cdd369`) : 14 scénarios, 88 cas, voir « Campagne de bout en bout de décembre » |
-| P2 | Bloc non dispersé perdu alors que sa copie locale a été abandonnée (au-delà de Q_max) | Signaler l'abandon de copie à l'Utilisateur, ou ralentir l'envoi plutôt qu'abandonner |
-
+| P2 | Bloc non dispersé perdu alors que sa copie locale a été abandonnée (au-delà de Q_max) | Signaler l'abandon de copie à l'Utilisateur, ou ralentir l'envoi plutôt qu'abandonner |
+
 ## Campagne de bout en bout de décembre 2026 (essais automatisés)
 
 Banc `tests/integration/` (Docker Compose, 16 Nœuds et 3 Connecteurs sur un
@@ -466,6 +466,11 @@ Tests unitaires et d'intégration sur le même code (`cargo test`, Windows) :
 `impl/core` 91, `impl/protocol` 138, `impl/node` 281 (+2 ignorés),
 `impl/connector` 202, aucun échec ; `impl/core` `vdf` vert sous Docker.
 Variantes du Connecteur : `folder` 205, `tray` 205, aucun échec.
+
+Après le socle du changement d'algorithme et les corrections du même jour
+(rotation, appareil vide) : `impl/core` 91, `impl/protocol` 143, `impl/node`
+284 (+2 ignorés), `impl/connector` 204, variantes `folder` et `tray` 207,
+aucun échec. Campagne de bout en bout non rejouée sur ce code.
 
 ROT-01 et ABS-03, intermittents en décembre, n'ont pas été reproduits. Leur
 cause reste non établie.
