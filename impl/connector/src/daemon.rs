@@ -2641,6 +2641,7 @@ fn spawn_user_entry(sh: Arc<Shared>, priv_user: [u8; 32], pub_node: [u8; 32], sa
                 }],
                 pseudo: names.pseudo,
                 devices,
+                contacts: Vec::new(),
                 mass_change_threshold: threshold.0,
                 mass_change_threshold_at: threshold.1,
             };

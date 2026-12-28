@@ -192,6 +192,64 @@ pub fn merge_devices(a: &[DeviceRec], b: &[DeviceRec]) -> Vec<DeviceRec> {
     out
 }
 
+/// Contact de l'Utilisateur (`ContactRecord`, `deploiement.contacts`).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ContactRec {
+    pub user_id: [u8; 32],
+    /// Pseudo choisi par l'Utilisateur ; vide : aucun (toujours vide pour
+    /// une marque de suppression).
+    pub pseudo: String,
+    pub updated_at: u64,
+    /// Marque de suppression.
+    pub deleted: bool,
+}
+
+/// Contacts au plus dans l'entrée User, marques comprises.
+pub const MAX_CONTACTS: usize = 200;
+/// Durée de vie d'une marque de suppression : 90 jours.
+pub const CONTACT_MARK_S: u64 = 90 * 86_400;
+/// Le clair de l'entrée User est complété jusqu'à un multiple de cette taille.
+pub const USER_PLAIN_BLOCK: usize = 4096;
+
+/// Fusion de deux carnets (`deploiement.contacts#fusion`), contact par
+/// contact : la version la plus récente l'emporte ; à égalité la suppression,
+/// puis le plus petit pseudo en octets. `own` (l'identité elle-même) et les
+/// marques de plus de 90 jours sont retirés. Un pseudo (sans casse) ne reste
+/// qu'au contact le plus récent. Résultat trié par `user_id`, le même quel
+/// que soit l'ordre des fusions.
+pub fn merge_contacts(a: &[ContactRec], b: &[ContactRec], own: &[u8; 32], now: u64) -> Vec<ContactRec> {
+    use std::cmp::Reverse;
+    let mut all: Vec<ContactRec> = a.iter().chain(b).filter(|c| c.user_id != *own).cloned().collect();
+    for c in all.iter_mut().filter(|c| c.deleted) {
+        c.pseudo.clear();
+    }
+    all.sort_by(|x, y| {
+        (x.user_id, Reverse(x.updated_at), !x.deleted, &x.pseudo)
+            .cmp(&(y.user_id, Reverse(y.updated_at), !y.deleted, &y.pseudo))
+    });
+    all.dedup_by(|x, kept| x.user_id == kept.user_id);
+    all.retain(|c| !c.deleted || now <= c.updated_at.saturating_add(CONTACT_MARK_S));
+    let mut recent: Vec<usize> = (0..all.len()).filter(|i| !all[*i].pseudo.is_empty()).collect();
+    recent.sort_by_key(|i| (Reverse(all[*i].updated_at), all[*i].user_id));
+    let mut taken = std::collections::HashSet::new();
+    for i in recent {
+        if !taken.insert(all[i].pseudo.to_lowercase()) {
+            all[i].pseudo.clear();
+        }
+    }
+    all
+}
+
+/// Contacts à publier : [`MAX_CONTACTS`] au plus, les contacts avant les
+/// marques, les plus récents d'abord ; triés par `user_id`.
+pub fn published_contacts(list: &[ContactRec]) -> Vec<ContactRec> {
+    let mut out = list.to_vec();
+    out.sort_by_key(|c| (c.deleted, std::cmp::Reverse(c.updated_at), c.user_id));
+    out.truncate(MAX_CONTACTS);
+    out.sort_by_key(|c| c.user_id);
+    out
+}
+
 /// Contenu chiffré de l'entrée User (`UserEntryPlaintext`).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct UserPlain {
@@ -203,6 +261,8 @@ pub struct UserPlain {
     pub pseudo: String,
     /// Appareils nommés (`securite.incidents-compromissions#nouvel-appareil`).
     pub devices: Vec<DeviceRec>,
+    /// Contacts et marques de suppression (`deploiement.contacts`).
+    pub contacts: Vec<ContactRec>,
     /// Seuil de modification massive commun aux appareils
     /// (`protocols.historique-versions#seuil`) ; 0 : 100.
     pub mass_change_threshold: u32,
@@ -210,7 +270,29 @@ pub struct UserPlain {
     pub mass_change_threshold_at: u64,
 }
 
+/// Clair de l'entrée User, complété par des zéros (`padding`) jusqu'au
+/// multiple de [`USER_PLAIN_BLOCK`] supérieur : la taille publiée ne révèle
+/// pas le nombre de contacts (`deploiement.contacts#taille`).
 fn encode_user_plain(u: &UserPlain) -> Vec<u8> {
+    let bare = build_user_plain(u, 0);
+    let mut target = bare.len().next_multiple_of(USER_PLAIN_BLOCK);
+    let mut pad = target - bare.len();
+    // L'alignement FlatBuffers peut décaler la taille de quelques octets.
+    loop {
+        let out = build_user_plain(u, pad);
+        match out.len().cmp(&target) {
+            std::cmp::Ordering::Equal => return out,
+            std::cmp::Ordering::Less => pad += target - out.len(),
+            std::cmp::Ordering::Greater if pad >= out.len() - target => pad -= out.len() - target,
+            std::cmp::Ordering::Greater => {
+                target += USER_PLAIN_BLOCK;
+                pad += target - out.len();
+            }
+        }
+    }
+}
+
+fn build_user_plain(u: &UserPlain, padding: usize) -> Vec<u8> {
     let mut b = FlatBufferBuilder::new();
     let recs: Vec<_> = u
         .attachments
@@ -261,6 +343,22 @@ fn encode_user_plain(u: &UserPlain) -> Vec<u8> {
         })
         .collect();
     let devices = (!devs.is_empty()).then(|| b.create_vector(&devs));
+    let contacts: Vec<_> = u
+        .contacts
+        .iter()
+        .take(MAX_CONTACTS)
+        .map(|c| {
+            let id = b.create_vector(&c.user_id);
+            let name = if c.deleted { String::new() } else { crate::pseudo::sanitize(&c.pseudo) };
+            let name = (!name.is_empty()).then(|| b.create_string(&name));
+            fb::ContactRecord::create(
+                &mut b,
+                &fb::ContactRecordArgs { user_id: Some(id), pseudo: name, updated_at: c.updated_at, deleted: c.deleted },
+            )
+        })
+        .collect();
+    let contacts = (!contacts.is_empty()).then(|| b.create_vector(&contacts));
+    let padding = b.create_vector(&vec![0u8; padding]);
     let p = fb::UserEntryPlaintext::create(
         &mut b,
         &fb::UserEntryPlaintextArgs {
@@ -271,9 +369,8 @@ fn encode_user_plain(u: &UserPlain) -> Vec<u8> {
             master_key_chain: None,
             schema_version: 1,
             pseudo,
-            // deploiement.contacts : pas encore publiés.
-            contacts: None,
-            padding: None,
+            contacts,
+            padding: Some(padding),
             devices,
             mass_change_threshold: u.mass_change_threshold,
             mass_change_threshold_at: u.mass_change_threshold_at,
@@ -385,6 +482,23 @@ pub fn open_user_entry(priv_user: &[u8; 32], envelope: &[u8]) -> Result<UserPlai
                         })
                     })
                     .take(MAX_DEVICES)
+                    .collect()
+            })
+            .unwrap_or_default(),
+        contacts: p
+            .contacts()
+            .map(|v| {
+                v.iter()
+                    .filter_map(|c| {
+                        let deleted = c.deleted();
+                        Some(ContactRec {
+                            user_id: c.user_id()?.bytes().try_into().ok()?,
+                            pseudo: if deleted { String::new() } else { crate::pseudo::sanitize(c.pseudo().unwrap_or_default()) },
+                            updated_at: c.updated_at(),
+                            deleted,
+                        })
+                    })
+                    .take(MAX_CONTACTS)
                     .collect()
             })
             .unwrap_or_default(),

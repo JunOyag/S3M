@@ -2006,11 +2006,16 @@ entries:
     notes: ""
   network.ContactRecord:
     kind: schema
-    status: not_started
-    owner: null
-    tests: []
+    status: done
+    owner: claude-code
+    tests:
+      - entries::user_entry_is_accepted_and_opens_with_the_user_key_only
+      - entries::contact_lists_merge_the_same_way_on_every_device
+      - entries::a_deletion_mark_lasts_ninety_days
+      - entries::at_most_200_contacts_are_published_oldest_marks_dropped_first
+      - entries::the_published_size_hides_the_number_of_contacts
     notes: >-
-      Resynchronisation du 2026-12-16 : type généré (impl/protocol/src/generated/s3m/dht/contact_record_generated.rs) mais jamais construit ni lu ; attend la publication des contacts (deploiement.contacts).
+      Écrit et relu dans l'entrée User (impl/protocol/src/entries.rs) : fusion, marques de 90 jours, 200 au plus, complément à 4 Kio. Usage par le Connecteur : deploiement.contacts.
   deploiement.contacts:
     kind: narrative
     status: in_progress
