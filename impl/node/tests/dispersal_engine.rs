@@ -231,6 +231,7 @@ fn identical_redispersal_is_not_tombstoned() {
         at: 1,
         hash: h.into(),
         partner: p.into(),
+        held: false,
     };
     let mut st = DispersalState::default();
     st.users.insert(

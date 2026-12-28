@@ -926,15 +926,15 @@ entries:
       macOS viendra plus tard.
   protocols.dispersion-transactionnelle:
     kind: narrative
-    status: in_progress
+    status: done
     owner: claude-code
     tests:
-      - dispersion::parent_waits_for_k_plus_2_confirmations_on_every_child
+      - dispersal_order::each_level_waits_for_k_plus_2_confirmations_and_publication_comes_last
+      - dispersal_order::only_valid_receipts_from_distinct_partners_count
+      - dispersal_order::the_old_version_stays_whole_until_the_next_publication_plus_the_grace_period
+      - dispersal_order::nothing_is_held_once_the_user_has_no_data_left
+      - dispersal_order::a_restart_resumes_without_dispersing_twice
       - unsent::a_block_lost_before_dispersal_is_sent_again
-      - dispersion::bottom_up_then_commit_only_after_root_confirmed
-      - dispersion::journal_replay_is_idempotent
-      - dispersion::orphans_are_purged_after_grace_period_only
-      - dispersion::malformed_transactions_and_unknown_stripes_are_rejected
       - dispersal_engine::node_disperses_publishes_and_data_survives_total_node_loss
       - dispersal::dispersal_entry_is_accepted_by_the_dht_and_opens_under_k_attach
       - dispersal::full_index_nodes_fit_in_one_block
@@ -947,17 +947,10 @@ entries:
       - dispersal_engine::identical_redispersal_is_not_tombstoned
       - dispersal_engine::redundancy_rate_counts_placed_parity_per_stripe
     notes: >-
-      Resynchronisation du 2026-12-16 : repassé in_progress. Les tests dispersion::* portent sur impl/node/src/dispersion.rs (DispersalTransaction), qu'aucun binaire n'appelle ; s3m-node passe par dispersal_engine.rs, dont aucun test ne vérifie encore « parent après k+2 confirmations de chaque enfant », la validation ascendante ni la purge différée des orphelins (SPEC_GAPS « Modules testés mais jamais appelés par les binaires »).
+      Révision du 2026-12-28 : invariants vérifiés sur le moteur réel (tests/dispersal_order.rs) ; dispersion.rs, jamais appelé, retiré ; délai de grâce compté depuis la publication (Retired.held), ancien catalogue republié tant que la nouvelle version ne l'est pas.
       Révision du 2026-12-05 ter : #copie-secours (dispersal_db::persist, daemon::persist_dispersal, arrêt dans s3m-node) — dispersal.json écrit au premier échec de sauvegarde, puis au plus toutes les 10 min, et à l'arrêt ; effacé à la première sauvegarde réussie ; au démarrage, la copie (plus récente) d'abord, puis la base, puis la reprise DHT.
       Révision du 2026-12-05 bis : #reprise-catalogue (daemon.rs resume_tick, recovery.rs resume_user / resume_snapshot, DispersalState.resume gardé avec l'état) — état de dispersion absent au démarrage, state.json présent et utilisateurs rattachés : stripes repris du catalogue seul (record_desc), groupes de l'arbre, blocs hors catalogue laissés en attente, liste noire et sauvegarde du Nœud relues ; utilisateurs en restauration pendant la reprise ; repli sur la redispersion sans catalogue ou au bout de 10 min ; puis première réconciliation avec chaque partenaire.
       Révision du 2026-12-05 : publications regroupées (dispersal.publish_interval_s, 600 s, 60 au moins au chargement de node.json) ; « pas encore dispersé » (BlockStatus) jusqu'à la présence dans un catalogue publié (UserDispersal.unpublished) ; état de dispersion dans store.sqlite (impl/node/src/dispersal_db.rs : une ligne par stripe, stripe d'index et nœud d'arbre, seules les lignes modifiées sont écrites ; dispersal.json migré puis renommé dispersal.json.migre).
-      impl/node/src/dispersion.rs : dispersion ascendante, seuil k+2
-      confirmations de partenaires distincts avant le niveau parent, commit
-      seulement après confirmation de la racine, journal rejouable de façon
-      idempotente, purge différée des orphelins après délai de grâce
-      (paramètre : la spec ne fixe pas sa valeur). Persistance du journal dans
-      node.MutationLog ; transport vers les partenaires : protocols.echange-blocs
-      (renvoi « SPEC_GAPS » remplacé le 2026-12-16).
       Orchestration par l'exécutable du Nœud livrée le 2026-11-20
       (dispersal_engine.rs : assemblage, placement XOR, arbre d'index,
       publication DHT, republication, purge) ; reconstruction complète depuis

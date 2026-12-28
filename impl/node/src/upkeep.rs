@@ -314,6 +314,7 @@ async fn replace_with(
                 at: now,
                 hash: slot.1.clone(),
                 partner: slot.2.clone(),
+                held: true,
             });
             *slot = (*i, hx(h), hx(p));
         } else {

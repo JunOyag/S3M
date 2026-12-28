@@ -23,7 +23,6 @@ pub mod daemon;
 pub mod dht_directory;
 pub mod dispersal_db;
 pub mod dispersal_engine;
-pub mod dispersion;
 pub mod emergency;
 pub mod exchange;
 pub mod geo;

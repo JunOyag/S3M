@@ -11,7 +11,8 @@ Liste tenue à jour à chaque arbitrage ; le détail est dans l'entrée citée.
 
 Arbitrés le 2026-12-16, travail à faire (tâches de code distinctes) :
 **Modules testés mais jamais appelés par les binaires** (à implémenter et
-tester ; fait le 2026-12-28 pour `securite.incidents-compromissions`) ; **`network.reseaux` — Protocoles libp2p standard sur QUIC** (règle
+tester ; fait le 2026-12-28 pour `securite.incidents-compromissions` et
+`protocols.dispersion-transactionnelle`) ; **`network.reseaux` — Protocoles libp2p standard sur QUIC** (règle
 actuelle gardée, test à écrire).
 
 Arbitré et fait le 2026-12-22 : **`protocols.echange-blocs` — Purge des
@@ -1538,3 +1539,24 @@ anciennes clés gardées sans fin.
 **Résolution** (cadrage validé par l'utilisateur) : masqué partout, recréé tant
 qu'il sert, compté dans « Mon compte », supprimé seul ensuite.
 `docs/05-securite/incidents-compromissions.md#trousseau`.
+
+## protocols.dispersion-transactionnelle — Ancienne version purgée avant la publication de la nouvelle
+
+**Constat** (2026-12-28, en écrivant les essais du moteur réel) : le délai de
+grâce d'un stripe remplacé (stripe partiel recréé, fragment déplacé par la
+réparation) partait de son remplacement et non de la publication. Si celle-ci
+échouait plus d'une heure, les fragments désignés par le catalogue encore
+publié étaient effacés ; ce catalogue n'était en outre plus republié. La page
+citait aussi `node.MutationLog` comme journal de la dispersion, ce qui n'a
+jamais été le cas.
+
+**Question** : de quand part le délai de grâce ?
+
+**Impact si non résolu** : blocs irrécupérables si le Nœud est perdu pendant
+une panne de publication.
+
+**Résolution** (orchestrateur, 2026-12-28) : de la publication, conformément à
+l'étape 4 ; l'ancien catalogue reste publié d'ici là.
+`docs/04-protocols/dispersion-transactionnelle.md`, étapes 4 et 5. Le module
+`impl/node/src/dispersion.rs`, jamais appelé, est retiré : ses essais sont
+remplacés par `dispersal_order::*`, sur le moteur du Nœud.
