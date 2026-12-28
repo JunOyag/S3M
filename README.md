@@ -1,4 +1,8 @@
-# S3M — votre stockage, en essaim
+# S3M — votre stockage en essaim, déjà prêt pour l'ère quantique
+
+> **Volé aujourd'hui, déchiffré demain ? S3M prend les devants.** Son chiffrement hybride associe la
+> cryptographie éprouvée (X25519, Ed25519) à ses successeurs post-quantiques (ML-KEM-768, ML-DSA-65) :
+> il faut casser **les deux** pour en venir à bout.
 
 S3M est un stockage de fichiers décentralisé, pour ceux qui font déjà tourner un NAS, un VPS ou un
 Raspberry Pi. Vos fichiers sont chiffrés sur votre poste (le **Connecteur**), gardés en entier par une
@@ -9,6 +13,9 @@ machine de votre choix (le **Nœud**), puis dispersés chez des Nœuds partenair
 
 ## Idées directrices
 
+- **Post-quantique hybride** : la clé partagée avec votre Nœud et les signatures combinent chacune un
+  algorithme classique et un post-quantique. Ce n'est pas une option : c'est le
+  [seul mode accepté](docs/08-agilite-crypto/tag-hybride.md).
 - **Zero-knowledge** : ni votre Nœud ni ses partenaires ne peuvent lire vos fichiers. Les clés viennent
   d'une phrase de 24 mots que vous seul détenez.
 - **Souveraineté** : pas de compte ni d'hébergeur imposé. Vous pouvez changer de Nœud en gardant votre
@@ -24,6 +31,9 @@ machine de votre choix (le **Nœud**), puis dispersés chez des Nœuds partenair
 - **Aucune récupération** si vous perdez la phrase et tous vos appareils.
 - **Métadonnées visibles** : votre Nœud voit volumes, horaires et adresse IP ; l'adresse des Nœuds est
   publique. Un poste infecté voit tout ce que vous ouvrez.
+- **Post-quantique, pas encore partout** : le transport (Noise, QUIC) et les invitations de partage
+  restent classiques. Vos fichiers sont chiffrés avant l'envoi, mais un dossier **partagé** n'est pas
+  mieux protégé que son invitation ([détail](docs/08-agilite-crypto/k-attach-kem.md#limites)).
 - **C'est vous l'administrateur** : NAT, disques, alertes, mises à jour.
 - **Pas d'API compatible S3**. Le lecteur existe sous Windows et Linux, le dossier synchronisé sous
   Windows seulement ; ailleurs, l'accès se fait par la page web locale.
@@ -41,8 +51,6 @@ Le détail est dans [Threat model et limites](docs/PRESENTATION.md#annexe-f).
 
 Les tableaux de bord sont servis sous `http://localhost:<port>` et non plus `http://127.0.0.1:<port>` :
 rouvrez-les une fois depuis S3m ou l'URL de la console, puis refaites vos favoris.
-
-Reste à développer : la cryptographie post-quantique, spécifiée mais optionnelle.
 
 ## Par où commencer
 
