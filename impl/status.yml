@@ -239,16 +239,13 @@ entries:
       - recovery::restore_state_freezes_until_the_snapshot_is_handled
       - files_missing::a_root_unknown_to_the_node_is_not_committed
     notes: >-
-      Resynchronisation du 2026-12-16 : restore.rs n'est appelé par aucun binaire ; s3m-node restaure par recovery.rs (snapshot_engine.rs), couvert par recovery::* et, en bout en bout automatisé, par PER-01 et PER-02 (campagne du 2026-12-09, avec correctifs-proposes.patch). Tests restore::* et incidents::* retirés de la liste (SPEC_GAPS « Modules testés mais jamais appelés par les binaires »).
-      node : impl/node/src/restore.rs, depuis la seule seed Node : pointeur de
-      snapshot de l'entrée Node déchiffré sous K_node_self, K_attach et clé
-      DHT du DispersalManifest de chaque Utilisateur rattaché, reconstruction
-      depuis la parité (migration::rebuild_stripe). connector (étapes 5-6) :
+      Révision du 2026-12-28 : restore.rs, jamais appelé par un binaire, retiré ; s3m-node restaure par recovery.rs (snapshot_engine.rs), couvert par recovery::*, snapshot::* et, de bout en bout, PER-01 et PER-02.
+      node : impl/node/src/recovery.rs, depuis la seule seed Node : pointeur
+      de snapshot, Utilisateurs, partenaires et liste noire, puis copie locale
+      reconstruite depuis la parité. connector (étapes 5-6) :
       network.bootstrap (fs_root_hash via K_self depuis la seed) et
       crypto.master-key-chain (clés historiques). La restauration physique des
-      conteneurs est couverte par protocols.stockage-physique ; la
-      récupération réseau des fragments du snapshot dépend du protocole
-      d'échange (SPEC_GAPS).
+      conteneurs est couverte par protocols.stockage-physique.
       Publication par les exécutables (preuve VDF native Windows) livrée le
       2026-11-20 ; essai réel : nouvel appareil restauré depuis la seule phrase.
       Snapshot du NodeManifest dispersé et publié, restauration automatique

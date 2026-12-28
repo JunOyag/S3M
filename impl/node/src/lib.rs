@@ -37,7 +37,6 @@ pub mod pos;
 pub mod publish;
 pub mod quota_sync;
 pub mod recovery;
-pub mod restore;
 pub mod root_log;
 pub mod space_guard;
 pub mod salt_rotation;

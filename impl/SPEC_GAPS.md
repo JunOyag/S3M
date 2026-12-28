@@ -10,11 +10,11 @@ improvisation silencieuse.
 Liste tenue à jour à chaque arbitrage ; le détail est dans l'entrée citée.
 
 Arbitrés le 2026-12-16, travail à faire (tâches de code distinctes) :
-**Modules testés mais jamais appelés par les binaires** (à implémenter et
-tester ; fait le 2026-12-28 pour `securite.incidents-compromissions`,
-`protocols.dispersion-transactionnelle` et
-`securite.integrite-autoreparation`) ; **`network.reseaux` — Protocoles libp2p standard sur QUIC** (règle
+**`network.reseaux` — Protocoles libp2p standard sur QUIC** (règle
 actuelle gardée, test à écrire).
+
+Arbitré le 2026-12-16 et fait le 2026-12-28 : **Modules testés mais jamais
+appelés par les binaires** (cinq modules, quatre ids).
 
 Arbitré et fait le 2026-12-22 : **`protocols.echange-blocs` — Purge des
 partenaires silencieux jamais atteinte si le Nœud redémarre chaque jour** ;
@@ -1199,7 +1199,13 @@ pointeur de migration signé), une tâche de code par id. Statuts inchangés
 `connector/src/incidents.rs`, doublon de `daemon::rotate_identity`, est
 supprimé. La page demandait encore « index suivant si seule une clé dérivée a
 fuité », contre `#rotation-user` : une nouvelle phrase est toujours créée, ce
-qui couvre les deux cas. Restent les trois autres ids.
+qui couvre les deux cas. Le même jour,
+pour `protocols.dispersion-transactionnelle` (invariants vérifiés sur
+`dispersal_engine.rs`), `securite.integrite-autoreparation` (réparation
+effective, `connector/src/repairs.rs`) et `deploiement.disaster-recovery`
+(`restore.rs` doublait `recovery.rs`, qui restaure un Nœud depuis sa seule
+seed, `recovery::*`). `dispersion.rs`, `self_repair.rs` et `restore.rs` sont
+supprimés.
 
 ## Banc de bout en bout — Campagne du 2026-12-09 verte avec des correctifs non intégrés
 
