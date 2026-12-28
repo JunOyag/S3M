@@ -274,9 +274,7 @@ pub fn node_recovery_pub(mnemonic: &str, index: u32) -> Result<[u8; 32], DaemonE
     let seed = mnemonic_to_seed(&words, "").map_err(|e| DaemonError::Config(e.to_string()))?;
     let k = derive_identity_seed(&seed, IdentityRole::NodeRecovery, index)
         .map_err(|e| DaemonError::Config(e.to_string()))?;
-    Ok(ed25519_dalek::SigningKey::from_bytes(&k)
-        .verifying_key()
-        .to_bytes())
+    Ok(s3m_protocol::dht::signer_id(&k))
 }
 
 /// Adresse TCP directe publiée (`network.traversee-nat#annonce`) :
@@ -436,6 +434,9 @@ pub struct SavedPartner {
     /// Début de la dernière maintenance qu'il a déclarée.
     #[serde(default)]
     pub maint_since: u64,
+    /// Clé de signature hybride retenue (hex) ; vide : aucune encore.
+    #[serde(default)]
+    pub signer: String,
 }
 
 /// État du service hors blocs (les blocs sont dans le stockage physique).
@@ -567,6 +568,7 @@ impl SavedState {
                 failures: p.failures,
                 suspended_until: p.suspended_until,
                 maint_since: p.maint_since,
+                signer: if p.signer == [0; 32] { String::new() } else { hx(&p.signer) },
             })
             .collect();
         partners.sort_by(|a, b| a.node_id.cmp(&b.node_id));
@@ -709,6 +711,7 @@ impl SavedState {
                     negotiated_at: 0,
                     maint_since: p.maint_since,
                     maint_last: p.maint_since,
+                    signer: if p.signer.is_empty() { [0; 32] } else { unhex32(&p.signer)? },
                 },
             );
         }
@@ -4729,10 +4732,10 @@ pub async fn start_with(
     // Entrée DHT Node : preuve VDF (une fois), publication, republication.
     {
         let (sh, dht, clock) = (shared.clone(), fabric.dht.clone(), clock.clone());
-        let pub_node = shared.service.lock().unwrap().node_id();
+        let pub_node = sh.service.lock().unwrap().node_id();
         tokio::spawn(schedule::scope(shared.schedule.clone(), async move {
             let cache = sh.config.data_dir.join("vdf_proof.bin");
-            let proof = match ensure_node_proof(&cache, &pub_node).await {
+            let proof = match ensure_node_proof(&cache, &sh.priv_node).await {
                 Ok(p) => p,
                 Err(e) => {
                     sh.node_entry.lock().unwrap().proof_error = Some(e);

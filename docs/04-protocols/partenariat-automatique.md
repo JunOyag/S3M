@@ -104,7 +104,7 @@ Le Connecteur d'un Utilisateur non rattaché envoie `Attach` à son Nœud :
 - identifiant `UserCredential` calculé avec le `K_attach` du sel proposé
   ([`crypto.k-attach`](../03-crypto/k-attach.md)) — preuve de possession
   de `priv_user`, sans nouvelle clé ;
-- preuve VDF de `0x00 ‖ sig_pub_user` et signature de `sig_priv_user` sur
+- preuve VDF de `0x02 ‖ sig_pub_user` et signature de `sig_priv_user` sur
   `L("s3m/sig/attach/v1") ‖ pub_user ‖ node_id`. Une identité VDF
   ne sert qu'à un seul rattachement automatique (anti-Sybil).
 

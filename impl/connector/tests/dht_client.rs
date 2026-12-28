@@ -21,9 +21,7 @@ fn vdf(accept: bool) -> Vdf {
 }
 
 fn pub_of(seed: &[u8; 32]) -> [u8; 32] {
-    ed25519_dalek::SigningKey::from_bytes(seed)
-        .verifying_key()
-        .to_bytes()
+    s3m_protocol::dht::signer_id(seed)
 }
 
 fn dispersal_envelope(seed: &[u8; 32]) -> Vec<u8> {
@@ -53,7 +51,7 @@ fn user_envelope(seed: &[u8; 32]) -> Vec<u8> {
     let pk = pub_of(seed);
     let mut fbb = FlatBufferBuilder::new();
     let key = fbb.create_vector(&pk);
-    let mut id = vec![0u8];
+    let mut id = vec![2u8];
     id.extend_from_slice(&pk);
     let identity = fbb.create_vector(&id);
     let y = fbb.create_vector(&[1u8; 100]);
@@ -207,7 +205,9 @@ async fn known_peers_reach_the_directory_when_the_bootstrap_node_is_down() {
 async fn a_newer_entry_from_another_device_is_seen_by_the_first_publisher() {
     let (_a, _b, addr) = nodes().await;
     let seed = [9u8; 32];
-    let entry = |n| dispersal_at(&seed, NOW - 10 + n);
+    // Signature ML-DSA avec aléa : chaque entrée est signée une seule fois.
+    let signed = [1, 2, 3].map(|n| dispersal_at(&seed, NOW - 10 + n));
+    let entry = |n: usize| signed[n - 1].clone();
     let key = [0x5A; 32];
     let first = client(addr.clone(), true).await;
     let second = client(addr, true).await;

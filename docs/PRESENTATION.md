@@ -1345,7 +1345,8 @@ Le reste attend sur votre Nœud, sans copie distante. **Ne supprimez pas vos anc
 | État local | SQLite en mode WAL |
 | Stockage | Conteneurs de 4 Gio, blocs de 64 Kio |
 | Anti-Sybil | VDF de Wesolowski |
-| Identité | Phrase BIP-39 de 24 mots, signatures Ed25519 |
+| Identité | Phrase BIP-39 de 24 mots, signatures hybrides Ed25519 et ML-DSA-65 |
+| Clé partagée avec le Nœud | Hybride X25519 et ML-KEM-768 |
 
 L'en-tête versionné permet de changer d'algorithme sans rendre illisibles les anciens blocs. Pour aller plus loin : la [spécification](index.md).
 
@@ -1378,7 +1379,7 @@ Règles détaillées : [configuration](07-deploiement/configuration-noeud.md), [
 
 ### G.1 Encore à venir
 
-La cryptographie **post-quantique** est spécifiée, pas développée. Le format des blocs porte déjà un numéro de version pour l'accueillir.
+Le chiffrement de **transport** (Noise, QUIC), les invitations de partage et l'enveloppe de rotation passeront au post-quantique quand `libp2p` le permettra. Les clés partagées avec le Nœud et les signatures y sont déjà.
 
 ---
 

@@ -37,16 +37,19 @@ nouvelle version de la spécification.
 L'« identité » hachée par la VDF est la séquence d'octets :
 
 ```
-identité = key_algorithm (1 octet) ‖ clé publique brute
+identité = key_algorithm (1 octet) ‖ identifiant de clé (32 octets)
 ```
 
-- Pour l'algorithme 0 (Ed25519), c'est `0x00 ‖ pub_key`, soit **33 octets**.
-  Le tag fait partie de l'identité : deux tags différents sur la même clé
-  donnent deux discriminants, donc deux preuves sans rapport.
-- **Seul le tag 0 est accepté en V3.** Les tags 1 (ML-DSA/ML-KEM) et 2
-  (hybride) sont reconnus et rejetés par une erreur dédiée « algorithme non
-  supporté », distincte de « preuve invalide » ; tout autre tag (ex. 255)
-  est rejeté. Voir [`agilite.tag-hybride`](../08-agilite-crypto/tag-hybride.md).
+- L'identifiant est celui de la clé de signature hybride
+  ([`agilite.signature-mldsa`](../08-agilite-crypto/signature-mldsa.md#identifiant)) :
+  l'identité marquée est `0x02 ‖ id`, soit **33 octets**. Le tag en fait
+  partie : deux tags différents sur le même identifiant donnent deux
+  discriminants, donc deux preuves sans rapport.
+- **Seul le tag 2 (hybride) est accepté.** Les tags 0 (Ed25519 / X25519) et 1
+  (ML-DSA / ML-KEM) sont reconnus et rejetés par une erreur dédiée
+  « algorithme non supporté », distincte de « preuve invalide » ; tout autre
+  tag (ex. 255) est rejeté. Voir
+  [`agilite.tag-hybride`](../08-agilite-crypto/tag-hybride.md).
 - Le même tag est porté par l'enveloppe DHT qui transporte la preuve
   ([`network.dht-directory`](dht-directory.md)) : un tag différent entre
   l'identité et l'enveloppe est rejeté comme incohérent.
@@ -54,8 +57,8 @@ identité = key_algorithm (1 octet) ‖ clé publique brute
 
 | Entrée DHT | Identité prouvée |
 |---|---|
-| Node | `0x00 ‖ pub_node` |
-| User | `0x00 ‖ sig_pub_user` — `pub_user` n'est jamais publiée ; la preuve porte donc sur la clé de signature dérivée, qui est aussi la clé de vérification de l'entrée (arbitrage du 2026-11-19, point ❓2 de la V3) |
+| Node | `0x02 ‖ id` de la clé hybride tirée de `priv_node`, jointe à la signature de l'entrée |
+| User | `0x02 ‖ sig_pub_user` — `pub_user` n'est jamais publiée ; la preuve porte donc sur la clé de signature dérivée, qui est aussi la clé de vérification de l'entrée (arbitrage du 2026-11-19, point ❓2 de la V3) |
 
 ## Setup — un discriminant `Δ` par identité
 
@@ -71,7 +74,7 @@ vérifiable et non malléable — **pas de cérémonie de confiance requise**.
 La dérivation, identique pour le prouveur et le vérificateur :
 
 1. `challenge = SHA-256(identité)`, où `identité` est l'**identité
-   marquée** `key_algorithm ‖ clé publique brute` (voir
+   marquée** `key_algorithm ‖ identifiant de clé` (voir
    [Identité marquée](#identite-marquee)).
 2. `p = HashPrime(challenge, 1024)` : on parcourt la chaîne de hashes
    SHA-256 du seed `challenge` incrémenté, et `p` est le **premier candidat

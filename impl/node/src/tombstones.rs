@@ -4,7 +4,7 @@
 //! - Le Nœud qui supprime ses blocs de parité chez un partenaire lui envoie
 //!   un **avis signé** (preuve d'identité + timestamp) — suppression
 //!   légitime, notifiée, pas une sanction.
-//! - Signature Ed25519 sur `L("s3m/sig/tombstone/v1") ‖ u64be(ts) ‖
+//! - Signature hybride sur `L("s3m/sig/tombstone/v1") ‖ u64be(ts) ‖
 //!   hash₁ ‖ … ‖ hashₙ` (même séparation de contexte que les entrées DHT).
 //! - Anti-rejeu : le timestamp d'un avis doit être strictement supérieur à
 //!   celui du dernier avis appliqué pour ce partenaire.
@@ -13,7 +13,9 @@
 //!   effectivement libérés ; côté disque, le slot est libéré
 //!   (`PhysicalStore::remove_block`).
 
-use s3m_protocol::dht::{sign, verify_signature, DhtError};
+use s3m_protocol::dht::{sign, verify_identity, DhtError};
+
+use crate::exchange::PartnerState;
 
 /// Libellé de signature des avis de suppression.
 pub const SIG_LABEL_TOMBSTONE: &str = "s3m/sig/tombstone/v1";
@@ -23,7 +25,7 @@ pub const SIG_LABEL_TOMBSTONE: &str = "s3m/sig/tombstone/v1";
 pub struct TombstoneNotice {
     pub timestamp: u64,
     pub block_hashes: Vec<[u8; 32]>,
-    pub signature: [u8; 64],
+    pub signature: Vec<u8>,
 }
 
 fn signed_payload(timestamp: u64, hashes: &[[u8; 32]]) -> Vec<u8> {
@@ -49,9 +51,10 @@ impl TombstoneNotice {
         }
     }
 
-    /// Vérifie la preuve d'identité de l'émetteur (`pub_node`).
-    pub fn verify(&self, sender_pub_node: &[u8; 32]) -> Result<(), DhtError> {
-        verify_signature(
+    /// Vérifie la preuve d'identité de l'émetteur (`pub_node`) ; rend sa clé
+    /// de signature hybride.
+    pub fn verify(&self, sender_pub_node: &[u8; 32]) -> Result<[u8; 32], DhtError> {
+        verify_identity(
             sender_pub_node,
             SIG_LABEL_TOMBSTONE,
             &signed_payload(self.timestamp, &self.block_hashes),
@@ -84,12 +87,15 @@ pub enum TombstoneError {
 /// héberge effectivement pour lui (`remove` rend vrai si le bloc existait)
 /// et décrémente `hosted_by_partner` d'autant. Rend le nombre libéré.
 pub fn apply_received(
-    ledger: &mut PartnerLedger,
+    partner: &mut PartnerState,
     sender_pub_node: &[u8; 32],
     notice: &TombstoneNotice,
     remove: &mut dyn FnMut(&[u8; 32]) -> bool,
 ) -> Result<u64, TombstoneError> {
-    notice.verify(sender_pub_node)?;
+    if !partner.recognizes(&notice.verify(sender_pub_node)?) {
+        return Err(DhtError::BadSignature.into());
+    }
+    let ledger = &mut partner.ledger;
     if notice.timestamp <= ledger.last_tombstone_at {
         return Err(TombstoneError::Replay);
     }

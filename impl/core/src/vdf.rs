@@ -67,23 +67,23 @@ pub struct VdfProof {
     pub pi: Vec<u8>,
 }
 
-/// Tag `key_algorithm` d'Ed25519 / X25519 — seul accepté en V3.
-pub const KEY_ALGORITHM_ED25519: u8 = 0;
-/// Taille d'une identité marquée Ed25519 : 1 o de tag + 32 o de clé.
+pub use crate::hybrid::KEY_ALGORITHM_HYBRID;
+/// Taille d'une identité marquée : 1 o de tag + 32 o d'identifiant de clé.
 pub const TAGGED_IDENTITY_LEN: usize = 33;
 
-/// Contrôle du tag `key_algorithm` (page § « Identité marquée ») : 0 accepté ;
-/// 1 (ML-DSA/ML-KEM) et 2 (hybride) reconnus mais non supportés ; tout autre
-/// tag inconnu.
+/// Contrôle du tag `key_algorithm` (page § « Identité marquée ») : 2
+/// (hybride) accepté ; 0 (classique seul) et 1 (post-quantique seul) reconnus
+/// mais non supportés ; tout autre tag inconnu.
 pub fn check_key_algorithm(key_algorithm: u8) -> Result<(), CoreError> {
     match key_algorithm {
-        KEY_ALGORITHM_ED25519 => Ok(()),
-        1 | 2 => Err(CoreError::UnsupportedKeyAlgorithm { tag: key_algorithm }),
+        KEY_ALGORITHM_HYBRID => Ok(()),
+        0 | 1 => Err(CoreError::UnsupportedKeyAlgorithm { tag: key_algorithm }),
         _ => Err(CoreError::UnknownKeyAlgorithm { tag: key_algorithm }),
     }
 }
 
-/// Construit l'identité marquée `key_algorithm ‖ clé publique brute`.
+/// Construit l'identité marquée `key_algorithm ‖ identifiant de clé`
+/// (`agilite.signature-mldsa#identifiant`).
 pub fn tagged_identity(
     key_algorithm: u8,
     public_key: &[u8; 32],

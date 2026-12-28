@@ -26,10 +26,11 @@ fn only_the_device_opens_its_envelope() {
     let e = sealed_by(&OLD);
     assert!(e.well_formed());
     let user = |_: &[u8; 32]| Some(NEW_USER);
-    assert!(open(&DEVICE, PEER, &pk(&OLD), &e, user).unwrap() == id());
-    assert!(open(&[9; 32], PEER, &pk(&OLD), &e, user).is_err(), "autre appareil");
-    assert!(open(&DEVICE, b"autre", &pk(&OLD), &e, user).is_err(), "autre PeerId");
-    assert!(open(&DEVICE, PEER, &pk(&OLD), &e, |_| Some([0; 32])).is_err(), "autre identité que celle signée");
+    assert!(open(&DEVICE, PEER, &pk(&OLD), &s3m_protocol::dht::signer_id(&OLD), &e, user).unwrap() == id());
+    assert!(open(&DEVICE, PEER, &pk(&OLD), &[0; 32], &e, user).is_err(), "autre clé hybride");
+    assert!(open(&[9; 32], PEER, &pk(&OLD), &s3m_protocol::dht::signer_id(&OLD), &e, user).is_err(), "autre appareil");
+    assert!(open(&DEVICE, b"autre", &pk(&OLD), &s3m_protocol::dht::signer_id(&OLD), &e, user).is_err(), "autre PeerId");
+    assert!(open(&DEVICE, PEER, &pk(&OLD), &s3m_protocol::dht::signer_id(&OLD), &e, |_| Some([0; 32])).is_err(), "autre identité que celle signée");
 }
 
 /// Un Nœud connaît la clé publique de l'appareil et l'ancien identifiant :
@@ -47,6 +48,6 @@ fn an_envelope_forged_by_the_node_is_refused() {
         ciphertext: seal_rotation(&pk(&DEVICE), PEER, &pk(&OLD), &[7; 32], &[8; 12], &content).unwrap(),
     };
     assert!(forged.well_formed());
-    assert!(open(&DEVICE, PEER, &pk(&OLD), &forged, user).is_err());
-    assert!(open(&DEVICE, PEER, &pk(&OLD), &sealed_by(&node), user).is_err());
+    assert!(open(&DEVICE, PEER, &pk(&OLD), &s3m_protocol::dht::signer_id(&OLD), &forged, user).is_err());
+    assert!(open(&DEVICE, PEER, &pk(&OLD), &s3m_protocol::dht::signer_id(&OLD), &sealed_by(&node), user).is_err());
 }

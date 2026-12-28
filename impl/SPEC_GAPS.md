@@ -82,7 +82,13 @@ n'apporterait rien contre qui casse Ed25519.
    (`protocols.partenariat-automatique#manuel`).
 6. Invitations de partage, enveloppes de rotation et transport `libp2p` restent
    en X25519 (`agilite.k-attach-kem#limites`).
-7. Ordre : briques du noyau, puis `K_attach`, puis signatures. Une page de
+7. `node_id` et `user_id` restent la clé Ed25519, car `libp2p` n'authentifie
+   que celle-ci (`PeerId`). La clé hybride d'une identité est jointe à ses
+   signatures et **retenue au premier contact**. Une empreinte à la place de
+   `node_id` aurait levé la limite du premier contact, mais demandé partout
+   une correspondance `PeerId` ↔ identifiant, pour un transport qui reste
+   classique (`agilite.signature-mldsa#identites`).
+8. Ordre : briques du noyau, puis `K_attach`, puis signatures. Une page de
    spec passe au tag 2 avec l'étape qui la met en service.
 
 ## Phases 3 à 5 — Protocole d'échange de blocs non spécifié

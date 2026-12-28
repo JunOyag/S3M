@@ -7,7 +7,7 @@ mod attach;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
-use s3m_core::keys::{derive_sig_priv_user, derive_sig_pub_user};
+use s3m_core::keys::derive_sig_priv_user;
 use s3m_core::vdf::VdfProof;
 use s3m_node::dht_directory::{DhtConfig, DhtNode};
 use s3m_node::dispersal_engine::DispersalState;
@@ -179,7 +179,7 @@ fn attach_req(user: &[u8; 32], salt: [u8; 16], sig_seed: Option<[u8; 32]>) -> Re
     let pub_user = pk(user);
     let k = attach::k_attach(user, &B, &salt);
     let sig_priv = sig_seed.unwrap_or_else(|| derive_sig_priv_user(user, &pub_user).unwrap());
-    let sig_pub = derive_sig_pub_user(&sig_priv);
+    let sig_pub = s3m_protocol::dht::signer_id(&sig_priv);
     Request {
         credential: Some(Credential::User {
             user_id: pub_user.to_vec(),
@@ -234,10 +234,10 @@ fn the_node_serves_its_signed_kem_key_to_anyone() {
         panic!()
     };
     assert_eq!(keys, s3m_core::hybrid::node_kem_public(&B).unwrap());
-    assert!(verify_node_keys(&pk(&B), &keys, &signature));
-    assert!(!verify_node_keys(&pk(&USER), &keys, &signature), "autre Nœud");
+    assert_eq!(verify_node_keys(&pk(&B), &keys, &signature), Some([&keys[..], &s3m_protocol::dht::signer_id(&B)].concat()));
+    assert!(verify_node_keys(&pk(&USER), &keys, &signature).is_none(), "autre Nœud");
     keys[0] ^= 1;
-    assert!(!verify_node_keys(&pk(&B), &keys, &signature), "clé remplacée");
+    assert!(verify_node_keys(&pk(&B), &keys, &signature).is_none(), "clé remplacée");
 }
 
 #[test]

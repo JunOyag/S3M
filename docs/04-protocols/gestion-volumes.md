@@ -32,7 +32,7 @@ quitte jamais le Nœud, le schéma n'en a pas besoin.
 ## Marqueur de volume {: #marqueur }
 
 À la racine de chaque volume, `s3m-volume.json` :
-`{node_id, volume_id, signature}`, la signature Ed25519 par `priv_node` portant
+`{node_id, volume_id, signature}`, la signature hybride par `priv_node` portant
 sur `L("s3m/sig/volume-marker/v1") ‖ node_id ‖ u32(volume_id)`. À l'ajout
 d'un chemin :
 

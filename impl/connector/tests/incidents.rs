@@ -25,7 +25,7 @@ fn node_rotation_publishes_a_pointer_signed_by_the_old_recovery_key() {
     let (old_id, new_id, old_rec) = (
         pubk(&old.node_seed),
         pubk(&new.node_seed),
-        pubk(&old.recovery_seed),
+        s3m_protocol::dht::signer_id(&old.recovery_seed),
     );
     let bytes = sign_migration_pointer(&old.recovery_seed, &old_id, &new_id, 1, 100);
     let smp = flatbuffers::root::<SignedMigrationPointer>(&bytes).unwrap();

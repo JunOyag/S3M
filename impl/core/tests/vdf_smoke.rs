@@ -47,10 +47,10 @@ const PUB_KEY_A: [u8; TAGGED_IDENTITY_LEN] = tagged(0xA1);
 /// Identité de test B, distincte de A.
 const PUB_KEY_B: [u8; TAGGED_IDENTITY_LEN] = tagged(0xB2);
 
-/// Identité marquée Ed25519 (tag 0) d'une clé de test constante.
+/// Identité marquée hybride (tag 2) d'une clé de test constante.
 const fn tagged(byte: u8) -> [u8; TAGGED_IDENTITY_LEN] {
     let mut id = [byte; TAGGED_IDENTITY_LEN];
-    id[0] = 0;
+    id[0] = 2;
     id
 }
 
@@ -261,19 +261,19 @@ fn t_zero_is_rejected_before_any_ffi_call() {
 
     assert!(start.elapsed() < VERIFY_BOUND);
 }
-/// Spec V3 — l'identité est `key_algorithm ‖ clé` (33 o pour le tag 0).
+/// Spec V3 — l'identité est `key_algorithm ‖ clé` (33 o pour le tag 2).
 #[test]
 fn tagged_identity_is_one_algorithm_octet_followed_by_the_raw_key() {
-    let id = tagged_identity(0, &[0x5A; 32]).expect("tag 0");
-    assert_eq!(id[0], 0);
+    let id = tagged_identity(2, &[0x5A; 32]).expect("tag 2");
+    assert_eq!(id[0], 2);
     assert_eq!(&id[1..], &[0x5A; 32]);
 }
 
-/// Spec V3 — tags 1 et 2 reconnus mais non supportés, tag 255 inconnu :
+/// Spec V3 — tags 0 et 1 reconnus mais non supportés, tag 255 inconnu :
 /// erreurs distinctes, avant tout appel FFI (vérifiable sans `chiavdf`).
 #[test]
 fn unsupported_and_unknown_key_algorithms_are_rejected_with_dedicated_errors() {
-    for tag in [1u8, 2] {
+    for tag in [0u8, 1] {
         assert!(matches!(
             tagged_identity(tag, &[0; 32]),
             Err(CoreError::UnsupportedKeyAlgorithm { tag: t }) if t == tag

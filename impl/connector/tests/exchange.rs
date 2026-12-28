@@ -305,7 +305,8 @@ async fn the_node_kem_key_is_checked_kept_and_reread_while_the_node_is_off() {
     s.put_block(vec![1; 10]).await.unwrap();
     let k = attach::k_attach(&USER, &NODE, &SALT);
     assert_eq!(s.k_attach().unwrap(), k);
-    assert_eq!(s.node_keys().unwrap(), s3m_core::hybrid::node_kem_public(&NODE).unwrap());
+    let (kem, signer) = (s3m_core::hybrid::node_kem_public(&NODE).unwrap(), s3m_protocol::dht::signer_id(&NODE));
+    assert_eq!(s.node_keys().unwrap(), [&kem[..], &signer[..]].concat());
     drop(node);
     assert_eq!(open(&pk(&NODE)).k_attach().unwrap(), k);
     // Copie abîmée : ignorée, donc redemandée.

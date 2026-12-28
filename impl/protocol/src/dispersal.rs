@@ -7,7 +7,6 @@
 //! `DispersalRootPointer`, leur codage, l'entrée DHT DispersalManifest et
 //! les règles de placement (distance XOR, `stripe_id`).
 
-use ed25519_dalek::SigningKey;
 use flatbuffers::{FlatBufferBuilder, WIPOffset};
 use s3m_core::k_attach::derive_sig_priv_dispersal;
 use s3m_core::symmetric_suite::hash_sha256;
@@ -352,7 +351,7 @@ pub fn dispersal_entry_envelope(
     pointer: &RootPointer,
 ) -> Result<Vec<u8>, CatalogError> {
     let sig_priv = derive_sig_priv_dispersal(k_attach)?;
-    let sig_pub = SigningKey::from_bytes(&sig_priv).verifying_key().to_bytes();
+    let sig_pub = crate::dht::signer_id(&sig_priv);
     let blob = seal_blob(
         k_attach,
         EntryKind::Dispersal.blob_aad_label(),

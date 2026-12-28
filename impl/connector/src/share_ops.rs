@@ -254,7 +254,7 @@ async fn verify_sender(sh: &Shared, r: &ReceivedShare, id: &[u8; 32], p: &ShareP
     let id32 = |s: &str| <[u8; 32]>::try_from(hex::decode(s).ok()?).ok();
     let grant = r.pointer.as_ref().and_then(|c| Some((hex::decode(&c.grant).ok()?, hex::decode(&c.grant_signature).ok()?)));
     // Partage reçu avant cette règle : retenus d'après son autorisation.
-    let cached = || grant.as_ref().and_then(|(g, s)| s3m_protocol::share::verify_grant(g, s).ok()).map(|g| (g.owner_user_id, g.node_id));
+    let cached = || grant.as_ref().and_then(|(g, s)| s3m_protocol::share::verify_grant(g, s).ok()).map(|(g, _)| (g.owner_user_id, g.node_id));
     let mut known = id32(&r.owner).zip(id32(&r.node)).or_else(cached);
     let mut addrs = r.pointer.as_ref().map(|c| c.node_addrs.clone()).unwrap_or_default();
     for _ in 0..MAX_MOVES {
@@ -277,7 +277,7 @@ async fn verify_sender(sh: &Shared, r: &ReceivedShare, id: &[u8; 32], p: &ShareP
             }
             break;
         }
-        let n = s3m_protocol::migration::open_notice(&notice.ok_or(UNCONFIRMED)?, &owner).map_err(|_| SUSPECT)?;
+        let n = s3m_protocol::migration::open_notice(&notice.ok_or(UNCONFIRMED)?, &owner, None).map_err(|_| SUSPECT)?;
         if n.old_node_id != node {
             return Err(SUSPECT);
         }
@@ -326,7 +326,7 @@ fn received_owner(p: &CachedPointer) -> Option<String> {
     let s = hex::decode(&p.grant_signature).ok()?;
     s3m_protocol::share::verify_grant(&g, &s)
         .ok()
-        .map(|g| hex::encode(g.owner_user_id))
+        .map(|(g, _)| hex::encode(g.owner_user_id))
 }
 
 /// Boutons d'un partage reçu : expéditeur à ajouter aux contacts, retrait.
@@ -361,7 +361,7 @@ fn received_expiry(p: &CachedPointer) -> Option<u64> {
     let s = hex::decode(&p.grant_signature).ok()?;
     s3m_protocol::share::verify_grant(&g, &s)
         .ok()
-        .map(|g| g.expires_at)
+        .map(|(g, _)| g.expires_at)
 }
 
 /// Durée d'expiration saisie (jours, 0 : aucune).

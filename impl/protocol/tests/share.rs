@@ -25,7 +25,7 @@ fn grant_is_signed_by_its_owner() {
         expires_at: 0,
     };
     let (bytes, sig) = sign_grant(&OWNER, &g);
-    assert_eq!(verify_grant(&bytes, &sig).unwrap(), g);
+    assert_eq!(verify_grant(&bytes, &sig).unwrap(), (g.clone(), s3m_protocol::dht::signer_id(&OWNER)));
     let (_, other) = sign_grant(&BOB, &g);
     assert!(verify_grant(&bytes, &other).is_err(), "signée par un autre");
 }

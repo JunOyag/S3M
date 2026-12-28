@@ -6,11 +6,12 @@
 //!
 //! ```text
 //! K_attach = KDF(X25519(…) ‖ secret_ML-KEM, "attach-hybrid", salt,
-//!                pub_node_kem, kem_ciphertext)
+//!                pub_node_kem, kem_ciphertext, signer)
 //! ```
 //!
 //! Le Connecteur part du `salt` (16 o) et de la clé ML-KEM du Nœud ; le Nœud,
-//! de l'**attachement** reçu : `salt ‖ kem_ciphertext`.
+//! de l'**attachement** reçu : `salt ‖ kem_ciphertext ‖ signer`, `signer` étant
+//! l'identifiant de la clé de signature hybride de `priv_user`.
 //!
 //! `priv_user` / `priv_node` : graine Ed25519 de 32 octets (voir `keys.rs`).
 
@@ -24,8 +25,14 @@ use crate::labels;
 use crate::symmetric_suite::kdf;
 
 pub const SALT_LEN: usize = 16;
-/// `salt ‖ kem_ciphertext`, remis au Nœud.
-pub const ATTACHMENT_LEN: usize = SALT_LEN + KEM_CIPHERTEXT_LEN;
+const SIGNER_AT: usize = SALT_LEN + KEM_CIPHERTEXT_LEN;
+/// `salt ‖ kem_ciphertext ‖ signer`, remis au Nœud.
+pub const ATTACHMENT_LEN: usize = SIGNER_AT + 32;
+
+/// Clé de signature de l'Utilisateur, d'après son attachement.
+pub fn attachment_signer(attachment: &[u8]) -> Option<[u8; 32]> {
+    (attachment.len() == ATTACHMENT_LEN).then(|| attachment[SIGNER_AT..].try_into().ok()).flatten()
+}
 
 /// Côté User : `(K_attach, attachement à remettre au Nœud)`.
 pub fn derive_k_attach_as_user(
@@ -37,8 +44,8 @@ pub fn derive_k_attach_as_user(
     if salt.len() != SALT_LEN {
         return Err(CoreError::InvalidSaltLength { expected: SALT_LEN, got: salt.len() });
     }
-    let (k, ct) = attach_as_user(priv_user, pub_node, node_kem, salt)?;
-    Ok((k, [salt, &ct].concat()))
+    let (k, ct, signer) = attach_as_user(priv_user, pub_node, node_kem, salt)?;
+    Ok((k, [salt, &ct, &signer].concat()))
 }
 
 /// Côté Nœud, depuis l'attachement conservé — même `K_attach`.
@@ -47,11 +54,10 @@ pub fn derive_k_attach_as_node(
     pub_user: &[u8; 32],
     attachment: &[u8],
 ) -> Result<[u8; 32], CoreError> {
-    if attachment.len() != ATTACHMENT_LEN {
-        return Err(CoreError::InvalidSaltLength { expected: ATTACHMENT_LEN, got: attachment.len() });
-    }
-    let (salt, ct) = attachment.split_at(SALT_LEN);
-    attach_as_node(priv_node, pub_user, ct, salt)
+    let signer = attachment_signer(attachment)
+        .ok_or(CoreError::InvalidSaltLength { expected: ATTACHMENT_LEN, got: attachment.len() })?;
+    let (salt, ct) = attachment[..SIGNER_AT].split_at(SALT_LEN);
+    attach_as_node(priv_node, pub_user, ct, &signer, salt)
 }
 
 /// Secret X25519 entre deux identités Ed25519 converties.

@@ -2085,6 +2085,7 @@ async fn poll_messages(sh: &Shared) {
     if let Ok((list, node_name)) = sh.session.read_messages(cur.info, cur.alert).await {
         let fresh = {
             let mut c = sh.channel.lock().unwrap();
+            c.signer = sh.session.node_signer();
             list.iter()
                 .filter(|s| c.accept(s, Some(&sh.pub_user)))
                 .count()
@@ -4888,7 +4889,7 @@ async fn auto_attach(sh: &Shared) -> Result<u64, String> {
     let proof = user_proof(sh).await?;
     let sig_priv = s3m_core::keys::derive_sig_priv_user(&sh.priv_user, &sh.pub_user)
         .map_err(|e| e.to_string())?;
-    let sig_pub = s3m_core::keys::derive_sig_pub_user(&sig_priv);
+    let sig_pub = s3m_protocol::dht::signer_id(&sig_priv);
     let signature = s3m_protocol::exchange::attach_signature(&sig_priv, &sh.pub_user, &sh.pub_node);
     let (quota, salt) = sh
         .session
@@ -7000,7 +7001,7 @@ fn deposit_identity(
     let sig_priv_user = s3m_core::keys::derive_sig_priv_user(&sh.priv_user, &sh.pub_user)
         .map_err(|e| e.to_string())?;
     Ok(crate::emergency::DepositIdentity {
-        sig_pub_user: s3m_core::keys::derive_sig_pub_user(&sig_priv_user),
+        sig_pub_user: s3m_protocol::dht::signer_id(&sig_priv_user),
         sig_priv_user,
         proof,
         keys: s3m_protocol::emergency::emergency_keys(&sh.session.k_attach().map_err(|e| e.to_string())?)
@@ -7652,7 +7653,7 @@ fn node_move_status(sh: &Shared) -> Value {
 /// elle-même — rattachement au nouveau Nœud, l'identité redémarre et rejoue
 /// ses modifications en attente (`protocols.migration-noeud#bascule`).
 fn follow_migration_notice(sh: &Shared, notice: &[u8]) {
-    let Ok(n) = s3m_protocol::migration::open_notice(notice, &sh.pub_user) else { return };
+    let Ok(n) = s3m_protocol::migration::open_notice(notice, &sh.pub_user, Some(&s3m_protocol::dht::signer_id(&sh.priv_user))) else { return };
     if n.old_node_id != sh.pub_node || sh.restart_identity.load(std::sync::atomic::Ordering::SeqCst) {
         return;
     }
@@ -7950,7 +7951,7 @@ fn fresh_start_prepare(config: &Config) -> Option<std::path::PathBuf> {
 async fn attach_new_node(sh: &Shared, new: &NodeSession, new_id: &[u8; 32], job: &mut crate::migration::Job) -> Result<(), String> {
     let proof = user_proof(sh).await?;
     let sig_priv = s3m_core::keys::derive_sig_priv_user(&sh.priv_user, &sh.pub_user).map_err(|e| e.to_string())?;
-    let sig_pub = s3m_core::keys::derive_sig_pub_user(&sig_priv);
+    let sig_pub = s3m_protocol::dht::signer_id(&sig_priv);
     let signature = s3m_protocol::exchange::attach_signature(&sig_priv, &sh.pub_user, new_id);
     let salt: [u8; 16] = unhex_n(&job.new_salt)?;
     let (_, known) = new

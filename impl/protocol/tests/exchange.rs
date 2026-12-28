@@ -25,7 +25,7 @@ fn assertion() -> s3m_protocol::mfa::Assertion {
 
 #[test]
 fn every_request_and_response_roundtrips() {
-    let g = issue_grant(&NODE, &pk(&DEVICE), NOW, &[]);
+    let g = issue_grant(&NODE, &s3m_protocol::dht::signer_id(&DEVICE), NOW, &[]);
     let d = delegate(&DEVICE, g.clone(), &pk(&NEW_NODE), NOW + 10);
     let bodies = vec![
         Body::GetBlock { hash: vec![1; 32] },
@@ -240,7 +240,7 @@ fn connector_proof_is_bound_to_both_peers_and_k_attach() {
 
 #[test]
 fn grant_is_signed_by_issuer_and_expires_after_six_months() {
-    let sg = issue_grant(&NODE, &pk(&DEVICE), NOW, &[[7; 32]]);
+    let sg = issue_grant(&NODE, &s3m_protocol::dht::signer_id(&DEVICE), NOW, &[[7; 32]]);
     let g = open_grant(&sg, NOW).unwrap();
     assert_eq!(g.issuer_node_id, pk(&NODE));
     assert_eq!(g.expires_at, NOW + 15_552_000);
@@ -257,7 +257,7 @@ fn grant_is_signed_by_issuer_and_expires_after_six_months() {
 
 #[test]
 fn rescue_session_proof_is_bound_to_the_connection() {
-    let sg = issue_grant(&NODE, &pk(&DEVICE), NOW, &[]);
+    let sg = issue_grant(&NODE, &s3m_protocol::dht::signer_id(&DEVICE), NOW, &[]);
     let proof = rescue_session_proof(&DEVICE, b"me", b"partner");
     let c = Credential::Rescue {
         grant: sg.clone(),
@@ -285,7 +285,7 @@ fn rescue_session_proof_is_bound_to_the_connection() {
 /// Perte du Nœud sans seed : la délégation suffit, sans aucune clé de l'ancien Nœud.
 #[test]
 fn delegation_lets_only_the_delegate_node_read_within_the_grant_lifetime() {
-    let sg = issue_grant(&NODE, &pk(&DEVICE), NOW, &[]);
+    let sg = issue_grant(&NODE, &s3m_protocol::dht::signer_id(&DEVICE), NOW, &[]);
     let d = delegate(&DEVICE, sg.clone(), &pk(&NEW_NODE), NOW + 100);
     let c = Credential::Delegated(d);
     let g = authorize_rescue(Some(&c), b"x", Some(&pk(&NEW_NODE)), b"p", NOW).unwrap();
@@ -302,8 +302,8 @@ fn delegation_lets_only_the_delegate_node_read_within_the_grant_lifetime() {
 #[test]
 fn migration_pointer_revokes_old_grants_and_extends_new_ones() {
     let (old, new) = (pk(&NODE), pk(&NEW_NODE));
-    let old_grant = open_grant(&issue_grant(&NODE, &pk(&DEVICE), NOW, &[]), NOW).unwrap();
-    let new_grant = open_grant(&issue_grant(&NEW_NODE, &pk(&DEVICE), NOW, &[old]), NOW).unwrap();
+    let old_grant = open_grant(&issue_grant(&NODE, &s3m_protocol::dht::signer_id(&DEVICE), NOW, &[]), NOW).unwrap();
+    let new_grant = open_grant(&issue_grant(&NEW_NODE, &s3m_protocol::dht::signer_id(&DEVICE), NOW, &[old]), NOW).unwrap();
     let none = |_: &Id| None;
     let migrated = move |o: &Id| (*o == old).then_some(new);
     assert!(covers(&old_grant, &old, &none));
@@ -324,9 +324,9 @@ fn migration_pointer_revokes_old_grants_and_extends_new_ones() {
 #[test]
 fn receipts_bind_partner_hash_and_depositor() {
     let s = sign_receipt(&NODE, &[1; 32], &[2; 32]);
-    assert!(verify_receipt(&pk(&NODE), &[1; 32], &[2; 32], &s));
-    assert!(!verify_receipt(&pk(&NODE), &[1; 32], &[3; 32], &s));
-    assert!(!verify_receipt(&pk(&NEW_NODE), &[1; 32], &[2; 32], &s));
+    assert_eq!(verify_receipt(&pk(&NODE), &[1; 32], &[2; 32], &s), Some(s3m_protocol::dht::signer_id(&NODE)));
+    assert!(verify_receipt(&pk(&NODE), &[1; 32], &[3; 32], &s).is_none());
+    assert!(verify_receipt(&pk(&NEW_NODE), &[1; 32], &[2; 32], &s).is_none());
 }
 
 #[test]

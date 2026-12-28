@@ -21,7 +21,7 @@ donné. Chiffre exclusivement le contenu du
 post-quantique (ML-KEM-768) :
 
 ```
-K_attach = KDF(X25519(…) ‖ secret_ML-KEM, "attach-hybrid", salt, pub_node_kem, kem_ciphertext)
+K_attach = KDF(X25519(…) ‖ secret_ML-KEM, "attach-hybrid", salt, pub_node_kem, kem_ciphertext, signataire)
 ```
 
 Le détail de la partie ML-KEM (clé du Nœud, aléa dérivé, chiffré) est dans
@@ -38,8 +38,8 @@ pub_node_x25519  = ed25519_to_x25519(pub_node)
 ```
 
 Le `salt` (16 octets) est fixé par le **Connecteur** au moment de
-l'attachement. Il remet au Nœud l'**attachement** `salt ‖ kem_ciphertext`
-(1 104 octets), conservé dans
+l'attachement. Il remet au Nœud l'**attachement**
+`salt ‖ kem_ciphertext ‖ signataire` (1 136 octets), conservé dans
 [`node.AttachedUser`](../02-schemas/node/AttachedUser.md). De son côté, il
 garde le `salt` et la clé ML-KEM du Nœud dans l'historique `attachments` de
 l'entrée DHT User (voir

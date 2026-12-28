@@ -1,6 +1,7 @@
 //! Invariants de `protocols.migration-noeud` (partie commune) :
 //! autorisation et avis de migration, codage des requêtes et réponses.
 
+use s3m_protocol::dht::signer_id;
 use s3m_protocol::exchange::*;
 use s3m_protocol::migration::{self, Failure, Notice, Progress, State};
 
@@ -86,46 +87,48 @@ fn migration_requests_and_responses_roundtrip() {
     else {
         panic!()
     };
-    assert_eq!(migration::open_notice(&got, &pk(&USER)).unwrap(), notice());
+    assert_eq!(migration::open_notice(&got, &pk(&USER), Some(&signer_id(&USER))).unwrap(), notice());
 }
 
 #[test]
 fn grant_admits_only_the_new_node_at_the_old_node_for_at_most_a_day() {
     let g = migration::issue_grant(&USER, &pk(&OLD), &pk(&NEW), &MID, NOW, 10 * 86_400);
-    let ok = migration::verify_grant(&g, &pk(&OLD), &pk(&NEW), NOW + 10).unwrap();
+    let ok = migration::verify_grant(&g, |_| Some(signer_id(&USER)), &pk(&OLD), &pk(&NEW), NOW + 10).unwrap();
     assert_eq!(ok.user_id, pk(&USER));
     assert_eq!(ok.migration_id, MID);
     // Durée bornée à 24 h même si plus est demandé.
     assert_eq!(ok.expires_at, NOW + migration::GRANT_MAX_S);
     assert_eq!(
-        migration::verify_grant(&g, &pk(&OLD), &pk(&NEW), NOW + migration::GRANT_MAX_S),
+        migration::verify_grant(&g, |_| Some(signer_id(&USER)), &pk(&OLD), &pk(&NEW), NOW + migration::GRANT_MAX_S),
         Err(Refusal::Unauthorized)
     );
     // Autre demandeur, autre Nœud présenté : refus.
-    assert_eq!(migration::verify_grant(&g, &pk(&OLD), &pk(&USER), NOW), Err(Refusal::Unauthorized));
-    assert_eq!(migration::verify_grant(&g, &pk(&NEW), &pk(&NEW), NOW), Err(Refusal::Unauthorized));
+    assert_eq!(migration::verify_grant(&g, |_| Some(signer_id(&USER)), &pk(&OLD), &pk(&USER), NOW), Err(Refusal::Unauthorized));
+    assert_eq!(migration::verify_grant(&g, |_| Some(signer_id(&USER)), &pk(&NEW), &pk(&NEW), NOW), Err(Refusal::Unauthorized));
     // Autorisation altérée : signature invalide.
     let mut bad = g.clone();
     let last = bad.grant.len() - 1;
     bad.grant[last] ^= 1;
-    assert!(migration::verify_grant(&bad, &pk(&OLD), &pk(&NEW), NOW).is_err());
+    assert!(migration::verify_grant(&bad, |_| Some(signer_id(&USER)), &pk(&OLD), &pk(&NEW), NOW).is_err());
     // Renouvellement : même migration_id, nouvelle échéance.
     let r = migration::issue_grant(&USER, &pk(&OLD), &pk(&NEW), &MID, NOW + migration::GRANT_RENEW_S, 86_400);
-    let r = migration::verify_grant(&r, &pk(&OLD), &pk(&NEW), NOW + migration::GRANT_MAX_S).unwrap();
+    let r = migration::verify_grant(&r, |_| Some(signer_id(&USER)), &pk(&OLD), &pk(&NEW), NOW + migration::GRANT_MAX_S).unwrap();
     assert_eq!(r.migration_id, MID);
     // Côté nouveau Nœud : l'Utilisateur de la connexion, ce Nœud-ci.
-    assert!(migration::verify_grant_as_new_node(&g, &pk(&USER), &pk(&NEW), NOW).is_ok());
-    assert_eq!(migration::verify_grant_as_new_node(&g, &pk(&OLD), &pk(&NEW), NOW), Err(Refusal::Unauthorized));
-    assert_eq!(migration::verify_grant_as_new_node(&g, &pk(&USER), &pk(&OLD), NOW), Err(Refusal::Unauthorized));
+    assert!(migration::verify_grant(&g, |_| Some([0; 32]), &pk(&OLD), &pk(&NEW), NOW).is_err(), "autre clé hybride");
+    assert!(migration::verify_grant_as_new_node(&g, &pk(&USER), None, &pk(&NEW), NOW).is_err());
+    assert!(migration::verify_grant_as_new_node(&g, &pk(&USER), Some(signer_id(&USER)), &pk(&NEW), NOW).is_ok());
+    assert_eq!(migration::verify_grant_as_new_node(&g, &pk(&OLD), Some(signer_id(&USER)), &pk(&NEW), NOW), Err(Refusal::Unauthorized));
+    assert_eq!(migration::verify_grant_as_new_node(&g, &pk(&USER), Some(signer_id(&USER)), &pk(&OLD), NOW), Err(Refusal::Unauthorized));
 }
 
 #[test]
 fn notice_is_signed_by_the_user_and_bound_to_it() {
     let n = migration::sign_notice(&USER, &notice());
-    assert_eq!(migration::open_notice(&n, &pk(&USER)).unwrap(), notice());
-    assert_eq!(migration::open_notice(&n, &pk(&OLD)), Err(Refusal::Unauthorized));
+    assert_eq!(migration::open_notice(&n, &pk(&USER), Some(&signer_id(&USER))).unwrap(), notice());
+    assert_eq!(migration::open_notice(&n, &pk(&OLD), Some(&signer_id(&OLD))), Err(Refusal::Unauthorized));
     // Avis signé par un tiers au nom de l'Utilisateur : refusé.
     let forged = migration::sign_notice(&OLD, &notice());
-    assert_eq!(migration::open_notice(&forged, &pk(&USER)), Err(Refusal::Unauthorized));
-    assert_eq!(migration::open_notice(&[1, 2, 3], &pk(&USER)), Err(Refusal::Malformed));
+    assert_eq!(migration::open_notice(&forged, &pk(&USER), Some(&signer_id(&USER))), Err(Refusal::Unauthorized));
+    assert_eq!(migration::open_notice(&[1, 2, 3], &pk(&USER), Some(&signer_id(&USER))), Err(Refusal::Malformed));
 }

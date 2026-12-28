@@ -6,6 +6,7 @@
 //! l'annuaire (republiée telle quelle).
 
 use s3m_protocol::exchange::{Id, Refusal};
+use s3m_protocol::dht::signer_id;
 use s3m_protocol::message::{
     alert_entry_envelope, alert_key, sign_message, Inbox, Kind, NodeMessage, Outbox,
     ALERT_REPUBLISH_S, MAX_TEXT_BYTES,
@@ -69,7 +70,7 @@ impl Channel {
             return Err("ce Nœud a déjà une clé d'annonce".into());
         }
         let (k, phrase) = new_announce_key();
-        self.announce = Some(pub_of(&k));
+        self.announce = Some(signer_id(&k));
         Ok(phrase)
     }
 
@@ -83,7 +84,7 @@ impl Channel {
             );
         }
         let (k, phrase) = new_announce_key();
-        let new = pub_of(&k);
+        let new = signer_id(&k);
         self.post(
             priv_node,
             "Votre Nœud remplace sa clé d'alerte (phrase d'annonce perdue). Acceptez ce remplacement seulement si son opérateur vous l'a confirmé par un autre moyen.",
@@ -156,7 +157,7 @@ impl Channel {
     ) -> Result<u64, String> {
         check_text(text)?;
         let announce = self.announce.ok_or("ce Nœud n'a pas de clé d'annonce")?;
-        if pub_of(priv_announce) != announce {
+        if signer_id(priv_announce) != announce {
             return Err("cette phrase n'est pas la clé d'annonce de ce Nœud".into());
         }
         if successor.as_ref() == Some(node_id) {

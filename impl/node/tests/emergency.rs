@@ -81,7 +81,7 @@ fn partner(per_depositor: u64) -> NodeService {
 fn put(user: &[u8; 32], epub: &[u8; 32], from: &[u8], data: Vec<u8>) -> Request {
     Request {
         credential: Some(Credential::Emergency {
-            sig_pub_user: pk(user).to_vec(),
+            sig_pub_user: s3m_protocol::dht::signer_id(user).to_vec(),
             vdf_y: vec![1],
             vdf_pi: vec![2],
             emergency_pub: epub.to_vec(),

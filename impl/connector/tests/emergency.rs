@@ -169,7 +169,7 @@ async fn deposit_fetch_and_release_against_a_real_partner() {
     let sig_priv_user = [3; 32];
     let id = DepositIdentity {
         sig_priv_user,
-        sig_pub_user: pk(&sig_priv_user),
+        sig_pub_user: s3m_protocol::dht::signer_id(&sig_priv_user),
         proof: s3m_core::vdf::VdfProof {
             y: vec![1],
             pi: vec![2],

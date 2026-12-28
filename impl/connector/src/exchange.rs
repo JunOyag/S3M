@@ -371,6 +371,11 @@ pub fn save_node_keys(dir: &std::path::Path, pub_node: &[u8; 32], keys: &[u8]) -
     std::fs::rename(tmp, path)
 }
 
+/// Clé ML-KEM des clés retenues d'un Nœud.
+pub fn kem_of(keys: &[u8]) -> Result<&[u8], ExchangeError> {
+    s3m_protocol::exchange::split_node_keys(keys).map(|(k, _)| k).ok_or(ExchangeError::NodeKeys)
+}
+
 fn load_node_keys(dir: &std::path::Path, pub_node: &[u8; 32]) -> Option<Vec<u8>> {
     let mut b = std::fs::read(node_keys_file(dir, pub_node)).ok()?;
     let sum = b.split_off(b.len().checked_sub(32)?);
@@ -498,7 +503,7 @@ impl NodeSession {
     }
 
     fn set_node_keys(&self, node_keys: Vec<u8>) -> Result<(), ExchangeError> {
-        let (k_attach, attachment) = derive_k_attach_as_user(&self.priv_user, &self.pub_node, &node_keys, &self.salt)?;
+        let (k_attach, attachment) = derive_k_attach_as_user(&self.priv_user, &self.pub_node, kem_of(&node_keys)?, &self.salt)?;
         let _ = self.attached.set(Attached { node_keys, k_attach, attachment });
         Ok(())
     }
@@ -512,9 +517,7 @@ impl NodeSession {
         let Response::NodeKeys { keys, signature } = self.client.request(addr, Request { credential: None, body: Body::NodeKeys }).await? else {
             return Err(ExchangeError::Unexpected);
         };
-        if !s3m_protocol::exchange::verify_node_keys(&self.pub_node, &keys, &signature) {
-            return Err(ExchangeError::NodeKeys);
-        }
+        let keys = s3m_protocol::exchange::verify_node_keys(&self.pub_node, &keys, &signature).ok_or(ExchangeError::NodeKeys)?;
         if let Some(Err(e)) = self.keys_dir.as_ref().map(|d| save_node_keys(d, &self.pub_node, &keys)) {
             eprintln!("{}", s3m_protocol::i18n::tr(&format!("clé du Nœud non enregistrée : {e}")));
         }
@@ -522,7 +525,13 @@ impl NodeSession {
         self.attached.get().cloned().ok_or(ExchangeError::Unexpected)
     }
 
-    /// Clé ML-KEM du Nœud, si elle est connue (publiée avec l'attachement).
+    /// Clé de signature hybride retenue de ce Nœud
+    /// (`agilite.signature-mldsa#identites`).
+    pub fn node_signer(&self) -> Option<Id> {
+        s3m_protocol::exchange::split_node_keys(&self.attached.get()?.node_keys).map(|(_, s)| s)
+    }
+
+    /// Clés du Nœud, si elles sont connues (publiées avec l'attachement).
     pub fn node_keys(&self) -> Option<Vec<u8>> {
         self.attached.get().map(|a| a.node_keys.clone())
     }
@@ -667,7 +676,7 @@ impl NodeSession {
         envelopes: Vec<s3m_protocol::rotation::RotationEnvelope>,
     ) -> Result<RotateOutcome, ExchangeError> {
         let keys = self.attached().await?.node_keys;
-        let (_, new_salt) = derive_k_attach_as_user(new_priv, &self.pub_node, &keys, new_salt)?;
+        let (_, new_salt) = derive_k_attach_as_user(new_priv, &self.pub_node, kem_of(&keys)?, new_salt)?;
         match self
             .call(Body::RotateUser {
                 new_user_id: new_user.to_vec(),
@@ -913,7 +922,7 @@ impl NodeSession {
     /// Nouveau sel d'attachement (`securite.rotation-attachement`).
     pub async fn rotate_attachment(&self, new_salt: &[u8; 16]) -> Result<(), ExchangeError> {
         let keys = self.attached().await?.node_keys;
-        let (_, new_salt) = derive_k_attach_as_user(&self.priv_user, &self.pub_node, &keys, new_salt)?;
+        let (_, new_salt) = derive_k_attach_as_user(&self.priv_user, &self.pub_node, kem_of(&keys)?, new_salt)?;
         self.ack(Body::RotateAttachment { new_salt }).await.map(|_| ())
     }
 
@@ -1181,9 +1190,7 @@ impl GrantKeeper {
     }
 
     pub fn grant_pub(&self) -> Id {
-        ed25519_dalek::SigningKey::from_bytes(&self.grant_priv)
-            .verifying_key()
-            .to_bytes()
+        s3m_protocol::dht::signer_id(&self.grant_priv)
     }
 
     /// À renouveler s'il reste moins de la moitié de la durée de validité.

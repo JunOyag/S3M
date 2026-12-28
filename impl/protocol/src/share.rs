@@ -8,7 +8,7 @@ use s3m_core::identity_derivation::{base32_decode, base32_encode};
 use s3m_core::share::{open_invite, seal_invite, share_content_key, share_dht_key, share_id};
 
 use crate::dht::{
-    build_envelope, open_blob, seal_blob, sign, verify_envelope, verify_signature, DhtError,
+    build_envelope, open_blob, seal_blob, sign, verify_envelope, verify_identity, DhtError,
     EntryKind, VerifyContext,
 };
 use crate::exchange::Id;
@@ -59,7 +59,7 @@ fn grant_bytes(g: &ShareGrant) -> Vec<u8> {
 pub fn sign_grant(priv_user: &[u8; 32], g: &ShareGrant) -> (Vec<u8>, Vec<u8>) {
     let bytes = grant_bytes(g);
     let sig = sign(priv_user, SIG_LABEL_SHARE_GRANT, &bytes);
-    (bytes, sig.to_vec())
+    (bytes, sig)
 }
 
 fn id32(v: Option<flatbuffers::Vector<'_, u8>>) -> Result<Id, DhtError> {
@@ -69,8 +69,10 @@ fn id32(v: Option<flatbuffers::Vector<'_, u8>>) -> Result<Id, DhtError> {
         .map_err(|_| DhtError::Format("taille"))
 }
 
-/// Vérifie une autorisation : signée par le propriétaire qu'elle nomme.
-pub fn verify_grant(bytes: &[u8], signature: &[u8]) -> Result<ShareGrant, DhtError> {
+/// Vérifie une autorisation : signée par le propriétaire qu'elle nomme. Rend
+/// aussi la clé hybride du signataire, que le Nœud compare à celle de
+/// l'attachement.
+pub fn verify_grant(bytes: &[u8], signature: &[u8]) -> Result<(ShareGrant, Id), DhtError> {
     let t =
         flatbuffers::root::<fb::ShareGrant>(bytes).map_err(|_| DhtError::Format("ShareGrant"))?;
     let g = ShareGrant {
@@ -79,8 +81,8 @@ pub fn verify_grant(bytes: &[u8], signature: &[u8]) -> Result<ShareGrant, DhtErr
         share_id: id32(t.share_id())?,
         expires_at: t.expires_at(),
     };
-    verify_signature(&g.owner_user_id, SIG_LABEL_SHARE_GRANT, bytes, signature)?;
-    Ok(g)
+    let signer = verify_identity(&g.owner_user_id, SIG_LABEL_SHARE_GRANT, bytes, signature)?;
+    Ok((g, signer))
 }
 
 /// Succession « ancienne → nouvelle identité » attestée par un Nœud
@@ -122,7 +124,7 @@ pub fn open_succession(signed: &[u8], node: &Id) -> Result<Succession, DhtError>
     let bad = |_| DhtError::Format("UserSuccession");
     let t = flatbuffers::root::<fb::SignedUserSuccession>(signed).map_err(bad)?;
     let body = t.succession().map(|v| v.bytes()).unwrap_or_default();
-    verify_signature(node, SIG_LABEL_USER_SUCCESSION, body, t.signature().map(|v| v.bytes()).unwrap_or_default())?;
+    verify_identity(node, SIG_LABEL_USER_SUCCESSION, body, t.signature().map(|v| v.bytes()).unwrap_or_default())?;
     let s = flatbuffers::root::<fb::UserSuccession>(body).map_err(bad)?;
     if id32(s.node_id())? != *node {
         return Err(DhtError::BadSignature);
@@ -273,9 +275,7 @@ impl ShareToken {
     /// Jeton d'un partage dont la graine de signature est gardée (créé sous
     /// une identité remplacée depuis).
     pub fn with_seed(seed: &[u8; 32], secret: Id) -> Self {
-        let sig_pub = ed25519_dalek::SigningKey::from_bytes(seed)
-            .verifying_key()
-            .to_bytes();
+        let sig_pub = crate::dht::signer_id(seed);
         ShareToken { secret, sig_pub }
     }
 

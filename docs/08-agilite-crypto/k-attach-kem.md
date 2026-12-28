@@ -40,10 +40,13 @@ aléa = KDF(priv_user, "mlkem768-encaps", salt, pub_node_kem)
 secret_pq = ML-KEM-768.Decaps(priv_node_kem, kem_ciphertext)
 
 # Les deux :
-K_attach = KDF(X25519(…) ‖ secret_pq, "attach-hybrid", salt, pub_node_kem, kem_ciphertext)
+K_attach = KDF(X25519(…) ‖ secret_pq, "attach-hybrid", salt, pub_node_kem, kem_ciphertext, signataire)
 ```
 
-- `salt ‖ kem_ciphertext` (1 104 octets) est remis au Nœud à l'attachement, à
+- `signataire` est l'identifiant (32 octets) de la clé de signature hybride de
+  l'Utilisateur ([`agilite.signature-mldsa`](signature-mldsa.md#identites)).
+  Lié à `K_attach`, il ne peut pas être remplacé en chemin.
+- `salt ‖ kem_ciphertext ‖ signataire` (1 136 octets) est remis au Nœud à l'attachement, à
   chaque renouvellement du sel et à chaque changement d'identité. Le Nœud le conserve : il
   redérive `K_attach` localement, sans nouvel échange.
 - Un `kem_ciphertext` altéré ne produit pas d'erreur : ML-KEM rend alors un

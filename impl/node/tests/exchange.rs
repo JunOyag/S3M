@@ -232,7 +232,7 @@ fn partner_gets_signed_receipt_challenge_and_tombstone_within_barter_balance() {
         panic!("{r:?}")
     };
     assert_eq!(hash, h.to_vec());
-    assert!(verify_receipt(&pk(&PARTNER), &h, &pk(&NODE), &signature));
+    assert_eq!(verify_receipt(&pk(&PARTNER), &h, &pk(&NODE), &signature), Some(s3m_protocol::dht::signer_id(&PARTNER)));
     assert_eq!(
         p.handle(
             b"n",
@@ -405,7 +405,7 @@ fn partner_hosting_node_fragment() -> (NodeService, Id) {
 
 fn renew(service: &mut NodeService, seed: &[u8; 32], local: &[u8]) -> SignedGrant {
     let body = Body::RenewGrant {
-        grant_pub: pk(&DEVICE).to_vec(),
+        grant_pub: s3m_protocol::dht::signer_id(&DEVICE).to_vec(),
     };
     match service.handle(b"c", None, local, user_req(seed, body, b"c", local), NOW) {
         Response::GrantIssued(g) => g,
@@ -432,7 +432,7 @@ fn rescue_read_requires_a_grant_from_the_owner_and_is_rate_limited() {
         .count();
     assert!(limited > 0);
     // Autorisation d'un autre Nœud : ne couvre pas ce propriétaire.
-    let other = issue_grant(&NEW_NODE, &pk(&DEVICE), NOW, &[]);
+    let other = issue_grant(&NEW_NODE, &s3m_protocol::dht::signer_id(&DEVICE), NOW, &[]);
     assert_eq!(
         p.handle(b"c", None, b"p", rescue(&other, b"c", &h), NOW + 10),
         Response::Failure(Refusal::Unauthorized)
@@ -467,7 +467,7 @@ fn connector_audit_challenges_a_partner_under_its_rescue_grant() {
         p.handle(b"c", None, b"p", anonymous, NOW),
         Response::Failure(Refusal::Unauthorized)
     );
-    let other = issue_grant(&NEW_NODE, &pk(&DEVICE), NOW, &[]);
+    let other = issue_grant(&NEW_NODE, &s3m_protocol::dht::signer_id(&DEVICE), NOW, &[]);
     assert_eq!(
         p.handle(b"c", None, b"p", challenge(&other, &h, [9; 32]), NOW),
         Response::Failure(Refusal::Unauthorized)
@@ -483,7 +483,7 @@ fn connector_audit_challenges_a_partner_under_its_rescue_grant() {
 #[test]
 fn new_node_reads_old_fragments_by_delegation_after_total_loss() {
     let (mut p, h) = partner_hosting_node_fragment();
-    let g = issue_grant(&NODE, &pk(&DEVICE), NOW, &[]);
+    let g = issue_grant(&NODE, &s3m_protocol::dht::signer_id(&DEVICE), NOW, &[]);
     let d = delegate(&DEVICE, g, &pk(&NEW_NODE), NOW + 1000);
     let mut newn = service_with_user(NEW_NODE, 0);
     let handover = user_req(&NEW_NODE, Body::Delegate(d), b"c", b"nn");
@@ -511,7 +511,7 @@ fn new_node_reads_old_fragments_by_delegation_after_total_loss() {
 #[test]
 fn migration_pointer_switches_rescue_access_to_the_new_node() {
     let (mut p, h) = partner_hosting_node_fragment();
-    let old = issue_grant(&NODE, &pk(&DEVICE), NOW, &[]);
+    let old = issue_grant(&NODE, &s3m_protocol::dht::signer_id(&DEVICE), NOW, &[]);
     let mut newn = service_with_user(NEW_NODE, 0);
     newn.previous_node_ids = vec![pk(&NODE)];
     let new = renew(&mut newn, &NEW_NODE, b"nn");
@@ -587,7 +587,7 @@ async fn two_nodes_exchange_fragments_over_libp2p() {
     let Response::FragmentReceipt { signature, .. } = r else {
         panic!("{r:?}")
     };
-    assert!(verify_receipt(&pk(&PARTNER), &h, &pk(&NODE), &signature));
+    assert_eq!(verify_receipt(&pk(&PARTNER), &h, &pk(&NODE), &signature), Some(s3m_protocol::dht::signer_id(&PARTNER)));
     let r = send(Body::Challenge {
         hash: h.to_vec(),
         nonce: vec![1; 32],
@@ -672,24 +672,26 @@ fn a_rotation_envelope_is_given_once_to_its_device_only() {
     state.restore(&mut s).unwrap();
     // Autre appareil : remplacée, sans enveloppe pour lui ; la succession
     // signée par le Nœud (`protocols.partage#apres-rotation`).
-    let succession = |new: Id, at: u64| {
-        let s = s3m_protocol::share::Succession { old_user_id: pk(&USER), new_user_id: new, rotated_at: at };
-        Response::UserSuccession(s3m_protocol::share::sign_succession(&NODE, &s))
+    // Comparée une fois ouverte : ML-DSA signe avec de l'aléa.
+    let node_succession = |r: Response| match r {
+        Response::UserSuccession(s) => s3m_protocol::share::open_succession(&s, &pk(&NODE)).unwrap(),
+        r => panic!("{r:?}"),
     };
+    let succession = |new: Id, at: u64| s3m_protocol::share::Succession { old_user_id: pk(&USER), new_user_id: new, rotated_at: at };
     let replaced = succession([0x77; 32], at);
-    assert_eq!(call(&mut s, b"c", Body::FetchRotation, at), replaced);
+    assert_eq!(node_succession(call(&mut s, b"c", Body::FetchRotation, at)), replaced);
     // Preuve d'une autre connexion : refusée.
     let stolen = user_req(&NODE, Body::FetchRotation, b"b", b"n");
     assert_eq!(s.handle(b"c", None, b"n", stolen, at), unauthorized);
     assert_eq!(call(&mut s, b"b", Body::FetchRotation, at), Response::RotationEnvelope(env(b"b")));
-    assert_eq!(call(&mut s, b"b", Body::FetchRotation, at), replaced, "effacée");
+    assert_eq!(node_succession(call(&mut s, b"b", Body::FetchRotation, at)), replaced, "effacée");
     // Seule requête acceptée pour l'ancienne identité.
     assert_eq!(call(&mut s, b"d", Body::ListPending, at), unauthorized);
-    assert_eq!(call(&mut s, b"d", Body::FetchRotation, at + ENVELOPE_TTL_S), replaced, "30 jours");
+    assert_eq!(node_succession(call(&mut s, b"d", Body::FetchRotation, at + ENVELOPE_TTL_S)), replaced, "30 jours");
     assert!(s.rotations.values().all(|r| r.envelopes.is_empty()));
     // Seconde rotation manquée : succession directe vers l'identité actuelle.
     s.rotate_user([0x77; 32], [0x78; 32], vec![1; 16], at + 5);
-    assert_eq!(call(&mut s, b"c", Body::FetchRotation, at + 6), succession([0x78; 32], at + 5));
+    assert_eq!(node_succession(call(&mut s, b"c", Body::FetchRotation, at + 6)), succession([0x78; 32], at + 5));
 }
 
 /// Maintenance déclarée par un partenaire : tolérée 24 h au plus, une fois

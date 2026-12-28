@@ -147,7 +147,7 @@ impl CachedPointer {
     /// Propriétaire (hex) lu dans l'autorisation signée.
     pub fn owner(&self) -> Option<String> {
         let (g, s) = (hex::decode(&self.grant).ok()?, hex::decode(&self.grant_signature).ok()?);
-        Some(hx(&s3m_protocol::share::verify_grant(&g, &s).ok()?.owner_user_id))
+        Some(hx(&s3m_protocol::share::verify_grant(&g, &s).ok()?.0.owner_user_id))
     }
 
     fn meta(&self) -> Meta {
@@ -229,7 +229,7 @@ impl ReceivedShare {
 /// retenus (`None` : première lecture). Qui détient l'ancienne phrase peut
 /// signer un pointeur et une autorisation, pas une succession du Nœud.
 pub fn check_sender(known: Option<([u8; 32], [u8; 32])>, id: &[u8; 32], p: &SharePointer) -> Sender {
-    let Ok(g) = s3m_protocol::share::verify_grant(&p.grant.0, &p.grant.1) else {
+    let Ok((g, _)) = s3m_protocol::share::verify_grant(&p.grant.0, &p.grant.1) else {
         return Sender::Suspect;
     };
     if g.node_id != p.node_id || g.share_id != *id || p.share_id != *id {

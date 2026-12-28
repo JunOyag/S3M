@@ -96,8 +96,8 @@ pub async fn ensure_proof(cache: &Path, identity: [u8; 33]) -> Result<VdfProof, 
 }
 
 /// Preuve de l'identité Node.
-pub async fn ensure_node_proof(cache: &Path, pub_node: &[u8; 32]) -> Result<VdfProof, String> {
-    ensure_proof(cache, node_identity(pub_node).map_err(|e| e.to_string())?).await
+pub async fn ensure_node_proof(cache: &Path, priv_node: &[u8; 32]) -> Result<VdfProof, String> {
+    ensure_proof(cache, node_identity(priv_node).map_err(|e| e.to_string())?).await
 }
 
 /// Publie l'entrée Node si elle est due ; met `state` à jour.

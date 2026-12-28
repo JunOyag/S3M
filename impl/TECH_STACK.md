@@ -140,7 +140,7 @@ Constatées à la lecture de la crate (`lib.rs`) et validées en CI :
 - Le vérificateur recalcule `Δ` à partir de l'**identité marquée**
   (`key_algorithm ‖ clé`) ; il n'accepte jamais un `Δ` fourni.
 - Tests rapides sur fixtures `T = 1000` versionnées avec leur provenance
-  (`impl/core/tests/fixtures/vdf_identity_tag0_t1000.*`) :
+  (`impl/core/tests/fixtures/vdf_identity_tag2_t1000.*`) :
   [`network.vdf-verifier-pure`](../docs/01-network-dht/vdf-verifier-pure.md)
   (SPEC_GAPS « network.vdf-verifier-pure — Fixture à `T = 100` », qui a
   remplacé `T = 100` par `T = 1000`).

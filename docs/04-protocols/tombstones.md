@@ -15,7 +15,7 @@ verified_by: []
   préserver le solde de [`node.PartnerAccount`](../02-schemas/node/PartnerAccount.md).
 
 **Format de l'avis** (précisé à l'implémentation, 2026-11-19) : signature
-Ed25519 de l'émetteur (`priv_node`) sur
+hybride de l'émetteur (`priv_node`) sur
 `L("s3m/sig/tombstone/v1") ‖ u64be(timestamp) ‖ hash₁ ‖ … ‖ hashₙ`,
 même séparation de contexte que les entrées DHT. Le récepteur refuse un avis
 dont le timestamp n'est pas strictement supérieur au dernier avis appliqué

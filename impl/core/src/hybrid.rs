@@ -141,25 +141,37 @@ fn decapsulate(priv_node: &[u8; 32], ct: &[u8]) -> Result<Zeroizing<[u8; 32]>, C
 
 // ---------------------------------------------------------------- K_attach
 
-/// Les deux secrets concaténés ; clé du Nœud et chiffré liés au résultat.
-fn combine(classic: &[u8; 32], pq: &[u8; 32], salt: &[u8], node_kem: &[u8], ct: &[u8]) -> Result<[u8; 32], CoreError> {
+/// Les deux secrets concaténés ; clé du Nœud, chiffré et clé de signature de
+/// l'Utilisateur liés au résultat.
+fn combine(
+    classic: &[u8; 32],
+    pq: &[u8; 32],
+    salt: &[u8],
+    node_kem: &[u8],
+    ct: &[u8],
+    signer: &[u8; 32],
+) -> Result<[u8; 32], CoreError> {
     let mut ikm = Zeroizing::new([0u8; 64]);
     ikm[..32].copy_from_slice(classic);
     ikm[32..].copy_from_slice(pq);
-    kdf(&*ikm, labels::ATTACH_HYBRID, salt, &[node_kem, ct])
+    kdf(&*ikm, labels::ATTACH_HYBRID, salt, &[node_kem, ct, signer])
 }
 
-/// `K_attach` hybride côté Connecteur : `(K_attach, kem_ciphertext)`, le
-/// chiffré étant remis au Nœud à l'attachement.
+/// `(K_attach, kem_ciphertext, signer)`, voir [`attach_as_user`].
+pub type UserAttachment = ([u8; 32], Vec<u8>, [u8; 32]);
+
+/// `K_attach` hybride côté Connecteur : `(K_attach, kem_ciphertext, signer)`,
+/// les deux derniers étant remis au Nœud à l'attachement.
 pub fn attach_as_user(
     priv_user: &[u8; 32],
     pub_node: &[u8; 32],
     node_kem: &[u8],
     salt: &[u8],
-) -> Result<([u8; 32], Vec<u8>), CoreError> {
+) -> Result<UserAttachment, CoreError> {
     let (ct, pq) = encapsulate(priv_user, node_kem, salt)?;
-    let k = combine(&*shared_secret(priv_user, pub_node)?, &pq, salt, node_kem, &ct)?;
-    Ok((k, ct))
+    let signer = signer_id(priv_user)?;
+    let k = combine(&*shared_secret(priv_user, pub_node)?, &pq, salt, node_kem, &ct, &signer)?;
+    Ok((k, ct, signer))
 }
 
 /// `K_attach` hybride côté Nœud, à tout moment, sans échange.
@@ -167,10 +179,11 @@ pub fn attach_as_node(
     priv_node: &[u8; 32],
     pub_user: &[u8; 32],
     kem_ciphertext: &[u8],
+    signer: &[u8; 32],
     salt: &[u8],
 ) -> Result<[u8; 32], CoreError> {
     let pq = decapsulate(priv_node, kem_ciphertext)?;
-    combine(&*shared_secret(priv_node, pub_user)?, &pq, salt, &node_kem_public(priv_node)?, kem_ciphertext)
+    combine(&*shared_secret(priv_node, pub_user)?, &pq, salt, &node_kem_public(priv_node)?, kem_ciphertext, signer)
 }
 
 // -------------------------------------------------------------- Signatures
@@ -211,14 +224,35 @@ pub fn sign(seed: &[u8; 32], message: &[u8]) -> Result<Vec<u8>, CoreError> {
 
 /// Vérifie que la clé jointe est celle de `id`, puis les **deux** signatures.
 pub fn verify(id: &[u8; 32], message: &[u8], signature: &[u8]) -> Result<(), CoreError> {
+    match signer_of(signature) {
+        Some(s) if s == *id => check(message, signature),
+        _ => Err(CoreError::HybridSignature),
+    }
+}
+
+/// Signature d'une **identité** (`node_id`, `user_id`), connue par sa seule clé
+/// Ed25519 : la clé Ed25519 jointe est celle de l'identité et les **deux**
+/// signatures sont valides. Rend l'identifiant de la clé hybride, à comparer à
+/// celui retenu au premier contact.
+pub fn verify_identity(identity: &[u8; 32], message: &[u8], signature: &[u8]) -> Result<[u8; 32], CoreError> {
+    let signer = signer_of(signature).ok_or(CoreError::HybridSignature)?;
+    if signature[..ED_PUBLIC] != identity[..] {
+        return Err(CoreError::HybridSignature);
+    }
+    check(message, signature)?;
+    Ok(signer)
+}
+
+/// Identifiant de la clé jointe à `signature`, **non vérifiée** ; `None` si la
+/// longueur est fausse.
+pub fn signer_of(signature: &[u8]) -> Option<[u8; 32]> {
+    (signature.len() == SIGNATURE_LEN).then(|| fingerprint(&signature[..PUBLIC_LEN]))
+}
+
+/// Les deux signatures, par la clé jointe (longueur déjà contrôlée).
+fn check(message: &[u8], signature: &[u8]) -> Result<(), CoreError> {
     const BAD: CoreError = CoreError::HybridSignature;
-    if signature.len() != SIGNATURE_LEN {
-        return Err(BAD);
-    }
     let (public, signature) = signature.split_at(PUBLIC_LEN);
-    if fingerprint(public) != *id {
-        return Err(BAD);
-    }
     let (ed_pub, dsa_pub) = public.split_at(ED_PUBLIC);
     let (ed_sig, dsa_sig) = signature.split_at(ED_SIGNATURE);
     let key = VerifyingKey::from_bytes(ed_pub.try_into().map_err(|_| BAD)?).map_err(|_| BAD)?;

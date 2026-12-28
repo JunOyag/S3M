@@ -17,7 +17,7 @@ use flatbuffers::{FlatBufferBuilder, UnionWIPOffset, WIPOffset};
 use s3m_core::labels::CONNECTOR_AUTH;
 use s3m_core::symmetric_suite::{canonical_encode, kdf};
 
-use crate::dht::{sign, verify_signature};
+use crate::dht::{sign, signer_id, verify_identity, verify_signature};
 use crate::fb::exchange as fb;
 use crate::mfa::{Assertion, KeyInfo, MfaOperation};
 use crate::rotation::RotationEnvelope;
@@ -2425,6 +2425,8 @@ pub fn verify_connector_proof(
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Grant {
     pub issuer_node_id: Id,
+    /// Clé hybride de l'émetteur, constatée à la vérification.
+    pub issuer_signer: Id,
     pub grant_pub: Id,
     pub expires_at: u64,
     pub covered_node_ids: Vec<Id>,
@@ -2448,7 +2450,7 @@ pub fn issue_grant(priv_node: &[u8; 32], grant_pub: &Id, now: u64, covered: &[Id
     );
     b.finish_minimal(g);
     let grant = b.finished_data().to_vec();
-    let signature = sign(priv_node, SIG_LABEL_RESCUE_GRANT, &grant).to_vec();
+    let signature = sign(priv_node, SIG_LABEL_RESCUE_GRANT, &grant);
     SignedGrant { grant, signature }
 }
 
@@ -2456,7 +2458,7 @@ pub fn issue_grant(priv_node: &[u8; 32], grant_pub: &Id, now: u64, covered: &[Id
 pub fn open_grant(sg: &SignedGrant, now: u64) -> Result<Grant, Refusal> {
     let g = flatbuffers::root::<fb::RescueGrant>(&sg.grant).map_err(|_| Refusal::Malformed)?;
     let issuer = id(&bytes(g.issuer_node_id()))?;
-    verify_signature(&issuer, SIG_LABEL_RESCUE_GRANT, &sg.grant, &sg.signature)
+    let issuer_signer = verify_identity(&issuer, SIG_LABEL_RESCUE_GRANT, &sg.grant, &sg.signature)
         .map_err(|_| Refusal::Unauthorized)?;
     if now >= g.expires_at() {
         return Err(Refusal::Unauthorized);
@@ -2467,6 +2469,7 @@ pub fn open_grant(sg: &SignedGrant, now: u64) -> Result<Grant, Refusal> {
     }
     Ok(Grant {
         issuer_node_id: issuer,
+        issuer_signer,
         grant_pub: id(&bytes(g.grant_pub()))?,
         expires_at: g.expires_at(),
         covered_node_ids: cov.chunks(32).map(|c| c.try_into().unwrap()).collect(),
@@ -2485,7 +2488,6 @@ pub fn rescue_session_proof(
         SIG_LABEL_RESCUE_SESSION,
         &canonical_encode(&[requester_peer, partner_peer]),
     )
-    .to_vec()
 }
 
 fn delegation_payload(delegate: &[u8], expires_at: u64) -> Vec<u8> {
@@ -2505,8 +2507,7 @@ pub fn delegate(
         grant_priv,
         SIG_LABEL_RESCUE_DELEGATION,
         &delegation_payload(delegate_node_id, expires_at),
-    )
-    .to_vec();
+    );
     Delegation {
         grant,
         delegate_node_id: delegate_node_id.to_vec(),
@@ -2585,18 +2586,18 @@ pub fn sign_receipt(priv_node: &[u8; 32], hash: &Id, depositor: &Id) -> Vec<u8> 
         SIG_LABEL_FRAGMENT_RECEIPT,
         &[&hash[..], &depositor[..]].concat(),
     )
-    .to_vec()
 }
 
 /// Vérifie un reçu : seul un reçu valide compte parmi les k+2 confirmations.
-pub fn verify_receipt(partner: &Id, hash: &Id, depositor: &Id, signature: &[u8]) -> bool {
-    verify_signature(
+/// Rend la clé hybride du partenaire, à comparer à celle retenue.
+pub fn verify_receipt(partner: &Id, hash: &Id, depositor: &Id, signature: &[u8]) -> Option<Id> {
+    verify_identity(
         partner,
         SIG_LABEL_FRAGMENT_RECEIPT,
         &[&hash[..], &depositor[..]].concat(),
         signature,
     )
-    .is_ok()
+    .ok()
 }
 
 // ------------------------------------------------------------------ débit
@@ -2630,26 +2631,42 @@ fn attach_payload(pub_user: &Id, node_id: &Id) -> Vec<u8> {
     [&pub_user[..], &node_id[..]].concat()
 }
 
-/// Signature de `sig_priv_user` liant l'identité VDF à `pub_user` et au Nœud.
 /// Clé ML-KEM du Nœud, signée par lui : réponse à `NodeKeys`.
 pub fn signed_node_keys(priv_node: &[u8; 32]) -> Result<Response, s3m_core::CoreError> {
     let keys = s3m_core::hybrid::node_kem_public(priv_node)?;
-    let signature = sign(priv_node, SIG_LABEL_NODE_KEYS, &keys).to_vec();
+    let signature = sign(priv_node, SIG_LABEL_NODE_KEYS, &keys);
     Ok(Response::NodeKeys { keys, signature })
 }
 
-/// La clé reçue est-elle bien celle du Nœud `node_id` ?
-pub fn verify_node_keys(node_id: &Id, keys: &[u8], signature: &[u8]) -> bool {
-    keys.len() == s3m_core::hybrid::KEM_PUBLIC_LEN && verify_signature(node_id, SIG_LABEL_NODE_KEYS, keys, signature).is_ok()
+/// La clé reçue est-elle bien celle du Nœud `node_id` ? Rend alors ses clés à
+/// retenir : `ML-KEM ‖ identifiant de sa clé de signature`.
+pub fn verify_node_keys(node_id: &Id, keys: &[u8], signature: &[u8]) -> Option<Vec<u8>> {
+    if keys.len() != s3m_core::hybrid::KEM_PUBLIC_LEN {
+        return None;
+    }
+    let signer = verify_identity(node_id, SIG_LABEL_NODE_KEYS, keys, signature).ok()?;
+    Some([keys, &signer].concat())
 }
 
+/// Taille des clés retenues d'un Nœud ([`verify_node_keys`]).
+pub const NODE_KEYS_LEN: usize = s3m_core::hybrid::KEM_PUBLIC_LEN + 32;
+
+/// `(clé ML-KEM, identifiant de la clé de signature)` des clés retenues.
+pub fn split_node_keys(keys: &[u8]) -> Option<(&[u8], Id)> {
+    if keys.len() != NODE_KEYS_LEN {
+        return None;
+    }
+    let (kem, signer) = keys.split_at(s3m_core::hybrid::KEM_PUBLIC_LEN);
+    Some((kem, signer.try_into().ok()?))
+}
+
+/// Signature de `sig_priv_user` liant l'identité VDF à `pub_user` et au Nœud.
 pub fn attach_signature(sig_priv_user: &[u8; 32], pub_user: &Id, node_id: &Id) -> Vec<u8> {
     sign(
         sig_priv_user,
         SIG_LABEL_ATTACH,
         &attach_payload(pub_user, node_id),
     )
-    .to_vec()
 }
 
 pub fn verify_attach_signature(
@@ -2688,7 +2705,6 @@ pub fn emergency_deposit_signature(
         SIG_LABEL_EMERGENCY_DEPOSIT,
         &deposit_payload(emergency_pub, requester_peer, partner_peer),
     )
-    .to_vec()
 }
 
 pub fn verify_emergency_deposit(
@@ -2716,14 +2732,13 @@ fn release_payload(emergency_pub: &[u8], timestamp: u64, hashes: &[u8]) -> Vec<u
 
 /// Corps d'un `EmergencyRelease` signé par `sig_priv_emergency`.
 pub fn emergency_release(sig_priv_emergency: &[u8; 32], timestamp: u64, hashes: &[Id]) -> Body {
-    let emergency_pub = pub_of(sig_priv_emergency);
+    let emergency_pub = signer_id(sig_priv_emergency);
     let hashes: Vec<u8> = hashes.concat();
     let signature = sign(
         sig_priv_emergency,
         SIG_LABEL_EMERGENCY_RELEASE,
         &release_payload(&emergency_pub, timestamp, &hashes),
-    )
-    .to_vec();
+    );
     Body::EmergencyRelease {
         emergency_pub: emergency_pub.to_vec(),
         timestamp,

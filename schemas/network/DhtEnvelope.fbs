@@ -6,14 +6,14 @@ namespace S3m.Dht;
 
 // Enveloppe de toute entrée DHT (§3.9). La signature porte sur L(libellé du type) ‖ payload, octets exacts reçus — jamais réserialisés.
 table DhtEnvelope {
-  key_algorithm: uint8;           // 0 = Ed25519 (seul accepté en V3) ; 1, 2 rejetés « algorithme non supporté » ; autre valeur rejetée
+  key_algorithm: uint8;           // 2 = hybride (seul accepté) ; 0, 1 rejetés « algorithme non supporté » ; autre valeur rejetée
   payload: [ubyte];               // sérialisation FlatBuffers de l'entrée (NodeEntry, UserEntry, DispersalEntry ou EmergencyEntry), signée telle quelle
-  signature: [ubyte];             // Ed25519, 64 o
+  signature: [ubyte];             // hybride, clé publique jointe, 5 357 o (§8.3)
 }
 
 /// Preuve VDF d'identité (§2.1) : le vérificateur recalcule Δ depuis `identity`, jamais transmis.
 table VdfProof {
-  identity: [ubyte];              // identité marquée : key_algorithm (1 o) ‖ clé publique brute
+  identity: [ubyte];              // identité marquée : key_algorithm (1 o) ‖ identifiant de clé (32 o)
   y: [ubyte];                     // 100 o
   pi: [ubyte];                    // 100 o
 }
@@ -29,5 +29,5 @@ table MigrationPointerPayload {
 /// Pointeur de migration signé par priv_node_recovery (§5.2).
 table SignedMigrationPointer {
   payload: [ubyte];               // sérialisation de MigrationPointerPayload
-  signature: [ubyte];             // Ed25519 sur L("s3m/sig/migration-pointer/v1") ‖ payload
+  signature: [ubyte];             // hybride (§8.3) sur L("s3m/sig/migration-pointer/v1") ‖ payload
 }

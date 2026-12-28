@@ -113,7 +113,7 @@ répond qu'aux Nœuds avec lesquels il a un compte de troc
 ([`node.PartnerAccount`](../02-schemas/node/PartnerAccount.md)), et ne sert
 ou ne libère que les fragments qu'il héberge **pour ce Nœud**.
 
-- `StoreFragment` → `FragmentReceipt` : signature Ed25519 du partenaire sur
+- `StoreFragment` → `FragmentReceipt` : signature hybride du partenaire sur
   `L("s3m/sig/fragment-receipt/v1") ‖ hash ‖ node_id_déposant`. Seul
   un reçu valide compte parmi les k+2 confirmations de la dispersion.
 - `Challenge` → `ChallengeResponse` : `SHA-256(fragment ‖ nonce)` ; un
@@ -130,7 +130,7 @@ lire la parité quand son Nœud est injoignable
 partenaires à n'importe qui, le Nœud lui délivre une
 [`network.RescueGrant`](../02-schemas/network/RescueGrant.md) :
 
-1. Le Connecteur tire une clé Ed25519 **anonyme** (`grant_priv`, propre à
+1. Le Connecteur tire une clé hybride **anonyme** (`grant_priv`, propre à
    l'appareil, jamais dérivée de l'identité User) et envoie `RenewGrant`.
    Le Nœud répond `GrantIssued` : une autorisation signée valable
    **15 552 000 s** (6 mois). Le Connecteur la renouvelle à chaque
@@ -197,7 +197,7 @@ autorisation signée :
 ```
 
 Vérifications de l'ancien Nœud, avant tout accès disque : signature
-Ed25519 de `SignedMigrationGrant` par `user_id` (un Utilisateur qu'il
+hybride de `SignedMigrationGrant` par `user_id` (un Utilisateur qu'il
 héberge), `old_node_id` = le sien, `PeerId` du demandeur = `new_node_id`,
 `expires_at` non dépassé (24 h au plus après `issued_at`), `migration_id`
 non révoqué ; sinon `Unauthorized`. `ListBlocks` liste alors les blocs de

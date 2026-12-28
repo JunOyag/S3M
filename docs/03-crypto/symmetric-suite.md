@@ -137,7 +137,7 @@ L'unicité fait l'objet d'un test unitaire du noyau (`impl/core`,
 |---|---|---|---|---|---|
 | `"mlkem768-keygen"` | graine ML-KEM-768 du Nœud (deux moitiés de 32 o) | `priv_node` | — | `u8(moitié)` | [`agilite.k-attach-kem`](../08-agilite-crypto/k-attach-kem.md#cle-noeud) |
 | `"mlkem768-encaps"` | aléa d'encapsulation du Connecteur | `priv_user` | sel d'attachement | `pub_node_kem` | [`agilite.k-attach-kem`](../08-agilite-crypto/k-attach-kem.md#derivation) |
-| `"attach-hybrid"` | `K_attach` hybride | secret X25519 ‖ secret ML-KEM | sel d'attachement | `pub_node_kem`, `kem_ciphertext` | [`agilite.k-attach-kem`](../08-agilite-crypto/k-attach-kem.md#derivation) |
+| `"attach-hybrid"` | `K_attach` hybride | secret X25519 ‖ secret ML-KEM | sel d'attachement | `pub_node_kem`, `kem_ciphertext`, signataire | [`agilite.k-attach-kem`](../08-agilite-crypto/k-attach-kem.md#derivation) |
 | `"mldsa65-keygen"` | graine ML-DSA-65 | graine Ed25519 de la même clé | — | — | [`agilite.signature-mldsa`](../08-agilite-crypto/signature-mldsa.md) |
 | `"dispersal-signing"` | graine de `sig_priv_dispersal` | `K_attach` | — | — | [`crypto.k-attach`](k-attach.md) |
 | `"dispersal-content"` | `K_dispersal_content` | `K_attach` | — | — | [`crypto.k-dispersal`](k-dispersal.md) |

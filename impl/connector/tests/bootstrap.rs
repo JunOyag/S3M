@@ -8,7 +8,7 @@ use flatbuffers::FlatBufferBuilder;
 use s3m_connector::bootstrap::{resolve, BootstrapError, LocalCache, Migration, Source};
 use s3m_connector::dht_directory::{DhtClient, DhtClientConfig};
 use s3m_core::k_self::derive_k_self;
-use s3m_core::keys::{derive_sig_priv_user, derive_sig_pub_user, derive_user_dht_key};
+use s3m_core::keys::{derive_sig_priv_user, derive_user_dht_key};
 use s3m_core::vdf::VdfProof;
 use s3m_core::CoreError;
 use s3m_node::dht_directory::{DhtConfig, DhtNode};
@@ -35,7 +35,7 @@ fn vdf_proof<'a>(
     fbb: &mut FlatBufferBuilder<'a>,
     key: &[u8; 32],
 ) -> flatbuffers::WIPOffset<fb::VdfProof<'a>> {
-    let mut id = vec![0u8];
+    let mut id = vec![2u8];
     id.extend_from_slice(key);
     let identity = fbb.create_vector(&id);
     let y = fbb.create_vector(&[1u8; 100]);
@@ -98,7 +98,7 @@ fn user_envelope(attachments: &[([u8; 32], u64)], fs_root: &[u8], ts: u64) -> Ve
     .unwrap();
 
     let seed = derive_sig_priv_user(&PRIV_USER, &PUB_USER).unwrap();
-    let sig_pub = derive_sig_pub_user(&seed);
+    let sig_pub = s3m_protocol::dht::signer_id(&seed);
     let mut fbb = FlatBufferBuilder::new();
     let key = fbb.create_vector(&sig_pub);
     let proof = vdf_proof(&mut fbb, &sig_pub);
@@ -151,9 +151,9 @@ fn node_envelope(seed: &[u8; 32], port: u16, to: Option<[u8; 32]>) -> Vec<u8> {
             },
         )
     });
-    let proof = vdf_proof(&mut fbb, &node_id);
+    let proof = vdf_proof(&mut fbb, &s3m_protocol::dht::signer_id(seed));
     let ip = fbb.create_string("192.0.2.10");
-    let rec = fbb.create_vector(&pub_of(&recovery_seed));
+    let rec = fbb.create_vector(&s3m_protocol::dht::signer_id(&recovery_seed));
     let e = fb::NodeEntry::create(
         &mut fbb,
         &fb::NodeEntryArgs {

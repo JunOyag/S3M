@@ -6,7 +6,7 @@
 use s3m_core::rotation::{ephemeral_public, open_rotation, seal_rotation};
 use s3m_core::CoreError;
 
-use crate::dht::{sign, verify_signature};
+use crate::dht::{sign, verify_identity};
 use crate::exchange::Id;
 
 /// Étiquette de signature du contenu d'une enveloppe.
@@ -19,7 +19,7 @@ pub const MAX_ENVELOPES: usize = 32;
 pub const MAX_PEER_ID: usize = 64;
 /// nonce ‖ entropie ‖ sel ‖ appareil d'origine ‖ signature ‖ tag.
 pub const CIPHERTEXT_LEN: usize = 12 + CONTENT_LEN + 16;
-const CONTENT_LEN: usize = 32 + 16 + 16 + 64;
+const CONTENT_LEN: usize = 32 + 16 + 16 + s3m_core::hybrid::SIGNATURE_LEN;
 
 /// `RotationEnvelope` du protocole.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -83,12 +83,13 @@ pub fn seal(
 }
 
 /// Ouvre l'enveloppe avec la clé locale de l'appareil et vérifie que
-/// l'ancienne identité `old_user` l'a signée ; `user_of` : identifiant de la
+/// l'ancienne identité `old_user` l'a signée avec sa clé hybride `old_signer` ; `user_of` : identifiant de la
 /// phrase dont l'entropie est donnée.
 pub fn open(
     device_priv: &[u8; 32],
     peer_id: &[u8],
     old_user: &Id,
+    old_signer: &Id,
     env: &RotationEnvelope,
     user_of: impl Fn(&[u8; 32]) -> Option<Id>,
 ) -> Result<NewIdentity, CoreError> {
@@ -104,7 +105,8 @@ pub fn open(
         from_device: c[48..64].try_into().map_err(|_| bad())?,
     };
     let new = user_of(&n.entropy).ok_or_else(bad)?;
-    verify_signature(old_user, SIG_LABEL_ROTATION_ENVELOPE, &signed(old_user, &new, &eph, &n, peer_id), &c[64..])
-        .map_err(|_| bad())?;
-    Ok(n)
+    match verify_identity(old_user, SIG_LABEL_ROTATION_ENVELOPE, &signed(old_user, &new, &eph, &n, peer_id), &c[64..]) {
+        Ok(s) if s == *old_signer => Ok(n),
+        _ => Err(bad()),
+    }
 }

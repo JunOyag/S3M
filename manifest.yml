@@ -91,7 +91,7 @@ pages:
       - dht::altered_payload_byte_is_rejected_as_bad_signature
       - dht::signature_under_another_type_label_is_rejected
       - dht::payload_of_another_type_is_rejected_by_file_identifier
-      - dht::key_algorithm_tags_1_2_and_255_are_rejected_with_dedicated_errors
+      - dht::key_algorithm_tags_0_1_and_255_are_rejected_with_dedicated_errors
       - dht::user_vdf_must_prove_sig_pub_user_and_be_valid
       - dht::expired_entry_is_rejected
       - dht::emergency_sequence_must_strictly_increase
@@ -1846,9 +1846,17 @@ pages:
   - id: agilite.signature-mldsa
     kind: narrative
     path: 08-agilite-crypto/signature-mldsa.md
-    title: "Signature : Remplacement Direct (Ed25519 → ML-DSA)"
+    title: "Signature : Ed25519 et ML-DSA"
     section: "§8.3"
-    refs: []
+    refs: [agilite.k-attach-kem, network.AttachmentRecord, securite.mfa]
+    verified_by:
+      - hybrid::a_hybrid_signature_needs_both_halves
+      - hybrid::an_attacker_holding_the_ed25519_key_cannot_swap_the_other_half
+      - hybrid::an_identity_is_checked_by_its_ed25519_key_and_names_its_hybrid_key
+      - hybrid::a_second_implementation_agrees
+      - dht::signature_over_labelled_payload_matches_generated_vector
+      - entries::node_entry_is_accepted_with_proof_on_tagged_pub_node
+      - tombstones::a_partner_keeps_the_hybrid_key_of_its_first_notice
 
   - id: agilite.tag-hybride
     kind: narrative

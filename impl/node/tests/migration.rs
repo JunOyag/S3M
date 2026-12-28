@@ -156,7 +156,7 @@ fn freeze_refuses_writes_with_the_notice_and_cancel_lifts_it() {
     s.users.insert(pk(&USER), account(&SALT));
     let n = notice();
     // Avis signé par un autre que l'Utilisateur : refusé.
-    let forged = pm::sign_notice(&DEVICE, &pm::open_notice(&n, &pk(&USER)).unwrap());
+    let forged = pm::sign_notice(&DEVICE, &pm::open_notice(&n, &pk(&USER), None).unwrap());
     assert_eq!(
         call(&mut s, &OLD, &SALT, Body::FreezeForMigration { notice: forged }, NOW),
         Response::Failure(Refusal::Unauthorized)
@@ -424,7 +424,7 @@ async fn new_node_gets_every_block_directly_or_rebuilds_it_from_parity() {
     // Le Connecteur transmet le catalogue et sa délégation de secours.
     let k_attach = derive_k_attach_as_node(&OLD, &pk(&USER), &attach::attachment(&USER, &OLD, &SALT)).unwrap();
     let kdc = derive_k_dispersal_content(&k_attach).unwrap();
-    let g = issue_grant(&OLD, &pk(&DEVICE), NOW, &[]);
+    let g = issue_grant(&OLD, &s3m_protocol::dht::signer_id(&DEVICE), NOW, &[]);
     let d = delegate(&DEVICE, g, &pk(&NEW), NOW + 86_400);
     {
         let mut s = second.lock().unwrap();

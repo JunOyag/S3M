@@ -26,7 +26,7 @@ fn proof_cache_roundtrips() {
 }
 
 /// L'entrée Node est acceptée sous `pub_node` ; la VDF est vérifiée sur
-/// `0x00 ‖ pub_node`.
+/// `0x02 ‖ clé hybride du Nœud`.
 #[test]
 fn node_entry_is_accepted_with_proof_on_tagged_pub_node() {
     let seed = [5u8; 32];
@@ -49,10 +49,24 @@ fn node_entry_is_accepted_with_proof_on_tagged_pub_node() {
     )
     .unwrap();
     assert_eq!(node_entry_name(&env).as_deref(), Some("Nœudde Paul"));
-    let want = node_identity(&pk(&seed)).unwrap();
+    let want = node_identity(&seed).unwrap();
     let ok = accept_record(&pk(&seed), &env, None, 1_000, &|id, _| Ok(*id == want));
     assert!(ok.is_ok(), "{ok:?}");
     assert!(accept_record(&pk(&seed), &env, None, 1_000, &|_, _| Ok(false)).is_err());
+    // Casser Ed25519 ne suffit pas à remplacer une entrée détenue : la clé
+    // hybride doit rester la même.
+    let payload = {
+        let e = flatbuffers::root::<s3m_protocol::fb::dht::DhtEnvelope>(&env).unwrap();
+        e.payload().unwrap().bytes().to_vec()
+    };
+    let msg = s3m_protocol::dht::signed_message(s3m_protocol::dht::EntryKind::Node.signature_label(), &payload);
+    let (theirs, ed) = (s3m_core::hybrid::sign(&[9; 32], &msg).unwrap(), ed25519_dalek::SigningKey::from_bytes(&seed));
+    let half = ed25519_dalek::Signer::sign(&ed, &msg).to_bytes();
+    let forged = [&pk(&seed)[..], &theirs[32..1984], &half, &theirs[2048..]].concat();
+    let forged = s3m_protocol::dht::build_envelope(&payload, &forged);
+    let e = accept_record(&pk(&seed), &forged, Some(&env), 1_000, &|_, _| Ok(true)).unwrap_err();
+    assert!(matches!(e, s3m_protocol::dht::DhtError::BadSignature), "{e:?}");
+    assert!(accept_record(&pk(&seed), &env, Some(&env), 1_000, &|_, _| Ok(true)).is_ok());
     let (addrs, direct) = node_entry_addrs(&env).unwrap();
     assert!(addrs.is_empty());
     assert_eq!(direct, Some(("203.0.113.7".to_string(), 4002)));

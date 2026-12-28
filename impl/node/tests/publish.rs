@@ -18,7 +18,7 @@ fn pk(s: &[u8; 32]) -> [u8; 32] {
 async fn node_entry_is_published_cached_proof_reused_and_republished_on_schedule() {
     let seed = [0x10; 32];
     let pub_node = pk(&seed);
-    let want = node_identity(&pub_node).unwrap();
+    let want = node_identity(&seed).unwrap();
     let dht = DhtNode::start(DhtConfig {
         node_seed: seed,
         listen: "/ip4/127.0.0.1/tcp/0".parse().unwrap(),
@@ -106,8 +106,8 @@ async fn a_replacement_node_is_published_replaced_and_withdrawn() {
     use s3m_node::exchange::successor_from_node_entry;
     use s3m_node::incidents::{node_identity as identity, Replacement};
     let me = identity(&[3; 64], 0).unwrap();
-    let (pub_node, recovery) = (pk(&me.node_seed), pk(&me.recovery_seed));
-    let want = node_identity(&pub_node).unwrap();
+    let (pub_node, recovery) = (pk(&me.node_seed), s3m_protocol::dht::signer_id(&me.recovery_seed));
+    let want = node_identity(&me.node_seed).unwrap();
     let dht = DhtNode::start(DhtConfig {
         node_seed: me.node_seed,
         listen: "/ip4/127.0.0.1/tcp/0".parse().unwrap(),

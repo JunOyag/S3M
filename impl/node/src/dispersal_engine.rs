@@ -125,6 +125,14 @@ pub trait Fabric: Send + Sync {
     ) -> Result<s3m_protocol::exchange::Response, String>;
 }
 
+/// Reçu valide, signé par la clé hybride retenue pour ce partenaire.
+pub(crate) fn receipt_ok(service: &crate::service_lock::ServiceLock<NodeService>, partner: &Id, hash: &Id, me: &Id, signature: &[u8]) -> bool {
+    let Some(signer) = verify_receipt(partner, hash, me, signature) else {
+        return false;
+    };
+    service.lock().unwrap().partners.get_mut(partner).is_none_or(|st| st.recognizes(&signer))
+}
+
 /// Requête `Tombstone` d'un avis.
 pub fn tombstone_request(n: &TombstoneNotice) -> Request {
     Request {
@@ -132,7 +140,7 @@ pub fn tombstone_request(n: &TombstoneNotice) -> Request {
         body: Body::Tombstone {
             timestamp: n.timestamp,
             hashes: n.block_hashes.concat(),
-            signature: n.signature.to_vec(),
+            signature: n.signature.clone(),
         },
     }
 }
@@ -443,7 +451,7 @@ pub(crate) async fn place(
         for (((i, frag), p), r) in round.into_iter().zip(sent) {
             let h = hash_sha256(&frag);
             match r {
-                Ok(sig) if verify_receipt(&p, &h, &me, &sig) => {
+                Ok(sig) if receipt_ok(service, &p, &h, &me, &sig) => {
                     if let Some(st) = service.lock().unwrap().partners.get_mut(&p) {
                         st.ledger.hosted_for_partner += 1;
                     }

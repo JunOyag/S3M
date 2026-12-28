@@ -189,7 +189,7 @@ fn open(sh: &Shared, e: &RotationEnvelope) -> Result<(String, NewIdentity), Stri
     let device = device_key(&sh.config.data_dir).map_err(|e| e.to_string())?;
     let peer = sh.session.client().peer_id().to_bytes();
     let phrase = |entropy: &[u8; 32]| bip39::Mnemonic::from_entropy(entropy).ok().map(|m| m.to_string());
-    let id = envelope::open(&network_seed(&device, &sh.pub_node), &peer, &sh.pub_user, e, |x| Some(user_keys(&phrase(x)?, 0).ok()?.1))
+    let id = envelope::open(&network_seed(&device, &sh.pub_node), &peer, &sh.pub_user, &s3m_protocol::dht::signer_id(&sh.priv_user), e, |x| Some(user_keys(&phrase(x)?, 0).ok()?.1))
         .map_err(|e| e.to_string())?;
     Ok((phrase(&id.entropy).ok_or("phrase illisible")?, id))
 }

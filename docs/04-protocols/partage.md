@@ -79,7 +79,7 @@ de [`protocols.echange-blocs`](echange-blocs.md)) : son `user_id`, le Nœud
 qui la sert, `share_id`, expiration facultative. N'importe quel Connecteur
 la présente (`ShareCredential`) pour lire par `GetBlock` les blocs de ce
 propriétaire. Le Nœud vérifie la signature par `pub_user` d'un de ses
-Utilisateurs, l'expiration et la liste des partages retirés, puis sert
+Utilisateurs, avec la clé hybride de son attachement, l'expiration et la liste des partages retirés, puis sert
 avec un débit limité (1 000 blocs par minute et par partage). Il ne voit
 que du chiffré : il ne sait ni ce qui est partagé ni avec qui.
 

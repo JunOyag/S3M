@@ -6,26 +6,25 @@
 //! `0x00 ‖ sig_pub_user` (User) ; elle est calculée une fois (≈ 30 s à
 //! 1,5 min) puis réutilisée à chaque republication.
 
-use ed25519_dalek::SigningKey;
 use flatbuffers::{FlatBufferBuilder, WIPOffset};
 use s3m_core::k_node_self::derive_k_node_self;
 use s3m_core::k_self::derive_k_self;
-use s3m_core::keys::{derive_sig_priv_user, derive_sig_pub_user, derive_user_dht_key};
-use s3m_core::vdf::{tagged_identity, VdfProof, KEY_ALGORITHM_ED25519};
+use s3m_core::keys::{derive_sig_priv_user, derive_user_dht_key};
+use s3m_core::vdf::{tagged_identity, VdfProof, KEY_ALGORITHM_HYBRID};
 use s3m_core::CoreError;
 
-use crate::dht::{build_envelope, open_blob, seal_blob, sign, DhtError, EntryKind};
+use crate::dht::{build_envelope, open_blob, seal_blob, sign, signer_id, DhtError, EntryKind};
 use crate::fb::dht as fb;
 
 /// Identité marquée dont la preuve VDF accompagne l'entrée Node.
-pub fn node_identity(pub_node: &[u8; 32]) -> Result<[u8; 33], CoreError> {
-    tagged_identity(KEY_ALGORITHM_ED25519, pub_node)
+pub fn node_identity(priv_node: &[u8; 32]) -> Result<[u8; 33], CoreError> {
+    tagged_identity(KEY_ALGORITHM_HYBRID, &signer_id(priv_node))
 }
 
 /// Identité marquée dont la preuve VDF accompagne l'entrée User.
 pub fn user_identity(priv_user: &[u8; 32], pub_user: &[u8; 32]) -> Result<[u8; 33], CoreError> {
     let sig_priv = derive_sig_priv_user(priv_user, pub_user)?;
-    tagged_identity(KEY_ALGORITHM_ED25519, &derive_sig_pub_user(&sig_priv))
+    tagged_identity(KEY_ALGORITHM_HYBRID, &signer_id(&sig_priv))
 }
 
 /// Sérialisation compacte d'une preuve (cache local) : `u16be(|y|) ‖ y ‖ π`.
@@ -91,7 +90,6 @@ pub fn node_entry_envelope(
     p: &NodeEntryParams<'_>,
     nonce: &[u8; 12],
 ) -> Result<Vec<u8>, DhtError> {
-    let pub_node = SigningKey::from_bytes(priv_node).verifying_key().to_bytes();
     let blob = match p.snapshot_pointer {
         Some(ptr) => Some(seal_blob(
             &derive_k_node_self(priv_node)?,
@@ -102,7 +100,7 @@ pub fn node_entry_envelope(
         None => None,
     };
     let mut b = FlatBufferBuilder::new();
-    let proof = proof_fb(&mut b, &node_identity(&pub_node)?, p.proof);
+    let proof = proof_fb(&mut b, &node_identity(priv_node)?, p.proof);
     let ip = b.create_string(p.ip);
     let rec = b.create_vector(p.pub_node_recovery);
     let ct = blob.map(|x| b.create_vector(&x));
@@ -394,7 +392,7 @@ pub fn user_entry_envelope(
     nonce: &[u8; 12],
 ) -> Result<([u8; 32], Vec<u8>), DhtError> {
     let sig_priv = derive_sig_priv_user(priv_user, pub_user)?;
-    let sig_pub = derive_sig_pub_user(&sig_priv);
+    let sig_pub = signer_id(&sig_priv);
     let blob = seal_blob(
         &derive_k_self(priv_user)?,
         EntryKind::User.blob_aad_label(),
@@ -405,7 +403,7 @@ pub fn user_entry_envelope(
     let key = b.create_vector(&sig_pub);
     let pr = proof_fb(
         &mut b,
-        &tagged_identity(KEY_ALGORITHM_ED25519, &sig_pub)?,
+        &tagged_identity(KEY_ALGORITHM_HYBRID, &sig_pub)?,
         proof,
     );
     let ct = b.create_vector(&blob);

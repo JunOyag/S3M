@@ -11,15 +11,15 @@ use std::time::Instant;
 
 use s3m_core::vdf::{
     generate_identity_proof_params, tagged_identity, verify_identity_proof_params, VdfProof,
-    FORM_SIZE, KEY_ALGORITHM_ED25519, TAGGED_IDENTITY_LEN,
+    FORM_SIZE, KEY_ALGORITHM_HYBRID, TAGGED_IDENTITY_LEN,
 };
 
-const FIXTURE: &str = include_str!("fixtures/vdf_identity_tag0_t1000.hex");
-const PROVENANCE: &str = include_str!("fixtures/vdf_identity_tag0_t1000.provenance");
+const FIXTURE: &str = include_str!("fixtures/vdf_identity_tag2_t1000.hex");
+const PROVENANCE: &str = include_str!("fixtures/vdf_identity_tag2_t1000.provenance");
 const FIXTURE_T: u64 = 1000;
 
 fn identity() -> [u8; TAGGED_IDENTITY_LEN] {
-    tagged_identity(KEY_ALGORITHM_ED25519, &[0x31; 32]).expect("tag 0")
+    tagged_identity(KEY_ALGORITHM_HYBRID, &[0x31; 32]).expect("tag 2")
 }
 
 fn fixture_proof() -> VdfProof {
@@ -66,7 +66,7 @@ fn fixture_mutations_are_rejected() {
 #[test]
 fn fixture_provenance_is_recorded() {
     for field in [
-        "identite: 0x00 || [0x31; 32]",
+        "identite: 0x02 || [0x31; 32]",
         "T=1000",
         "chiavdf 1.1.14",
         "commande:",

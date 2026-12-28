@@ -8,7 +8,6 @@
 //! - Fusion sans perte de l'entrée courante et choix du changement de
 //!   racine à réconcilier.
 
-use ed25519_dalek::SigningKey;
 use flatbuffers::FlatBufferBuilder;
 use s3m_core::labels::{EMERGENCY_CONTENT, EMERGENCY_SIGNING};
 use s3m_core::symmetric_suite::kdf;
@@ -40,7 +39,7 @@ pub struct EmergencyKeys {
 pub fn emergency_keys(k_attach: &Id) -> Result<EmergencyKeys, DhtError> {
     let content = kdf(k_attach, EMERGENCY_CONTENT, &[], &[])?;
     let sig_priv = kdf(k_attach, EMERGENCY_SIGNING, &[], &[])?;
-    let sig_pub = SigningKey::from_bytes(&sig_priv).verifying_key().to_bytes();
+    let sig_pub = crate::dht::signer_id(&sig_priv);
     Ok(EmergencyKeys {
         content,
         sig_priv,

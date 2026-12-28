@@ -56,7 +56,7 @@ fn messages(s: &mut NodeService) -> Vec<String> {
         panic!("messages attendus")
     };
     // Textes à clés du catalogue : relus en français.
-    messages.iter().map(|m| s3m_protocol::i18n::render_fr(&verify_message(m, &pk(&NODE), None).unwrap().text)).collect()
+    messages.iter().map(|m| s3m_protocol::i18n::render_fr(&verify_message(m, &pk(&NODE), None, None).unwrap().text)).collect()
 }
 
 /// Racines 1 → 2 (validées par l'autre appareil) → 3 (poste d'origine, massive).

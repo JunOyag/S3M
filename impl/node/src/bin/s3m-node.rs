@@ -355,7 +355,7 @@ fn reconcile(root: &Path) -> Result<(), Box<dyn std::error::Error>> {
             continue;
         };
         let seed = s3m_node::daemon::node_seed_from_mnemonic(&phrase, config.identity_index)?;
-        let id = hex::encode(s3m_core::keys::derive_sig_pub_user(&seed));
+        let id = hex::encode(ed25519_dalek::SigningKey::from_bytes(&seed).verifying_key().to_bytes());
         nodes.push(Node {
             name: e.file_name().to_string_lossy().into_owned(),
             config,

@@ -18,7 +18,7 @@ use libp2p::multiaddr::Protocol;
 use libp2p::request_response::{self, OutboundRequestId, ProtocolSupport};
 use libp2p::swarm::SwarmEvent;
 use libp2p::{identity, tcp, yamux, Multiaddr, PeerId, StreamProtocol, Swarm};
-use s3m_core::k_attach::{derive_k_attach_as_node, ATTACHMENT_LEN, SALT_LEN};
+use s3m_core::k_attach::{attachment_signer, derive_k_attach_as_node, ATTACHMENT_LEN, SALT_LEN};
 use s3m_core::symmetric_suite::hash_sha256;
 use s3m_protocol::dht::verify_migration_pointer;
 use s3m_protocol::exchange::*;
@@ -69,6 +69,20 @@ pub struct PartnerState {
     /// (`node.PartnerAccount#manquements`).
     pub maint_since: u64,
     pub maint_last: u64,
+    /// Clé de signature hybride constatée au premier échange signé ; nulle :
+    /// aucune encore (`agilite.signature-mldsa#identites`).
+    pub signer: Id,
+}
+
+impl PartnerState {
+    /// La clé hybride `signer` est-elle celle du partenaire ? La première
+    /// constatée est retenue.
+    pub fn recognizes(&mut self, signer: &Id) -> bool {
+        if self.signer == [0; 32] {
+            self.signer = *signer;
+        }
+        self.signer == *signer
+    }
 }
 
 /// Durée maximale d'une maintenance déclarée par un partenaire (s).
@@ -668,6 +682,10 @@ impl NodeService {
         now: u64,
     ) -> Result<Vec<u8>, Refusal> {
         let grant = authorize_rescue(cred, from, from_node, local, now)?;
+        let known = self.partners.get_mut(&grant.issuer_node_id);
+        if known.is_some_and(|st| !st.recognizes(&grant.issuer_signer)) {
+            return Err(Refusal::Unauthorized);
+        }
         if !self.limiter.allow(&grant.grant_pub, now) {
             return Err(Refusal::RateLimited);
         }
@@ -786,10 +804,10 @@ impl NodeService {
         let Some(Credential::Share { grant, signature }) = cred else {
             return Err(Refusal::Unauthorized);
         };
-        let g = s3m_protocol::share::verify_grant(grant, signature)
+        let (g, signer) = s3m_protocol::share::verify_grant(grant, signature)
             .map_err(|_| Refusal::Unauthorized)?;
         if g.node_id != self.node_id()
-            || !self.users.contains_key(&g.owner_user_id)
+            || self.signer_of(&g.owner_user_id) != Some(signer)
             || (g.expires_at != 0 && now >= g.expires_at)
             || self.revoked_shares.contains(&g.share_id)
         {
@@ -811,7 +829,7 @@ impl NodeService {
     /// vérifie un changement de Nœud (`protocols.partage#changement-noeud`) :
     /// ce Nœud atteste ainsi que l'avis lui a été remis.
     fn share_owner_notice(&mut self, grant: &[u8], signature: &[u8], now: u64) -> Result<Response, Refusal> {
-        let g = s3m_protocol::share::verify_grant(grant, signature).map_err(|_| Refusal::Unauthorized)?;
+        let (g, _) = s3m_protocol::share::verify_grant(grant, signature).map_err(|_| Refusal::Unauthorized)?;
         if !self.limiter.allow(&g.share_id, now) {
             return Err(Refusal::RateLimited);
         }
@@ -829,7 +847,7 @@ impl NodeService {
             return Err(Refusal::Unauthorized);
         };
         let requester = from_node.ok_or(Refusal::Unauthorized)?;
-        let grant = s3m_protocol::migration::verify_grant(g, &self.node_id, &requester, now)?;
+        let grant = s3m_protocol::migration::verify_grant(g, |u| self.signer_of(u), &self.node_id, &requester, now)?;
         if !self.users.contains_key(&grant.user_id)
             || self.migrations.revoked.contains_key(&hex::encode(grant.migration_id))
         {
@@ -844,6 +862,11 @@ impl NodeService {
     /// Écriture refusée après le gel : l'avis de migration.
     fn frozen(&self, u: &Id) -> Option<Response> {
         self.migrations.frozen_notice(u).map(|notice| Response::Migrated { notice })
+    }
+
+    /// Clé de signature hybride d'un Utilisateur, liée à son attachement.
+    fn signer_of(&self, u: &Id) -> Option<Id> {
+        attachment_signer(&self.users.get(u)?.salt)
     }
 
     fn user(&self, cred: Option<&Credential>, from: &[u8], local: &[u8]) -> Result<Id, Refusal> {
@@ -891,7 +914,7 @@ impl NodeService {
             }
             Body::StartMigration { grant, old_node_addrs } => {
                 let u = self.user(cred, from, local)?;
-                let g = s3m_protocol::migration::verify_grant_as_new_node(&grant, &u, &self.node_id, now)?;
+                let g = s3m_protocol::migration::verify_grant_as_new_node(&grant, &u, self.signer_of(&u), &self.node_id, now)?;
                 if old_node_addrs.len() > 16 {
                     return Err(Refusal::Malformed);
                 }
@@ -956,7 +979,7 @@ impl NodeService {
                     let thaw = self
                         .migrations
                         .frozen_notice(&u)
-                        .and_then(|n| s3m_protocol::migration::open_notice(&n, &u).ok())
+                        .and_then(|n| s3m_protocol::migration::open_notice(&n, &u, None).ok())
                         .is_some_and(|n| hex::encode(n.migration_id) == mid);
                     if thaw {
                         self.migrations.frozen.remove(&key);
@@ -966,7 +989,7 @@ impl NodeService {
             }
             Body::FreezeForMigration { notice } => {
                 let u = self.user(cred, from, local)?;
-                let n = s3m_protocol::migration::open_notice(&notice, &u)?;
+                let n = s3m_protocol::migration::open_notice(&notice, &u, self.signer_of(&u).as_ref())?;
                 if n.old_node_id != self.node_id || n.new_node_id == self.node_id {
                     return Err(Refusal::Unauthorized);
                 }
@@ -976,7 +999,7 @@ impl NodeService {
             Body::ConcludeMigration { migration_id } => {
                 let u = self.user(cred, from, local)?;
                 let notice = self.migrations.frozen_notice(&u).ok_or(Refusal::Unauthorized)?;
-                let n = s3m_protocol::migration::open_notice(&notice, &u)?;
+                let n = s3m_protocol::migration::open_notice(&notice, &u, self.signer_of(&u).as_ref())?;
                 if n.migration_id.as_slice() != migration_id.as_slice() {
                     return Err(Refusal::Unauthorized);
                 }
@@ -1001,7 +1024,9 @@ impl NodeService {
                 let key = hex::encode(u);
                 let acc = self.users.get_mut(&u).ok_or(Refusal::Unauthorized)?;
                 // Jamais un sel déjà utilisé (`#transition`).
-                if new_salt.len() != ATTACHMENT_LEN || salt_only(&new_salt) == salt_only(&acc.salt) || self.salts.was_used(&key, &new_salt) {
+                if attachment_signer(&new_salt).is_none_or(|s| Some(s) != attachment_signer(&acc.salt))
+                    || salt_only(&new_salt) == salt_only(&acc.salt)
+                    || self.salts.was_used(&key, &new_salt) {
                     return Err(Refusal::Malformed);
                 }
                 let old = std::mem::replace(&mut acc.salt, new_salt);
@@ -1546,11 +1571,11 @@ impl NodeService {
                 let notice = TombstoneNotice {
                     timestamp,
                     block_hashes: hashes.chunks(32).map(|c| c.try_into().unwrap()).collect(),
-                    signature: signature.try_into().map_err(|_| Refusal::Malformed)?,
+                    signature,
                 };
                 let store = &mut self.store;
                 let st = self.partners.get_mut(&p).ok_or(Refusal::Unauthorized)?;
-                let freed = apply_received(&mut st.ledger, &p, &notice, &mut |h| {
+                let freed = apply_received(st, &p, &notice, &mut |h| {
                     store.remove(Space::Fragment, &p, h)
                 })
                 .map_err(|e| match e {
@@ -1661,7 +1686,7 @@ impl NodeService {
                 {
                     return Err(Refusal::Unauthorized);
                 }
-                let identity = s3m_core::vdf::tagged_identity(0, &sig_pub)
+                let identity = s3m_core::vdf::tagged_identity(s3m_core::vdf::KEY_ALGORITHM_HYBRID, &sig_pub)
                     .map_err(|_| Refusal::Unauthorized)?;
                 let proof = s3m_core::vdf::VdfProof {
                     y: vdf_y,
@@ -1716,7 +1741,7 @@ impl NodeService {
                     return Err(Refusal::Unauthorized);
                 }
                 if !self.emergency_verified.contains(&identity) {
-                    let tagged = s3m_core::vdf::tagged_identity(0, &identity)
+                    let tagged = s3m_core::vdf::tagged_identity(s3m_core::vdf::KEY_ALGORITHM_HYBRID, &identity)
                         .map_err(|_| Refusal::Unauthorized)?;
                     let proof = s3m_core::vdf::VdfProof {
                         y: vdf_y.clone(),

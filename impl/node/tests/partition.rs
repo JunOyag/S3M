@@ -50,7 +50,7 @@ fn envelope(seed: &[u8; 32]) -> Vec<u8> {
 }
 
 fn envelope_at(seed: &[u8; 32], timestamp: u64) -> Vec<u8> {
-    let pk = ed25519_dalek::SigningKey::from_bytes(seed).verifying_key().to_bytes();
+    let pk = s3m_protocol::dht::signer_id(seed);
     let mut fbb = FlatBufferBuilder::new();
     let key = fbb.create_vector(&pk);
     let e = fb::DispersalEntry::create(

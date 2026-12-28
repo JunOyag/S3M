@@ -36,12 +36,20 @@ entries:
       Après K_attach et les signatures. Aucune identité existante à convertir (2026-12-28).
   agilite.signature-mldsa:
     kind: narrative
-    status: in_progress
+    status: done
     owner: claude-code
     tests:
-      - impl/core/tests/hybrid.rs
+      - hybrid::a_hybrid_signature_needs_both_halves
+      - hybrid::an_attacker_holding_the_ed25519_key_cannot_swap_the_other_half
+      - hybrid::an_identity_is_checked_by_its_ed25519_key_and_names_its_hybrid_key
+      - hybrid::a_second_implementation_agrees
+      - dht::signature_over_labelled_payload_matches_generated_vector
+      - entries::node_entry_is_accepted_with_proof_on_tagged_pub_node
+      - tombstones::a_partner_keeps_the_hybrid_key_of_its_first_notice
     notes: >-
-      Briques du noyau faites (2026-12-28) ; reste le branchement des signatures.
+      Fait le 2026-12-28 : toutes les signatures sont hybrides ; identifiant de
+      32 o pour les clés qui ne font que signer, clé hybride retenue au premier
+      contact pour node_id et user_id.
   agilite.tag-hybride:
     kind: narrative
     status: in_progress
@@ -667,7 +675,7 @@ entries:
       - dht::altered_payload_byte_is_rejected_as_bad_signature
       - dht::signature_under_another_type_label_is_rejected
       - dht::payload_of_another_type_is_rejected_by_file_identifier
-      - dht::key_algorithm_tags_1_2_and_255_are_rejected_with_dedicated_errors
+      - dht::key_algorithm_tags_0_1_and_255_are_rejected_with_dedicated_errors
       - dht::user_vdf_must_prove_sig_pub_user_and_be_valid
       - dht::expired_entry_is_rejected
       - dht::emergency_sequence_must_strictly_increase
@@ -721,7 +729,7 @@ entries:
       - vdf_smoke::unsupported_and_unknown_key_algorithms_are_rejected_with_dedicated_errors
     notes: >-
       Spec V3 : API sur identité marquée key_algorithm || clé (33 o) ;
-      tagged_identity et check_key_algorithm (tag 0 seul accepté, 1/2
+      tagged_identity et check_key_algorithm (tag 2 seul accepté, 0/1
       UnsupportedKeyAlgorithm, autres UnknownKeyAlgorithm) ; challenge =
       SHA-256(identité). Binding chiavdf inchangé (λ=1024, T=5 400 000,
       recursion 0). Tests --features vdf exécutés sous Docker (impl/docker-
@@ -739,7 +747,7 @@ entries:
     notes: >-
       Spec V3 : vérificateur maison vdf_pure.rs, dépendance kyn-vdf, feature
       wasm, harnais WASM et workflow vdf-verifier-pure.yml retirés ; crate-
-      type rlib seul. Fixture chiavdf tag 0 à T=1000 (et non 100 : π trivial
+      type rlib seul. Fixture chiavdf tag 2 à T=1000 (et non 100 : π trivial
       pour T < 264, voir SPEC_GAPS) avec provenance ; générateur
       examples/gen_vdf_fixture.rs. Tests --features vdf sous Docker : 5/5,
       suite complète et clippy verts ; en CI, vdf-identity.yml les exécute

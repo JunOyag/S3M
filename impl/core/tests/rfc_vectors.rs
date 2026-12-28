@@ -233,7 +233,7 @@ fn sig_priv_dispersal_matches_generated_vector() {
 /// `sig_priv_user` contre `cryptography` ; `pub_user` en entrée publique.
 #[test]
 fn dht_user_derivations_match_generated_vectors() {
-    use s3m_core::keys::{derive_sig_priv_user, derive_sig_pub_user, derive_user_dht_key};
+    use s3m_core::keys::{derive_sig_priv_user, derive_user_dht_key};
     let priv_user = unhex32(FX_PRIV_USER_HEX);
     let pub_user = unhex32(FX_PUB_USER_HEX);
     assert_eq!(
@@ -242,5 +242,5 @@ fn dht_user_derivations_match_generated_vectors() {
     );
     let seed = derive_sig_priv_user(&priv_user, &pub_user).unwrap();
     assert_eq!(seed, unhex32(SIG_PRIV_USER_SEED_HEX));
-    assert_ne!(derive_sig_pub_user(&seed), pub_user);
+    assert_ne!(s3m_core::hybrid::signer_id(&seed).unwrap(), pub_user);
 }

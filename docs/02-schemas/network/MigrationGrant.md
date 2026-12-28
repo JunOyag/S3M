@@ -18,7 +18,7 @@ Table source : `schemas/network/BlockExchange.fbs#MigrationGrant`.
 --8<-- "network/MigrationGrant.table.md"
 ```
 
-Autorisation signée par l'Utilisateur (`SignedMigrationGrant`, Ed25519
+Autorisation signée par l'Utilisateur (`SignedMigrationGrant`, signature hybride
 par `priv_user` sur `L("s3m/sig/migration-grant/v1") ‖ grant`) de lire ses
 blocs chez l'ancien Nœud au profit du seul `new_node_id`, 24 h au plus,
 renouvelée toutes les 12 h par le Connecteur sous le même `migration_id`

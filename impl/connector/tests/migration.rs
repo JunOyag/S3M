@@ -63,7 +63,7 @@ fn old_dispersal_envelope(k_attach: &[u8; 32]) -> Vec<u8> {
     .unwrap();
     let sig_seed = derive_sig_priv_dispersal(k_attach).unwrap();
     let mut fbb = FlatBufferBuilder::new();
-    let key = fbb.create_vector(&pubkey(&sig_seed));
+    let key = fbb.create_vector(&s3m_protocol::dht::signer_id(&sig_seed));
     let ct = fbb.create_vector(&blob);
     let e = fbd::DispersalEntry::create(
         &mut fbb,
@@ -91,7 +91,8 @@ fn connector_hands_off_root_and_content_key_but_never_k_attach() {
     );
     let env = old_dispersal_envelope(&old_k_attach);
 
-    let h = prepare_handoff(&USER, &pubkey(&OLD_NODE), &s3m_core::hybrid::node_kem_public(&OLD_NODE).unwrap(), &old_salt, &env).unwrap();
+    let node_keys = [&s3m_core::hybrid::node_kem_public(&OLD_NODE).unwrap()[..], &s3m_protocol::dht::signer_id(&OLD_NODE)[..]].concat();
+    let h = prepare_handoff(&USER, &pubkey(&OLD_NODE), &node_keys, &old_salt, &env).unwrap();
     assert_eq!(h.dispersal_root_hash, vec![0xBB; 32]);
     assert_eq!(
         h.root_partners,
