@@ -35,9 +35,11 @@ derniers, ML-KEM et ML-DSA protégeraient toujours. Voir
 
 ## Mise en service {: #mise-en-service }
 
-`K_attach` est hybride depuis le 2026-12-28. Les signatures suivent : **tant
-qu'elles ne sont pas branchées, les pages concernées décrivent encore le tag
-0**, qui reste ce que le code applique.
+En service depuis le 2026-12-28 : `K_attach`, toutes les signatures et
+l'identité prouvée par la VDF. Ce qui reste classique, faute de prise en
+charge par `libp2p` ou parce que l'échange est ponctuel, est listé dans
+[`agilite.k-attach-kem`](k-attach-kem.md#limites) et
+[`agilite.signature-mldsa`](signature-mldsa.md#identites).
 
 <!-- GENERATED:BACKLINKS:START (ne pas éditer, voir gen_docs.py) -->
 

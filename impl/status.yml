@@ -52,12 +52,13 @@ entries:
       contact pour node_id et user_id.
   agilite.tag-hybride:
     kind: narrative
-    status: in_progress
+    status: done
     owner: claude-code
     tests:
-      - impl/core/tests/hybrid.rs
+      - dht::key_algorithm_tags_0_1_and_255_are_rejected_with_dedicated_errors
+      - vdf_smoke::unsupported_and_unknown_key_algorithms_are_rejected_with_dedicated_errors
     notes: >-
-      Briques du noyau faites (2026-12-28) ; reste le passage au tag 2, seul accepté.
+      Fait le 2026-12-28 : tag 2 seul accepté (enveloppes et identité VDF).
   crypto.k-attach:
     kind: narrative
     status: done

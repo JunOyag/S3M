@@ -1863,7 +1863,10 @@ pages:
     path: 08-agilite-crypto/tag-hybride.md
     title: "Tag d'Algorithme & Mode Hybride"
     section: "§8.4"
-    refs: [node.AttachedUser]
+    refs: [node.AttachedUser, agilite.k-attach-kem, agilite.signature-mldsa]
+    verified_by:
+      - dht::key_algorithm_tags_0_1_and_255_are_rejected_with_dedicated_errors
+      - vdf_smoke::unsupported_and_unknown_key_algorithms_are_rejected_with_dedicated_errors
 
   - id: agilite.migration-vehicule
     kind: narrative
