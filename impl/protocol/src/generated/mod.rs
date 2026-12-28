@@ -20,6 +20,8 @@ pub mod s3m {
     pub use self::dispersal_root_pointer_generated::*;
     mod emergency_entry_generated;
     pub use self::emergency_entry_generated::*;
+    mod key_upgrade_payload_generated;
+    pub use self::key_upgrade_payload_generated::*;
     mod migration_pointer_payload_generated;
     pub use self::migration_pointer_payload_generated::*;
     mod node_config_backup_generated;
@@ -34,6 +36,8 @@ pub mod s3m {
     pub use self::share_entry_generated::*;
     mod share_pointer_generated;
     pub use self::share_pointer_generated::*;
+    mod signed_key_upgrade_generated;
+    pub use self::signed_key_upgrade_generated::*;
     mod signed_migration_pointer_generated;
     pub use self::signed_migration_pointer_generated::*;
     mod user_entry_generated;

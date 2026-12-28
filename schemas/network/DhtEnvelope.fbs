@@ -31,3 +31,19 @@ table SignedMigrationPointer {
   payload: [ubyte];               // sérialisation de MigrationPointerPayload
   signature: [ubyte];             // hybride (§8.3) sur L("s3m/sig/migration-pointer/v1") ‖ payload
 }
+
+/// Avis de changement de clé (§8.5) : la même identité passe à un nouvel algorithme. Ajout du 2026-12-28.
+table KeyUpgradePayload {
+  identity: [ubyte];              // node_id, user_id, ou ancien identifiant d'une clé qui ne fait que signer (32 o)
+  old_algorithm: uint8;           // key_algorithm quitté
+  new_algorithm: uint8;           // strictement supérieur à old_algorithm
+  old_signer: [ubyte];            // identifiant de l'ancienne clé de signature (32 o)
+  new_signer: [ubyte];            // identifiant de la nouvelle clé de signature (32 o)
+}
+
+/// Avis signé par l'ancienne ET la nouvelle clé (§8.5).
+table SignedKeyUpgrade {
+  payload: [ubyte];               // sérialisation de KeyUpgradePayload
+  old_signature: [ubyte];         // ancienne clé, sur L("s3m/sig/key-upgrade/v1") ‖ payload
+  new_signature: [ubyte];         // nouvelle clé, mêmes octets
+}

@@ -335,6 +335,9 @@ User. Le descripteur figure aussi dans le snapshot du Nœud
 (`AttachedUser.root` / `root_seal`,
 [`deploiement.disaster-recovery`](../07-deploiement/disaster-recovery.md)).
 
+`UpgradeRequired` (ajout du 2026-12-28) : logiciel du demandeur trop ancien, voir
+[`agilite.migration-vehicule`](../08-agilite-crypto/migration-vehicule.md#information).
+
 Toute erreur est une `Failure` portant un `ErrorCode`. Un partenaire qui
 répond `NotFound` à un `FetchFragment` ou `Challenge` portant sur un fragment
 qu'il doit héberger est traité comme un échec PoS

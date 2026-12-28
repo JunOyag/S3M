@@ -456,6 +456,16 @@ Le choix : **redémarrer seul** (coffre du système) ou **résister au vol de la
 
 ---
 
+<!-- _class: court -->
+
+### A.1 Sécurité : remplacer le Nœud
+
+![Annonce du Nœud de remplacement : identifiant et code 2FA](assets/noeud-remplacement.png)
+
+Nouvelle machine, ou clé qui a fui ? Donnez l'identifiant du nouveau Nœud, déjà démarré. Vos utilisateurs voient son empreinte et décident ; laissez l'ancien allumé jusqu'à leur départ. **Phrase volée ?** Envoyez plutôt une [alerte](#annexe-d).
+
+---
+
 ### A.2 Utilisateurs
 
 ![Utilisateurs rattachés, rattachement automatique, historique](assets/noeud-expert-utilisateurs.png)
@@ -865,7 +875,7 @@ L'historique est votre réponse au rançongiciel : « Restaurer tout l'espace à
 
 ![Partages donnés et reçus](assets/connecteur-expert-partages.png)
 
-Un partage transmet des clés, pas une copie : quelqu'un qui a déjà lu un fichier l'a lu, même après retrait.
+Un partage transmet des clés, pas une copie : quelqu'un qui a déjà lu un fichier l'a lu, même après retrait. Vous changez d'identité ou de Nœud ? Vos partages continuent.
 
 ---
 
@@ -891,7 +901,9 @@ Un partage transmet des clés, pas une copie : quelqu'un qui a déjà lu un fich
 | Action | Effet et cas d'usage |
 |---|---|
 | Ajouter un contact | Identifiant ou QR code. **Comparez l'empreinte de vive voix.** |
-| Exporter / importer | Pour préparer un second poste ou donner la liste à un proche. |
+| Exporter / importer | Pour donner la liste à un proche. Vos propres appareils ont déjà tous la même. |
+
+Un contact change d'identité ? Sa fiche suit seule s'il partage quelque chose avec vous. Sinon, demandez-lui son nouvel identifiant.
 
 ---
 
@@ -1149,7 +1161,7 @@ Sans elle, 24 mots volés suffisent pour vous **évincer** de votre compte.
 
 ![Section Clés de sécurité du compte utilisateur, dans le Connecteur](assets/connecteur-cles-securite.png)
 
-La première clé donne 10 codes de secours : notez-les. Si tout est perdu, le retrait attend 7 jours et reste annulable. Un Nœud qui n'est pas à jour n'accepte que le code.
+La première clé donne 10 codes de secours : notez-les. Si tout est perdu, le retrait attend 7 jours et reste annulable.
 
 ---
 
@@ -1161,8 +1173,9 @@ La première clé donne 10 codes de secours : notez-les. Si tout est perdu, le r
 
 1. Depuis un poste sain : Mon compte > **Changer d'identité**, avec un code 2FA ou une clé de sécurité.
 2. Notez les 24 **nouveaux** mots. Le Nœud transfère le compte et révoque l'ancienne identité.
-3. Vos autres appareils reçoivent la nouvelle identité, sous 30 jours.
-4. Rechiffrez les dossiers sensibles depuis l'explorateur (« Rechiffrer »).
+3. Les appareils que vous **cochez** suivent seuls ; les autres demandent la nouvelle phrase. Ne cochez que ceux que vous reconnaissez.
+4. Rechiffrez depuis l'explorateur (« Tout rechiffrer ici »). Les anciennes clés s'effacent seules quand plus rien n'en dépend.
+5. Vos partages continuent. Si le voleur a pu les lire : « Renouveler les partages ».
 
 ---
 
@@ -1193,7 +1206,7 @@ Les fichiers restent illisibles dans tous les cas : leurs clés ne sont pas sur 
 
 1. **Isoler** : coupez le Nœud du réseau. Ne relancez pas la même phrase ailleurs en parallèle.
 2. **Préparer** : nouveau Nœud, nouvelle phrase, sur une machine réinstallée.
-3. **Alerter** : Utilisateurs > Messages > « Alerte : ce Nœud est compromis », avec la phrase d'annonce et l'identifiant du nouveau Nœud.
+3. **Alerter** : Utilisateurs > Messages > « Alerte : ce Nœud est compromis », avec la phrase d'annonce et l'identifiant du nouveau Nœud. Simple changement de machine, sans vol de phrase ? « Annoncer le remplacement », page Sécurité, suffit.
 4. **Confirmer** par un autre canal l'empreinte du nouveau Nœud.
 5. **Migrer** : chaque utilisateur accepte « Changer de Nœud ». Ses blocs viennent de l'ancien Nœud ou de la parité.
 
@@ -1229,7 +1242,7 @@ Aucune rotation régulière n'est utile : tournez une clé sur **événement**, 
 | Hebdomadaire | Protection | Redondance proche de 300 %, 0 fraude |
 | Mensuel | Équilibre du stockage | 3 ou plus |
 | Mensuel | Planification, anomalies seulement | Liste vide |
-| Mensuel | Processeur, mémoire, disques : avec l'outil de votre système, en attendant l'écran [Monitoring](#evolutions) | Pas de disque au-dessus de 90 % |
+| Mensuel | Processeur, mémoire, disques : écran [Monitoring](#annexe-a) | Pas de disque au-dessus de 90 % |
 | Semestriel | Restauration sur une machine de test | **Nœud d'origine éteint** pendant l'essai |
 
 ---
@@ -1260,6 +1273,7 @@ Aucune rotation régulière n'est utile : tournez une clé sur **événement**, 
 | Dossier « déjà utilisé » | Autre identité S3m, ou autre service de synchronisation | Choisir un autre dossier dans Accès aux fichiers |
 | Synchronisation bloquée | Modification massive | Accepter ou refuser, après vérification |
 | Quota dépassé | Historique, petits fichiers | Nettoyer les blocs, purger, demander plus |
+| « Mise à jour de S3m nécessaire » | Version trop ancienne pour votre Nœud | Installer la nouvelle version ; vos modifications en attente partent ensuite |
 
 ---
 
@@ -1290,6 +1304,7 @@ docker exec s3m-node ls /data       # configuration et données
 | Opérateur du Nœud | Volumes, horaires, IP | Pas les contenus ; audit de dispersion |
 | Observateur de l'annuaire | Nœuds, adresses, fiches signées | Rien : c'est public par conception |
 | Attaquant Sybil | Quelques places | Preuve VDF, confiance lente, limite par sous-réseau |
+| Futur ordinateur quantique | Le trafic enregistré aujourd'hui : métadonnées, invitations de partage | Contenus, clés du Nœud et signatures déjà protégés ; transport à venir ([G.1](#evolutions)) |
 | Page web malveillante | Rien | API locale sur `localhost`, jeton, contrôle d'`Origin` |
 | **Malware sur votre PC** | **Tout ce que vous ouvrez** | Rien dans S3M |
 
@@ -1364,22 +1379,35 @@ L'en-tête versionné permet de changer d'algorithme sans rendre illisibles les 
 
 | Nouveauté | Ce qu'elle apporte |
 |---|---|
+| **Cryptographie post-quantique** | Clé partagée avec le Nœud et signatures : l'algorithme classique **et** son successeur. Il faut casser les deux. |
+| **Changement d'identité complet** | Les appareils cochés suivent seuls, les partages et les contacts continuent, les anciennes clés s'effacent quand elles ne servent plus. |
+| **Contacts sur tous vos appareils** | Un contact ajouté sur le PC est aussi sur le portable. |
+| **Réparation automatique** | Un bloc abîmé chez le Nœud est reconstruit et remplacé. La page Santé montre les réparations. |
+| **Nœud de remplacement annoncé** | Vos utilisateurs voient l'empreinte du nouveau Nœud et décident. |
+| **S3m sous Linux** | Application de bureau, lecteur FUSE, et image Docker du Nœud prête pour un NAS. |
 | **Secrets du Nœud chiffrés** | Alertes (SMTP, webhook) et secrets de la 2FA chiffrés sur le disque. Configuration sauvegardée, chiffrée, dans l'annuaire et retrouvée avec les 24 mots. |
 | **[Monitoring](#annexe-a)** | La machine du Nœud sur 24 h, avec des seuils d'alerte. |
 | **[Clés de sécurité](#cles-securite)** | Clé USB FIDO2, Windows Hello ou Touch ID, en plus du code ou à sa place. |
 | **Code 2FA du Nœud indépendant des 24 mots** | Tiré au hasard, jamais publié : voler la phrase ne donne plus le code. Nouveau QR code à scanner après une restauration. |
-| **États de connexion plus clairs** | Preuve en cours, refus et panne du Nœud ne se confondent plus. |
-| **Dossier synchronisé vérifié** | Un dossier déjà pris par une autre identité est refusé avant de démarrer. |
 
-**Après la mise à jour** : les tableaux de bord sont passés de `127.0.0.1` à `localhost`. Rouvrez-les une fois depuis S3m ou l'URL des logs, puis refaites vos favoris. Régénérez la 2FA du Nœud si un bandeau le demande.
+**Mettez à jour Nœuds et Connecteurs ensemble** : les versions d'avant le post-quantique ne se comprennent plus avec les nouvelles.
 
-Règles détaillées : [configuration](07-deploiement/configuration-noeud.md), [monitoring](07-deploiement/monitoring.md), [MFA](05-securite/mfa.md).
+Règles détaillées : [post-quantique](08-agilite-crypto/tag-hybride.md), [changement d'identité](05-securite/incidents-compromissions.md), [monitoring](07-deploiement/monitoring.md), [MFA](05-securite/mfa.md).
 
 ---
 
 ### G.1 Encore à venir
 
 Le chiffrement de **transport** (Noise, QUIC), les invitations de partage et l'enveloppe de rotation passeront au post-quantique quand `libp2p` le permettra. Les clés partagées avec le Nœud et les signatures y sont déjà.
+
+**Et si un algorithme doit être remplacé ?** Le changement est [prévu](08-agilite-crypto/migration-vehicule.md) :
+
+- Vous mettez S3m à jour, **rien d'autre** : même phrase, mêmes fichiers, mêmes partenaires.
+- Une date de bascule est annoncée au moins 6 mois avant. Votre Nœud vous prévient.
+- Un partenaire en retard n'est pas exclu : ses fragments sont gardés 6 mois, et recopiés ailleurs avant la bascule.
+- Un logiciel trop ancien affiche « Mise à jour de S3m nécessaire » et garde vos modifications.
+
+Les versions d'aujourd'hui savent déjà reconnaître cette annonce. La bascule elle-même sera écrite avec le premier algorithme de remplacement.
 
 ---
 

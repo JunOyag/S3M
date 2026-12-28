@@ -28,6 +28,8 @@ impl<'a> BlockResponse<'a> {
   pub const VT_VERSION: flatbuffers::VOffsetT = 4;
   pub const VT_BODY_TYPE: flatbuffers::VOffsetT = 6;
   pub const VT_BODY: flatbuffers::VOffsetT = 8;
+  pub const VT_ALGORITHMS: flatbuffers::VOffsetT = 10;
+  pub const VT_KEY_UPGRADES: flatbuffers::VOffsetT = 12;
 
   #[inline]
   pub unsafe fn init_from_table(table: flatbuffers::Table<'a>) -> Self {
@@ -36,9 +38,11 @@ impl<'a> BlockResponse<'a> {
   #[allow(unused_mut)]
   pub fn create<'bldr: 'args, 'args: 'mut_bldr, 'mut_bldr>(
     _fbb: &'mut_bldr mut flatbuffers::FlatBufferBuilder<'bldr>,
-    args: &'args BlockResponseArgs
+    args: &'args BlockResponseArgs<'args>
   ) -> flatbuffers::WIPOffset<BlockResponse<'bldr>> {
     let mut builder = BlockResponseBuilder::new(_fbb);
+    if let Some(x) = args.key_upgrades { builder.add_key_upgrades(x); }
+    if let Some(x) = args.algorithms { builder.add_algorithms(x); }
     if let Some(x) = args.body { builder.add_body(x); }
     builder.add_version(args.version);
     builder.add_body_type(args.body_type);
@@ -66,6 +70,20 @@ impl<'a> BlockResponse<'a> {
     // Created from valid Table for this object
     // which contains a valid value in this slot
     unsafe { self._tab.get::<flatbuffers::ForwardsUOffset<flatbuffers::Table<'a>>>(BlockResponse::VT_BODY, None)}
+  }
+  #[inline]
+  pub fn algorithms(&self) -> Option<flatbuffers::Vector<'a, u8>> {
+    // Safety:
+    // Created from valid Table for this object
+    // which contains a valid value in this slot
+    unsafe { self._tab.get::<flatbuffers::ForwardsUOffset<flatbuffers::Vector<'a, u8>>>(BlockResponse::VT_ALGORITHMS, None)}
+  }
+  #[inline]
+  pub fn key_upgrades(&self) -> Option<flatbuffers::Vector<'a, flatbuffers::ForwardsUOffset<super::dht::SignedKeyUpgrade<'a>>>> {
+    // Safety:
+    // Created from valid Table for this object
+    // which contains a valid value in this slot
+    unsafe { self._tab.get::<flatbuffers::ForwardsUOffset<flatbuffers::Vector<'a, flatbuffers::ForwardsUOffset<super::dht::SignedKeyUpgrade>>>>(BlockResponse::VT_KEY_UPGRADES, None)}
   }
   #[inline]
   #[allow(non_snake_case)]
@@ -466,22 +484,28 @@ impl flatbuffers::Verifiable for BlockResponse<'_> {
           _ => Ok(()),
         }
      })?
+     .visit_field::<flatbuffers::ForwardsUOffset<flatbuffers::Vector<'_, u8>>>("algorithms", Self::VT_ALGORITHMS, false)?
+     .visit_field::<flatbuffers::ForwardsUOffset<flatbuffers::Vector<'_, flatbuffers::ForwardsUOffset<super::dht::SignedKeyUpgrade>>>>("key_upgrades", Self::VT_KEY_UPGRADES, false)?
      .finish();
     Ok(())
   }
 }
-pub struct BlockResponseArgs {
+pub struct BlockResponseArgs<'a> {
     pub version: u16,
     pub body_type: ResponseBody,
     pub body: Option<flatbuffers::WIPOffset<flatbuffers::UnionWIPOffset>>,
+    pub algorithms: Option<flatbuffers::WIPOffset<flatbuffers::Vector<'a, u8>>>,
+    pub key_upgrades: Option<flatbuffers::WIPOffset<flatbuffers::Vector<'a, flatbuffers::ForwardsUOffset<super::dht::SignedKeyUpgrade<'a>>>>>,
 }
-impl<'a> Default for BlockResponseArgs {
+impl<'a> Default for BlockResponseArgs<'a> {
   #[inline]
   fn default() -> Self {
     BlockResponseArgs {
       version: 1,
       body_type: ResponseBody::NONE,
       body: None,
+      algorithms: None,
+      key_upgrades: None,
     }
   }
 }
@@ -502,6 +526,14 @@ impl<'a: 'b, 'b> BlockResponseBuilder<'a, 'b> {
   #[inline]
   pub fn add_body(&mut self, body: flatbuffers::WIPOffset<flatbuffers::UnionWIPOffset>) {
     self.fbb_.push_slot_always::<flatbuffers::WIPOffset<_>>(BlockResponse::VT_BODY, body);
+  }
+  #[inline]
+  pub fn add_algorithms(&mut self, algorithms: flatbuffers::WIPOffset<flatbuffers::Vector<'b , u8>>) {
+    self.fbb_.push_slot_always::<flatbuffers::WIPOffset<_>>(BlockResponse::VT_ALGORITHMS, algorithms);
+  }
+  #[inline]
+  pub fn add_key_upgrades(&mut self, key_upgrades: flatbuffers::WIPOffset<flatbuffers::Vector<'b , flatbuffers::ForwardsUOffset<super::dht::SignedKeyUpgrade<'b >>>>) {
+    self.fbb_.push_slot_always::<flatbuffers::WIPOffset<_>>(BlockResponse::VT_KEY_UPGRADES, key_upgrades);
   }
   #[inline]
   pub fn new(_fbb: &'b mut flatbuffers::FlatBufferBuilder<'a>) -> BlockResponseBuilder<'a, 'b> {
@@ -697,6 +729,8 @@ impl core::fmt::Debug for BlockResponse<'_> {
           ds.field("body", &x)
         },
       };
+      ds.field("algorithms", &self.algorithms());
+      ds.field("key_upgrades", &self.key_upgrades());
       ds.finish()
   }
 }

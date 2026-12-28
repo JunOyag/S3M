@@ -69,6 +69,10 @@ pub enum Refusal {
     Replayed,
     #[error("Nœud en maintenance")]
     Maintenance,
+    /// Ce logiciel est trop ancien pour l'interlocuteur
+    /// (`agilite.migration-vehicule#information`).
+    #[error("mise à jour de S3m nécessaire")]
+    UpgradeRequired,
 }
 
 impl Refusal {
@@ -82,6 +86,7 @@ impl Refusal {
             Self::RateLimited => fb::ErrorCode::RateLimited,
             Self::Replayed => fb::ErrorCode::Replayed,
             Self::Maintenance => fb::ErrorCode::Maintenance,
+            Self::UpgradeRequired => fb::ErrorCode::UpgradeRequired,
         }
     }
 
@@ -95,6 +100,7 @@ impl Refusal {
             fb::ErrorCode::RateLimited => Self::RateLimited,
             fb::ErrorCode::Replayed => Self::Replayed,
             fb::ErrorCode::Maintenance => Self::Maintenance,
+            fb::ErrorCode::UpgradeRequired => Self::UpgradeRequired,
             _ => return Err(Refusal::Malformed),
         })
     }
@@ -1260,6 +1266,8 @@ pub fn encode_request(r: &Request) -> Vec<u8> {
             credential: cred,
             body_type: bt,
             body: Some(body),
+            // Hors transition, rien à annoncer (`agilite.migration-vehicule`).
+            ..Default::default()
         },
     );
     fb::finish_block_request_buffer(&mut b, root);
@@ -1343,6 +1351,16 @@ fn delegation_of(d: Option<fb::DelegatedCredential<'_>>) -> Result<Delegation, R
         expires_at: d.expires_at(),
         signature: bytes(d.signature()),
     })
+}
+
+/// Avis de changement de clé joints à une requête, **non vérifiés**.
+pub fn request_key_upgrades(buf: &[u8]) -> Vec<crate::key_upgrade::SignedKeyUpgrade> {
+    if buf.len() < 8 || buf.len() > MAX_MESSAGE_BYTES || !fb::block_request_buffer_has_identifier(buf) {
+        return Vec::new();
+    }
+    fb::root_as_block_request(buf)
+        .map(|r| crate::key_upgrade::SignedKeyUpgrade::read(r.key_upgrades()))
+        .unwrap_or_default()
 }
 
 /// Décode une requête (taille, identifiant de fichier, version).
@@ -2095,6 +2113,7 @@ pub fn encode_response(r: &Response) -> Vec<u8> {
             version: VERSION,
             body_type: t,
             body: Some(o),
+            ..Default::default()
         },
     );
     fb::finish_block_response_buffer(&mut b, root);

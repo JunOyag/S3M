@@ -166,6 +166,9 @@ pub async fn replaced_tick(sh: &Shared) -> bool {
             Ok((words, id)) => {
                 // Enveloppe gardée : Nœud muet, nouvel essai au tour suivant.
                 let Ok(succession) = sh.session.fetch_succession().await else { return true };
+                if !carry_root(sh, &words, &id.salt).await {
+                    return true;
+                }
                 let r = tokio::task::block_in_place(|| apply_rotation(sh, &words, &id.salt, None, None, &succession));
                 if let Err(e) = r {
                     // Enveloppe gardée : nouvel essai au tour suivant.
@@ -244,9 +247,23 @@ pub fn action(sh: &Shared, name: &str, v: &Value) -> Result<Value, String> {
     let rt = tokio::runtime::Handle::try_current().map_err(|e| e.to_string())?;
     let (salt, version) = rt.block_on(attachment(sh, &priv_user, &pub_user))?;
     let succession = rt.block_on(sh.session.fetch_succession()).map_err(|e| e.to_string())?;
+    if !rt.block_on(carry_root(sh, &words, &salt)) {
+        return Err("Nœud injoignable : réessayez plus tard".into());
+    }
     apply_rotation(sh, &words, &salt, None, version, &succession)?;
     done(sh);
     Ok(json!({ "ok": true, "message": "Nouvelle identité en place : cet appareil redémarre avec elle" }))
+}
+
+/// Racine courante rendue lisible à la nouvelle identité
+/// ([`NodeSession::carry_root`]), avant [`apply_rotation`]. Faux : Nœud muet,
+/// à refaire.
+pub(crate) async fn carry_root(sh: &Shared, words: &str, salt: &[u8; 16]) -> bool {
+    let Ok((priv_user, pub_user)) = user_keys(words, 0) else { return true };
+    let Ok(s) = NodeSession::new(sh.session.client().clone(), sh.session.node_addr(), &priv_user, &pub_user, &sh.pub_node, salt) else {
+        return true;
+    };
+    !matches!(s.with_keys_of(&sh.session).carry_root(&sh.session).await, Err(ExchangeError::Network(_)))
 }
 
 /// Attachement de la nouvelle identité, rendu par le Nœud qui la connaît

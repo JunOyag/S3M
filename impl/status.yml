@@ -29,14 +29,20 @@ entries:
       Fait le 2026-12-28 : contrainte traitée par agilite.k-attach-kem.
   agilite.migration-vehicule:
     kind: narrative
-    status: done
+    status: in_progress
     owner: claude-code
     tests:
-      - rotation::a_compromised_phrase_is_replaced_without_losing_files
-      - master_key_chain_vectors::flat_rewrap_then_resolve_recovers_historical_keys
+      - key_upgrade::a_notice_only_goes_forward_and_only_during_the_transition
+      - key_upgrade::the_update_required_refusal_roundtrips
+      - key_upgrade::a_directory_entry_changes_key_only_with_its_notice
+      - update_required::a_node_that_refuses_this_version_is_explained_and_changes_are_kept
+      - update_required::a_partner_that_refuses_this_version_is_noted_until_it_answers
+      - update_required::a_partner_key_upgrade_keeps_its_account
+      - daemon::nodes_refusing_this_version_raise_a_banner
     notes: >-
-      Fait le 2026-12-28 : aucun code propre, la page réutilise le changement
-      d'identité existant. Aucune identité à convertir (pas de production).
+      Socle (« À livrer avant la production ») fait le 2026-12-28. La bascule
+      (calendrier, nouvelles clés, recopie des fragments) viendra avec un
+      nouvel algorithme.
   agilite.signature-mldsa:
     kind: narrative
     status: done
@@ -1284,6 +1290,7 @@ entries:
       - write_queue::merged_view_and_persistence_roundtrip
       - drive::idle_device_follows_the_root_written_by_another_device
       - drive::conflict_is_resolved_by_replaying_local_changes_on_the_new_root
+      - rotation::other_devices_follow_the_rotation_and_keep_their_pending_changes
     notes: >-
       impl/connector/src/write_queue.rs : budget Q_max, mise en file sans
       toucher fs_root_hash, update_entry refusé sans écriture préalable de son
@@ -1335,6 +1342,7 @@ entries:
       - exchange::rotation_moves_the_account_and_revokes_the_old_identity
       - disk_faults::blocks_change_owner_on_identity_rotation
       - rotation::other_devices_follow_the_rotation_and_keep_their_pending_changes
+      - rotation::a_version_written_just_before_the_rotation_stays_readable
       - rotation::the_keychain_folder_is_hidden_and_reserved
       - cloud_folder::folder_shows_placeholders_hydrates_and_records_local_changes
       - rotation::only_the_device_opens_its_envelope
@@ -1464,6 +1472,14 @@ entries:
     notes: >-
       Type Rust généré par flatc 23.5.26 dans impl/protocol/src/generated
       (bash impl/protocol/gen.sh), lié par le Nœud et le Connecteur.
+  network.KeyUpgradePayload:
+    kind: schema
+    status: done
+    owner: claude-code
+    tests:
+      - schemas::every_generated_table_builds_and_verifies
+      - key_upgrade::a_notice_needs_both_signatures_and_the_retained_key
+    notes: ""
   network.MigrationPointerPayload:
     kind: schema
     status: done
@@ -1493,6 +1509,14 @@ entries:
     notes: >-
       Type Rust généré par flatc 23.5.26 dans impl/protocol/src/generated
       (bash impl/protocol/gen.sh), lié par le Nœud et le Connecteur.
+  network.SignedKeyUpgrade:
+    kind: schema
+    status: done
+    owner: claude-code
+    tests:
+      - schemas::every_generated_table_builds_and_verifies
+      - key_upgrade::a_notice_needs_both_signatures_and_the_retained_key
+    notes: ""
   network.SignedMigrationPointer:
     kind: schema
     status: done

@@ -844,3 +844,22 @@ fn the_admin_address_to_type_prefers_the_lan() {
     assert_eq!(admin_addr_to_type(&all[..1], lan).as_deref(), Some("127.0.0.1:5101"));
     assert_eq!(admin_addr_to_type(&[], lan), None);
 }
+
+/// `agilite.migration-vehicule#information` : des Nœuds refusent ce logiciel,
+/// l'opérateur est prévenu.
+#[tokio::test(flavor = "multi_thread")]
+async fn nodes_refusing_this_version_raise_a_banner() {
+    let dir = temp_dir("update-required");
+    let (sh, _url) = start(config(&dir)).await.unwrap();
+    let banner = || {
+        let v = status(&sh, 1_000);
+        s3m_protocol::i18n::assert_no_french(&v);
+        v["bandeau"].as_array().into_iter().flatten().any(|b| s3m_protocol::i18n::render_fr(b["texte"].as_str().unwrap_or_default()) == "Mise à jour de S3m nécessaire" && b["détail"].to_string().contains("n'échangent plus"))
+    };
+    assert!(!banner());
+    let book = sh.service.lock().unwrap().usage.clone();
+    book.lock().unwrap().set_update_required(&[7; 32], true);
+    assert!(banner());
+    book.lock().unwrap().set_update_required(&[7; 32], false);
+    assert!(!banner());
+}

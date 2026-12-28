@@ -636,7 +636,8 @@ fn rotation_moves_the_account_and_revokes_the_old_identity() {
     assert!(!s.users.contains_key(&pk(&USER)));
     assert!(s.revoked_users.contains(&pk(&USER)));
     assert_eq!(s.store.get(s3m_node::chunk_store::Space::UserBlock, &h).unwrap().0, new);
-    assert!(s.root_seals.is_empty(), "descripteur de l'ancienne clé oublié");
+    assert_eq!(s.root_seals.get(&new), Some(&vec![1; 47]), "descripteur gardé jusqu'à ce que le Connecteur le remplace");
+    assert!(!s.root_seals.contains_key(&pk(&USER)));
     assert_eq!(s.renamed_users, vec![(pk(&USER), new)]);
     // L'ancienne identité n'a plus accès, même par un nouveau rattachement.
     assert_eq!(

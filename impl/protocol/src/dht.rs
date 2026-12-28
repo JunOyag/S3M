@@ -46,7 +46,7 @@ pub enum DhtError {
     WrongFileIdentifier,
     #[error("algorithme de clé non supporté (tag {0})")]
     UnsupportedKeyAlgorithm(u8),
-    #[error("tag key_algorithm inconnu : {0}")]
+    #[error("entrée écrite par un logiciel plus récent (tag {0}) : mise à jour de S3m nécessaire")]
     UnknownKeyAlgorithm(u8),
     #[error("tag incohérent entre l'identité VDF et l'enveloppe")]
     InconsistentKeyAlgorithm,
@@ -487,10 +487,13 @@ pub fn accept_record(
         EntryKind::Node => Some(key.try_into().map_err(|_| DhtError::Format("clé Node"))?),
         _ => None,
     };
-    // La clé hybride d'un Nœud ne change jamais : casser Ed25519 ne suffit pas
-    // à remplacer l'entrée détenue.
-    if summary.kind == EntryKind::Node && previous.is_some_and(|p| envelope_signer(p) != envelope_signer(envelope)) {
-        return Err(DhtError::BadSignature);
+    // La clé hybride d'un Nœud ne change que par un avis signé de l'ancienne :
+    // casser Ed25519 ne suffit pas à remplacer l'entrée détenue.
+    if let (Some(id), Some(p)) = (&node_key, previous) {
+        let transition = crate::key_upgrade::current();
+        if !same_or_successor(id, p, envelope, transition.as_ref(), now) {
+            return Err(DhtError::BadSignature);
+        }
     }
     let previous = previous
         .and_then(|p| inspect_envelope(p).ok())
@@ -508,6 +511,31 @@ pub fn accept_record(
     };
     verify_envelope(envelope, summary.kind, &ctx, vdf)?;
     Ok(summary.expires_at())
+}
+
+/// `envelope` (entrée du Nœud `id`) vient-elle de la clé de l'entrée détenue
+/// `previous`, ou de celle qui lui succède d'après un avis qu'elle porte
+/// (`agilite.migration-vehicule#avis`) ? Sa signature reste à vérifier.
+pub fn same_or_successor(
+    id: &[u8; 32],
+    previous: &[u8],
+    envelope: &[u8],
+    transition: Option<&crate::key_upgrade::Transition>,
+    now: u64,
+) -> bool {
+    let (old, new) = (envelope_signer(previous), envelope_signer(envelope));
+    if old == new {
+        return true;
+    }
+    let (Some(old), Some(new)) = (old, new) else { return false };
+    let list = flatbuffers::root::<dht::DhtEnvelope>(envelope)
+        .ok()
+        .and_then(|e| e.payload())
+        .filter(|p| p.len() >= 8)
+        .and_then(|p| dht::root_as_node_entry(p.bytes()).ok())
+        .map(|e| crate::key_upgrade::SignedKeyUpgrade::read(e.key_upgrades()))
+        .unwrap_or_default();
+    crate::key_upgrade::successor(&list, id, &old, transition, now) == Some(new)
 }
 
 /// Clé hybride jointe à la signature d'une enveloppe, **non vérifiée**.

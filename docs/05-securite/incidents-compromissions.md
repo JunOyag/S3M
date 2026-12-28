@@ -38,8 +38,11 @@ confirmation) :
    le Nœud transfère le compte (quota, racine, blocs, historique,
    catalogue de dispersion republié sous le nouvel attachement) et
    **révoque** l'ancienne identité, qui ne peut plus ni se connecter ni se
-   rattacher. Le descripteur de racine de l'ancienne clé est oublié ; le
-   Connecteur en scelle un nouveau à son premier contact.
+   rattacher. Le descripteur de la racine courante est gardé tel quel :
+   un autre appareil a pu la valider juste avant, seule l'ancienne identité
+   sait l'ouvrir. Le Connecteur, avant d'oublier l'ancienne clé, l'ouvre et le
+   remplace par un descripteur scellé par la nouvelle identité (correction du
+   2026-12-28).
 4. Le Connecteur affiche la nouvelle phrase à noter et redémarre
    l'identité. L'ancienne phrase n'est pas conservée (depuis le
    2026-12-02) : compromise, elle n'apporte rien que le trousseau n'ait

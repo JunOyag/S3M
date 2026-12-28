@@ -1071,6 +1071,7 @@ pub fn status(sh: &Shared, now: u64) -> Value {
     v["logiciel"] = json!({ "version": crate::BUILD.version, "date de build": crate::BUILD.unix });
     mark_cycle(sh, &mut v);
     v["résumé"] = node_summary(&v);
+    update_status(sh, &mut v);
     // Défaillances matérielles des volumes : alerte à l'opérateur.
     let faults = disk_alerts(sh);
     let n_faults = faults.len();
@@ -1371,6 +1372,21 @@ fn node_summary(v: &Value) -> Value {
           "état": if unread == 0 { "neutre" } else { "attention" }, "page": "messages" }
     ])
 }
+
+/// Bandeau « mise à jour nécessaire » : des Nœuds refusent ce logiciel, trop
+/// ancien (`agilite.migration-vehicule#information`).
+fn update_status(sh: &Shared, v: &mut Value) {
+    let book = sh.service.lock().unwrap().usage.clone();
+    let n = book.lock().unwrap().update_required.len();
+    if n > 0 {
+        push_banner(v, json!({ "texte": UPDATE_REQUIRED,
+            "détail": [format!("{n} Nœud(s) n'échangent plus avec cette version de S3m, trop ancienne. Installez la nouvelle version : les données et les partenaires sont conservés.")],
+            "page": "accueil" }));
+    }
+}
+
+/// Titre du bandeau, commun au Nœud et à S3m.
+pub const UPDATE_REQUIRED: &str = "Mise à jour de S3m nécessaire";
 
 /// Bandeaux des secrets chiffrés (`deploiement.configuration-noeud`).
 fn secrets_status(sh: &Shared, v: &mut Value) {
@@ -5226,7 +5242,8 @@ pub fn note(sh: &Shared, msg: impl Into<String>) {
             .append(true)
             .open(sh.config.data_dir.join(JOURNAL_FILE))
         {
-            let _ = writeln!(f, "{now} {}", msg.replace('\n', " "));
+            // Une seule écriture : deux tâches ne mélangent pas leurs lignes.
+            let _ = f.write_all(format!("{now} {}\n", msg.replace('\n', " ")).as_bytes());
         }
     }
     let mut j = sh.journal.lock().unwrap();

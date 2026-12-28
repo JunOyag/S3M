@@ -1,4 +1,5 @@
 [
+["update.node_refused", "{0} Nœud(s) n'échangent plus avec cette version de S3m, trop ancienne. Installez la nouvelle version : les données et les partenaires sont conservés.", "{0} Node(s) no longer exchange with this version of S3m, which is too old. Install the new version: data and partners are kept.", "노드 {0}개가 너무 오래된 이 S3m 버전과 더 이상 통신하지 않습니다. 새 버전을 설치하세요. 데이터와 파트너는 유지됩니다."],
 ["audit.running", "{0} (contrôle en cours)", "{0} (check in progress)", "{0}(확인 중)"],
 ["audit.catalog_unreadable", "catalogue de dispersion illisible : {0}", "dispersal catalog unreadable: {0}", "분산 카탈로그를 읽을 수 없음: {0}"],
 ["audit.malformed", "{0} stripe(s) mal formé(s) dans le catalogue", "{0} malformed stripe(s) in the catalog", "카탈로그의 잘못된 스트라이프 {0}개"],

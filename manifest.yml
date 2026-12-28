@@ -253,6 +253,29 @@ pages:
       - schemas::node_entry_roundtrips_with_vdf_proof_and_migration_pointer
       - schemas::every_generated_table_builds_and_verifies
 
+  - id: network.KeyUpgradePayload
+    kind: schema
+    path: 02-schemas/network/KeyUpgradePayload.md
+    title: "KeyUpgradePayload"
+    section: "§8.5"
+    fbs: "schemas/network/DhtEnvelope.fbs#KeyUpgradePayload"
+    refs: [network.SignedKeyUpgrade, agilite.migration-vehicule]
+    verified_by:
+      - schemas::every_generated_table_builds_and_verifies
+      - key_upgrade::a_notice_needs_both_signatures_and_the_retained_key
+
+  - id: network.SignedKeyUpgrade
+    kind: schema
+    path: 02-schemas/network/SignedKeyUpgrade.md
+    title: "SignedKeyUpgrade"
+    section: "§8.5"
+    fbs: "schemas/network/DhtEnvelope.fbs#SignedKeyUpgrade"
+    refs: [network.KeyUpgradePayload, network.NodeEntry, agilite.migration-vehicule]
+    verified_by:
+      - schemas::every_generated_table_builds_and_verifies
+      - key_upgrade::a_notice_needs_both_signatures_and_the_retained_key
+      - key_upgrade::the_first_valid_notice_of_a_list_is_followed
+
   - id: network.NodeSnapshotPointer
     kind: schema
     path: 02-schemas/network/NodeSnapshotPointer.md
@@ -1129,6 +1152,7 @@ pages:
       - write_queue::merged_view_and_persistence_roundtrip
       - drive::idle_device_follows_the_root_written_by_another_device
       - drive::conflict_is_resolved_by_replaying_local_changes_on_the_new_root
+      - rotation::other_devices_follow_the_rotation_and_keep_their_pending_changes
 
   - id: protocols.quota-sync
     kind: narrative
@@ -1455,6 +1479,7 @@ pages:
       - exchange::rotation_moves_the_account_and_revokes_the_old_identity
       - disk_faults::blocks_change_owner_on_identity_rotation
       - rotation::other_devices_follow_the_rotation_and_keep_their_pending_changes
+      - rotation::a_version_written_just_before_the_rotation_stays_readable
       - rotation::the_keychain_folder_is_hidden_and_reserved
       - cloud_folder::folder_shows_placeholders_hydrates_and_records_local_changes
       - rotation::only_the_device_opens_its_envelope
@@ -1871,9 +1896,6 @@ pages:
   - id: agilite.migration-vehicule
     kind: narrative
     path: 08-agilite-crypto/migration-vehicule.md
-    title: "Véhicule de Migration (Réutilisation)"
+    title: "Changement d'algorithme"
     section: "§8.5"
-    refs: [securite.incidents-compromissions, crypto.master-key-chain]
-    verified_by:
-      - rotation::a_compromised_phrase_is_replaced_without_losing_files
-      - master_key_chain_vectors::flat_rewrap_then_resolve_recovers_historical_keys
+    refs: [agilite.tag-hybride, agilite.signature-mldsa, network.SignedKeyUpgrade, network.dht-directory, protocols.canal-noeud, protocols.echange-blocs, securite.rotation-attachement, securite.incidents-compromissions, deploiement.packaging]

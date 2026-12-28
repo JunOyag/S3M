@@ -1184,6 +1184,16 @@ fn full_status(sh: &Shared) -> Value {
             "montrer": "audit de la dispersion",
         });
     }
+    // Rien n'est échangé avec le Nœud tant que ce n'est pas fait.
+    if sh.session.update_required() {
+        let mut all = banners(&mut v);
+        all.insert(0, json!({
+            "texte": "Mise à jour de S3m nécessaire",
+            "détail": ["Votre Nœud n'accepte plus cette version de S3m, trop ancienne. Installez la nouvelle version : votre phrase, vos fichiers et vos réglages sont conservés, et les modifications en attente seront envoyées ensuite."],
+            "page": "accueil",
+        }));
+        v["bandeau"] = Value::Array(all);
+    }
     v["santé"] = health_status(sh);
     contacts_status(sh, &mut v);
     if sh.drive.is_some() {
@@ -3113,6 +3123,8 @@ pub fn tray_view(sh: &Shared) -> TrayView {
         )
     } else if blocked == Some(ATTACH_REFUSED) {
         (TrayState::Error, ATTACH_REFUSED_HELP.into())
+    } else if sh.session.update_required() {
+        (TrayState::Error, UPDATE_REQUIRED_TEXT.into())
     } else if h.reachable.is_none() {
         (TrayState::Starting, "Démarrage…".to_string())
     } else if h.rollback {
@@ -3437,7 +3449,9 @@ pub async fn follow_remote_root(sh: &Arc<Shared>) -> bool {
     let replaced = tokio::task::spawn_blocking(move || {
         read_versions(&s2).map(|h| {
             let known = |x: &BlockHash| h.versions.iter().any(|v| v.hash == *x);
-            (known(&ours), known(&cur) && !known(&ours))
+            // Espace encore vide, connecté avant le premier fichier : rien à
+            // perdre, et une racine vide n'entre jamais dans l'historique.
+            (ours == [0; 32] || known(&ours), known(&cur) && !known(&ours))
         })
     })
     .await;
@@ -3812,7 +3826,10 @@ pub fn rotate_identity(sh: &Arc<Shared>, v: &Value) -> Result<Value, String> {
                 "message": format!("Changement d'identité programmé le {} (dans 72 h) : sans 2FA, votre Nœud attend ce délai, pendant lequel tous vos appareils sont prévenus et peuvent l'annuler (Mon compte). Notez dès maintenant la nouvelle phrase ci-dessous ; elle ne servira qu'après le changement.", local_date(due)),
                 "24 mots": new_words, "fermer": "J'ai noté ma nouvelle phrase" }));
         }
-        Ok(crate::exchange::RotateOutcome::Done(succession)) => apply_rotation(sh, &new_words, &salt, Some(&kc), None, &succession)?,
+        Ok(crate::exchange::RotateOutcome::Done(succession)) => {
+            rt.block_on(crate::rotation::carry_root(sh, &new_words, &salt));
+            apply_rotation(sh, &new_words, &salt, Some(&kc), None, &succession)?
+        }
     }
     let _ = std::fs::write(sh.config.data_dir.join(NEW_PHRASE_FILE), hex::encode(new_pub));
     // Redémarrage différé : la réponse (et la phrase) parvient d'abord à
@@ -3923,6 +3940,10 @@ fn cancel_forms(sh: &Shared, text: &str) -> Vec<Value> {
             "confirmer": "Annuler cette opération ? Si ce n'est pas vous qui l'avez demandée, activez aussi le 2FA et changez d'identité." }))
         .collect()
 }
+
+/// État affiché quand le Nœud refuse ce logiciel, trop ancien
+/// (`agilite.migration-vehicule#information`).
+pub const UPDATE_REQUIRED_TEXT: &str = "Mise à jour de S3m nécessaire : modifications conservées localement";
 
 /// Bandeaux déjà posés dans l'état, retirés pour en compléter la liste.
 fn banners(v: &mut Value) -> Vec<Value> {
@@ -4297,11 +4318,17 @@ pub async fn rotation_tick(sh: &Shared) {
             let Some(salt) = hex::decode(&pending.salt).ok().and_then(|b| <[u8; 16]>::try_from(b).ok()) else { return };
             // Nœud muet : nouvel essai au tour suivant.
             let Ok(succession) = sh.session.fetch_succession().await else { return };
+            let words = tokio::task::block_in_place(|| match pending.words.is_empty() {
+                false => Ok(pending.words.clone()),
+                true => s3m_protocol::vault::read(&sh.config.data_dir.join(PENDING_PHRASE_FILE)).map_err(|e| e.to_string()),
+            });
+            if let Ok(w) = &words {
+                if !crate::rotation::carry_root(sh, w, &salt).await {
+                    return;
+                }
+            }
             let r = tokio::task::block_in_place(|| {
-                let words = match pending.words.is_empty() {
-                    false => pending.words.clone(),
-                    true => s3m_protocol::vault::read(&sh.config.data_dir.join(PENDING_PHRASE_FILE)).map_err(|e| e.to_string())?,
-                };
+                let words = words?;
                 apply_rotation(sh, &words, &salt, None, None, &succession)?;
                 let (_, new_user) = user_keys(&words, 0).map_err(|e| e.to_string())?;
                 let _ = std::fs::write(sh.config.data_dir.join(NEW_PHRASE_FILE), hex::encode(new_user));
@@ -4781,14 +4808,18 @@ pub fn sync_drive(sh: &Shared) -> Option<Result<usize, DriveError>> {
     let mut r = drive.sync();
     // Conflit : un autre appareil a écrit. Sa racine (et son sel) est relue
     // dans l'entrée User ; les modifications locales sont rejouées dessus.
-    if matches!(r, Err(DriveError::Conflict)) {
-        if let Some(copies) = resolve_conflict(sh, &mut drive) {
-            if !copies.is_empty() {
-                eprintln!("{}", s3m_protocol::i18n::tr(&format!("conflit résolu, copies gardées : {}", copies.join(", "))));
-                sh.drive_status.lock().unwrap().conflict_copies = copies;
-            }
-            r = drive.sync();
+    // Un appareil peut encore écrire entre-temps : trois essais, puis la
+    // synchronisation suivante reprend.
+    for _ in 0..3 {
+        if !matches!(r, Err(DriveError::Conflict)) {
+            break;
         }
+        let Some(copies) = resolve_conflict(sh, &mut drive) else { break };
+        if !copies.is_empty() {
+            eprintln!("{}", s3m_protocol::i18n::tr(&format!("conflit résolu, copies gardées : {}", copies.join(", "))));
+            sh.drive_status.lock().unwrap().conflict_copies = copies;
+        }
+        r = drive.sync();
     }
     if r.is_ok() {
         sh.mass_recent.lock().unwrap().add(touched, (sh.clock)());

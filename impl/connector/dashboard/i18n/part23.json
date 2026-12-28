@@ -148,5 +148,9 @@
 ["integrity.damaged", "fichiers endommagés", "damaged files", "손상된 파일"],
 ["integrity.console_sent", "bloc altéré chez le Nœud : version reconstruite renvoyée", "block altered on the Node: rebuilt version sent back", "노드의 블록이 손상됨: 재구성한 버전을 다시 보냈습니다"],
 ["contacts.full", "carnet plein : 200 contacts au plus", "contact list full: 200 contacts at most", "연락처가 가득 참: 최대 200개"],
-["error.node_keys", "clé du Nœud absente ou non signée par lui", "Node key missing or not signed by it", "노드 키가 없거나 노드가 서명하지 않음"]
+["error.node_keys", "clé du Nœud absente ou non signée par lui", "Node key missing or not signed by it", "노드 키가 없거나 노드가 서명하지 않음"],
+["update.required", "Mise à jour de S3m nécessaire", "S3m update required", "S3m 업데이트 필요"],
+["update.required_error", "mise à jour de S3m nécessaire", "S3m update required", "S3m 업데이트 필요"],
+["update.required_kept", "Mise à jour de S3m nécessaire : modifications conservées localement", "S3m update required: changes kept locally", "S3m 업데이트 필요: 변경 사항은 로컬에 보관됨"],
+["update.required_help", "Votre Nœud n'accepte plus cette version de S3m, trop ancienne. Installez la nouvelle version : votre phrase, vos fichiers et vos réglages sont conservés, et les modifications en attente seront envoyées ensuite.", "Your Node no longer accepts this version of S3m, which is too old. Install the new version: your phrase, files and settings are kept, and pending changes will be sent afterwards.", "노드가 너무 오래된 이 S3m 버전을 더 이상 허용하지 않습니다. 새 버전을 설치하세요. 복구 문구, 파일, 설정은 유지되며 대기 중인 변경 사항은 이후에 전송됩니다."]
 ]

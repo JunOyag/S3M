@@ -37,6 +37,7 @@ pub mod emergency;
 pub mod entries;
 pub mod exchange;
 pub mod i18n;
+pub mod key_upgrade;
 mod i18n_catalog;
 pub mod index;
 pub mod layout;
