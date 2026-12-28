@@ -313,11 +313,15 @@ impl Fs {
         let dir = self.path(parent)?;
         // Un tel nom n'existe pas ici.
         let n = name.to_str().filter(|n| !n.contains('\\')).ok_or(Errno::ENOENT)?;
-        Ok(join(&dir, n))
+        // Trousseau des anciennes clés : absent pour les applications.
+        Some(join(&dir, n)).filter(|p| !crate::keychain::hidden(p)).ok_or(Errno::ENOENT)
     }
 
     fn make(&self, parent: INodeNo, name: &OsStr, is_dir: bool, exec: bool) -> Result<FileAttr, Errno> {
         let path = join(&self.path(parent)?, new_name(name)?);
+        if crate::keychain::hidden(&path) {
+            return Err(Errno::EACCES);
+        }
         {
             let mut d = self.drive();
             d.create(&path, is_dir).map_err(errno)?;
@@ -373,6 +377,9 @@ impl Fs {
     }
 
     fn mv(&self, from: String, to: String, replace: bool) -> Result<(), Errno> {
+        if crate::keychain::hidden(&to) {
+            return Err(Errno::EACCES);
+        }
         if shared(&from) || to.starts_with(&format!("{}/", crate::drive::SHARED_DIR)) {
             return Err(Errno::EROFS);
         }
@@ -482,7 +489,7 @@ impl Fs {
     fn list(&self, ino: INodeNo) -> Result<Listing, Errno> {
         let path = self.path(ino)?;
         let mut v: Listing = vec![(".".into(), true), ("..".into(), true)];
-        v.extend(self.drive().list(&path).map_err(errno)?.into_iter().map(|(n, m)| (n, m.is_dir)));
+        v.extend(crate::keychain::shown(&path, self.drive().list(&path).map_err(errno)?).into_iter().map(|(n, m)| (n, m.is_dir)));
         Ok(v)
     }
 

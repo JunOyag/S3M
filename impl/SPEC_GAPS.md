@@ -1521,3 +1521,20 @@ trousseau est verrouillé, absent ou perdu ?
 d'identité suivent le rangement de celle de l'identité. Sous Windows et macOS, la
 phrase d'une identité neuve ne passe plus par un fichier en clair (même page,
 « Coffre local »).
+
+## securite.incidents-compromissions — Trousseau des anciennes clés supprimable
+
+**Constat** (2026-12-28) : après une rotation, `/.s3m/cles-anciennes.json` était
+masqué dans l'Explorateur seulement. Visible dans le lecteur et le dossier
+synchronisé, il pouvait être supprimé par erreur ; il n'était par ailleurs
+jamais supprimé une fois inutile, et rien n'expliquait son rôle. Un dossier vide
+restait à l'ancienne clé même après « Tout rechiffrer ici ».
+
+**Question** : comment le protéger, et quand le supprimer ?
+
+**Impact si non résolu** : anciens fichiers illisibles sur un appareil neuf, ou
+anciennes clés gardées sans fin.
+
+**Résolution** (cadrage validé par l'utilisateur) : masqué partout, recréé tant
+qu'il sert, compté dans « Mon compte », supprimé seul ensuite.
+`docs/05-securite/incidents-compromissions.md#trousseau`.

@@ -760,7 +760,7 @@ fn drive_browse(sh: &Shared, path: &str) -> Result<Value, String> {
             Some((up, _)) => up.to_string(),
         };
     }
-    let entries = drive.lock().unwrap().list(&p).map_err(|e| e.to_string())?;
+    let entries = crate::keychain::shown(&p, drive.lock().unwrap().list(&p).map_err(|e| e.to_string())?);
     let mut dirs = Vec::new();
     let mut files = Vec::new();
     for (n, m) in entries {

@@ -916,6 +916,8 @@ pub struct Shared {
     pub contacts: Mutex<crate::contacts::Contacts>,
     /// Un seul tour de partages à la fois : deux prendraient le même `seq`.
     pub share_turn: tokio::sync::Mutex<()>,
+    /// Éléments encore à l'ancienne clé (`old_keys`).
+    pub old_items: Mutex<Option<crate::old_keys::Counted>>,
     /// Client des Nœuds des propriétaires de partages reçus.
     pub share_client: Option<Arc<crate::exchange::BlockClient>>,
     /// Démarrage du Connecteur (instant Unix).
@@ -1315,7 +1317,7 @@ fn full_status(sh: &Shared) -> Value {
           "sections": ["écriture d'urgence"], "actions": [] },
         { "id": "flux", "titre": "Flux et espace", "groupe": "Mon Nœud", "cadre": "flux.html?source=connector", "sections": [], "actions": [] },
         { "id": "securite", "titre": "Mon compte", "groupe": "Mon compte",
-          "sections": ["opérations de sécurité en attente", "2FA à réactiver", "utilisateur", "trousseau du bureau", "mes appareils", "sécurité renforcée (2FA)", "mes clés de sécurité", "clé d'attachement"], "actions": ["rotate_identity"], "titre des actions": "Identité compromise" },
+          "sections": ["opérations de sécurité en attente", "2FA à réactiver", "utilisateur", "trousseau du bureau", crate::old_keys::SECTION, "mes appareils", "sécurité renforcée (2FA)", "mes clés de sécurité", "clé d'attachement"], "actions": ["rotate_identity"], "titre des actions": "Identité compromise" },
         { "id": "stockage-local", "titre": "Stockage local", "groupe": "Mon compte", "sections": ["stockage local"], "actions": [] },
         { "id": "diagnostic", "titre": "État de santé", "groupe": "Système", "autres": true,
           "sections": ["santé", "incidents d'intégrité", "autorisation de secours", "annuaire (entrée User)", "configuration"], "actions": [] },
@@ -1441,7 +1443,7 @@ fn simple_pages(sh: &Shared, v: &mut Value, new_phrase: bool, setup: bool) {
         json!({ "id": "changer-noeud", "titre": "Changer de Nœud", "groupe": "Mon Nœud", "sections": ["migration", "nœuds de destination"],
                 "actions": ["start_node_move", "cancel_node_move", "dismiss_node_move", "wait_node_move", "fresh_node_move"] }),
         json!({ "id": "compte", "titre": "Mon compte", "groupe": "Mon compte",
-                "sections": ["opérations de sécurité en attente", "2FA à réactiver", "utilisateur", "trousseau du bureau", "mes appareils", "sécurité renforcée (2FA)", "mes clés de sécurité", "clé d'attachement"],
+                "sections": ["opérations de sécurité en attente", "2FA à réactiver", "utilisateur", "trousseau du bureau", crate::old_keys::SECTION, "mes appareils", "sécurité renforcée (2FA)", "mes clés de sécurité", "clé d'attachement"],
                 "actions": ["rotate_identity"], "titre des actions": "Identité compromise" }),
         json!({ "id": "stockage-local", "titre": "Stockage local", "groupe": "Mon compte", "sections": ["stockage local"], "actions": [] }),
     ]);
@@ -3673,6 +3675,11 @@ pub fn ensure_keys(sh: &Shared) {
     let mut keys = drive.keys();
     keys.insert(v, master);
     drive.set_keys(keys.clone(), v);
+    // Tout rechiffré, trousseau supprimé (`old_keys`) : rien à retrouver.
+    if matches!(drive.stat(crate::keychain::TREE_PATH), Ok(None)) && drive.old_key_items(crate::old_keys::MAX_ITEMS) == Some(0) {
+        let _ = crate::keychain::Keychain { version: v, chain: Vec::new() }.save(&sh.config.data_dir);
+        return;
+    }
     let Ok(b) = drive.read(crate::keychain::TREE_PATH, 0, usize::MAX) else {
         eprintln!("{}", s3m_protocol::i18n::tr("trousseau introuvable dans l'espace : anciens fichiers illisibles"));
         return;
@@ -3903,6 +3910,7 @@ fn security_status(sh: &Shared, v: &mut Value) {
     v["mes clés de sécurité"] = crate::mfa::status(sh);
     migration_status(sh, v);
     crate::rotation::status(sh, v);
+    crate::old_keys::status(sh, v);
     v["mes appareils"] = devices_status(sh);
     if sec.is_some() && !enabled && setup.is_none() {
         // Après les bandeaux plus urgents (modification massive, audit).
@@ -4230,6 +4238,7 @@ pub(crate) fn apply_rotation(sh: &Shared, new_words: &str, salt: &[u8; 16], kc: 
         let _ = std::fs::write(dir.join("attach.salt"), hex::encode(salt));
     }
     kc.save(&sh.config.data_dir).map_err(|e| e.to_string())?;
+    crate::old_keys::forget(&sh.config.data_dir);
     forget_pending(&sh.config.data_dir);
     Ok(())
 }
@@ -4275,49 +4284,6 @@ pub async fn rotation_tick(sh: &Shared) {
             }
         }
         Err(_) => {}
-    }
-}
-
-/// Réécrit le trousseau absent de l'espace, seulement si l'espace local est
-/// celui du Nœud et que rien n'attend : écrit plus tôt, il ferait une copie
-/// de conflit avec celui d'un autre appareil.
-pub async fn keep_tree_keychain(sh: &Arc<Shared>) {
-    let Some(d) = &sh.drive else { return };
-    if !sh.config.data_dir.join(crate::keychain::FILE).exists() {
-        return;
-    }
-    let ours = with_drive(d, |g| {
-        let missing = g.pending() == 0 && matches!(g.stat(crate::keychain::TREE_PATH), Ok(None));
-        missing.then(|| g.root_hash())
-    });
-    let Some(ours) = ours.await else { return };
-    let read = sh.session.commit_root(&[0u8; 32], &[0u8; 32]);
-    if !matches!(tokio::time::timeout(Duration::from_secs(10), read).await, Ok(Ok((_, cur))) if cur == ours) {
-        return;
-    }
-    let s = sh.clone();
-    let _ = tokio::task::spawn_blocking(move || ensure_tree_keychain(&s)).await;
-}
-
-/// Trousseau absent de l'espace alors que l'appareil le détient : réécrit
-/// (rotation différée, ou fichier supprimé).
-fn ensure_tree_keychain(sh: &Shared) {
-    let Some(d) = &sh.drive else { return };
-    let Some(kc) = crate::keychain::Keychain::load(&sh.config.data_dir) else { return };
-    let mut d = d.lock().unwrap();
-    if d.key_version() < kc.version {
-        return;
-    }
-    let p = crate::keychain::TREE_PATH;
-    match d.stat(p) {
-        Ok(None) => {}
-        _ => return,
-    }
-    if d.stat(crate::keychain::TREE_DIR).ok().flatten().is_none() && d.create(crate::keychain::TREE_DIR, true).is_err() {
-        return;
-    }
-    if d.create(p, false).is_ok() && d.write(p, 0, &kc.encode()).is_ok() {
-        eprintln!("{}", s3m_protocol::i18n::tr("trousseau réécrit dans l'espace"));
     }
 }
 
@@ -5539,6 +5505,7 @@ pub async fn start(
         shares: crate::share_ops::load(&config.data_dir),
         contacts: Mutex::new(crate::contacts::Contacts::load(&config.data_dir).for_identity(&pub_user)),
         share_turn: Default::default(),
+        old_items: Default::default(),
         share_client: crate::exchange::BlockClient::start().ok().map(Arc::new),
         started_at: clock(),
         tasks: Mutex::new(Vec::new()),
@@ -5625,6 +5592,7 @@ pub async fn start(
                 "purge_versions" => purge_versions(&sh, &v),
                 "set_log_retention" => set_log_retention(&sh, &v),
                 "rotate_identity" => rotate_identity(&sh, &v),
+                crate::old_keys::DISMISS => crate::old_keys::dismiss(&sh),
                 n if crate::rotation::ACTIONS.contains(&n) => crate::rotation::action(&sh, name, &v),
                 "rename_device" | "forget_device" => device_action(&sh, name, &v),
                 s3m_protocol::phrase_proof::OPEN_ACTION | "prepare_2fa" | "cancel_2fa_setup" | "confirm_2fa" | "remove_2fa" | "cancel_pending" | "forget_2fa" | "ignore_migration" => {
@@ -5786,7 +5754,7 @@ pub async fn start(
                 }
                 if reachable && !sh.paused.load(std::sync::atomic::Ordering::Relaxed) {
                     follow_remote_root(&sh).await;
-                    keep_tree_keychain(&sh).await;
+                    crate::old_keys::tick(&sh, false).await;
                 } else if reachable && sh.held_freeze.load(std::sync::atomic::Ordering::Relaxed) {
                     watch_held_freeze(&sh).await;
                 }

@@ -391,7 +391,7 @@ impl Folder {
         let path = self.callback_path(info.NormalizedPath);
         let list = path
             .as_ref()
-            .map(|p| self.drive.lock().unwrap().list(p).map_err(|_| ()))
+            .map(|p| self.drive.lock().unwrap().list(p).map(|l| crate::keychain::shown(p, l)).map_err(|_| ()))
             .unwrap_or(Err(()));
         let op = Self::op(info, CF_OPERATION_TYPE_TRANSFER_PLACEHOLDERS);
         let (status, entries) = match list {
@@ -498,7 +498,7 @@ impl Folder {
         if path == "/" || !absent(&local_path(&self.root, path)) || !self.root.is_dir() {
             return false;
         }
-        if self.drive.lock().unwrap().remove_tree(path).is_ok() {
+        if !crate::keychain::hidden(path) && self.drive.lock().unwrap().remove_tree(path).is_ok() {
             (self.on_write)(path, 0);
         }
         self.forget(path);
@@ -513,6 +513,7 @@ impl Folder {
             None
         };
         let ok = match (from, to) {
+            (Some(from), Some(to)) if crate::keychain::hidden(&from) || crate::keychain::hidden(&to) => false,
             (Some(from), Some(to)) => {
                 let r = self.drive.lock().unwrap().rename_keeping(&from, &to, true);
                 match r {
@@ -563,7 +564,7 @@ impl Folder {
         let Some(path) = drive_path(&self.root, full) else {
             return;
         };
-        if path == "/" {
+        if path == "/" || crate::keychain::hidden(&path) {
             return;
         }
         let Ok(meta) = std::fs::metadata(full) else {
@@ -693,8 +694,10 @@ impl Folder {
             // préserver, une entrée disparue (partage retiré, renommé) part.
             let read_only = dir == crate::drive::SHARED_DIR
                 || dir.starts_with(&format!("{}/", crate::drive::SHARED_DIR));
+            // Trousseau montré par une version antérieure : retiré du disque,
+            // gardé dans l'espace ([`Folder::gone`]).
             let remote = match self.drive.lock().unwrap().list(&dir) {
-                Ok(l) => l,
+                Ok(l) => crate::keychain::shown(&dir, l),
                 Err(_) => continue,
             };
             let local_dir = local_path(&self.root, &dir);

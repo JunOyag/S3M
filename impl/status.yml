@@ -1339,6 +1339,8 @@ entries:
       - exchange::rotation_moves_the_account_and_revokes_the_old_identity
       - disk_faults::blocks_change_owner_on_identity_rotation
       - rotation::other_devices_follow_the_rotation_and_keep_their_pending_changes
+      - rotation::the_keychain_folder_is_hidden_and_reserved
+      - cloud_folder::folder_shows_placeholders_hydrates_and_records_local_changes
       - rotation::only_the_device_opens_its_envelope
       - rotation::an_envelope_forged_by_the_node_is_refused
       - exchange::a_rotation_envelope_is_given_once_to_its_device_only

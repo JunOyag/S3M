@@ -69,6 +69,9 @@ fn folder_shows_placeholders_hydrates_and_records_local_changes() {
     d.write("/docs/a.txt", 0, b"bonjour").unwrap();
     d.create("/b.bin", false).unwrap();
     d.write("/b.bin", 0, &big).unwrap();
+    // Trousseau des anciennes clés : jamais montré.
+    d.create("/.s3m", true).unwrap();
+    d.create("/.s3m/cles-anciennes.json", false).unwrap();
     let drive = Arc::new(Mutex::new(d));
     let writes = Arc::new(Mutex::new(Vec::<String>::new()));
     let w = writes.clone();
@@ -115,6 +118,13 @@ fn folder_shows_placeholders_hydrates_and_records_local_changes() {
     wait("modification de a.txt", || {
         drive.lock().unwrap().read("/docs/a.txt", 0, 100).unwrap() == b"bonsoir !"
     });
+
+    // Dossier du même nom créé puis supprimé localement : trousseau intact.
+    shell(&["mkdir"], &[&root.join(".s3m")]);
+    std::thread::sleep(Duration::from_secs(2));
+    shell(&["rmdir", "/S", "/Q"], &[&root.join(".s3m")]);
+    std::thread::sleep(Duration::from_secs(2));
+    assert!(stored("/.s3m/cles-anciennes.json"));
 
     // Renommage et suppression.
     shell(

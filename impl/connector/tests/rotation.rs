@@ -97,6 +97,8 @@ async fn a_compromised_phrase_is_replaced_without_losing_files() {
         s.drive.as_ref().unwrap().lock().unwrap().create("/d", true).unwrap();
         put(&s, "/d/x.txt", "contenu X");
         put(&s, "/d/y.txt", "contenu Y");
+        put(&s, "/vide.txt", "");
+        s.drive.as_ref().unwrap().lock().unwrap().create("/dossier vide", true).unwrap();
         sync_drive(&s).unwrap().unwrap();
         // 2FA activé : la rotation est immédiate avec un code. L'activation
         // demande d'abord 4 mots de la phrase, dans sa grille
@@ -160,7 +162,7 @@ async fn a_compromised_phrase_is_replaced_without_losing_files() {
             l["entrées"].as_array().unwrap().iter().find(|e| e["nom"] == n).unwrap()["ancienne clé"] == true
         };
         assert!(old(&listed, "a.txt") && old(&listed, "b.txt"), "marqués : ancienne clé");
-        assert_eq!(listed["éléments à l'ancienne clé"], 3, "a.txt, b.txt et le dossier d");
+        assert_eq!(listed["éléments à l'ancienne clé"], 5, "a.txt, b.txt, vide.txt et les dossiers");
         assert!(names.contains(&"a.txt") && !names.contains(&".s3m"), "trousseau masqué : {names:?}");
         s3m_connector::explorer::action(&s, "explorer_reencrypt", &json!({ "chemin": "/a.txt" }))
             .unwrap()
@@ -234,7 +236,108 @@ async fn a_compromised_phrase_is_replaced_without_losing_files() {
     })
     .await;
     stop(sh).await;
+
+    // Trousseau : recréé s'il disparaît, tant que des éléments en dépendent.
+    use s3m_connector::keychain::{Keychain, TREE_PATH};
+    use s3m_connector::old_keys::{dismiss, tick, SECTION};
+    let sh = open(&path).await;
+    let on = |sh: &Arc<Shared>, f: fn(&Arc<Shared>)| {
+        let s = sh.clone();
+        blocking(move || f(&s))
+    };
+    let present = |sh: &Arc<Shared>| {
+        let s = sh.clone();
+        blocking(move || s.drive.as_ref().unwrap().lock().unwrap().stat(TREE_PATH).unwrap().is_some())
+    };
+    let section = |sh: &Arc<Shared>| {
+        let s = sh.clone();
+        blocking(move || {
+            let st = status(&s);
+            s3m_protocol::i18n::assert_no_french(&st);
+            st[SECTION]["_contenu"]["état"].as_str().unwrap_or_default().to_string()
+        })
+    };
+    let sync = |s: &Arc<Shared>| {
+        let _ = sync_drive(s).unwrap();
+    };
+    on(&sh, |s| s.drive.as_ref().unwrap().lock().unwrap().remove(TREE_PATH).unwrap()).await;
+    on(&sh, sync).await;
+    assert!(!present(&sh).await);
+    tick(&sh, true).await;
+    assert!(present(&sh).await, "recréé");
+    on(&sh, sync).await;
+    tick(&sh, true).await;
+    let counted = sh.old_items.lock().unwrap().unwrap().items;
+    assert_eq!(counted, Some(4), "b.txt, y.txt, vide.txt et le dossier vide");
+    assert_ne!(section(&sh).await, "");
+
+    // Tout rechiffré, mais une version passée en dépend encore : gardé.
+    on(&sh, |s| {
+        s3m_connector::explorer::action(s, "explorer_reencrypt", &json!({ "chemin": "/" })).unwrap().unwrap();
+    })
+    .await;
+    on(&sh, sync).await;
+    let old = Version { root: None, hash: [1; 32], valid_from: 10, replaced_at: 999_999 };
+    *sh.history_known.lock().unwrap() = Some(HistoryView { at: 0, versions: vec![old], retention_s: 1000 });
+    tick(&sh, true).await;
+    assert_eq!(sh.old_items.lock().unwrap().unwrap().items, Some(0));
+    assert!(present(&sh).await, "une version passée en dépend");
+    let kept = section(&sh).await;
+
+    // Plus rien n'en dépend : retiré de l'espace, puis de l'appareil.
+    *sh.history_known.lock().unwrap() = None;
+    let _ = std::fs::remove_file(dir.join("data").join(KNOWN_HISTORY_FILE));
+    tick(&sh, true).await;
+    assert!(!present(&sh).await);
+    assert!(!Keychain::load(&dir.join("data")).unwrap().chain.is_empty(), "pas avant la validation");
+    on(&sh, sync).await;
+    tick(&sh, true).await;
+    let kc = Keychain::load(&dir.join("data")).unwrap();
+    assert!(kc.chain.is_empty() && kc.version > 1);
+    let removed = section(&sh).await;
+    assert!(!removed.is_empty() && removed != kept);
+    on(&sh, |s| {
+        dismiss(s).unwrap();
+        assert_eq!(s.drive.as_ref().unwrap().lock().unwrap().keys().len(), 1);
+    })
+    .await;
+    assert_eq!(section(&sh).await, "");
+    tick(&sh, true).await;
+    assert!(!present(&sh).await, "pas recréé");
+    stop(sh).await;
+
+    // Redémarrage, puis appareil neuf : tout reste lisible sans trousseau.
+    let last = dir.join("dernier");
+    std::fs::create_dir_all(&last).unwrap();
+    std::fs::copy(dir.join("user.seed"), last.join("user.seed")).unwrap();
+    let p3 = write_config(&last, &addr, cfg["node"]["salt"].as_str().unwrap());
+    for p in [&path, &p3] {
+        let sh = open(p).await;
+        on(&sh, |s| {
+            for (p, t) in [("/a.txt", "contenu A"), ("/b.txt", "contenu B"), ("/d/x.txt", "contenu X"), ("/d/y.txt", "contenu Y")] {
+                assert_eq!(read(s, p), t);
+            }
+        })
+        .await;
+        stop(sh).await;
+    }
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Trousseau caché du lecteur, du dossier synchronisé et de l'Explorateur.
+#[test]
+fn the_keychain_folder_is_hidden_and_reserved() {
+    use s3m_connector::keychain::{hidden, shown};
+    for p in ["/.s3m", "/.S3M/cles-anciennes.json", "\\.s3m\\x", ".s3m"] {
+        assert!(hidden(p), "{p}");
+    }
+    for p in ["/", "/.s3m2", "/docs/.s3m", "/s3m"] {
+        assert!(!hidden(p), "{p}");
+    }
+    let l = || vec![(".s3m".to_string(), ()), ("a".to_string(), ())];
+    assert_eq!(shown("/", l()).len(), 1);
+    assert_eq!(shown("\\", l()).len(), 1);
+    assert_eq!(shown("/docs", l()).len(), 2);
 }
 
 /// Sans 2FA : changement programmé (72 h), exécuté par le Nœud à
@@ -439,7 +542,7 @@ async fn other_devices_follow_the_rotation_and_keep_their_pending_changes() {
     stop(a).await;
     let a = open(&pa).await;
     sync(&a).await;
-    keep_tree_keychain(&a).await;
+    s3m_connector::old_keys::tick(&a, true).await;
     sync(&a).await;
     let (_, new_user) = user_keys(&words, 0).unwrap();
 
@@ -453,7 +556,7 @@ async fn other_devices_follow_the_rotation_and_keep_their_pending_changes() {
     s3m_protocol::i18n::assert_no_french(&st);
     assert!(st.get("identité renouvelée").is_some() && st.get("nouvelle phrase de récupération").is_none());
     sync(&b).await;
-    keep_tree_keychain(&b).await;
+    s3m_connector::old_keys::tick(&b, true).await;
     assert_eq!(content(&b, "/a.txt").await, "de A");
     assert_eq!(content(&b, "/b.txt").await, "de B");
 
@@ -479,7 +582,7 @@ async fn other_devices_follow_the_rotation_and_keep_their_pending_changes() {
     assert_eq!(c.pub_user, new_user);
     assert!(status(&c).get("identité remplacée").is_none());
     sync(&c).await;
-    keep_tree_keychain(&c).await;
+    s3m_connector::old_keys::tick(&c, true).await;
     follow_remote_root(&a).await;
     for x in [&a, &c] {
         for (p, t) in [("/a.txt", "de A"), ("/b.txt", "de B"), ("/c.txt", "de C")] {

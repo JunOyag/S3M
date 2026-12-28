@@ -25,6 +25,22 @@ pub struct Keychain {
     pub chain: Vec<(u16, String)>,
 }
 
+/// Répertoire du trousseau, ou élément qu'il contient : ni montré ni
+/// modifiable par le lecteur, le dossier synchronisé et l'Explorateur
+/// (`securite.incidents-compromissions#trousseau`). Sans casse, comme Windows.
+pub fn hidden(path: &str) -> bool {
+    let mut parts = path.split(['/', '\\']).filter(|p| !p.is_empty());
+    parts.next().is_some_and(|p| p.eq_ignore_ascii_case(TREE_DIR.trim_start_matches('/')))
+}
+
+/// Contenu du dossier `dir` montré à l'Utilisateur.
+pub fn shown<T>(dir: &str, mut list: Vec<(String, T)>) -> Vec<(String, T)> {
+    if dir.split(['/', '\\']).all(str::is_empty) {
+        list.retain(|(n, _)| !hidden(n));
+    }
+    list
+}
+
 impl Keychain {
     /// Anciennes clés `historical` chiffrées sous `current` (version
     /// `version`).

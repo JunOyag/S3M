@@ -42,6 +42,7 @@ pub mod mass_change;
 pub mod mfa;
 pub mod migration;
 pub mod salt_rotation;
+pub mod old_keys;
 pub mod partner_watch;
 pub mod publish;
 pub mod remote;

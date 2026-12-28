@@ -717,6 +717,73 @@ impl Drive {
         })
     }
 
+    /// Dossier vide encore à une clé antérieure : reconstruit sous la clé
+    /// courante (les autres le sont avec leur contenu). Rend `true` si fait.
+    pub fn rekey_empty_dir(&mut self, path: &str) -> Result<bool, DriveError> {
+        let p = norm(path);
+        if p == "/" || self.journal.changes.contains_key(&p) || !self.list(&p)?.is_empty() {
+            return Ok(false);
+        }
+        let Some(e) = self.remote_entry(&p)?.filter(|e| e.mime_type == DIRECTORY_MIME && e.key_version < self.version) else {
+            return Ok(false);
+        };
+        self.journal.changes.insert(p, Change::Dir { created_at: e.created_at });
+        self.persist()?;
+        Ok(true)
+    }
+
+    /// Éléments de la racine courante encore chiffrés avec une clé antérieure
+    /// (dossiers compris, trousseau exclu). `None` : modifications en attente,
+    /// partie illisible, ou plus de `max` éléments. `Some(0)` est vérifié en
+    /// relisant chaque répertoire avec la seule clé courante : un dossier
+    /// reconstruit après une rotation peut annoncer une version erronée.
+    pub fn old_key_items(&mut self, max: usize) -> Option<usize> {
+        if self.version <= KEY_VERSION || self.root.fs_root_hash == NO_ROOT {
+            return Some(0);
+        }
+        if !self.journal.changes.is_empty() {
+            return None;
+        }
+        let n = self.count_old(max)?;
+        if n > 0 {
+            return Some(n);
+        }
+        let current = *self.keys.get(&self.version)?;
+        let all = std::mem::replace(&mut self.keys, [(self.version, current)].into());
+        self.dirs = Default::default();
+        let sure = self.count_old(max);
+        self.keys = all;
+        self.dirs = Default::default();
+        sure
+    }
+
+    fn count_old(&mut self, max: usize) -> Option<usize> {
+        let (root, version) = (self.root.clone(), self.version);
+        let mut old = usize::from(root.key_version < version);
+        let mut seen = 0;
+        self.with_volume(root, |v| {
+            let mut todo = vec!["/".to_string()];
+            while let Some(d) = todo.pop() {
+                for e in v.list(&d)? {
+                    let p = format!("{}/{}", d.trim_end_matches('/'), e.name);
+                    if crate::keychain::hidden(&p) {
+                        continue;
+                    }
+                    seen += 1;
+                    old += usize::from(e.key_version < version);
+                    if seen > max {
+                        return Ok(None);
+                    }
+                    if e.mime_type == DIRECTORY_MIME && e.first_block_hash != NO_ROOT {
+                        todo.push(p);
+                    }
+                }
+            }
+            Ok(Some(old))
+        })
+        .ok()?
+    }
+
     /// Conservation de l'historique, alignée sur celle du Nœud.
     pub fn set_retention(&mut self, s: u64) {
         self.retention_s = s;

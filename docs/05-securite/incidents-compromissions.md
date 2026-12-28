@@ -30,8 +30,9 @@ confirmation) :
    d'attachement ; nouvelle clé maîtresse de version suivante ; anciennes
    clés chiffrées sous elle ([`crypto.master-key-chain`](../03-crypto/master-key-chain.md)).
 2. Le trousseau des anciennes clés est écrit sur l'appareil et dans
-   l'espace de l'Utilisateur (`/.s3m/cles-anciennes.json`, masqué dans
-   l'Explorateur), tant que l'ancienne identité lit encore l'arborescence.
+   l'espace de l'Utilisateur (`/.s3m/cles-anciennes.json`,
+   [masqué](#trousseau)), tant que l'ancienne identité lit encore
+   l'arborescence.
 3. `RotateUser { new_user_id, new_salt }`, sous l'identifiant de
    l'**ancienne** identité ([`protocols.echange-blocs`](../04-protocols/echange-blocs.md)) :
    le Nœud transfère le compte (quota, racine, blocs, historique,
@@ -61,6 +62,31 @@ Limites assumées : la personne qui détient l'ancienne phrase a pu lire les
 fichiers avant la rotation, et peut la déclencher la première ; les
 autorisations de secours déjà émises pour l'ancienne identité restent
 valables jusqu'à leur expiration.
+
+### Trousseau des anciennes clés {: #trousseau }
+
+Ajout du 2026-12-28 (validé par l'utilisateur). Sans ce fichier, un appareil
+neuf ne peut pas lire les éléments encore à l'ancienne clé : il ne doit ni être
+supprimé par erreur, ni rester une fois inutile.
+
+- **Masqué et réservé** : `/.s3m` n'apparaît ni dans l'Explorateur, ni dans le
+  lecteur (Windows, Linux), ni dans le dossier synchronisé, ni dans le choix
+  d'un élément à partager. Ce nom, sans tenir compte de la casse, y est refusé
+  à la création et au renommage.
+- **Recréé** par tout appareil qui le détient s'il manque dans l'espace alors
+  que des éléments en dépendent, seulement quand la racine locale est celle du
+  Nœud (pas de copie de conflit).
+- **Compté** : « Mon compte » indique combien d'éléments, dossiers compris, ne
+  sont pas encore rechiffrés. « Tout rechiffrer ici » traite aussi les fichiers
+  et dossiers vides.
+- **Supprimé seul** quand plus rien n'en dépend : aucun élément de la racine
+  courante, vérifié en relisant tous les répertoires avec la seule clé
+  courante, et aucune version de l'historique d'avant le rechiffrement complet
+  (marge d'un jour), d'après le Nœud. Un doute (Nœud injoignable, modification en
+  attente, répertoire illisible) le conserve. Il est d'abord retiré de l'espace ;
+  une fois ce retrait validé et les éléments recomptés, l'appareil oublie sa
+  copie et l'annonce dans « Mon compte ». Chaque appareil fait sa propre
+  vérification.
 
 ### Autres appareils de l'identité {: #autres-appareils }
 
