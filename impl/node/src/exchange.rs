@@ -1441,12 +1441,20 @@ impl NodeService {
                 Ok(self.root_state(&u, from, false))
             }
             Body::ReportIncident { hash } => {
-                self.user(cred, from, local)?;
+                let u = self.user(cred, from, local)?;
                 let h = id32(&hash)?;
-                self.incidents.push(h);
-                self.corruption_events.push(now);
-                if let Some(p) = self.store.physical() {
-                    p.note_corrupted(&h);
+                // Vérifié sur place : ni un bloc sain, ni un bloc étranger, ni
+                // un bloc signalé deux fois ne comptent comme altération.
+                let altered = self
+                    .store
+                    .get(Space::UserBlock, &h)
+                    .is_some_and(|(o, b)| o == u && hash_sha256(&b) != h);
+                if altered && !self.incidents.contains(&h) {
+                    self.incidents.push(h);
+                    self.corruption_events.push(now);
+                    if let Some(p) = self.store.physical() {
+                        p.note_corrupted(&h);
+                    }
                 }
                 Ok(Response::Ack { freed: 0 })
             }
@@ -1790,10 +1798,29 @@ impl NodeService {
         found
     }
 
+    /// Bloc déjà rangé dont la copie locale est altérée ou illisible :
+    /// remplacée par `data`, dont `hash` vient d'être calculé
+    /// (`securite.integrite-autoreparation#auto-reparation`).
+    fn mend(&mut self, u: &Id, hash: &Id, data: &[u8]) {
+        if !self.store.contains(hash) {
+            return;
+        }
+        let bad = match self.store.get(Space::UserBlock, hash) {
+            Some((o, b)) => o == *u && hash_sha256(&b) != *hash,
+            // Secteur illisible, ou bloc d'un autre espace : le stockage
+            // physique vérifie le propriétaire avant d'écrire.
+            None => self.store.physical().is_some(),
+        };
+        if bad && self.store.replace(Space::UserBlock, u, hash, data).is_ok() {
+            self.incidents.retain(|h| h != hash);
+        }
+    }
+
     /// Range un bloc de données de l'Utilisateur `u` dans la limite de son
     /// quota (`PutBlock`, intégration des blocs de secours) ; rend son hash.
     pub fn put_user_block(&mut self, u: &Id, data: &[u8]) -> Result<Id, Refusal> {
         let hash = hash_sha256(data);
+        self.mend(u, &hash, data);
         // Bloc libéré mais encore là : il sert de nouveau, recompté.
         if self.released.get(u).is_some_and(|r| r.contains_key(&hash)) {
             let acc = self.users.get(u).ok_or(Refusal::Unauthorized)?;

@@ -142,5 +142,9 @@
 ["oldkeys.checking", "Conservées : vérification en cours.", "Kept: check in progress.", "보관 중: 확인하는 중입니다."],
 ["oldkeys.reencrypt", "Clés d'avant votre changement d'identité, elles-mêmes chiffrées avec la nouvelle. Pour ne plus en dépendre : page Mes fichiers, « Tout rechiffrer ici ».", "Keys from before your identity change, themselves encrypted with the new one. To stop depending on them: My files page, \"Re-encrypt everything here\".", "ID 변경 이전의 키이며, 새 키로 암호화되어 있습니다. 더 이상 의존하지 않으려면 내 파일 페이지에서 \"여기 있는 모든 항목 다시 암호화\"를 사용하세요."],
 ["oldkeys.console_removed", "anciennes clés supprimées : plus aucun élément n'en dépend", "former keys deleted: nothing depends on them any more", "이전 키 삭제됨: 더 이상 의존하는 항목이 없습니다"],
-["oldkeys.reserved", "« .s3m » est réservé à S3m : choisissez un autre nom", "\".s3m\" is reserved for S3m: choose another name", "\".s3m\"은 S3m 전용입니다. 다른 이름을 선택하세요"]
+["oldkeys.reserved", "« .s3m » est réservé à S3m : choisissez un autre nom", "\".s3m\" is reserved for S3m: choose another name", "\".s3m\"은 S3m 전용입니다. 다른 이름을 선택하세요"],
+["integrity.repaired", "blocs réparés chez le Nœud", "blocks repaired on the Node", "노드에서 복구한 블록"],
+["integrity.last", "dernière réparation", "last repair", "마지막 복구"],
+["integrity.damaged", "fichiers endommagés", "damaged files", "손상된 파일"],
+["integrity.console_sent", "bloc altéré chez le Nœud : version reconstruite renvoyée", "block altered on the Node: rebuilt version sent back", "노드의 블록이 손상됨: 재구성한 버전을 다시 보냈습니다"]
 ]

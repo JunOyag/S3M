@@ -728,7 +728,6 @@ pub struct Health {
     /// Le Nœud a répondu à la dernière sonde, mais refuse cette identité
     /// (pas ou plus rattachée).
     pub refused: bool,
-    pub incidents: Vec<String>,
     /// Nœud hors ligne : partenaires en ligne `(en ligne, total)` ; `None`
     /// si l'annuaire est injoignable (hors réseau).
     pub partners_online: Option<(usize, usize)>,
@@ -916,6 +915,8 @@ pub struct Shared {
     pub contacts: Mutex<crate::contacts::Contacts>,
     /// Un seul tour de partages à la fois : deux prendraient le même `seq`.
     pub share_turn: tokio::sync::Mutex<()>,
+    /// Blocs réparés et fichiers illisibles (`repairs`).
+    pub integrity: Mutex<crate::repairs::State>,
     /// Éléments encore à l'ancienne clé (`old_keys`).
     pub old_items: Mutex<Option<crate::old_keys::Counted>>,
     /// Client des Nœuds des propriétaires de partages reçus.
@@ -2259,7 +2260,7 @@ fn status_base(sh: &Shared) -> Value {
         "autorisation de secours": { "expire le": *sh.grant_expiry.lock().unwrap() },
         "file d'écriture": queue_status(sh),
         "blocs pas encore dispersés": unsent_status(sh),
-        "incidents d'intégrité": h.incidents,
+        "incidents d'intégrité": crate::repairs::status(sh),
         "lecteur": drive_status(sh),
         "espace": space_status(sh),
         "annuaire (entrée User)": user_entry_status(sh),
@@ -2949,7 +2950,7 @@ pub fn health_status(sh: &Shared) -> Value {
             "donnés en erreur": given_errors,
         },
         "messages non lus": view.unread_messages,
-        "incidents d'intégrité": h.incidents.len(),
+        "incidents d'intégrité": sh.integrity.lock().unwrap().count(),
         "processus": {
             "version": crate::BUILD.version,
             "date de build": crate::BUILD.unix,
@@ -3093,6 +3094,8 @@ pub fn tray_view(sh: &Shared) -> TrayView {
         (TrayState::Error, MASS_CHANGE_TEXT.into())
     } else if h.files_missing {
         (TrayState::Error, FILES_MISSING.into())
+    } else if let Some(t) = sh.integrity.lock().unwrap().alert() {
+        (TrayState::Error, t)
     } else if let Some(e) = &ds.mount_error {
         (TrayState::Error, format!("Lecteur non monté : {e}"))
     } else if conflict {
@@ -5505,6 +5508,7 @@ pub async fn start(
         shares: crate::share_ops::load(&config.data_dir),
         contacts: Mutex::new(crate::contacts::Contacts::load(&config.data_dir).for_identity(&pub_user)),
         share_turn: Default::default(),
+        integrity: Default::default(),
         old_items: Default::default(),
         share_client: crate::exchange::BlockClient::start().ok().map(Arc::new),
         started_at: clock(),
@@ -5749,6 +5753,9 @@ pub async fn start(
             loop {
                 tokio::time::sleep(Duration::from_secs(REMOTE_ROOT_POLL_S)).await;
                 let reachable = sh.health.lock().unwrap().reachable == Some(true);
+                if reachable {
+                    crate::repairs::tick(&sh).await;
+                }
                 if reachable {
                     report_mass_change(&sh).await;
                 }

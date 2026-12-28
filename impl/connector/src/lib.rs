@@ -46,6 +46,7 @@ pub mod old_keys;
 pub mod partner_watch;
 pub mod publish;
 pub mod remote;
+pub mod repairs;
 pub mod rescue;
 pub mod rotation;
 pub mod mount_errors;

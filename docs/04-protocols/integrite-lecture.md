@@ -28,9 +28,12 @@ au `block_hash` attendu (porté par la
      [`securite.integrite-autoreparation`](../05-securite/integrite-autoreparation.md)),
      et journalise l'événement.
    - Hash **encore incohérent** (ou échec faute de k fragments) → bloc
-     **irrécupérable**. Marqué corrompu dans le `UserManifest` local,
-     erreur critique explicite affichée à l'utilisateur (nommant le
-     fichier/répertoire affecté).
+     **irrécupérable**. L'élément est retenu par l'appareil (pas dans le
+     `UserManifest`, révision du 2026-12-28), et une erreur critique est
+     affichée à l'utilisateur, nommant le fichier/répertoire affecté. Elle
+     n'apparaît qu'une fois confirmée, Nœud joignable et dernière tentative
+     par la parité comprise ; elle est revérifiée toutes les 10 minutes et
+     disparaît si le bloc est réparé, ou l'élément remplacé ou supprimé.
 
 Cette vérification protège contre un Nœud compromis, buggé, ou victime de
 corruption silencieuse — le PoS

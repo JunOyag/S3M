@@ -44,7 +44,6 @@ pub mod salt_rotation;
 pub mod schedule;
 pub mod rir;
 pub mod rotation;
-pub mod self_repair;
 pub mod secrets;
 pub mod service_lock;
 pub mod settings;

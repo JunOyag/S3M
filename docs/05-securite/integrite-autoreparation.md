@@ -32,11 +32,19 @@ ailleurs joignable** : ce n'est plus une indisponibilité du Nœud qui
 déclenche la reconstruction, mais une incohérence d'intégrité détectée sur
 un bloc précis.
 
-## Auto-réparation
+## Auto-réparation {: #auto-reparation }
 
 Une fois le bloc reconstruit et vérifié, le Connecteur le retransmet au
 Nœud pour qu'il remplace sa copie locale corrompue — le Nœud agit comme un
 simple exécutant.
+
+Précisions du 2026-12-28 : dans les 30 s, le Connecteur signale le bloc
+(`ReportIncident`) puis le renvoie (`PutBlock`). Le Nœud relit sa copie dans
+les deux cas. Le signalement n'est retenu que si elle est réellement altérée,
+appartient à cet Utilisateur et n'est pas déjà signalée : une panne passagère
+ou un signalement répété ne peut pas déclencher la maintenance. Le bloc reçu,
+dont le Nœud calcule lui-même le hash, remplace la copie si elle est altérée ou
+illisible, sans être compté deux fois dans le quota ; sinon, rien n'est écrit.
 
 ## Scrubbing proactif côté Nœud
 
@@ -48,10 +56,9 @@ les comparant à ceux du
 l'utilisateur rencontre lui-même l'erreur critique. Des anomalies répétées
 sur un même volume sont un signal de défaillance matérielle, remonté sur le
 dashboard ([`deploiement.packaging`](../07-deploiement/packaging.md)).
-Seuil retenu à l'implémentation (2026-11-19) : un volume est signalé à
-partir de **3 anomalies** lors d'un même passage. Le Nœud vérifie que le
-bloc renvoyé par le Connecteur correspond à son `block_hash` avant de
-remplacer sa copie.
+Un volume est signalé dès la première anomalie, avec leur nombre
+([défaillances matérielles](#defaillance) ; révision du 2026-12-28, le seuil
+de 3 anomalies par passage n'ayant jamais été appliqué).
 
 ## Auto-réparation par le Nœud seul
 

@@ -265,3 +265,31 @@ async fn a_burst_of_corrupted_blocks_triggers_a_full_repair() {
     // Début et fin annoncés aux Utilisateurs.
     assert_eq!(s.channel.outbox.sent.len(), 2);
 }
+
+/// Bloc renvoyé par un Connecteur (`PutBlock`) : ne remplace la copie du Nœud
+/// que si elle est altérée, et jamais celle d'un autre propriétaire.
+#[test]
+fn a_block_sent_again_only_replaces_an_altered_copy_of_the_same_user() {
+    let mut s = NodeService::new(NODE);
+    let other = [0x77; 32];
+    for u in [pk(&USER), other] {
+        s.users.insert(u, UserAccount { salt: vec![7; 16], quota_bytes: 1 << 20, used_bytes: 0, root: [0; 32] });
+    }
+    let b = block(5);
+    let h = s.put_user_block(&pk(&USER), &b).unwrap();
+    s.store.replace(Space::UserBlock, &pk(&USER), &h, &[0xAB; 65_536]).unwrap();
+    s.incidents.push(h);
+
+    assert!(s.put_user_block(&other, &b).is_err());
+    assert_ne!(s.store.get(Space::UserBlock, &h).unwrap().1, b, "étranger : rien d'écrit");
+    assert_eq!(s.put_user_block(&pk(&USER), &b).unwrap(), h);
+    assert_eq!(s.store.get(Space::UserBlock, &h).unwrap(), (pk(&USER), b.clone()));
+    assert!(s.incidents.is_empty());
+    assert_eq!(s.users[&pk(&USER)].used_bytes, b.len() as u64);
+
+    // Libéré puis renvoyé altéré : réparé aussi.
+    s.release_user_blocks(&pk(&USER), &[h], 10);
+    s.store.replace(Space::UserBlock, &pk(&USER), &h, &[0xAB; 65_536]).unwrap();
+    s.put_user_block(&pk(&USER), &b).unwrap();
+    assert_eq!(s.store.get(Space::UserBlock, &h).unwrap().1, b);
+}

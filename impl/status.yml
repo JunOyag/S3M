@@ -1066,6 +1066,7 @@ entries:
       - integrity::transient_mismatch_is_resolved_by_retrying_the_node
       - integrity::persistent_mismatch_is_repaired_from_parity_and_reported
       - integrity::unrecoverable_block_is_marked_corrupted
+      - repairs::an_altered_block_is_queued_for_the_node_and_a_lost_one_names_its_file
     notes: >-
       impl/connector/src/integrity.rs : vérification SHA-256 de chaque bloc
       reçu, nouvelles tentatives auprès du Nœud, puis reconstruction par la
@@ -1367,12 +1368,13 @@ entries:
       après une rotation : protocols.partage.
   securite.integrite-autoreparation:
     kind: narrative
-    status: in_progress
+    status: done
     owner: claude-code
     tests:
       - integrity::reconstructed_block_is_queued_for_retransmission_to_the_node
-      - self_repair::repair_replaces_corrupted_copy_only_with_a_block_matching_its_hash
-      - self_repair::scrubbing_detects_corruption_and_flags_failing_volumes
+      - repairs::an_altered_block_is_queued_for_the_node_and_a_lost_one_names_its_file
+      - repairs::the_node_checks_the_report_then_replaces_its_altered_copy
+      - maintenance::a_block_sent_again_only_replaces_an_altered_copy_of_the_same_user
       - upkeep::fraud_absence_and_local_corruption_are_repaired_automatically
       - maintenance::a_deleted_volume_is_rebuilt_from_the_network
       - maintenance::a_partner_in_maintenance_is_not_penalised
@@ -1382,14 +1384,11 @@ entries:
       - disk_faults::a_deleted_volume_folder_does_not_prevent_startup
       - disk_faults::a_corrupted_block_raises_a_replace_the_disk_alert
     notes: >-
-      Resynchronisation du 2026-12-16 : repassé in_progress. self_repair::scrub et self_repair::apply_repair (testés par self_repair::*) ne sont appelés par aucun binaire ; s3m-node fait son scrubbing dans upkeep.rs (étape 4), couvert par upkeep::fraud_absence_and_local_corruption_are_repaired_automatically et maintenance::* (SPEC_GAPS « Modules testés mais jamais appelés par les binaires »).
+      Révision du 2026-12-28 : réparation effective de bout en bout (connector/src/repairs.rs : signalement et renvoi ; node : exchange.rs mend et ReportIncident vérifié) ; self_repair.rs, jamais appelé, retiré.
       connector : IntegrityLog::pending_repairs, le bloc reconstruit après
       incohérence est mis en attente de retransmission au Nœud, même
-      joignable. node : impl/node/src/self_repair.rs, remplacement de la copie
-      locale seulement si le hash du bloc reçu est correct, scrubbing des
-      blocs locaux contre les block_hash attendus, volume signalé à partir de
-      3 anomalies (seuil retenu, page précisée). Testé sur un stockage
-      physique réel.
+      joignable. node : scrubbing des blocs locaux contre les block_hash
+      attendus (upkeep.rs), volume signalé dès la première anomalie.
       Orchestration automatique par l'exécutable du Nœud (upkeep.rs) livrée
       le 2026-11-20.
   securite.pos-challenges:

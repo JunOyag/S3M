@@ -1372,10 +1372,10 @@ async fn heal_local(
     if hash_sha256(block) != h {
         return false;
     }
-    service
-        .lock()
-        .unwrap()
-        .store
-        .replace(Space::UserBlock, user, &h, block)
-        .is_ok()
+    let mut s = service.lock().unwrap();
+    let ok = s.store.replace(Space::UserBlock, user, &h, block).is_ok();
+    if ok {
+        s.incidents.retain(|x| *x != h);
+    }
+    ok
 }

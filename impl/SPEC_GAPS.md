@@ -11,8 +11,9 @@ Liste tenue à jour à chaque arbitrage ; le détail est dans l'entrée citée.
 
 Arbitrés le 2026-12-16, travail à faire (tâches de code distinctes) :
 **Modules testés mais jamais appelés par les binaires** (à implémenter et
-tester ; fait le 2026-12-28 pour `securite.incidents-compromissions` et
-`protocols.dispersion-transactionnelle`) ; **`network.reseaux` — Protocoles libp2p standard sur QUIC** (règle
+tester ; fait le 2026-12-28 pour `securite.incidents-compromissions`,
+`protocols.dispersion-transactionnelle` et
+`securite.integrite-autoreparation`) ; **`network.reseaux` — Protocoles libp2p standard sur QUIC** (règle
 actuelle gardée, test à écrire).
 
 Arbitré et fait le 2026-12-22 : **`protocols.echange-blocs` — Purge des
@@ -1560,3 +1561,25 @@ l'étape 4 ; l'ancien catalogue reste publié d'ici là.
 `docs/04-protocols/dispersion-transactionnelle.md`, étapes 4 et 5. Le module
 `impl/node/src/dispersion.rs`, jamais appelé, est retiré : ses essais sont
 remplacés par `dispersal_order::*`, sur le moteur du Nœud.
+
+## securite.integrite-autoreparation — Réparation par le Connecteur jamais effectuée
+
+**Constat** (2026-12-28) : le Connecteur lisait bien un bloc altéré depuis la
+parité, mais ne le signalait ni ne le renvoyait jamais ; le Nœud, qui détenait
+déjà ce hash, aurait d'ailleurs ignoré le bloc renvoyé. Un fichier
+irrécupérable n'était pas nommé à l'utilisateur. Côté Nœud, tout signalement
+comptait comme une altération, même infondé ou répété : trois suffisaient à
+déclencher la maintenance. Le seuil de 3 anomalies par volume n'existait que
+dans `self_repair.rs`, jamais appelé.
+
+**Question** : que vérifie le Nœud, et quand signaler un volume ?
+
+**Impact si non résolu** : une copie altérée reste chez le Nœud jusqu'au
+contrôle quotidien ; un Utilisateur peut mettre le Nœud en maintenance à
+volonté.
+
+**Résolution** (orchestrateur, 2026-12-28, en application de l'arbitrage du
+2026-12-16) : signalement vérifié par le Nœud, copie altérée remplacée par le
+bloc renvoyé, volume signalé dès la première anomalie, fichier perdu nommé.
+`docs/05-securite/integrite-autoreparation.md#auto-reparation`,
+`docs/04-protocols/integrite-lecture.md`. `self_repair.rs` est retiré.
