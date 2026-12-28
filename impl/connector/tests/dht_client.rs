@@ -27,13 +27,17 @@ fn pub_of(seed: &[u8; 32]) -> [u8; 32] {
 }
 
 fn dispersal_envelope(seed: &[u8; 32]) -> Vec<u8> {
+    dispersal_at(seed, NOW)
+}
+
+fn dispersal_at(seed: &[u8; 32], timestamp: u64) -> Vec<u8> {
     let mut fbb = FlatBufferBuilder::new();
     let key = fbb.create_vector(&pub_of(seed));
     let e = fb::DispersalEntry::create(
         &mut fbb,
         &fb::DispersalEntryArgs {
             sig_pub_dispersal: Some(key),
-            timestamp: NOW,
+            timestamp,
             ciphertext: None,
         },
     );
@@ -194,4 +198,26 @@ async fn known_peers_reach_the_directory_when_the_bootstrap_node_is_down() {
     c2.add_peers(vec![b.listen_addr().await.unwrap()]).await.unwrap();
     tokio::time::sleep(Duration::from_millis(300)).await;
     assert_eq!(get(&c2, b"cle-secours").await, Some(env));
+}
+
+/// Entrée remplacée depuis par un autre appareil : la copie gardée par la
+/// session qui l'avait publiée ne masque pas celle du réseau ; elle ne sert
+/// que si aucun Nœud ne répond.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_newer_entry_from_another_device_is_seen_by_the_first_publisher() {
+    let (_a, _b, addr) = nodes().await;
+    let seed = [9u8; 32];
+    let entry = |n| dispersal_at(&seed, NOW - 10 + n);
+    let key = [0x5A; 32];
+    let first = client(addr.clone(), true).await;
+    let second = client(addr, true).await;
+    first.put(key.to_vec(), entry(1)).await.unwrap();
+    assert_eq!(get(&first, &key).await, Some(entry(1)));
+    second.put(key.to_vec(), entry(2)).await.unwrap();
+    assert_eq!(get(&first, &key).await, Some(entry(2)));
+    // Aucun Nœud : sa propre copie, sans attendre la fin de la recherche.
+    let c = DhtClientConfig { bootstrap: vec![], vdf: vdf(true), clock: Arc::new(|| NOW) };
+    let alone = DhtClient::start_without_peers(c).await.unwrap();
+    let _ = alone.put(key.to_vec(), entry(3)).await;
+    assert_eq!(get(&alone, &key).await, Some(entry(3)));
 }

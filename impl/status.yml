@@ -699,6 +699,7 @@ entries:
       - entries::proof_cache_roundtrips
       - dht_records::records_survive_a_restart_until_they_expire
       - dht_client::known_peers_reach_the_directory_when_the_bootstrap_node_is_down
+      - dht_client::a_newer_entry_from_another_device_is_seen_by_the_first_publisher
     notes: >-
       Trois tâches livrées. protocol : impl/protocol/src/dht.rs (enveloppe
       signée sur L(libellé) || payload, file_identifier, tags, VDF injectée,

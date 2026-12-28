@@ -226,6 +226,10 @@ l'entrée déjà détenue sous la même clé est refusée (pas de retour en
 arrière, pas de résurrection d'une entrée supprimée).
 Le déchiffrement AEAD n'est possible qu'avec la clé correspondante.
 
+Un Connecteur qui relit une entrée qu'il a publiée lui-même interroge le
+réseau : un autre appareil a pu la remplacer. Sa propre copie ne sert que si
+aucun Nœud n'en rend une (attente de 5 s au plus ; ajout du 2026-12-28).
+
 <!-- GENERATED:BACKLINKS:START (ne pas éditer, voir gen_docs.py) -->
 
 ## Référencé par
