@@ -492,9 +492,12 @@ async fn other_devices_follow_the_rotation_and_keep_their_pending_changes() {
     }
 
     let a = open(&pa).await;
+    // B connecté avant le premier fichier : il le voit quand même
+    // (`protocols.write-queue#appareil-au-repos`).
+    let b = open(&pb).await;
+    watch_once(&b).await;
     write(&a, "/a.txt", "de A").await;
     sync(&a).await;
-    let b = open(&pb).await;
     let c = open(&pc).await;
     for x in [&a, &b, &c] {
         watch_once(x).await;

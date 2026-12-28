@@ -1152,6 +1152,7 @@ pages:
     title: "Gestion du Quota à la Synchronisation"
     section: "§3.12.3"
     refs: [protocols.write-queue, node.UserQuota]
+      - rotation::other_devices_follow_the_rotation_and_keep_their_pending_changes
     verified_by:
       - quota_sync::writes_are_integrated_by_timestamp_across_connectors_until_quota
       - quota_sync::duplicate_blocks_do_not_consume_quota

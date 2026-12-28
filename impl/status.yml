@@ -1290,6 +1290,7 @@ entries:
       mutation non confirmée, conflit détecté par base_fs_root_hash et résolu
       dernier-écrit-gagne avec perdant conservé sous suffixe
       .conflit-<modified_at>, vue fusionnée par chemin, persistance au format
+      - rotation::other_devices_follow_the_rotation_and_keep_their_pending_changes
       fs.WriteQueue. Envoi au Nœud derrière ReplaySink (protocole d'échange,
       SPEC_GAPS).
   securite.blacklist-fraude:

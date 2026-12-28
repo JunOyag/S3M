@@ -3437,7 +3437,9 @@ pub async fn follow_remote_root(sh: &Arc<Shared>) -> bool {
     let replaced = tokio::task::spawn_blocking(move || {
         read_versions(&s2).map(|h| {
             let known = |x: &BlockHash| h.versions.iter().any(|v| v.hash == *x);
-            (known(&ours), known(&cur) && !known(&ours))
+            // Espace encore vide, connecté avant le premier fichier : rien à
+            // perdre, et une racine vide n'entre jamais dans l'historique.
+            (ours == [0; 32] || known(&ours), known(&cur) && !known(&ours))
         })
     })
     .await;

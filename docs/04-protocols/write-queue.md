@@ -81,6 +81,9 @@ distantes »). Exceptions :
 - **Modifications en attente** : rien n'est adopté ; la synchronisation
   suivante détecte la différence et applique la
   [résolution de conflit](#resolution-de-conflit).
+- **Racine locale vide** (correction du 2026-12-28 ; appareil connecté avant le
+  premier fichier) : elle n'entre jamais dans l'historique. La racine du Nœud
+  est adoptée sans cette preuve : il n'y a rien à perdre.
 - **Version ancienne servie par le Nœud** (la racine locale absente de son
   historique alors que la sienne y figure) : rien n'est adopté et l'alerte
   de retour en arrière s'affiche, comme pour un conflit.
