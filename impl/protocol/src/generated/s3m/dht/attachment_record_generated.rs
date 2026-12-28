@@ -29,10 +29,8 @@ impl<'a> AttachmentRecord<'a> {
   pub const VT_SALT: flatbuffers::VOffsetT = 6;
   pub const VT_TIMESTAMP: flatbuffers::VOffsetT = 8;
   pub const VT_INACTIVITY_DETECTED_AT: flatbuffers::VOffsetT = 10;
-  pub const VT_KEY_ALGORITHM: flatbuffers::VOffsetT = 12;
-  pub const VT_KEM_CIPHERTEXT: flatbuffers::VOffsetT = 14;
-  pub const VT_WRAPPED_SHARED_SECRET: flatbuffers::VOffsetT = 16;
-  pub const VT_NODE_LABEL: flatbuffers::VOffsetT = 18;
+  pub const VT_NODE_KEYS: flatbuffers::VOffsetT = 12;
+  pub const VT_NODE_LABEL: flatbuffers::VOffsetT = 14;
 
   #[inline]
   pub unsafe fn init_from_table(table: flatbuffers::Table<'a>) -> Self {
@@ -47,11 +45,9 @@ impl<'a> AttachmentRecord<'a> {
     builder.add_inactivity_detected_at(args.inactivity_detected_at);
     builder.add_timestamp(args.timestamp);
     if let Some(x) = args.node_label { builder.add_node_label(x); }
-    if let Some(x) = args.wrapped_shared_secret { builder.add_wrapped_shared_secret(x); }
-    if let Some(x) = args.kem_ciphertext { builder.add_kem_ciphertext(x); }
+    if let Some(x) = args.node_keys { builder.add_node_keys(x); }
     if let Some(x) = args.salt { builder.add_salt(x); }
     if let Some(x) = args.node_id { builder.add_node_id(x); }
-    builder.add_key_algorithm(args.key_algorithm);
     builder.finish()
   }
 
@@ -85,25 +81,11 @@ impl<'a> AttachmentRecord<'a> {
     unsafe { self._tab.get::<u64>(AttachmentRecord::VT_INACTIVITY_DETECTED_AT, Some(0)).unwrap()}
   }
   #[inline]
-  pub fn key_algorithm(&self) -> u8 {
+  pub fn node_keys(&self) -> Option<flatbuffers::Vector<'a, u8>> {
     // Safety:
     // Created from valid Table for this object
     // which contains a valid value in this slot
-    unsafe { self._tab.get::<u8>(AttachmentRecord::VT_KEY_ALGORITHM, Some(0)).unwrap()}
-  }
-  #[inline]
-  pub fn kem_ciphertext(&self) -> Option<flatbuffers::Vector<'a, u8>> {
-    // Safety:
-    // Created from valid Table for this object
-    // which contains a valid value in this slot
-    unsafe { self._tab.get::<flatbuffers::ForwardsUOffset<flatbuffers::Vector<'a, u8>>>(AttachmentRecord::VT_KEM_CIPHERTEXT, None)}
-  }
-  #[inline]
-  pub fn wrapped_shared_secret(&self) -> Option<flatbuffers::Vector<'a, u8>> {
-    // Safety:
-    // Created from valid Table for this object
-    // which contains a valid value in this slot
-    unsafe { self._tab.get::<flatbuffers::ForwardsUOffset<flatbuffers::Vector<'a, u8>>>(AttachmentRecord::VT_WRAPPED_SHARED_SECRET, None)}
+    unsafe { self._tab.get::<flatbuffers::ForwardsUOffset<flatbuffers::Vector<'a, u8>>>(AttachmentRecord::VT_NODE_KEYS, None)}
   }
   #[inline]
   pub fn node_label(&self) -> Option<&'a str> {
@@ -125,9 +107,7 @@ impl flatbuffers::Verifiable for AttachmentRecord<'_> {
      .visit_field::<flatbuffers::ForwardsUOffset<flatbuffers::Vector<'_, u8>>>("salt", Self::VT_SALT, false)?
      .visit_field::<u64>("timestamp", Self::VT_TIMESTAMP, false)?
      .visit_field::<u64>("inactivity_detected_at", Self::VT_INACTIVITY_DETECTED_AT, false)?
-     .visit_field::<u8>("key_algorithm", Self::VT_KEY_ALGORITHM, false)?
-     .visit_field::<flatbuffers::ForwardsUOffset<flatbuffers::Vector<'_, u8>>>("kem_ciphertext", Self::VT_KEM_CIPHERTEXT, false)?
-     .visit_field::<flatbuffers::ForwardsUOffset<flatbuffers::Vector<'_, u8>>>("wrapped_shared_secret", Self::VT_WRAPPED_SHARED_SECRET, false)?
+     .visit_field::<flatbuffers::ForwardsUOffset<flatbuffers::Vector<'_, u8>>>("node_keys", Self::VT_NODE_KEYS, false)?
      .visit_field::<flatbuffers::ForwardsUOffset<&str>>("node_label", Self::VT_NODE_LABEL, false)?
      .finish();
     Ok(())
@@ -138,9 +118,7 @@ pub struct AttachmentRecordArgs<'a> {
     pub salt: Option<flatbuffers::WIPOffset<flatbuffers::Vector<'a, u8>>>,
     pub timestamp: u64,
     pub inactivity_detected_at: u64,
-    pub key_algorithm: u8,
-    pub kem_ciphertext: Option<flatbuffers::WIPOffset<flatbuffers::Vector<'a, u8>>>,
-    pub wrapped_shared_secret: Option<flatbuffers::WIPOffset<flatbuffers::Vector<'a, u8>>>,
+    pub node_keys: Option<flatbuffers::WIPOffset<flatbuffers::Vector<'a, u8>>>,
     pub node_label: Option<flatbuffers::WIPOffset<&'a str>>,
 }
 impl<'a> Default for AttachmentRecordArgs<'a> {
@@ -151,9 +129,7 @@ impl<'a> Default for AttachmentRecordArgs<'a> {
       salt: None,
       timestamp: 0,
       inactivity_detected_at: 0,
-      key_algorithm: 0,
-      kem_ciphertext: None,
-      wrapped_shared_secret: None,
+      node_keys: None,
       node_label: None,
     }
   }
@@ -181,16 +157,8 @@ impl<'a: 'b, 'b> AttachmentRecordBuilder<'a, 'b> {
     self.fbb_.push_slot::<u64>(AttachmentRecord::VT_INACTIVITY_DETECTED_AT, inactivity_detected_at, 0);
   }
   #[inline]
-  pub fn add_key_algorithm(&mut self, key_algorithm: u8) {
-    self.fbb_.push_slot::<u8>(AttachmentRecord::VT_KEY_ALGORITHM, key_algorithm, 0);
-  }
-  #[inline]
-  pub fn add_kem_ciphertext(&mut self, kem_ciphertext: flatbuffers::WIPOffset<flatbuffers::Vector<'b , u8>>) {
-    self.fbb_.push_slot_always::<flatbuffers::WIPOffset<_>>(AttachmentRecord::VT_KEM_CIPHERTEXT, kem_ciphertext);
-  }
-  #[inline]
-  pub fn add_wrapped_shared_secret(&mut self, wrapped_shared_secret: flatbuffers::WIPOffset<flatbuffers::Vector<'b , u8>>) {
-    self.fbb_.push_slot_always::<flatbuffers::WIPOffset<_>>(AttachmentRecord::VT_WRAPPED_SHARED_SECRET, wrapped_shared_secret);
+  pub fn add_node_keys(&mut self, node_keys: flatbuffers::WIPOffset<flatbuffers::Vector<'b , u8>>) {
+    self.fbb_.push_slot_always::<flatbuffers::WIPOffset<_>>(AttachmentRecord::VT_NODE_KEYS, node_keys);
   }
   #[inline]
   pub fn add_node_label(&mut self, node_label: flatbuffers::WIPOffset<&'b  str>) {
@@ -218,9 +186,7 @@ impl core::fmt::Debug for AttachmentRecord<'_> {
       ds.field("salt", &self.salt());
       ds.field("timestamp", &self.timestamp());
       ds.field("inactivity_detected_at", &self.inactivity_detected_at());
-      ds.field("key_algorithm", &self.key_algorithm());
-      ds.field("kem_ciphertext", &self.kem_ciphertext());
-      ds.field("wrapped_shared_secret", &self.wrapped_shared_secret());
+      ds.field("node_keys", &self.node_keys());
       ds.field("node_label", &self.node_label());
       ds.finish()
   }

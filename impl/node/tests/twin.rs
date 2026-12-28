@@ -55,6 +55,7 @@ fn foreign_entry_under_our_key_warns_after_two_readbacks() {
                 pub_node_announce: None,
                 name: None,
                 config_ciphertext: None,
+                migration_pointer: None,
             },
             &[0; 12],
         )

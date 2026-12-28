@@ -115,6 +115,7 @@ fn pointer_travels_encrypted_in_the_node_entry() {
             pub_node_announce: None,
             name: None,
             config_ciphertext: None,
+            migration_pointer: None,
         },
         &[1; 12],
     )

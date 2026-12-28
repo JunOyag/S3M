@@ -96,7 +96,19 @@ enum Command {
     Connected(oneshot::Sender<usize>),
 }
 
-type PendingGets = HashMap<kad::QueryId, (Vec<u8>, oneshot::Sender<Option<Vec<u8>>>)>;
+type PendingGets = HashMap<kad::QueryId, PendingGet>;
+
+/// Attente d'une réponse du réseau quand une copie locale existe.
+const LOCAL_FALLBACK: Duration = Duration::from_secs(5);
+
+/// Lecture en cours.
+struct PendingGet {
+    key: Vec<u8>,
+    reply: oneshot::Sender<Option<Vec<u8>>>,
+    /// Entrée publiée par cette session, rendue si le réseau n'en a aucune.
+    local: Option<Vec<u8>>,
+    since: Instant,
+}
 type PendingPuts = HashMap<kad::QueryId, oneshot::Sender<Result<(), DhtClientError>>>;
 
 /// Poignée sur le client DHT.
@@ -144,6 +156,7 @@ impl DhtClient {
                 cfg.set_record_filtering(kad::StoreInserts::FilterBoth);
                 cfg.set_publication_interval(None);
                 cfg.set_record_ttl(None);
+                cfg.set_max_packet_size(s3m_protocol::dht::MAX_KAD_MESSAGE);
                 let mut kad = kad::Behaviour::with_config(id, MemoryStore::new(id), cfg);
                 kad.set_mode(Some(kad::Mode::Client));
                 Behaviour {
@@ -261,6 +274,8 @@ impl DhtClient {
     }
 
     /// Lit sur le réseau la première enveloppe valide publiée sous `key`.
+    /// Celle que cette session a publiée ne répond qu'à défaut : un autre
+    /// appareil a pu la remplacer depuis.
     pub async fn get(&self, key: Vec<u8>) -> Result<Option<Vec<u8>>, DhtClientError> {
         let (tx, rx) = oneshot::channel();
         self.tx
@@ -287,8 +302,20 @@ async fn run(
     let check = |key: &[u8], env: &[u8], prev: Option<&[u8]>, now| {
         accept_record(key, env, prev, now, &|id, p| vdf(id, p))
     };
+    let mut overdue = tokio::time::interval(Duration::from_secs(1));
     loop {
         tokio::select! {
+            _ = overdue.tick() => {
+                let late: Vec<kad::QueryId> = gets
+                    .iter()
+                    .filter(|(_, g)| g.local.is_some() && g.since.elapsed() >= LOCAL_FALLBACK)
+                    .map(|(id, _)| *id)
+                    .collect();
+                for id in late {
+                    if let Some(g) = gets.remove(&id) { let _ = g.reply.send(g.local); }
+                    if let Some(mut q) = swarm.behaviour_mut().kad.query_mut(&id) { q.finish(); }
+                }
+            }
             cmd = rx.recv() => match cmd {
                 None => return,
                 Some(Command::Listeners(reply)) => {
@@ -312,7 +339,7 @@ async fn run(
                 }
                 Some(Command::Get(key, reply)) => {
                     let id = swarm.behaviour_mut().kad.get_record(RecordKey::new(&key));
-                    gets.insert(id, (key, reply));
+                    gets.insert(id, PendingGet { key, reply, local: None, since: Instant::now() });
                 }
                 Some(Command::AddPeers(addrs)) => {
                     for addr in addrs {
@@ -403,16 +430,23 @@ async fn run(
                 }
                 match result {
                     QueryResult::GetRecord(Ok(GetRecordOk::FoundRecord(found))) => {
-                        let valid = gets.get(&id).is_some_and(|(key, _)| check(key, &found.record.value, None, clock()).is_ok());
-                        if valid {
-                            if let Some((_, reply)) = gets.remove(&id) { let _ = reply.send(Some(found.record.value)); }
-                            if let Some(mut q) = swarm.behaviour_mut().kad.query_mut(&id) { q.finish(); }
-                        } else if step.last {
-                            if let Some((_, reply)) = gets.remove(&id) { let _ = reply.send(None); }
+                        let valid = gets.get(&id).is_some_and(|g| check(&g.key, &found.record.value, None, clock()).is_ok());
+                        match (valid, found.peer) {
+                            (true, Some(_)) => {
+                                if let Some(g) = gets.remove(&id) { let _ = g.reply.send(Some(found.record.value)); }
+                                if let Some(mut q) = swarm.behaviour_mut().kad.query_mut(&id) { q.finish(); }
+                            }
+                            (true, None) => {
+                                if let Some(g) = gets.get_mut(&id) { g.local = Some(found.record.value); }
+                            }
+                            (false, _) => {}
+                        }
+                        if step.last {
+                            if let Some(g) = gets.remove(&id) { let _ = g.reply.send(g.local); }
                         }
                     }
                     QueryResult::GetRecord(_) if step.last => {
-                        if let Some((_, reply)) = gets.remove(&id) { let _ = reply.send(None); }
+                        if let Some(g) = gets.remove(&id) { let _ = g.reply.send(g.local); }
                     }
                     QueryResult::GetClosestPeers(r) => {
                         if let Some(reply) = closest.remove(&id) {

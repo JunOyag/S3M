@@ -574,8 +574,16 @@ fn unhex(s: &str, len: usize) -> Result<Vec<u8>, DaemonError> {
     Ok(v)
 }
 
+/// Graine Ed25519 de l'identité réseau de l'appareil auprès de `pub_node`.
+pub(crate) fn network_seed(device: &[u8; 32], pub_node: &[u8; 32]) -> [u8; 32] {
+    let mut seed = s3m_protocol::network::tag_bytes(b"s3m/appareil-libp2p");
+    seed.extend_from_slice(device);
+    seed.extend_from_slice(pub_node);
+    s3m_core::symmetric_suite::hash_sha256(&seed)
+}
+
 /// Clé anonyme de l'appareil (`grant_priv`), créée au premier démarrage.
-fn device_key(dir: &Path) -> Result<[u8; 32], DaemonError> {
+pub(crate) fn device_key(dir: &Path) -> Result<[u8; 32], DaemonError> {
     let p = dir.join("device.key");
     match std::fs::read(&p) {
         Ok(b) => b
@@ -720,7 +728,6 @@ pub struct Health {
     /// Le Nœud a répondu à la dernière sonde, mais refuse cette identité
     /// (pas ou plus rattachée).
     pub refused: bool,
-    pub incidents: Vec<String>,
     /// Nœud hors ligne : partenaires en ligne `(en ligne, total)` ; `None`
     /// si l'annuaire est injoignable (hors réseau).
     pub partners_online: Option<(usize, usize)>,
@@ -906,6 +913,12 @@ pub struct Shared {
     pub shares: Arc<Mutex<crate::shares::ShareStore>>,
     /// Contacts (`contacts.json`).
     pub contacts: Mutex<crate::contacts::Contacts>,
+    /// Un seul tour de partages à la fois : deux prendraient le même `seq`.
+    pub share_turn: tokio::sync::Mutex<()>,
+    /// Blocs réparés et fichiers illisibles (`repairs`).
+    pub integrity: Mutex<crate::repairs::State>,
+    /// Éléments encore à l'ancienne clé (`old_keys`).
+    pub old_items: Mutex<Option<crate::old_keys::Counted>>,
     /// Client des Nœuds des propriétaires de partages reçus.
     pub share_client: Option<Arc<crate::exchange::BlockClient>>,
     /// Démarrage du Connecteur (instant Unix).
@@ -1290,7 +1303,7 @@ fn full_status(sh: &Shared) -> Value {
           "sections": ["accès aux fichiers", "historique des versions", "libération d'espace", "toujours sur cet appareil", "lecteur", "file d'écriture", "blocs pas encore dispersés", "dernier nettoyage"],
           "actions": ["sync_now", "release_old_versions"] },
         { "id": "partages", "titre": "Partages", "groupe": "Fichiers",
-          "sections": ["partages donnés", "partages reçus"], "actions": [] },
+          "sections": [crate::share_ops::RENEWAL, "partages donnés", "partages reçus"], "actions": [] },
         { "id": "contacts", "titre": "Contacts", "groupe": "Fichiers", "sections": ["contacts", "mon identifiant"],
           "actions": [] },
         { "id": "noeud", "titre": "Mon Nœud", "groupe": "Mon Nœud",
@@ -1305,7 +1318,7 @@ fn full_status(sh: &Shared) -> Value {
           "sections": ["écriture d'urgence"], "actions": [] },
         { "id": "flux", "titre": "Flux et espace", "groupe": "Mon Nœud", "cadre": "flux.html?source=connector", "sections": [], "actions": [] },
         { "id": "securite", "titre": "Mon compte", "groupe": "Mon compte",
-          "sections": ["opérations de sécurité en attente", "2FA à réactiver", "utilisateur", "trousseau du bureau", "mes appareils", "sécurité renforcée (2FA)", "mes clés de sécurité", "clé d'attachement"], "actions": ["rotate_identity"], "titre des actions": "Identité compromise" },
+          "sections": ["opérations de sécurité en attente", "2FA à réactiver", "utilisateur", "trousseau du bureau", crate::old_keys::SECTION, "mes appareils", "sécurité renforcée (2FA)", "mes clés de sécurité", "clé d'attachement"], "actions": ["rotate_identity"], "titre des actions": "Identité compromise" },
         { "id": "stockage-local", "titre": "Stockage local", "groupe": "Mon compte", "sections": ["stockage local"], "actions": [] },
         { "id": "diagnostic", "titre": "État de santé", "groupe": "Système", "autres": true,
           "sections": ["santé", "incidents d'intégrité", "autorisation de secours", "annuaire (entrée User)", "configuration"], "actions": [] },
@@ -1392,6 +1405,11 @@ fn simple_pages(sh: &Shared, v: &mut Value, new_phrase: bool, setup: bool) {
     if v.get("remplacement de mon nœud annoncé").is_some() {
         accueil.insert(0, "remplacement de mon nœud annoncé");
     }
+    for s in [crate::share_ops::RENEWAL].into_iter().chain(crate::rotation::SECTIONS) {
+        if v.get(s).is_some() {
+            accueil.insert(0, s);
+        }
+    }
     if v.get("opérations de sécurité en attente").is_some() {
         accueil.insert(0, "opérations de sécurité en attente");
     }
@@ -1410,7 +1428,7 @@ fn simple_pages(sh: &Shared, v: &mut Value, new_phrase: bool, setup: bool) {
         json!({ "id": "fichiers", "titre": "Synchronisation", "groupe": "Fichiers",
                 "sections": ["accès aux fichiers", "libération d'espace", "historique des versions"], "actions": ["sync_now"] }),
         json!({ "id": "partages", "titre": "Partages", "groupe": "Fichiers",
-                "sections": ["partages donnés", "partages reçus"], "actions": [] }),
+                "sections": [crate::share_ops::RENEWAL, "partages donnés", "partages reçus"], "actions": [] }),
         json!({ "id": "contacts", "titre": "Contacts", "groupe": "Fichiers",
                 "sections": ["contacts", "mon identifiant"], "actions": [] }),
         json!({ "id": "noeud", "titre": "Mon Nœud", "groupe": "Mon Nœud",
@@ -1426,7 +1444,7 @@ fn simple_pages(sh: &Shared, v: &mut Value, new_phrase: bool, setup: bool) {
         json!({ "id": "changer-noeud", "titre": "Changer de Nœud", "groupe": "Mon Nœud", "sections": ["migration", "nœuds de destination"],
                 "actions": ["start_node_move", "cancel_node_move", "dismiss_node_move", "wait_node_move", "fresh_node_move"] }),
         json!({ "id": "compte", "titre": "Mon compte", "groupe": "Mon compte",
-                "sections": ["opérations de sécurité en attente", "2FA à réactiver", "utilisateur", "trousseau du bureau", "mes appareils", "sécurité renforcée (2FA)", "mes clés de sécurité", "clé d'attachement"],
+                "sections": ["opérations de sécurité en attente", "2FA à réactiver", "utilisateur", "trousseau du bureau", crate::old_keys::SECTION, "mes appareils", "sécurité renforcée (2FA)", "mes clés de sécurité", "clé d'attachement"],
                 "actions": ["rotate_identity"], "titre des actions": "Identité compromise" }),
         json!({ "id": "stockage-local", "titre": "Stockage local", "groupe": "Mon compte", "sections": ["stockage local"], "actions": [] }),
     ]);
@@ -2067,6 +2085,7 @@ async fn poll_messages(sh: &Shared) {
     if let Ok((list, node_name)) = sh.session.read_messages(cur.info, cur.alert).await {
         let fresh = {
             let mut c = sh.channel.lock().unwrap();
+            c.signer = sh.session.node_signer();
             list.iter()
                 .filter(|s| c.accept(s, Some(&sh.pub_user)))
                 .count()
@@ -2242,7 +2261,7 @@ fn status_base(sh: &Shared) -> Value {
         "autorisation de secours": { "expire le": *sh.grant_expiry.lock().unwrap() },
         "file d'écriture": queue_status(sh),
         "blocs pas encore dispersés": unsent_status(sh),
-        "incidents d'intégrité": h.incidents,
+        "incidents d'intégrité": crate::repairs::status(sh),
         "lecteur": drive_status(sh),
         "espace": space_status(sh),
         "annuaire (entrée User)": user_entry_status(sh),
@@ -2497,6 +2516,82 @@ fn save_dht_peers(dir: &std::path::Path, peers: &[Multiaddr]) {
     }
 }
 
+/// Reprend ce que les autres appareils ont publié : appareils, seuil de
+/// modification massive, contacts (`deploiement.contacts#publication`).
+fn adopt_published(sh: &Shared, p: &UserPlain) {
+    adopt_devices(sh, &p.devices);
+    if let Some(a) = p.attachments.iter().find(|a| a.node_id == sh.pub_node) {
+        sh.session.adopt_node_keys(&a.node_keys);
+    }
+    adopt_mass_threshold(sh, (p.mass_change_threshold, p.mass_change_threshold_at));
+    let mut c = sh.contacts.lock().unwrap();
+    if c.adopt(&p.contacts, (sh.clock)()) {
+        if let Err(e) = c.save(&sh.config.data_dir) {
+            journal_line(sh, &format!("contacts.json : {e}"));
+        }
+    }
+}
+
+/// Un tour de publication de l'entrée User (toutes les 30 s : une rafale de
+/// modifications ne publie qu'une fois). `reread` : relit d'abord ce que les
+/// autres appareils ont publié.
+pub async fn publish_user_entry(
+    sh: &Arc<Shared>,
+    client: &DhtClient,
+    proof: &s3m_core::vdf::VdfProof,
+    salt: &[u8],
+    since: u64,
+    reread: bool,
+) {
+    let entry = if reread { read_user_entry(client, &sh.priv_user, &sh.pub_user).await } else { None };
+    if let Some(p) = &entry {
+        adopt_published(sh, p);
+    }
+    let root = match &sh.drive {
+        Some(d) => Some(with_drive(d, |g| g.root()).await),
+        None => None,
+    };
+    let (fs_root_hash, encryption_salt, key_version) = match root {
+        Some(r) => (r.fs_root_hash, r.encryption_salt, r.key_version),
+        None => ([0; 32], [0; 16], KEY_VERSION),
+    };
+    let inactivity = sh.health.lock().unwrap().inactivity_detected_at.unwrap_or(0);
+    let names = sh.names.lock().unwrap().clone();
+    let devices = sh.devices.lock().unwrap().clone();
+    let contacts = sh.contacts.lock().unwrap().records();
+    let threshold = *sh.mass_threshold.lock().unwrap();
+    // Nœud jamais joint depuis cet appareil : la clé publiée par un autre.
+    let node_keys = sh.session.node_keys().or_else(|| {
+        let a = entry.as_ref()?.attachments.iter().find(|a| a.node_id == sh.pub_node)?;
+        Some(a.node_keys.clone())
+    });
+    let plain = UserPlain {
+        fs_root_hash,
+        encryption_salt,
+        key_version,
+        attachments: vec![Attachment {
+            node_id: sh.pub_node,
+            salt: salt.to_vec(),
+            node_keys: node_keys.unwrap_or_default(),
+            timestamp: since,
+            inactivity_detected_at: inactivity,
+            node_label: names.node_label,
+        }],
+        pseudo: names.pseudo,
+        devices,
+        contacts,
+        mass_change_threshold: threshold.0,
+        mass_change_threshold_at: threshold.1,
+    };
+    if entry.is_some_and(|e| crate::publish::lacks(&e, &plain)) {
+        sh.user_entry.lock().unwrap().outdated = true;
+    }
+    let read = publish_if_changed(client, &sh.priv_user, &sh.pub_user, proof, &plain, &sh.user_entry, (sh.clock)()).await;
+    if let Some(p) = read {
+        adopt_published(sh, &p);
+    }
+}
+
 /// Entrée DHT User : restauration de la racine, preuve VDF, publication à
 /// chaque nouvelle racine.
 fn spawn_user_entry(sh: Arc<Shared>, priv_user: [u8; 32], pub_node: [u8; 32], salt: Vec<u8>) {
@@ -2546,8 +2641,7 @@ fn spawn_user_entry(sh: Arc<Shared>, priv_user: [u8; 32], pub_node: [u8; 32], sa
         }
         // Nouvel appareil : racine relue dans l'entrée User publiée.
         if let Some(plain) = read_user_entry(&client, &priv_user, &sh.pub_user).await {
-            adopt_devices(&sh, &plain.devices);
-            adopt_mass_threshold(&sh, (plain.mass_change_threshold, plain.mass_change_threshold_at));
+            adopt_published(&sh, &plain);
             // Nouvel appareil : noms repris de l'entrée User.
             if !sh.names_known.load(std::sync::atomic::Ordering::SeqCst) {
                 let label = plain
@@ -2585,57 +2679,9 @@ fn spawn_user_entry(sh: Arc<Shared>, priv_user: [u8; 32], pub_node: [u8; 32], sa
         let since = attached_at(&sh.config.data_dir, (sh.clock)());
         let mut round = 0u64;
         loop {
-            let root = match &sh.drive {
-                Some(d) => Some(with_drive(d, |g| g.root()).await),
-                None => None,
-            };
-            let (fs_root_hash, encryption_salt, key_version) = match root {
-                Some(r) => (r.fs_root_hash, r.encryption_salt, r.key_version),
-                None => ([0; 32], [0; 16], KEY_VERSION),
-            };
-            let inactivity = sh
-                .health
-                .lock()
-                .unwrap()
-                .inactivity_detected_at
-                .unwrap_or(0);
-            // Appareils des autres : relus toutes les 5 minutes.
+            // Appareils et contacts des autres : relus toutes les 5 minutes.
             round += 1;
-            if round.is_multiple_of(10) {
-                if let Some(p) = read_user_entry(&client, &priv_user, &sh.pub_user).await {
-                    adopt_devices(&sh, &p.devices);
-                    adopt_mass_threshold(&sh, (p.mass_change_threshold, p.mass_change_threshold_at));
-                }
-            }
-            let names = sh.names.lock().unwrap().clone();
-            let devices = sh.devices.lock().unwrap().clone();
-            let threshold = *sh.mass_threshold.lock().unwrap();
-            let plain = UserPlain {
-                fs_root_hash,
-                encryption_salt,
-                key_version,
-                attachments: vec![Attachment {
-                    node_id: pub_node,
-                    salt: salt.clone(),
-                    timestamp: since,
-                    inactivity_detected_at: inactivity,
-                    node_label: names.node_label,
-                }],
-                pseudo: names.pseudo,
-                devices,
-                mass_change_threshold: threshold.0,
-                mass_change_threshold_at: threshold.1,
-            };
-            publish_if_changed(
-                &client,
-                &priv_user,
-                &sh.pub_user,
-                &proof,
-                &plain,
-                &sh.user_entry,
-                (sh.clock)(),
-            )
-            .await;
+            publish_user_entry(&sh, &client, &proof, &salt, since, round.is_multiple_of(10)).await;
             tokio::time::sleep(Duration::from_secs(30)).await;
         }
     });
@@ -2804,7 +2850,7 @@ fn qr_svg(text: &str) -> String {
 }
 
 /// Ajout, modification et suppression de contacts.
-fn contact_action(sh: &Shared, name: &str, v: &Value) -> Result<Value, String> {
+pub fn contact_action(sh: &Shared, name: &str, v: &Value) -> Result<Value, String> {
     let text = |k: &str| {
         v.get(k)
             .and_then(|x| x.as_str())
@@ -2822,9 +2868,10 @@ fn contact_action(sh: &Shared, name: &str, v: &Value) -> Result<Value, String> {
             "à copier": me } }),
         );
     }
+    let now = (sh.clock)();
     let mut c = sh.contacts.lock().unwrap();
     if name == "export_contacts" {
-        let text = serde_json::to_string_pretty(&*c).expect("sérialisable");
+        let text = c.export();
         let dir = text_of(v, "dossier");
         if dir.is_empty() {
             return Ok(
@@ -2847,7 +2894,7 @@ fn contact_action(sh: &Shared, name: &str, v: &Value) -> Result<Value, String> {
                 .map_err(|e| format!("fichier illisible : {e}"))?
         };
         let other = crate::contacts::Contacts::parse(&content)?;
-        let (added, skipped) = c.merge(&other);
+        let (added, skipped) = c.merge(&other, now);
         c.save(&sh.config.data_dir).map_err(|e| e.to_string())?;
         return Ok(
             json!({ "ok": true, "message": format!("{added} contact(s) ajouté(s), {skipped} ignoré(s)") }),
@@ -2855,15 +2902,15 @@ fn contact_action(sh: &Shared, name: &str, v: &Value) -> Result<Value, String> {
     }
     let msg = match name {
         "add_contact" => {
-            c.upsert(None, &text("pseudo"), &text("identifiant"))?;
+            c.upsert(None, &text("pseudo"), &text("identifiant"), now)?;
             "Contact ajouté"
         }
         "edit_contact" => {
-            c.upsert(Some(&text("ancien")), &text("pseudo"), &text("identifiant"))?;
+            c.upsert(Some(&text("ancien")), &text("pseudo"), &text("identifiant"), now)?;
             "Contact modifié"
         }
         _ => {
-            if !c.remove(&text("identifiant")) {
+            if !c.remove(&text("identifiant"), now) {
                 return Err("contact introuvable".into());
             }
             "Contact supprimé"
@@ -2887,7 +2934,7 @@ pub fn health_status(sh: &Shared) -> Value {
         let broken = s
             .received
             .iter()
-            .filter(|r| r.pointer.is_none() && r.last_error.is_some())
+            .filter(|r| r.warning.is_some() || (r.pointer.is_none() && r.last_error.is_some()))
             .count();
         (s.received.len(), broken)
     };
@@ -2932,7 +2979,7 @@ pub fn health_status(sh: &Shared) -> Value {
             "donnés en erreur": given_errors,
         },
         "messages non lus": view.unread_messages,
-        "incidents d'intégrité": h.incidents.len(),
+        "incidents d'intégrité": sh.integrity.lock().unwrap().count(),
         "processus": {
             "version": crate::BUILD.version,
             "date de build": crate::BUILD.unix,
@@ -3076,6 +3123,8 @@ pub fn tray_view(sh: &Shared) -> TrayView {
         (TrayState::Error, MASS_CHANGE_TEXT.into())
     } else if h.files_missing {
         (TrayState::Error, FILES_MISSING.into())
+    } else if let Some(t) = sh.integrity.lock().unwrap().alert() {
+        (TrayState::Error, t)
     } else if let Some(e) = &ds.mount_error {
         (TrayState::Error, format!("Lecteur non monté : {e}"))
     } else if conflict {
@@ -3658,6 +3707,11 @@ pub fn ensure_keys(sh: &Shared) {
     let mut keys = drive.keys();
     keys.insert(v, master);
     drive.set_keys(keys.clone(), v);
+    // Tout rechiffré, trousseau supprimé (`old_keys`) : rien à retrouver.
+    if matches!(drive.stat(crate::keychain::TREE_PATH), Ok(None)) && drive.old_key_items(crate::old_keys::MAX_ITEMS) == Some(0) {
+        let _ = crate::keychain::Keychain { version: v, chain: Vec::new() }.save(&sh.config.data_dir);
+        return;
+    }
     let Ok(b) = drive.read(crate::keychain::TREE_PATH, 0, usize::MAX) else {
         eprintln!("{}", s3m_protocol::i18n::tr("trousseau introuvable dans l'espace : anciens fichiers illisibles"));
         return;
@@ -3680,7 +3734,8 @@ pub fn rotate_identity(sh: &Arc<Shared>, v: &Value) -> Result<Value, String> {
     rotation_confirmed(v)?;
     let factor = Factor::of(v)?;
     let crate::mfa::Rotation { words: new_words, salt, .. } = sh.mfa.rotation(&factor)?;
-    let (_, new_pub) = user_keys(&new_words, 0).map_err(|e| e.to_string())?;
+    let (new_priv, new_pub) = user_keys(&new_words, 0).map_err(|e| e.to_string())?;
+    let envelopes = crate::rotation::envelopes(sh, v, &new_words, &new_pub, &salt)?;
     let (cur_keys, cur_version) = match &sh.drive {
         Some(d) => {
             let d = d.lock().unwrap();
@@ -3737,7 +3792,7 @@ pub fn rotate_identity(sh: &Arc<Shared>, v: &Value) -> Result<Value, String> {
         forget_pending(&sh.config.data_dir);
         return Err(e);
     }
-    match rt.block_on(sh.session.rotate_user(&new_pub, &salt, &factor)) {
+    match rt.block_on(sh.session.rotate_user((&new_priv, &new_pub), &salt, &factor, envelopes)) {
         Err(e) => {
             restore_keys(sh);
             // Refus : rien n'a changé. Coupure : `rotation_tick` tranchera.
@@ -3746,7 +3801,7 @@ pub fn rotate_identity(sh: &Arc<Shared>, v: &Value) -> Result<Value, String> {
             }
             return Err(factor.refused(e));
         }
-        Ok(Some((id, due))) => {
+        Ok(crate::exchange::RotateOutcome::Deferred { id, due_at: due }) => {
             // Sans 2FA : programmé ; appliqué ici quand le Nœud l'exécute.
             if let Ok(rt) = tokio::runtime::Handle::try_current() {
                 security_refresh(sh, &rt);
@@ -3757,9 +3812,9 @@ pub fn rotate_identity(sh: &Arc<Shared>, v: &Value) -> Result<Value, String> {
                 "message": format!("Changement d'identité programmé le {} (dans 72 h) : sans 2FA, votre Nœud attend ce délai, pendant lequel tous vos appareils sont prévenus et peuvent l'annuler (Mon compte). Notez dès maintenant la nouvelle phrase ci-dessous ; elle ne servira qu'après le changement.", local_date(due)),
                 "24 mots": new_words, "fermer": "J'ai noté ma nouvelle phrase" }));
         }
-        Ok(None) => {}
+        Ok(crate::exchange::RotateOutcome::Done(succession)) => apply_rotation(sh, &new_words, &salt, Some(&kc), None, &succession)?,
     }
-    apply_rotation(sh, &new_words, &salt, Some(&kc))?;
+    let _ = std::fs::write(sh.config.data_dir.join(NEW_PHRASE_FILE), hex::encode(new_pub));
     // Redémarrage différé : la réponse (et la phrase) parvient d'abord à
     // la page.
     let later = sh.clone();
@@ -3886,6 +3941,8 @@ fn security_status(sh: &Shared, v: &mut Value) {
     let (totp, has_keys) = sec.as_ref().map(|s| (s.totp, !s.keys.is_empty())).unwrap_or_default();
     v["mes clés de sécurité"] = crate::mfa::status(sh);
     migration_status(sh, v);
+    crate::rotation::status(sh, v);
+    crate::old_keys::status(sh, v);
     v["mes appareils"] = devices_status(sh);
     if sec.is_some() && !enabled && setup.is_none() {
         // Après les bandeaux plus urgents (modification massive, audit).
@@ -4161,8 +4218,11 @@ pub fn local_date(t: u64) -> String {
 
 /// Écriture locale de la nouvelle identité (le Nœud a transféré le compte) ;
 /// `kc` : trousseau déjà écrit dans l'espace, sinon calculé ici et écrit
-/// dans l'espace au redémarrage (`ensure_tree_keychain`).
-fn apply_rotation(sh: &Shared, new_words: &str, salt: &[u8; 16], kc: Option<&crate::keychain::Keychain>) -> Result<(), String> {
+/// dans l'espace au redémarrage (`ensure_tree_keychain`). `version` : clé
+/// maîtresse courante de la nouvelle identité, si le Nœud l'a donnée (un
+/// appareil peut avoir manqué plusieurs rotations). `succession` : signée par
+/// le Nœud, pour les partages donnés (`protocols.partage#apres-rotation`).
+pub(crate) fn apply_rotation(sh: &Shared, new_words: &str, salt: &[u8; 16], kc: Option<&crate::keychain::Keychain>, version: Option<u16>, succession: &[u8]) -> Result<(), String> {
     let path = sh.config.source.clone().ok_or("fichier de configuration inconnu")?;
     let kc = match kc {
         Some(k) => k.clone(),
@@ -4177,10 +4237,19 @@ fn apply_rotation(sh: &Shared, new_words: &str, salt: &[u8; 16], kc: Option<&cra
                     ([(KEY_VERSION, m)].into(), KEY_VERSION)
                 }
             };
-            let new_master = master_key(new_words, cur_version + 1).map_err(|e| e.to_string())?;
-            crate::keychain::Keychain::wrap(&cur_keys, &new_master, cur_version + 1)?
+            let next = version.unwrap_or(0).max(cur_version + 1);
+            let new_master = master_key(new_words, next).map_err(|e| e.to_string())?;
+            crate::keychain::Keychain::wrap(&cur_keys, &new_master, next)?
         }
     };
+    // Partages avant la phrase : interrompu entre les deux, tout est rejoué.
+    let (_, new_user) = user_keys(new_words, 0).map_err(|e| e.to_string())?;
+    let shares = {
+        let mut s = sh.shares.lock().unwrap();
+        s.rotate(&sh.priv_user, &new_user, succession);
+        s.clone()
+    };
+    shares.save(&sh.config.data_dir).map_err(|e| e.to_string())?;
     let seed = &sh.config.seed_file;
     // Nouvelle identité : nouvelle preuve. L'ancienne part d'abord : elle
     // ferait refuser la nouvelle phrase (`setup::foreign_phrase`).
@@ -4201,10 +4270,7 @@ fn apply_rotation(sh: &Shared, new_words: &str, salt: &[u8; 16], kc: Option<&cra
         let _ = std::fs::write(dir.join("attach.salt"), hex::encode(salt));
     }
     kc.save(&sh.config.data_dir).map_err(|e| e.to_string())?;
-    // Phrase réaffichée après le redémarrage tant qu'elle n'est pas
-    // confirmée notée.
-    let (_, new_user) = user_keys(new_words, 0).map_err(|e| e.to_string())?;
-    let _ = std::fs::write(sh.config.data_dir.join(NEW_PHRASE_FILE), hex::encode(new_user));
+    crate::old_keys::forget(&sh.config.data_dir);
     forget_pending(&sh.config.data_dir);
     Ok(())
 }
@@ -4229,12 +4295,17 @@ pub async fn rotation_tick(sh: &Shared) {
         Err(crate::exchange::ExchangeError::Refused(s3m_protocol::exchange::Refusal::Unauthorized)) => {
             // Ancienne identité révoquée : le Nœud a exécuté le changement.
             let Some(salt) = hex::decode(&pending.salt).ok().and_then(|b| <[u8; 16]>::try_from(b).ok()) else { return };
+            // Nœud muet : nouvel essai au tour suivant.
+            let Ok(succession) = sh.session.fetch_succession().await else { return };
             let r = tokio::task::block_in_place(|| {
                 let words = match pending.words.is_empty() {
                     false => pending.words.clone(),
                     true => s3m_protocol::vault::read(&sh.config.data_dir.join(PENDING_PHRASE_FILE)).map_err(|e| e.to_string())?,
                 };
-                apply_rotation(sh, &words, &salt, None)
+                apply_rotation(sh, &words, &salt, None, None, &succession)?;
+                let (_, new_user) = user_keys(&words, 0).map_err(|e| e.to_string())?;
+                let _ = std::fs::write(sh.config.data_dir.join(NEW_PHRASE_FILE), hex::encode(new_user));
+                Ok::<(), String>(())
             });
             match r {
                 Ok(()) => {
@@ -4245,28 +4316,6 @@ pub async fn rotation_tick(sh: &Shared) {
             }
         }
         Err(_) => {}
-    }
-}
-
-/// Trousseau absent de l'espace alors que l'appareil le détient : réécrit
-/// (rotation différée, ou fichier supprimé).
-pub fn ensure_tree_keychain(sh: &Shared) {
-    let Some(d) = &sh.drive else { return };
-    let Some(kc) = crate::keychain::Keychain::load(&sh.config.data_dir) else { return };
-    let mut d = d.lock().unwrap();
-    if d.key_version() < kc.version {
-        return;
-    }
-    let p = crate::keychain::TREE_PATH;
-    match d.stat(p) {
-        Ok(None) => {}
-        _ => return,
-    }
-    if d.stat(crate::keychain::TREE_DIR).ok().flatten().is_none() && d.create(crate::keychain::TREE_DIR, true).is_err() {
-        return;
-    }
-    if d.create(p, false).is_ok() && d.write(p, 0, &kc.encode()).is_ok() {
-        eprintln!("{}", s3m_protocol::i18n::tr("trousseau réécrit dans l'espace"));
     }
 }
 
@@ -4840,11 +4889,11 @@ async fn auto_attach(sh: &Shared) -> Result<u64, String> {
     let proof = user_proof(sh).await?;
     let sig_priv = s3m_core::keys::derive_sig_priv_user(&sh.priv_user, &sh.pub_user)
         .map_err(|e| e.to_string())?;
-    let sig_pub = s3m_core::keys::derive_sig_pub_user(&sig_priv);
+    let sig_pub = s3m_protocol::dht::signer_id(&sig_priv);
     let signature = s3m_protocol::exchange::attach_signature(&sig_priv, &sh.pub_user, &sh.pub_node);
     let (quota, salt) = sh
         .session
-        .attach(&sh.salt, &sig_pub, &proof, signature)
+        .attach(&sig_pub, &proof, signature)
         .await
         .map_err(|e| e.to_string())?;
     if salt.len() == 16 && salt != sh.salt {
@@ -5034,6 +5083,33 @@ pub async fn watch_once(sh: &Shared) {
         let a = sh.attach.lock().unwrap();
         !a.in_progress && now >= a.last_attempt + 600
     };
+    // Identité remplacée depuis un autre appareil : nouvelle identité reçue,
+    // ou phrase à saisir ; jamais une nouvelle demande de rattachement.
+    if refused && crate::rotation::replaced_tick(sh).await {
+        let mut h = sh.health.lock().unwrap();
+        h.reachable = Some(false);
+        h.refused = true;
+        return;
+    }
+    // Ajouté par l'opérateur, ou connu sous un autre sel : aucune preuve à
+    // calculer (`protocols.partenariat-automatique#manuel`).
+    let mut refused = refused;
+    if refused {
+        if let Ok((quota, salt)) = sh.session.attach_known().await {
+            if salt.len() == 16 && salt != sh.salt {
+                if let Err(e) = adopt_attach_salt(sh, &salt) {
+                    sh.attach.lock().unwrap().last_error = Some(e);
+                }
+                return;
+            }
+            let mut a = sh.attach.lock().unwrap();
+            (a.attached_quota, a.last_error) = (Some(quota), None);
+            refused = false;
+        }
+        if !refused {
+            probe = sh.session.probe().await;
+        }
+    }
     if refused && sh.config.auto_attach && retry {
         {
             let mut a = sh.attach.lock().unwrap();
@@ -5363,13 +5439,10 @@ pub async fn start(
     // ses appareils (alerte de nouvel appareil) sans pouvoir les relier à
     // ceux vus par un autre Nœud.
     let device = device_key(&config.data_dir)?;
-    let mut seed = s3m_protocol::network::tag_bytes(b"s3m/appareil-libp2p");
-    seed.extend_from_slice(&device);
-    seed.extend_from_slice(&pub_node);
-    let keypair = libp2p::identity::Keypair::ed25519_from_bytes(s3m_core::symmetric_suite::hash_sha256(&seed))
+    let keypair = libp2p::identity::Keypair::ed25519_from_bytes(network_seed(&device, &pub_node))
         .map_err(|e| DaemonError::Config(e.to_string()))?;
     let client = BlockClient::start_with(keypair)?;
-    let session = NodeSession::new(client, addr, &priv_user, &pub_user, &pub_node, &salt)?;
+    let session = NodeSession::new(client, addr, &priv_user, &pub_user, &pub_node, &salt)?.with_keys_dir(&config.data_dir);
     let device_id: [u8; 16] = {
         let mut s = s3m_protocol::network::tag_bytes(b"s3m/appareil-id");
         s.extend_from_slice(&device);
@@ -5482,6 +5555,9 @@ pub async fn start(
         names: Mutex::new(load_names(&config).unwrap_or_default()),
         shares: crate::share_ops::load(&config.data_dir),
         contacts: Mutex::new(crate::contacts::Contacts::load(&config.data_dir).for_identity(&pub_user)),
+        share_turn: Default::default(),
+        integrity: Default::default(),
+        old_items: Default::default(),
         share_client: crate::exchange::BlockClient::start().ok().map(Arc::new),
         started_at: clock(),
         tasks: Mutex::new(Vec::new()),
@@ -5568,6 +5644,8 @@ pub async fn start(
                 "purge_versions" => purge_versions(&sh, &v),
                 "set_log_retention" => set_log_retention(&sh, &v),
                 "rotate_identity" => rotate_identity(&sh, &v),
+                crate::old_keys::DISMISS => crate::old_keys::dismiss(&sh),
+                n if crate::rotation::ACTIONS.contains(&n) => crate::rotation::action(&sh, name, &v),
                 "rename_device" | "forget_device" => device_action(&sh, name, &v),
                 s3m_protocol::phrase_proof::OPEN_ACTION | "prepare_2fa" | "cancel_2fa_setup" | "confirm_2fa" | "remove_2fa" | "cancel_pending" | "forget_2fa" | "ignore_migration" => {
                     security_action(&sh, name, &v)
@@ -5643,7 +5721,6 @@ pub async fn start(
     if shared.drive.is_some() {
         adopt_known_root(&shared).await;
         ensure_keys(&shared);
-        ensure_tree_keychain(&shared);
         mount_drive(&shared);
         spawn_tracked(&shared, watch_mass_change(shared.clone()));
         // Écriture différée : synchronisation quand un fichier modifié
@@ -5725,10 +5802,14 @@ pub async fn start(
                 tokio::time::sleep(Duration::from_secs(REMOTE_ROOT_POLL_S)).await;
                 let reachable = sh.health.lock().unwrap().reachable == Some(true);
                 if reachable {
+                    crate::repairs::tick(&sh).await;
+                }
+                if reachable {
                     report_mass_change(&sh).await;
                 }
                 if reachable && !sh.paused.load(std::sync::atomic::Ordering::Relaxed) {
                     follow_remote_root(&sh).await;
+                    crate::old_keys::tick(&sh, false).await;
                 } else if reachable && sh.held_freeze.load(std::sync::atomic::Ordering::Relaxed) {
                     watch_held_freeze(&sh).await;
                 }
@@ -6920,10 +7001,10 @@ fn deposit_identity(
     let sig_priv_user = s3m_core::keys::derive_sig_priv_user(&sh.priv_user, &sh.pub_user)
         .map_err(|e| e.to_string())?;
     Ok(crate::emergency::DepositIdentity {
-        sig_pub_user: s3m_core::keys::derive_sig_pub_user(&sig_priv_user),
+        sig_pub_user: s3m_protocol::dht::signer_id(&sig_priv_user),
         sig_priv_user,
         proof,
-        keys: s3m_protocol::emergency::emergency_keys(&sh.session.k_attach())
+        keys: s3m_protocol::emergency::emergency_keys(&sh.session.k_attach().map_err(|e| e.to_string())?)
             .map_err(|e| e.to_string())?,
     })
 }
@@ -7015,7 +7096,7 @@ async fn publish_manifest(
     now: u64,
 ) -> Result<u64, String> {
     use s3m_protocol::emergency::{emergency_entry_envelope, merge_manifest, open_emergency_entry};
-    let k = sh.session.k_attach();
+    let k = sh.session.k_attach().map_err(|e| e.to_string())?;
     let key = s3m_protocol::dht::emergency_dht_key(&k).to_vec();
     let mut last = String::new();
     for _ in 0..2 {
@@ -7072,7 +7153,7 @@ async fn reconcile_emergency(sh: &Arc<Shared>, drive: &Arc<Mutex<Drive>>, now: u
     if deposits.is_empty() {
         return;
     }
-    let Ok(keys) = s3m_protocol::emergency::emergency_keys(&sh.session.k_attach()) else {
+    let Some(keys) = sh.session.k_attach().ok().and_then(|k| s3m_protocol::emergency::emergency_keys(&k).ok()) else {
         return;
     };
     let client = sh.session.client().clone();
@@ -7135,7 +7216,7 @@ async fn emergency_tracking_tick(sh: &Shared, now: u64, reachable: bool) {
     let Some(dht) = sh.dht.get().cloned() else {
         return;
     };
-    let k = sh.session.k_attach();
+    let Ok(k) = sh.session.k_attach() else { return };
     let key = s3m_protocol::dht::emergency_dht_key(&k).to_vec();
     let m = match dht.get(key).await {
         Ok(Some(env)) => match s3m_protocol::emergency::open_emergency_entry(&k, &env) {
@@ -7230,7 +7311,7 @@ async fn adopt_from_manifest(sh: &Arc<Shared>, drive: &Arc<Mutex<Drive>>, now: u
     let Some(dht) = sh.dht.get().cloned() else {
         return;
     };
-    let k = sh.session.k_attach();
+    let Ok(k) = sh.session.k_attach() else { return };
     let key = s3m_protocol::dht::emergency_dht_key(&k).to_vec();
     let Some(env) = dht.get(key).await.ok().flatten() else {
         return;
@@ -7242,7 +7323,7 @@ async fn adopt_from_manifest(sh: &Arc<Shared>, drive: &Arc<Mutex<Drive>>, now: u
     let Some(change) = m.pending_root(&root).copied() else {
         return;
     };
-    let Ok(keys) = s3m_protocol::emergency::emergency_keys(&sh.session.k_attach()) else {
+    let Some(keys) = sh.session.k_attach().ok().and_then(|k| s3m_protocol::emergency::emergency_keys(&k).ok()) else {
         return;
     };
     let client = sh.session.client().clone();
@@ -7352,7 +7433,9 @@ fn session_for(sh: &Shared, node_id: &[u8; 32], addr: &str, salt: &[u8]) -> Resu
     let keypair = libp2p::identity::Keypair::ed25519_from_bytes(s3m_core::symmetric_suite::hash_sha256(&seed))
         .map_err(|e| e.to_string())?;
     let client = BlockClient::start_with(keypair).map_err(|e| e.to_string())?;
-    NodeSession::new(client, with_p2p(addr, node_id)?, &sh.priv_user, &sh.pub_user, node_id, salt).map_err(|e| e.to_string())
+    NodeSession::new(client, with_p2p(addr, node_id)?, &sh.priv_user, &sh.pub_user, node_id, salt)
+        .map(|s| s.with_keys_dir(&sh.config.data_dir))
+        .map_err(|e| e.to_string())
 }
 
 /// Session vers le nouveau Nœud de la tâche (gardée d'un tour à l'autre).
@@ -7570,7 +7653,7 @@ fn node_move_status(sh: &Shared) -> Value {
 /// elle-même — rattachement au nouveau Nœud, l'identité redémarre et rejoue
 /// ses modifications en attente (`protocols.migration-noeud#bascule`).
 fn follow_migration_notice(sh: &Shared, notice: &[u8]) {
-    let Ok(n) = s3m_protocol::migration::open_notice(notice, &sh.pub_user) else { return };
+    let Ok(n) = s3m_protocol::migration::open_notice(notice, &sh.pub_user, Some(&s3m_protocol::dht::signer_id(&sh.priv_user))) else { return };
     if n.old_node_id != sh.pub_node || sh.restart_identity.load(std::sync::atomic::Ordering::SeqCst) {
         return;
     }
@@ -7868,11 +7951,11 @@ fn fresh_start_prepare(config: &Config) -> Option<std::path::PathBuf> {
 async fn attach_new_node(sh: &Shared, new: &NodeSession, new_id: &[u8; 32], job: &mut crate::migration::Job) -> Result<(), String> {
     let proof = user_proof(sh).await?;
     let sig_priv = s3m_core::keys::derive_sig_priv_user(&sh.priv_user, &sh.pub_user).map_err(|e| e.to_string())?;
-    let sig_pub = s3m_core::keys::derive_sig_pub_user(&sig_priv);
+    let sig_pub = s3m_protocol::dht::signer_id(&sig_priv);
     let signature = s3m_protocol::exchange::attach_signature(&sig_priv, &sh.pub_user, new_id);
     let salt: [u8; 16] = unhex_n(&job.new_salt)?;
     let (_, known) = new
-        .attach(&salt, &sig_pub, &proof, signature)
+        .attach(&sig_pub, &proof, signature)
         .await
         .map_err(|e| format!("rattachement au nouveau Nœud refusé : {e}"))?;
     if known.len() == 16 && known != salt {
@@ -7890,7 +7973,7 @@ const NO_CATALOG: &str = "aucun catalogue de dispersion publié par votre Nœud 
 /// nouveau Nœud (`protocols.migration-noeud#reconstruction`) : jamais
 /// l'ancien `K_attach` ni `sig_priv_dispersal`.
 async fn send_handoff(sh: &Shared, new: &NodeSession, new_id: &[u8; 32], now: u64) -> Result<(), String> {
-    let k_attach = sh.session.k_attach();
+    let k_attach = sh.session.k_attach().map_err(|e| e.to_string())?;
     // Annuaire, sinon la dernière référence gardée sur l'appareil.
     let env = crate::rescue::dispersal_entry(sh, &k_attach).await.map_err(|_| NO_CATALOG.to_string())?;
     let pointer = s3m_protocol::dispersal::open_dispersal_entry(&k_attach, &env).map_err(|e| e.to_string())?;

@@ -31,8 +31,8 @@ Les tests rapides ne peuvent pas rejouer `T = 5 400 000`. Ils s'appuient sur
 des **fixtures générées une fois** avec `chiavdf` puis versionnées :
 
 - `T = 1000`, `recursion = 0`, λ = 1024 ;
-- identité marquée **valide pour la V3** : tag `key_algorithm = 0`
-  (`0x00 ‖ clé publique de 32 o`, voir
+- identité marquée **valide** : tag `key_algorithm = 2`
+  (`0x02 ‖ identifiant de clé de 32 o`, voir
   [`network.vdf-identity`](vdf-identity.md#identite-marquee)) ;
 - chaque fixture est accompagnée de sa **provenance** : version de
   `chiavdf`, plateforme et commande de génération ; une fixture sans
@@ -47,8 +47,8 @@ des **fixtures générées une fois** avec `chiavdf` puis versionnées :
     altéré. Dès `T = 1000`, toute altération de `π` est rejetée. Le `T` de
     protocole (5 400 000) n'est pas concerné.
 
-Fixture versionnée : `impl/core/tests/fixtures/vdf_identity_tag0_t1000.hex`
-(identité `0x00 ‖ [0x31; 32]`) et sa provenance (`.provenance`). Les
+Fixture versionnée : `impl/core/tests/fixtures/vdf_identity_tag2_t1000.hex`
+(identité `0x02 ‖ [0x31; 32]`) et sa provenance (`.provenance`). Les
 fixtures de la V2 (`T = 100`, tag `0x07` désormais rejeté) sont retirées.
 
 ## Critères de conformité

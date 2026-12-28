@@ -24,7 +24,13 @@ fn fake_vdf(_id: &[u8; 33], p: &VdfProof) -> Result<bool, CoreError> {
     Ok(p.y == GOOD_Y)
 }
 
+/// Clé qui ne fait que signer : identifiant de sa clé hybride.
 fn pub_of(seed: &[u8; 32]) -> [u8; 32] {
+    signer_id(seed)
+}
+
+/// Identité (`node_id`) : clé Ed25519.
+fn ed_of(seed: &[u8; 32]) -> [u8; 32] {
     ed25519_dalek::SigningKey::from_bytes(seed)
         .verifying_key()
         .to_bytes()
@@ -90,7 +96,7 @@ fn emergency_payload(sig_pub: &[u8; 32], seq: u64) -> Vec<u8> {
     fbb.finished_data().to_vec()
 }
 
-fn envelope_with_tag(tag: u8, payload: &[u8], sig: &[u8; 64]) -> Vec<u8> {
+fn envelope_with_tag(tag: u8, payload: &[u8], sig: &[u8]) -> Vec<u8> {
     let mut fbb = FlatBufferBuilder::new();
     let p = fbb.create_vector(payload);
     let s = fbb.create_vector(sig);
@@ -130,8 +136,9 @@ fn signature_over_labelled_payload_matches_generated_vector() {
         "s3m/sig/user-entry/v1",
         &hex::decode(FX_SIG_PAYLOAD_HEX).unwrap(),
     );
-    assert_eq!(hex::encode(sig), SIGNATURE_HEX);
-    assert_eq!(hex::encode(pub_of(&arr(FX_SIG_SEED_HEX))), SIG_PUB_HEX);
+    // Moitié Ed25519 (l'autre moitié : `s3m-core`, `hybrid::a_second_implementation_agrees`).
+    assert_eq!(hex::encode(&sig[..32]), SIG_PUB_HEX);
+    assert_eq!(hex::encode(&sig[1984..2048]), SIGNATURE_HEX);
 }
 
 #[test]
@@ -185,7 +192,7 @@ fn ttl_constants_are_exact_seconds() {
 #[test]
 fn valid_user_entry_verifies_and_returns_exact_payload_bytes() {
     let pk = pub_of(&SEED);
-    let payload = user_payload(&pk, 0, &pk, GOOD_Y, NOW);
+    let payload = user_payload(&pk, 2, &pk, GOOD_Y, NOW);
     let got = verify_envelope(&signed_user(&payload), EntryKind::User, &ctx(), &fake_vdf).unwrap();
     assert_eq!(got, payload);
 }
@@ -193,7 +200,7 @@ fn valid_user_entry_verifies_and_returns_exact_payload_bytes() {
 #[test]
 fn altered_payload_byte_is_rejected_as_bad_signature() {
     let pk = pub_of(&SEED);
-    let payload = user_payload(&pk, 0, &pk, GOOD_Y, NOW);
+    let payload = user_payload(&pk, 2, &pk, GOOD_Y, NOW);
     let sig = sign(&SEED, EntryKind::User.signature_label(), &payload);
     let mut altered = payload.clone();
     let last = altered.len() - 1;
@@ -215,7 +222,7 @@ fn altered_payload_byte_is_rejected_as_bad_signature() {
 #[test]
 fn signature_under_another_type_label_is_rejected() {
     let pk = pub_of(&SEED);
-    let payload = user_payload(&pk, 0, &pk, GOOD_Y, NOW);
+    let payload = user_payload(&pk, 2, &pk, GOOD_Y, NOW);
     let sig = sign(&SEED, EntryKind::Dispersal.signature_label(), &payload);
     let r = verify_envelope(
         &build_envelope(&payload, &sig),
@@ -235,11 +242,11 @@ fn payload_of_another_type_is_rejected_by_file_identifier() {
 }
 
 #[test]
-fn key_algorithm_tags_1_2_and_255_are_rejected_with_dedicated_errors() {
+fn key_algorithm_tags_0_1_and_255_are_rejected_with_dedicated_errors() {
     let pk = pub_of(&SEED);
-    let payload = user_payload(&pk, 0, &pk, GOOD_Y, NOW);
+    let payload = user_payload(&pk, 2, &pk, GOOD_Y, NOW);
     let sig = sign(&SEED, EntryKind::User.signature_label(), &payload);
-    for tag in [1u8, 2] {
+    for tag in [0u8, 1] {
         let r = verify_envelope(
             &envelope_with_tag(tag, &payload, &sig),
             EntryKind::User,
@@ -255,22 +262,22 @@ fn key_algorithm_tags_1_2_and_255_are_rejected_with_dedicated_errors() {
         &fake_vdf,
     );
     assert!(matches!(r, Err(DhtError::UnknownKeyAlgorithm(255))));
-    // Tag non supporté côté identité VDF, enveloppe en tag 0.
+    // Tag non supporté côté identité VDF, enveloppe en tag 2.
     let p1 = user_payload(&pk, 1, &pk, GOOD_Y, NOW);
     let r = verify_envelope(&signed_user(&p1), EntryKind::User, &ctx(), &fake_vdf);
     assert!(matches!(r, Err(DhtError::UnsupportedKeyAlgorithm(1))));
 }
 
-/// Preuve VDF User : porte sur `0x00 ‖ sig_pub_user` (❓2) ; autre clé ou
+/// Preuve VDF User : porte sur `0x02 ‖ sig_pub_user` (❓2) ; autre clé ou
 /// preuve refusée par le vérificateur → rejet.
 #[test]
 fn user_vdf_must_prove_sig_pub_user_and_be_valid() {
     let pk = pub_of(&SEED);
     let other = [0x77; 32];
-    let wrong_key = user_payload(&pk, 0, &other, GOOD_Y, NOW);
+    let wrong_key = user_payload(&pk, 2, &other, GOOD_Y, NOW);
     let r = verify_envelope(&signed_user(&wrong_key), EntryKind::User, &ctx(), &fake_vdf);
     assert!(matches!(r, Err(DhtError::InvalidVdf)));
-    let bad_proof = user_payload(&pk, 0, &pk, [9; 100], NOW);
+    let bad_proof = user_payload(&pk, 2, &pk, [9; 100], NOW);
     let r = verify_envelope(&signed_user(&bad_proof), EntryKind::User, &ctx(), &fake_vdf);
     assert!(matches!(r, Err(DhtError::InvalidVdf)));
 }
@@ -279,7 +286,7 @@ fn user_vdf_must_prove_sig_pub_user_and_be_valid() {
 fn expired_entry_is_rejected() {
     let pk = pub_of(&SEED);
     let old = NOW - TTL_TEN_YEARS_S - 1;
-    let payload = user_payload(&pk, 0, &pk, GOOD_Y, old);
+    let payload = user_payload(&pk, 2, &pk, GOOD_Y, old);
     let r = verify_envelope(&signed_user(&payload), EntryKind::User, &ctx(), &fake_vdf);
     assert!(matches!(r, Err(DhtError::Expired)));
 }
@@ -307,9 +314,9 @@ fn emergency_sequence_must_strictly_increase() {
 /// `NodeEntry` : clé de vérification = clé de recherche `pub_node`.
 #[test]
 fn node_entry_is_verified_with_its_lookup_key() {
-    let pk = pub_of(&SEED);
+    let pk = ed_of(&SEED);
     let mut fbb = FlatBufferBuilder::new();
-    let p = proof(&mut fbb, 0, &pk, GOOD_Y);
+    let p = proof(&mut fbb, 2, &pub_of(&SEED), GOOD_Y);
     let e = fb::NodeEntry::create(
         &mut fbb,
         &fb::NodeEntryArgs {
@@ -329,7 +336,7 @@ fn node_entry_is_verified_with_its_lookup_key() {
         ..ctx()
     };
     assert!(verify_envelope(&env, EntryKind::Node, &good, &fake_vdf).is_ok());
-    let other = pub_of(&[0x12; 32]);
+    let other = ed_of(&[0x12; 32]);
     let bad = VerifyContext {
         node_lookup_key: Some(&other),
         ..ctx()
@@ -408,7 +415,7 @@ fn migration_pointer_rules() {
 #[test]
 fn inspect_envelope_reports_kind_timestamp_seq_and_expiry() {
     let pk = pub_of(&SEED);
-    let s = inspect_envelope(&signed_user(&user_payload(&pk, 0, &pk, GOOD_Y, NOW))).unwrap();
+    let s = inspect_envelope(&signed_user(&user_payload(&pk, 2, &pk, GOOD_Y, NOW))).unwrap();
     assert_eq!((s.kind, s.timestamp, s.seq), (EntryKind::User, NOW, None));
     assert_eq!(s.expires_at(), NOW + TTL_TEN_YEARS_S);
     let e = inspect_envelope(&signed_user(&emergency_payload(&pk, 9))).unwrap();

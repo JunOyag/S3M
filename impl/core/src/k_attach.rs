@@ -1,67 +1,70 @@
 //! K_attach — clé partagée Nœud <-> Connecteur pour un couple (User, Node).
-//! Id `crypto.k-attach` (Phase 0). Réf. spec : docs/03-crypto/k-attach.md
-//! (§3.8). NE chiffre JAMAIS le contenu réel des blocs (c'est le rôle de
-//! `k_block`) — uniquement le `DispersalManifest`.
+//! Ids `crypto.k-attach` (Phase 0) et `agilite.k-attach-kem`. Réf. spec :
+//! docs/03-crypto/k-attach.md (§3.8), docs/08-agilite-crypto/k-attach-kem.md.
+//! NE chiffre JAMAIS le contenu réel des blocs (c'est le rôle de `k_block`) —
+//! uniquement le `DispersalManifest`.
 //!
 //! ```text
-//! priv_user_x25519 = ed25519_to_x25519(priv_user)
-//! pub_node_x25519  = ed25519_to_x25519(pub_node)
-//! K_attach = KDF(X25519(priv_user_x25519, pub_node_x25519), "attach", salt)
+//! K_attach = KDF(X25519(…) ‖ secret_ML-KEM, "attach-hybrid", salt,
+//!                pub_node_kem, kem_ciphertext, signer)
 //! ```
-//! Côté Nœud, calcul symétrique avec (priv_node_x25519, pub_user_x25519).
-//! Invariant testé : les deux calculs produisent le même résultat
-//! (propriété d'échange X25519) — voir `tests/rfc_vectors.rs`.
 //!
-//! KDF : convention unique de crypto.symmetric-suite (`symmetric_suite::kdf`),
-//! étiquette "attach" (spec V3 ; la V2 utilisait un `info` vide).
+//! Le Connecteur part du `salt` (16 o) et de la clé ML-KEM du Nœud ; le Nœud,
+//! de l'**attachement** reçu : `salt ‖ kem_ciphertext ‖ signer`, `signer` étant
+//! l'identifiant de la clé de signature hybride de `priv_user`.
 //!
 //! `priv_user` / `priv_node` : graine Ed25519 de 32 octets (voir `keys.rs`).
 
 use x25519_dalek::{PublicKey, StaticSecret};
+use zeroize::Zeroizing;
 
 use crate::error::CoreError;
+use crate::hybrid::{attach_as_node, attach_as_user, KEM_CIPHERTEXT_LEN};
 use crate::keys::{ed25519_priv_to_x25519, ed25519_pub_to_x25519};
 use crate::labels;
 use crate::symmetric_suite::kdf;
 
-/// `K_attach = KDF(secret_partagé_X25519, "attach", salt)` (spec V3,
-/// convention KDF de crypto.symmetric-suite) — à partir du secret DH déjà
-/// calculé. Le sel est fixé par le Connecteur à l'attachement.
-pub fn derive_k_attach_from_shared_secret(
-    shared_secret: &[u8; 32],
-    salt: &[u8],
-) -> Result<[u8; 32], CoreError> {
-    kdf(shared_secret, labels::ATTACH, salt, &[])
+pub const SALT_LEN: usize = 16;
+const SIGNER_AT: usize = SALT_LEN + KEM_CIPHERTEXT_LEN;
+/// `salt ‖ kem_ciphertext ‖ signer`, remis au Nœud.
+pub const ATTACHMENT_LEN: usize = SIGNER_AT + 32;
+
+/// Clé de signature de l'Utilisateur, d'après son attachement.
+pub fn attachment_signer(attachment: &[u8]) -> Option<[u8; 32]> {
+    (attachment.len() == ATTACHMENT_LEN).then(|| attachment[SIGNER_AT..].try_into().ok()).flatten()
 }
 
-/// Côté User : `X25519(ed25519_to_x25519(priv_user), ed25519_to_x25519(pub_node))`
-/// puis [`derive_k_attach_from_shared_secret`].
+/// Côté User : `(K_attach, attachement à remettre au Nœud)`.
 pub fn derive_k_attach_as_user(
     priv_user: &[u8; 32],
     pub_node: &[u8; 32],
+    node_kem: &[u8],
     salt: &[u8],
-) -> Result<[u8; 32], CoreError> {
-    dh_then_kdf(priv_user, pub_node, salt)
+) -> Result<([u8; 32], Vec<u8>), CoreError> {
+    if salt.len() != SALT_LEN {
+        return Err(CoreError::InvalidSaltLength { expected: SALT_LEN, got: salt.len() });
+    }
+    let (k, ct, signer) = attach_as_user(priv_user, pub_node, node_kem, salt)?;
+    Ok((k, [salt, &ct, &signer].concat()))
 }
 
-/// Côté Nœud : calcul symétrique avec ses propres clés — même `K_attach`.
+/// Côté Nœud, depuis l'attachement conservé — même `K_attach`.
 pub fn derive_k_attach_as_node(
     priv_node: &[u8; 32],
     pub_user: &[u8; 32],
-    salt: &[u8],
+    attachment: &[u8],
 ) -> Result<[u8; 32], CoreError> {
-    dh_then_kdf(priv_node, pub_user, salt)
+    let signer = attachment_signer(attachment)
+        .ok_or(CoreError::InvalidSaltLength { expected: ATTACHMENT_LEN, got: attachment.len() })?;
+    let (salt, ct) = attachment[..SIGNER_AT].split_at(SALT_LEN);
+    attach_as_node(priv_node, pub_user, ct, &signer, salt)
 }
 
-fn dh_then_kdf(
-    own_priv: &[u8; 32],
-    peer_pub: &[u8; 32],
-    salt: &[u8],
-) -> Result<[u8; 32], CoreError> {
-    let priv_x = ed25519_priv_to_x25519(own_priv)?;
-    let pub_x = ed25519_pub_to_x25519(peer_pub)?;
-    let shared = StaticSecret::from(priv_x).diffie_hellman(&PublicKey::from(pub_x));
-    derive_k_attach_from_shared_secret(shared.as_bytes(), salt)
+/// Secret X25519 entre deux identités Ed25519 converties.
+pub fn shared_secret(own_priv: &[u8; 32], peer_pub: &[u8; 32]) -> Result<Zeroizing<[u8; 32]>, CoreError> {
+    let own = StaticSecret::from(ed25519_priv_to_x25519(own_priv)?);
+    let peer = PublicKey::from(ed25519_pub_to_x25519(peer_pub)?);
+    Ok(Zeroizing::new(own.diffie_hellman(&peer).to_bytes()))
 }
 
 /// Graine de `sig_priv_dispersal = KDF(K_attach, "dispersal-signing")`.

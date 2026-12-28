@@ -6,54 +6,62 @@
 entries:
   agilite.k-attach-kem:
     kind: narrative
-    status: not_started
-    owner: null
-    tests: []
+    status: done
+    owner: claude-code
+    tests:
+      - hybrid::both_sides_agree_and_the_user_needs_only_the_phrase
+      - hybrid::each_half_of_the_exchange_counts
+      - hybrid::a_second_implementation_agrees
+      - rfc_vectors::k_attach_is_symmetric_between_user_and_node
+      - partnering::the_node_serves_its_signed_kem_key_to_anyone
+      - exchange::the_node_kem_key_is_checked_kept_and_reread_while_the_node_is_off
     notes: >-
-      Reporté (2026-11-19) : Phase 7 optionnelle pour un MVP, et la spec V3
-      n'accepte que le tag key_algorithm 0 (tags 1 et 2 rejetés « algorithme
-      non supporté »). À ouvrir avec une révision de protocole, en liant des
-      bibliothèques ML-KEM / ML-DSA auditées (jamais réimplémentées).
+      Fait le 2026-12-28 : K_attach hybride seul accepté, au Nœud et au Connecteur ;
+      clé ML-KEM du Nœud demandée, vérifiée, gardée et publiée avec l'attachement.
   agilite.kem-vs-nike:
     kind: narrative
-    status: not_started
-    owner: null
-    tests: []
+    status: done
+    owner: claude-code
+    tests:
+      - hybrid::both_sides_agree_and_the_user_needs_only_the_phrase
+      - hybrid::each_half_of_the_exchange_counts
     notes: >-
-      Reporté (2026-11-19) : Phase 7 optionnelle pour un MVP, et la spec V3
-      n'accepte que le tag key_algorithm 0 (tags 1 et 2 rejetés « algorithme
-      non supporté »). À ouvrir avec une révision de protocole, en liant des
-      bibliothèques ML-KEM / ML-DSA auditées (jamais réimplémentées).
+      Fait le 2026-12-28 : contrainte traitée par agilite.k-attach-kem.
   agilite.migration-vehicule:
     kind: narrative
-    status: not_started
-    owner: null
-    tests: []
+    status: done
+    owner: claude-code
+    tests:
+      - rotation::a_compromised_phrase_is_replaced_without_losing_files
+      - master_key_chain_vectors::flat_rewrap_then_resolve_recovers_historical_keys
     notes: >-
-      Reporté (2026-11-19) : Phase 7 optionnelle pour un MVP, et la spec V3
-      n'accepte que le tag key_algorithm 0 (tags 1 et 2 rejetés « algorithme
-      non supporté »). À ouvrir avec une révision de protocole, en liant des
-      bibliothèques ML-KEM / ML-DSA auditées (jamais réimplémentées).
+      Fait le 2026-12-28 : aucun code propre, la page réutilise le changement
+      d'identité existant. Aucune identité à convertir (pas de production).
   agilite.signature-mldsa:
     kind: narrative
-    status: not_started
-    owner: null
-    tests: []
+    status: done
+    owner: claude-code
+    tests:
+      - hybrid::a_hybrid_signature_needs_both_halves
+      - hybrid::an_attacker_holding_the_ed25519_key_cannot_swap_the_other_half
+      - hybrid::an_identity_is_checked_by_its_ed25519_key_and_names_its_hybrid_key
+      - hybrid::a_second_implementation_agrees
+      - dht::signature_over_labelled_payload_matches_generated_vector
+      - entries::node_entry_is_accepted_with_proof_on_tagged_pub_node
+      - tombstones::a_partner_keeps_the_hybrid_key_of_its_first_notice
     notes: >-
-      Reporté (2026-11-19) : Phase 7 optionnelle pour un MVP, et la spec V3
-      n'accepte que le tag key_algorithm 0 (tags 1 et 2 rejetés « algorithme
-      non supporté »). À ouvrir avec une révision de protocole, en liant des
-      bibliothèques ML-KEM / ML-DSA auditées (jamais réimplémentées).
+      Fait le 2026-12-28 : toutes les signatures sont hybrides ; identifiant de
+      32 o pour les clés qui ne font que signer, clé hybride retenue au premier
+      contact pour node_id et user_id.
   agilite.tag-hybride:
     kind: narrative
-    status: not_started
-    owner: null
-    tests: []
+    status: done
+    owner: claude-code
+    tests:
+      - dht::key_algorithm_tags_0_1_and_255_are_rejected_with_dedicated_errors
+      - vdf_smoke::unsupported_and_unknown_key_algorithms_are_rejected_with_dedicated_errors
     notes: >-
-      Reporté (2026-11-19) : Phase 7 optionnelle pour un MVP, et la spec V3
-      n'accepte que le tag key_algorithm 0 (tags 1 et 2 rejetés « algorithme
-      non supporté »). À ouvrir avec une révision de protocole, en liant des
-      bibliothèques ML-KEM / ML-DSA auditées (jamais réimplémentées).
+      Fait le 2026-12-28 : tag 2 seul accepté (enveloppes et identité VDF).
   crypto.k-attach:
     kind: narrative
     status: done
@@ -66,15 +74,11 @@ entries:
       - rfc_vectors::k_attach_is_symmetric_between_user_and_node
       - rfc_vectors::k_attach_derivation_is_deterministic_and_salt_dependent
       - rfc_vectors::sig_priv_dispersal_is_deterministic_and_domain_separated
-      - rfc_vectors::k_attach_matches_generated_vector
+      - rfc_vectors::x25519_shared_secret_matches_generated_vector
       - rfc_vectors::sig_priv_dispersal_matches_generated_vector
     notes: >-
-      Spec V3 : K_attach = KDF(secret X25519, "attach", salt) via
-      symmetric_suite::kdf ; nouvelle fonction
-      derive_k_attach_from_shared_secret ; sig_priv_dispersal = KDF(K_attach,
-      "dispersal-signing"). Vecteurs : RFC 7748, RFC 8032, libsodium + valeurs
-      générées par cryptography. derive_sig_priv_user (keys.rs) reste à la
-      tâche network.dht-directory.
+      Révisé le 2026-12-28 : K_attach hybride (agilite.k-attach-kem), étiquette
+      "attach-hybrid" ; "attach" (X25519 seul) retirée.
   crypto.k-block:
     kind: narrative
     status: done
@@ -239,16 +243,13 @@ entries:
       - recovery::restore_state_freezes_until_the_snapshot_is_handled
       - files_missing::a_root_unknown_to_the_node_is_not_committed
     notes: >-
-      Resynchronisation du 2026-12-16 : restore.rs n'est appelé par aucun binaire ; s3m-node restaure par recovery.rs (snapshot_engine.rs), couvert par recovery::* et, en bout en bout automatisé, par PER-01 et PER-02 (campagne du 2026-12-09, avec correctifs-proposes.patch). Tests restore::* et incidents::* retirés de la liste (SPEC_GAPS « Modules testés mais jamais appelés par les binaires »).
-      node : impl/node/src/restore.rs, depuis la seule seed Node : pointeur de
-      snapshot de l'entrée Node déchiffré sous K_node_self, K_attach et clé
-      DHT du DispersalManifest de chaque Utilisateur rattaché, reconstruction
-      depuis la parité (migration::rebuild_stripe). connector (étapes 5-6) :
+      Révision du 2026-12-28 : restore.rs, jamais appelé par un binaire, retiré ; s3m-node restaure par recovery.rs (snapshot_engine.rs), couvert par recovery::*, snapshot::* et, de bout en bout, PER-01 et PER-02.
+      node : impl/node/src/recovery.rs, depuis la seule seed Node : pointeur
+      de snapshot, Utilisateurs, partenaires et liste noire, puis copie locale
+      reconstruite depuis la parité. connector (étapes 5-6) :
       network.bootstrap (fs_root_hash via K_self depuis la seed) et
       crypto.master-key-chain (clés historiques). La restauration physique des
-      conteneurs est couverte par protocols.stockage-physique ; la
-      récupération réseau des fragments du snapshot dépend du protocole
-      d'échange (SPEC_GAPS).
+      conteneurs est couverte par protocols.stockage-physique.
       Publication par les exécutables (preuve VDF native Windows) livrée le
       2026-11-20 ; essai réel : nouvel appareil restauré depuis la seule phrase.
       Snapshot du NodeManifest dispersé et publié, restauration automatique
@@ -270,7 +271,7 @@ entries:
       physique) couvrent le reste de la page.
   deploiement.packaging:
     kind: narrative
-    status: in_progress
+    status: done
     owner: claude-code
     tests:
       - cli::a_second_instance_is_refused_until_the_first_one_ends
@@ -401,7 +402,7 @@ entries:
       puis démarre (cli.rs), jeton et données réservés au compte.
       Application de bureau S3m sous Linux (desktop/) : identités, icône
       (ksni), page « Mes identités », notifications, session, installer.sh.
-      Apparence de l'icône non vérifiée sur de vrais bureaux GNOME et KDE.
+      Apparence de l'icône non vérifiée sur de vrais bureaux GNOME et KDE. Clôture du 2026-12-28 : tout ce que décrit la page est livré ; reste à voir à l'œil cette apparence. À cadrer à part (SPEC_GAPS) : service systemd, paquet .deb.
       2026-12-22 : écran « Planification » du Nœud (#planification) livré :
       relevé à la source des 23 traitements (schedule.rs), historique borné
       relu au démarrage, action locale « planification », écran expert
@@ -678,7 +679,7 @@ entries:
       - dht::altered_payload_byte_is_rejected_as_bad_signature
       - dht::signature_under_another_type_label_is_rejected
       - dht::payload_of_another_type_is_rejected_by_file_identifier
-      - dht::key_algorithm_tags_1_2_and_255_are_rejected_with_dedicated_errors
+      - dht::key_algorithm_tags_0_1_and_255_are_rejected_with_dedicated_errors
       - dht::user_vdf_must_prove_sig_pub_user_and_be_valid
       - dht::expired_entry_is_rejected
       - dht::emergency_sequence_must_strictly_increase
@@ -699,6 +700,7 @@ entries:
       - entries::proof_cache_roundtrips
       - dht_records::records_survive_a_restart_until_they_expire
       - dht_client::known_peers_reach_the_directory_when_the_bootstrap_node_is_down
+      - dht_client::a_newer_entry_from_another_device_is_seen_by_the_first_publisher
     notes: >-
       Trois tâches livrées. protocol : impl/protocol/src/dht.rs (enveloppe
       signée sur L(libellé) || payload, file_identifier, tags, VDF injectée,
@@ -731,7 +733,7 @@ entries:
       - vdf_smoke::unsupported_and_unknown_key_algorithms_are_rejected_with_dedicated_errors
     notes: >-
       Spec V3 : API sur identité marquée key_algorithm || clé (33 o) ;
-      tagged_identity et check_key_algorithm (tag 0 seul accepté, 1/2
+      tagged_identity et check_key_algorithm (tag 2 seul accepté, 0/1
       UnsupportedKeyAlgorithm, autres UnknownKeyAlgorithm) ; challenge =
       SHA-256(identité). Binding chiavdf inchangé (λ=1024, T=5 400 000,
       recursion 0). Tests --features vdf exécutés sous Docker (impl/docker-
@@ -749,7 +751,7 @@ entries:
     notes: >-
       Spec V3 : vérificateur maison vdf_pure.rs, dépendance kyn-vdf, feature
       wasm, harnais WASM et workflow vdf-verifier-pure.yml retirés ; crate-
-      type rlib seul. Fixture chiavdf tag 0 à T=1000 (et non 100 : π trivial
+      type rlib seul. Fixture chiavdf tag 2 à T=1000 (et non 100 : π trivial
       pour T < 264, voir SPEC_GAPS) avec provenance ; générateur
       examples/gen_vdf_fixture.rs. Tests --features vdf sous Docker : 5/5,
       suite complète et clippy verts ; en CI, vdf-identity.yml les exécute
@@ -925,15 +927,15 @@ entries:
       macOS viendra plus tard.
   protocols.dispersion-transactionnelle:
     kind: narrative
-    status: in_progress
+    status: done
     owner: claude-code
     tests:
-      - dispersion::parent_waits_for_k_plus_2_confirmations_on_every_child
+      - dispersal_order::each_level_waits_for_k_plus_2_confirmations_and_publication_comes_last
+      - dispersal_order::only_valid_receipts_from_distinct_partners_count
+      - dispersal_order::the_old_version_stays_whole_until_the_next_publication_plus_the_grace_period
+      - dispersal_order::nothing_is_held_once_the_user_has_no_data_left
+      - dispersal_order::a_restart_resumes_without_dispersing_twice
       - unsent::a_block_lost_before_dispersal_is_sent_again
-      - dispersion::bottom_up_then_commit_only_after_root_confirmed
-      - dispersion::journal_replay_is_idempotent
-      - dispersion::orphans_are_purged_after_grace_period_only
-      - dispersion::malformed_transactions_and_unknown_stripes_are_rejected
       - dispersal_engine::node_disperses_publishes_and_data_survives_total_node_loss
       - dispersal::dispersal_entry_is_accepted_by_the_dht_and_opens_under_k_attach
       - dispersal::full_index_nodes_fit_in_one_block
@@ -946,17 +948,10 @@ entries:
       - dispersal_engine::identical_redispersal_is_not_tombstoned
       - dispersal_engine::redundancy_rate_counts_placed_parity_per_stripe
     notes: >-
-      Resynchronisation du 2026-12-16 : repassé in_progress. Les tests dispersion::* portent sur impl/node/src/dispersion.rs (DispersalTransaction), qu'aucun binaire n'appelle ; s3m-node passe par dispersal_engine.rs, dont aucun test ne vérifie encore « parent après k+2 confirmations de chaque enfant », la validation ascendante ni la purge différée des orphelins (SPEC_GAPS « Modules testés mais jamais appelés par les binaires »).
+      Révision du 2026-12-28 : invariants vérifiés sur le moteur réel (tests/dispersal_order.rs) ; dispersion.rs, jamais appelé, retiré ; délai de grâce compté depuis la publication (Retired.held), ancien catalogue republié tant que la nouvelle version ne l'est pas.
       Révision du 2026-12-05 ter : #copie-secours (dispersal_db::persist, daemon::persist_dispersal, arrêt dans s3m-node) — dispersal.json écrit au premier échec de sauvegarde, puis au plus toutes les 10 min, et à l'arrêt ; effacé à la première sauvegarde réussie ; au démarrage, la copie (plus récente) d'abord, puis la base, puis la reprise DHT.
       Révision du 2026-12-05 bis : #reprise-catalogue (daemon.rs resume_tick, recovery.rs resume_user / resume_snapshot, DispersalState.resume gardé avec l'état) — état de dispersion absent au démarrage, state.json présent et utilisateurs rattachés : stripes repris du catalogue seul (record_desc), groupes de l'arbre, blocs hors catalogue laissés en attente, liste noire et sauvegarde du Nœud relues ; utilisateurs en restauration pendant la reprise ; repli sur la redispersion sans catalogue ou au bout de 10 min ; puis première réconciliation avec chaque partenaire.
       Révision du 2026-12-05 : publications regroupées (dispersal.publish_interval_s, 600 s, 60 au moins au chargement de node.json) ; « pas encore dispersé » (BlockStatus) jusqu'à la présence dans un catalogue publié (UserDispersal.unpublished) ; état de dispersion dans store.sqlite (impl/node/src/dispersal_db.rs : une ligne par stripe, stripe d'index et nœud d'arbre, seules les lignes modifiées sont écrites ; dispersal.json migré puis renommé dispersal.json.migre).
-      impl/node/src/dispersion.rs : dispersion ascendante, seuil k+2
-      confirmations de partenaires distincts avant le niveau parent, commit
-      seulement après confirmation de la racine, journal rejouable de façon
-      idempotente, purge différée des orphelins après délai de grâce
-      (paramètre : la spec ne fixe pas sa valeur). Persistance du journal dans
-      node.MutationLog ; transport vers les partenaires : protocols.echange-blocs
-      (renvoi « SPEC_GAPS » remplacé le 2026-12-16).
       Orchestration par l'exécutable du Nœud livrée le 2026-11-20
       (dispersal_engine.rs : assemblage, placement XOR, arbre d'index,
       publication DHT, republication, purge) ; reconstruction complète depuis
@@ -1072,6 +1067,7 @@ entries:
       - integrity::transient_mismatch_is_resolved_by_retrying_the_node
       - integrity::persistent_mismatch_is_repaired_from_parity_and_reported
       - integrity::unrecoverable_block_is_marked_corrupted
+      - repairs::an_altered_block_is_queued_for_the_node_and_a_lost_one_names_its_file
     notes: >-
       impl/connector/src/integrity.rs : vérification SHA-256 de chaque bloc
       reçu, nouvelles tentatives auprès du Nœud, puis reconstruction par la
@@ -1210,6 +1206,7 @@ entries:
       - tests::layout_limits_and_bitmap_mapping_are_exact
       - tests::allocator_checks_containers_by_sequence_before_slot_index
       - tests::writes_fixed_sparse_container_and_persists_location
+      - tests::a_confirmed_block_is_in_the_container_header_and_the_database_wins_at_opening
       - tests::owners_are_isolated_and_paths_use_type_and_hex_id
       - tests::reuses_first_slot_and_removes_empty_container
       - tests::padding_replacement_keeps_exact_location_and_slot
@@ -1316,7 +1313,7 @@ entries:
       le 2026-11-20.
   securite.incidents-compromissions:
     kind: narrative
-    status: in_progress
+    status: done
     owner: claude-code
     tests:
       - rotation::a_compromised_phrase_is_replaced_without_losing_files
@@ -1337,7 +1334,14 @@ entries:
       - history::a_past_version_is_browsed_restored_then_purged
       - exchange::rotation_moves_the_account_and_revokes_the_old_identity
       - disk_faults::blocks_change_owner_on_identity_rotation
-      - incidents::user_rotation_keeps_old_blocks_readable_without_reencryption
+      - rotation::other_devices_follow_the_rotation_and_keep_their_pending_changes
+      - rotation::the_keychain_folder_is_hidden_and_reserved
+      - cloud_folder::folder_shows_placeholders_hydrates_and_records_local_changes
+      - rotation::only_the_device_opens_its_envelope
+      - rotation::an_envelope_forged_by_the_node_is_refused
+      - exchange::a_rotation_envelope_is_given_once_to_its_device_only
+      - publish::a_replacement_node_is_published_replaced_and_withdrawn
+      - daemon::the_operator_announces_then_withdraws_a_replacement_node
       - incidents::node_rotation_publishes_a_pointer_signed_by_the_old_recovery_key
       - dht::migration_pointer_rules
       - phrase_proof::four_right_words_prove_the_phrase_and_consume_the_question
@@ -1351,27 +1355,28 @@ entries:
       - code_2fa::only_plausible_codes_are_tried
       - phrase_proof::draw_gives_four_distinct_positions_in_range
     notes: >-
-      Resynchronisation du 2026-12-16 : node::incidents (sign_migration_pointer) et connector::incidents (rotate_user_identity) ne sont appelés par aucun binaire ; la rotation d'identité passe par connector daemon::rotate_identity (rotation::*) (SPEC_GAPS « Modules testés mais jamais appelés par les binaires »).
-      connector : impl/connector/src/incidents.rs, rotation User (index
-      suivant ou nouvelle mnémonique, nouvelle master_key, re-wrap plat de la
-      chaîne, anciens blocs lisibles sans rechiffrement). node :
-      impl/node/src/incidents.rs, identité suivante et clé de secours miroir
-      de la même seed, migration_pointer signé par l'ancienne clé de secours
-      (vérification, séquence et suivi d'un seul saut déjà couverts par
-      network.dht-directory et network.bootstrap). Purge des absents à 6 mois
-      : protocols.volatilite-reparation. 2026-12-02 : preuve de la phrase
-      avant le 2FA (4 mots, grille, 5 échecs → 15 min ; partie commune
-      impl/protocol/src/phrase_proof.rs, Nœud et Connecteur), ancienne
-      phrase plus conservée après une rotation.
-      Rouvert le 2026-12-09 (SPEC_GAPS) : autres appareils mis à jour sans ressaisir la phrase (RotationEnvelope, FetchRotation), message sans enveloppe.
+      connector : rotation User par daemon::rotate_identity (nouvelle
+      phrase, re-wrap plat des anciennes clés dans keychain.rs, anciens blocs
+      lisibles sans rechiffrement) ; rotation.rs, autres appareils mis à jour
+      sans ressaisir la phrase (enveloppe signée par l'ancienne identité,
+      FetchRotation, modifications en attente gardées). node : incidents.rs,
+      annonce d'un Nœud de remplacement (action critique, pointeur signé par
+      la clé de secours, publié dans l'entrée du Nœud, retrait possible) ;
+      rotation.rs, enveloppes gardées 30 jours et remises une fois. Purge des
+      absents à 6 mois : protocols.volatilite-reparation. 2026-12-02 : preuve
+      de la phrase avant le 2FA (impl/protocol/src/phrase_proof.rs), ancienne
+      phrase plus conservée après une rotation. Terminé le 2026-12-28 ;
+      connector/src/incidents.rs, doublon jamais appelé, supprimé. Partages
+      après une rotation : protocols.partage.
   securite.integrite-autoreparation:
     kind: narrative
-    status: in_progress
+    status: done
     owner: claude-code
     tests:
       - integrity::reconstructed_block_is_queued_for_retransmission_to_the_node
-      - self_repair::repair_replaces_corrupted_copy_only_with_a_block_matching_its_hash
-      - self_repair::scrubbing_detects_corruption_and_flags_failing_volumes
+      - repairs::an_altered_block_is_queued_for_the_node_and_a_lost_one_names_its_file
+      - repairs::the_node_checks_the_report_then_replaces_its_altered_copy
+      - maintenance::a_block_sent_again_only_replaces_an_altered_copy_of_the_same_user
       - upkeep::fraud_absence_and_local_corruption_are_repaired_automatically
       - maintenance::a_deleted_volume_is_rebuilt_from_the_network
       - maintenance::a_partner_in_maintenance_is_not_penalised
@@ -1381,14 +1386,11 @@ entries:
       - disk_faults::a_deleted_volume_folder_does_not_prevent_startup
       - disk_faults::a_corrupted_block_raises_a_replace_the_disk_alert
     notes: >-
-      Resynchronisation du 2026-12-16 : repassé in_progress. self_repair::scrub et self_repair::apply_repair (testés par self_repair::*) ne sont appelés par aucun binaire ; s3m-node fait son scrubbing dans upkeep.rs (étape 4), couvert par upkeep::fraud_absence_and_local_corruption_are_repaired_automatically et maintenance::* (SPEC_GAPS « Modules testés mais jamais appelés par les binaires »).
+      Révision du 2026-12-28 : réparation effective de bout en bout (connector/src/repairs.rs : signalement et renvoi ; node : exchange.rs mend et ReportIncident vérifié) ; self_repair.rs, jamais appelé, retiré.
       connector : IntegrityLog::pending_repairs, le bloc reconstruit après
       incohérence est mis en attente de retransmission au Nœud, même
-      joignable. node : impl/node/src/self_repair.rs, remplacement de la copie
-      locale seulement si le hash du bloc reçu est correct, scrubbing des
-      blocs locaux contre les block_hash attendus, volume signalé à partir de
-      3 anomalies (seuil retenu, page précisée). Testé sur un stockage
-      physique réel.
+      joignable. node : scrubbing des blocs locaux contre les block_hash
+      attendus (upkeep.rs), volume signalé dès la première anomalie.
       Orchestration automatique par l'exécutable du Nœud (upkeep.rs) livrée
       le 2026-11-20.
   securite.pos-challenges:
@@ -1678,6 +1680,7 @@ entries:
     status: done
     owner: claude-code
     tests:
+      - partnering::a_user_added_by_the_operator_attaches_at_first_contact_without_proof
       - inactivity::zero_means_eternal_and_the_minimum_is_180_days
       - inactivity::auto_attached_users_follow_the_policy_and_manual_ones_are_eternal
       - inactivity::a_stopped_node_gives_its_downtime_back
@@ -1769,6 +1772,7 @@ entries:
       - network::protocols_and_noise_prologue_are_specific_to_each_network
       - network::each_network_has_its_trusted_bootstrap_list
       - network::nodes_of_different_networks_cannot_talk
+      - network::a_peer_without_identify_is_cut_at_the_deadline_with_its_reservation
       - network::data_of_the_other_network_is_refused
       - network::data_and_volumes_live_in_a_folder_per_network
       - network::trusted_bootstrap_addresses_are_valid_multiaddrs_with_a_peer_id
@@ -1898,7 +1902,7 @@ entries:
     notes: "Entrée DHT Share (protocol/src/share.rs, dht.rs : liaison clé ↔ sig_pub_share)."
   protocols.partage:
     kind: narrative
-    status: in_progress
+    status: done
     owner: claude-code
     tests:
       - share_keys::share_keys_match_vectors_and_invites_open_only_for_their_recipient
@@ -1910,13 +1914,21 @@ entries:
       - shares::pointer_is_republished_when_the_element_changes_or_monthly
       - fs_structure::a_directory_key_alone_reads_its_files
       - shares::received_folder_name_survives_owner_rename
+      - share::owner_successions_are_followed_only_when_signed_by_the_node
+      - exchange::a_rotation_envelope_is_given_once_to_its_device_only
+      - share_rotation::shares_survive_the_rotation_and_the_old_phrase_cannot_forge_them
+      - share_rotation::a_new_node_is_followed_only_when_the_former_one_confirms_the_move
     notes: >-
       Étape 1 livrée le 2026-11-22 (lecture seule, Utilisateur S3m ou lien
       S3m) : core::share, protocol::share, Nœud (ShareCredential,
       RevokeShare, débit), Connecteur (shares.rs, share_ops.rs, page
-      Partages, dossier « Partagés avec moi »). Pas encore essayé de bout en
-      bout sur le réseau réel (annuaire + Nœud du propriétaire).
-      Rouvert le 2026-12-09 (SPEC_GAPS) : continuité après rotation d'identité (re-signature, succession attestée par le Nœud, vérification par les destinataires, « Renouveler les partages »).
+      Partages, dossier « Partagés avec moi »).
+      Terminé le 2026-12-28 : continuité après une rotation d'identité
+      (graines de signature gardées, succession attestée par le Nœud,
+      vérification par les destinataires, « Renouveler les partages »),
+      changement de Nœud du propriétaire confirmé par l'ancien, republication
+      immédiate ; essayé de bout en bout avec annuaire, Nœud et Connecteurs
+      réels en local (share_rotation::*). Pas encore essayé sur Internet.
   protocols.canal-noeud:
     kind: narrative
     status: done
@@ -2001,20 +2013,30 @@ entries:
     notes: ""
   network.ContactRecord:
     kind: schema
-    status: not_started
-    owner: null
-    tests: []
+    status: done
+    owner: claude-code
+    tests:
+      - entries::user_entry_is_accepted_and_opens_with_the_user_key_only
+      - entries::contact_lists_merge_the_same_way_on_every_device
+      - entries::a_deletion_mark_lasts_ninety_days
+      - entries::at_most_200_contacts_are_published_oldest_marks_dropped_first
+      - entries::the_published_size_hides_the_number_of_contacts
     notes: >-
-      Resynchronisation du 2026-12-16 : type généré (impl/protocol/src/generated/s3m/dht/contact_record_generated.rs) mais jamais construit ni lu ; attend la publication des contacts (deploiement.contacts).
+      Écrit et relu dans l'entrée User (impl/protocol/src/entries.rs) : fusion, marques de 90 jours, 200 au plus, complément à 4 Kio. Usage par le Connecteur : deploiement.contacts.
   deploiement.contacts:
     kind: narrative
-    status: in_progress
+    status: done
     owner: claude-code
     tests:
       - contacts::contacts_are_added_edited_resolved_and_removed
       - contacts::own_identifier_is_never_a_contact
+      - contacts::two_devices_end_with_the_same_contacts
+      - contacts::at_most_200_contacts_and_marks_give_way
+      - contacts::a_contact_keeps_its_name_after_renewing_its_identity
+      - contacts_sync::contacts_follow_the_identity_on_all_its_devices
+      - share_rotation::shares_survive_the_rotation_and_the_old_phrase_cannot_forge_them
     notes: >-
-      Resynchronisation du 2026-12-16 : carnet local livré (impl/connector/src/contacts.rs, contacts.json par identité ; page Contacts, import/export, fusion d'un import, son propre identifiant refusé — commits c1c20c5, b8842d5, 4d77fba). Reste : publication dans l'entrée User (impl/protocol/src/entries.rs écrit contacts: None, « pas encore publiés »), fusion entre appareils, marques de suppression, limite de 200, complément à 4 Kio (#stockage, #fusion, #publication, #taille).
+      Carnet local (impl/connector/src/contacts.rs, contacts.json), publié et fusionné par l'entrée User (publish.rs, daemon.rs publish_user_entry), marques, 200 au plus, suivi d'une rotation d'identité (share_ops.rs), messages de l'annuaire jusqu'à 64 Kio (Nœud et Connecteur). Non essayé entre deux machines réelles ni dans la campagne de bout en bout.
   deploiement.pseudos:
     kind: narrative
     status: done

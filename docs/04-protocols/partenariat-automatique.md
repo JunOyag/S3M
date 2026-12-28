@@ -104,7 +104,7 @@ Le Connecteur d'un Utilisateur non rattaché envoie `Attach` à son Nœud :
 - identifiant `UserCredential` calculé avec le `K_attach` du sel proposé
   ([`crypto.k-attach`](../03-crypto/k-attach.md)) — preuve de possession
   de `priv_user`, sans nouvelle clé ;
-- preuve VDF de `0x00 ‖ sig_pub_user` et signature de `sig_priv_user` sur
+- preuve VDF de `0x02 ‖ sig_pub_user` et signature de `sig_priv_user` sur
   `L("s3m/sig/attach/v1") ‖ pub_user ‖ node_id`. Une identité VDF
   ne sert qu'à un seul rattachement automatique (anti-Sybil).
 
@@ -117,6 +117,15 @@ modifiable à la main. Un `Attach` d'un ancien Utilisateur du Nœud est repris
 même si la politique le refuse
 ([`deploiement.disaster-recovery`](../07-deploiement/disaster-recovery.md#reprise)) ;
 le Connecteur le renvoie toutes les 10 minutes tant qu'il est refusé.
+
+### Rattachement manuel {: #manuel }
+
+Révisé le 2026-12-28. L'opérateur saisit l'**identifiant** de l'Utilisateur et
+son quota, rien d'autre : l'attachement, trop long pour être recopié, vient du
+Connecteur. Le Connecteur refusé envoie un `Attach` sans preuve VDF. Si
+l'Utilisateur a été ajouté et n'est encore jamais venu, le Nœud vérifie
+l'identifiant `UserCredential`, qui exige `priv_user`, puis retient cet
+attachement. Un `Attach` ultérieur ne le remplace plus.
 
 ### Sel retrouvé {: #sel-retrouve }
 

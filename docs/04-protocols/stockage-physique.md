@@ -117,6 +117,13 @@ propriétaire, quel que soit leur volume.
    [`node.MutationLog`](../02-schemas/node/MutationLog.md)) — aucun nouveau
    mécanisme de persistance à inventer.
 
+**Ordre d'écriture sur le disque** (précisé le 2026-12-28) : le bloc et le
+bitmap de l'en-tête sont écrits ensemble, puis synchronisés une fois sur le
+disque, et seulement ensuite validés dans la base. Un bloc confirmé est donc
+retrouvable par l'en-tête seul si la base est perdue
+([reconstruction](#reconstruction-index)). Après un arrêt entre les deux,
+l'en-tête est réécrit d'après la base à l'ouverture.
+
 !!! note "Cas des blocs de padding (§4.1)"
     Un bloc de padding (`is_padding=true`,
     [`protocols.erasure-coding`](erasure-coding.md#assemblage-progressif))

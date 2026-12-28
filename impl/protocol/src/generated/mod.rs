@@ -183,6 +183,10 @@ pub mod s3m {
     pub use self::migration_state_generated::*;
     mod migration_status_generated;
     pub use self::migration_status_generated::*;
+    mod node_keys_generated;
+    pub use self::node_keys_generated::*;
+    mod node_keys_reply_generated;
+    pub use self::node_keys_reply_generated::*;
     mod node_message_generated;
     pub use self::node_message_generated::*;
     mod ownership_answer_generated;

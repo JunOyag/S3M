@@ -99,7 +99,7 @@ Connecteurs.
 ```
 
 **Anti-abus** : `EmergencyPut` exige un `EmergencyCredential` — preuve VDF
-de `0x00 ‖ sig_pub_user` (comme
+de `0x02 ‖ sig_pub_user` (comme
 [`Attach`](partenariat-automatique.md#rattachement-automatique-des-utilisateurs))
 et signature de `sig_priv_user` sur
 `L("s3m/sig/emergency-deposit/v1") ‖ emergency_pub ‖ L(peer_demandeur) ‖ L(peer_partenaire)`.

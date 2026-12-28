@@ -24,8 +24,7 @@
 //! la cible Connecteur : mêmes vecteurs, autre chaîne de compilation.
 
 use s3m_core::k_attach::{
-    derive_k_attach_as_node, derive_k_attach_as_user, derive_k_attach_from_shared_secret,
-    derive_sig_priv_dispersal,
+    derive_k_attach_as_node, derive_k_attach_as_user, derive_sig_priv_dispersal, ATTACHMENT_LEN,
 };
 use s3m_core::keys::{ed25519_priv_to_x25519, ed25519_pub_to_x25519};
 use s3m_core::CoreError;
@@ -163,12 +162,17 @@ fn k_attach_is_symmetric_between_user_and_node() {
     let node_seed = unhex32("4ccd089b28ff96da9db6c346ec114e0f5b8a319f35aba624da8cf6ed4fb8a6fb");
     let user_pk = ed25519_pk_from_seed(&user_seed);
     let node_pk = ed25519_pk_from_seed(&node_seed);
-    let salt: &[u8] = b"k-attach-test-salt";
+    let kem = s3m_core::hybrid::node_kem_public(&node_seed).unwrap();
+    let salt = [0xD0; 16];
 
-    let k_user = derive_k_attach_as_user(&user_seed, &node_pk, salt).expect("dérivation côté User");
-    let k_node = derive_k_attach_as_node(&node_seed, &user_pk, salt).expect("dérivation côté Node");
+    let (k_user, attachment) =
+        derive_k_attach_as_user(&user_seed, &node_pk, &kem, &salt).expect("dérivation côté User");
+    assert_eq!((attachment.len(), &attachment[..16]), (ATTACHMENT_LEN, &salt[..]));
+    let k_node = derive_k_attach_as_node(&node_seed, &user_pk, &attachment).expect("dérivation côté Node");
 
     assert_eq!(k_user, k_node);
+    assert!(derive_k_attach_as_node(&node_seed, &user_pk, &salt).is_err(), "sel seul refusé");
+    assert!(derive_k_attach_as_user(&user_seed, &node_pk, &kem, &salt[1..]).is_err());
     assert_ne!(k_user, [0u8; 32]);
 }
 
@@ -180,12 +184,12 @@ fn k_attach_derivation_is_deterministic_and_salt_dependent() {
     let user_seed = unhex32("9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60");
     let node_seed = unhex32("4ccd089b28ff96da9db6c346ec114e0f5b8a319f35aba624da8cf6ed4fb8a6fb");
     let node_pk = ed25519_pk_from_seed(&node_seed);
-    let salt_a: &[u8] = b"salt-attachement-A";
-    let salt_b: &[u8] = b"salt-attachement-B";
+    let kem = s3m_core::hybrid::node_kem_public(&node_seed).unwrap();
+    let (salt_a, salt_b) = (&[0xA; 16], &[0xB; 16]);
 
-    let k1 = derive_k_attach_as_user(&user_seed, &node_pk, salt_a).expect("KDF");
-    let k2 = derive_k_attach_as_user(&user_seed, &node_pk, salt_a).expect("KDF");
-    let k3 = derive_k_attach_as_user(&user_seed, &node_pk, salt_b).expect("KDF");
+    let k1 = derive_k_attach_as_user(&user_seed, &node_pk, &kem, salt_a).expect("KDF");
+    let k2 = derive_k_attach_as_user(&user_seed, &node_pk, &kem, salt_a).expect("KDF");
+    let k3 = derive_k_attach_as_user(&user_seed, &node_pk, &kem, salt_b).expect("KDF");
 
     assert_eq!(k1, k2);
     assert_ne!(k1, k3);
@@ -213,12 +217,9 @@ fn sig_priv_dispersal_is_deterministic_and_domain_separated() {
 /// Spec V3 — `K_attach = KDF(X25519(…), "attach", salt)` : valeur exacte
 /// contre `cryptography` (secret DH de RFC 7748 §6.1).
 #[test]
-fn k_attach_matches_generated_vector() {
+fn x25519_shared_secret_matches_generated_vector() {
     let shared = x25519(unhex32(FX_X25519_PRIV_HEX), unhex32(FX_X25519_PUB_HEX));
     assert_eq!(shared, unhex32(X25519_SHARED_HEX));
-    let salt = hex::decode(FX_ATTACH_SALT_HEX).expect("hex");
-    let k = derive_k_attach_from_shared_secret(&shared, &salt).expect("K_attach");
-    assert_eq!(k, unhex32(K_ATTACH_HEX));
 }
 
 /// Spec V3 — `sig_priv_dispersal = KDF(K_attach, "dispersal-signing")`.
@@ -232,7 +233,7 @@ fn sig_priv_dispersal_matches_generated_vector() {
 /// `sig_priv_user` contre `cryptography` ; `pub_user` en entrée publique.
 #[test]
 fn dht_user_derivations_match_generated_vectors() {
-    use s3m_core::keys::{derive_sig_priv_user, derive_sig_pub_user, derive_user_dht_key};
+    use s3m_core::keys::{derive_sig_priv_user, derive_user_dht_key};
     let priv_user = unhex32(FX_PRIV_USER_HEX);
     let pub_user = unhex32(FX_PUB_USER_HEX);
     assert_eq!(
@@ -241,5 +242,5 @@ fn dht_user_derivations_match_generated_vectors() {
     );
     let seed = derive_sig_priv_user(&priv_user, &pub_user).unwrap();
     assert_eq!(seed, unhex32(SIG_PRIV_USER_SEED_HEX));
-    assert_ne!(derive_sig_pub_user(&seed), pub_user);
+    assert_ne!(s3m_core::hybrid::signer_id(&seed).unwrap(), pub_user);
 }

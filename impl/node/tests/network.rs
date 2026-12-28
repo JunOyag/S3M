@@ -7,13 +7,13 @@ use std::time::Duration;
 use libp2p::multiaddr::Protocol;
 use libp2p::Multiaddr;
 use s3m_node::exchange::NodeService;
-use s3m_node::net::{start, NetConfig, NodeNet, RelayLimits};
+use s3m_node::net::{start, NetConfig, NodeNet, RelayLimits, IDENTIFY_DEADLINE};
 use s3m_protocol::exchange::{Body, Request, Response};
 use s3m_protocol::network::Network;
 
-async fn node(seed: u8, network: Network) -> NodeNet {
+fn config(seed: u8, network: Network) -> NetConfig {
     let clock: Arc<dyn Fn() -> u64 + Send + Sync> = Arc::new(|| 1_000_000);
-    start(NetConfig {
+    NetConfig {
         network,
         node_seed: [seed; 32],
         listen: vec!["/ip4/127.0.0.1/tcp/0".parse().unwrap()],
@@ -30,9 +30,11 @@ async fn node(seed: u8, network: Network) -> NodeNet {
         records_file: None,
         assume_listen_public: true,
         mdns: false,
-    })
-    .await
-    .unwrap()
+    }
+}
+
+async fn node(seed: u8, network: Network) -> NodeNet {
+    start(config(seed, network)).await.unwrap()
 }
 
 fn probe() -> Request {
@@ -49,14 +51,17 @@ async fn reaches(from: &NodeNet, addr: &Multiaddr) -> bool {
     )
 }
 
-/// QUIC (même port UDP) de l'adresse TCP `a`.
-fn quic(a: &Multiaddr) -> Multiaddr {
-    a.iter()
-        .flat_map(|p| match p {
-            Protocol::Tcp(port) => vec![Protocol::Udp(port), Protocol::QuicV1],
-            other => vec![other],
-        })
-        .collect()
+/// Adresse QUIC de `n` (le port UDP n'est pas celui de TCP : tous deux tirés
+/// par le système).
+async fn quic(n: &NodeNet) -> Multiaddr {
+    for _ in 0..50 {
+        let a = n.nat.lock().unwrap().listen.iter().find(|a| a.contains("/quic-v1")).cloned();
+        if let Some(a) = a {
+            return a.parse::<Multiaddr>().unwrap().with(Protocol::P2p(n.blocks.peer_id()));
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    panic!("pas d'écoute QUIC : {:?}", n.nat.lock().unwrap());
 }
 
 /// Invariants 2 et 3 : un Nœud testnet ne parle pas à un Nœud mainnet, ni en
@@ -70,9 +75,12 @@ async fn nodes_of_different_networks_cannot_talk() {
     let a_addr = main_a.blocks.listen_addr().await.unwrap();
     assert!(reaches(&main_b, &a_addr).await, "même réseau, TCP");
     assert!(!reaches(&test_c, &a_addr).await, "testnet → mainnet, TCP");
-    let a_quic = quic(&a_addr);
-    assert!(reaches(&main_b, &a_quic).await, "même réseau, QUIC");
-    assert!(!reaches(&test_c, &a_quic).await, "testnet → mainnet, QUIC");
+    // Nœuds neufs : sans connexion TCP déjà ouverte, QUIC est réellement pris.
+    let a_quic = quic(&main_a).await;
+    let main_d = node(0x85, Network::Mainnet).await;
+    let test_e = node(0x86, Network::Testnet).await;
+    assert!(reaches(&main_d, &a_quic).await, "même réseau, QUIC");
+    assert!(!reaches(&test_e, &a_quic).await, "testnet → mainnet, QUIC");
 }
 
 /// Invariant 6 : données d'un réseau, Nœud lancé sur l'autre : refus.
@@ -114,4 +122,47 @@ fn trusted_bootstrap_addresses_are_valid_multiaddrs_with_a_peer_id() {
             assert!(matches!(m.iter().last(), Some(Protocol::P2p(_))), "{n} : {a}");
         }
     }
+}
+
+/// Un pair joint en QUIC sans jamais présenter d'Identify peut obtenir une
+/// réservation de relais (limite connue, `network.reseaux`), mais sa connexion
+/// est fermée à l'échéance, et la réservation avec elle.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_peer_without_identify_is_cut_at_the_deadline_with_its_reservation() {
+    use futures::StreamExt;
+    use libp2p::{noise, relay, swarm::SwarmEvent, yamux};
+    let mut c = config(0x84, Network::Mainnet);
+    c.relay_server = true;
+    let n = start(c).await.unwrap();
+    let addr = quic(&n).await;
+    let mut sw = libp2p::SwarmBuilder::with_new_identity()
+        .with_tokio()
+        .with_quic()
+        .with_relay_client(noise::Config::new, yamux::Config::default)
+        .unwrap()
+        .with_behaviour(|_, relay| relay)
+        .unwrap()
+        .with_swarm_config(|c| c.with_idle_connection_timeout(Duration::from_secs(60)))
+        .build();
+    sw.dial(addr.clone()).unwrap();
+    let (mut since, mut reserved) = (std::time::Instant::now(), false);
+    // Contrôle toutes les 2 s : au plus tard 12 s, et la marge d'une machine chargée.
+    let limit = IDENTIFY_DEADLINE + Duration::from_secs(10);
+    let cut = tokio::time::timeout(limit, async {
+        loop {
+            match sw.select_next_some().await {
+                SwarmEvent::ConnectionEstablished { .. } => {
+                    since = std::time::Instant::now();
+                    sw.listen_on(addr.clone().with(Protocol::P2pCircuit)).unwrap();
+                }
+                SwarmEvent::Behaviour(relay::client::Event::ReservationReqAccepted { .. }) => reserved = true,
+                SwarmEvent::ConnectionClosed { .. } => return since.elapsed(),
+                _ => {}
+            }
+        }
+    })
+    .await
+    .expect("connexion sans Identify gardée au-delà de l'échéance");
+    assert!(reserved, "sans réservation, rien ne prouve qu'elle est coupée : limite connue levée ? mettre à jour reseaux.md");
+    assert!(cut >= IDENTIFY_DEADLINE - Duration::from_secs(1), "coupée trop tôt pour un pair lent : {cut:?}");
 }

@@ -3,6 +3,9 @@
 //! local est retrouvé par son annonce mDNS (`network.bootstrap` § Découverte
 //! sur le réseau local) ; l'adresse est retenue pour le réseau S3m courant.
 
+#[path = "../../core/tests/support/attach.rs"]
+mod attach;
+
 use std::sync::Arc;
 
 use libp2p::Multiaddr;
@@ -37,7 +40,7 @@ async fn connector_finds_its_node_again_after_an_address_change() {
     ns.users.insert(
         pub_user,
         UserAccount {
-            salt: vec![7; 16],
+            salt: attach::attachment(&user_keys(MNEMONIC, 0).unwrap().0, &NODE, &[7; 16]),
             quota_bytes: 1 << 20,
             used_bytes: 0,
             root: [0; 32],

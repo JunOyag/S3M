@@ -12,9 +12,7 @@ table AttachmentRecord {
   salt: [ubyte];                  // sel d'attachement de K_attach
   timestamp: uint64;
   inactivity_detected_at: uint64; // 0 si sans objet (§3.8)
-  key_algorithm: uint8;           // 0 par défaut (§8.4)
-  kem_ciphertext: [ubyte];        // vide si key_algorithm = 0 (§8.2)
-  wrapped_shared_secret: [ubyte]; // vide si key_algorithm = 0 (§8.2)
+  node_keys: [ubyte];             // clé publique ML-KEM-768 du Nœud (1 184 o) ‖ identifiant de sa clé de signature (32 o) : avec le sel et la phrase, elle redonne K_attach (§8.2)
   node_label: string;             // ajout 2026-11-21 (deploiement.pseudos) : nom donné au Nœud par l'Utilisateur, 64 o au plus
 }
 
@@ -58,7 +56,7 @@ table UserEntryPlaintext {
 table UserEntry {
   sig_pub_user: [ubyte];          // auto-certifiant ; clé de vérification de l'enveloppe
   timestamp: uint64;
-  vdf_proof: VdfProof;            // identité 0x00 ‖ sig_pub_user (§2.1)
+  vdf_proof: VdfProof;            // identité 0x02 ‖ sig_pub_user (§2.1)
   ciphertext: [ubyte];            // nonce ‖ chiffré ‖ tag de UserEntryPlaintext sous K_self
 }
 

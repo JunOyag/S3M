@@ -18,6 +18,8 @@ pub struct Home {
     pub addr: Multiaddr,
     /// Sel de l'attachement (entrée User), s'il est connu.
     pub salt: Option<Vec<u8>>,
+    /// Clé ML-KEM du Nœud (entrée User) ; vide : à lui demander.
+    pub node_keys: Vec<u8>,
     /// Nom donné au Nœud par l'Utilisateur, sinon son empreinte.
     pub label: String,
 }
@@ -143,6 +145,7 @@ pub async fn home_from_user_entry(
         node_id: a.node_id,
         addr,
         salt: Some(a.salt.clone()),
+        node_keys: a.node_keys.clone(),
         label: if a.node_label.is_empty() {
             s3m_protocol::pseudo::fingerprint(&a.node_id[..])
         } else {

@@ -70,6 +70,9 @@ fn already_read() -> bool {
 pub struct ChannelState {
     /// Nœud auquel s'appliquent l'épinglage et le curseur.
     pub node_id: Option<Id>,
+    /// Clé de signature hybride retenue de ce Nœud, donnée par la session.
+    #[serde(skip)]
+    pub signer: Option<Id>,
     /// `pub_node_announce` épinglée.
     pub announce: Option<Id>,
     pub cursor: Cursor,
@@ -115,7 +118,7 @@ impl ChannelState {
         let Some(node_id) = self.node_id else {
             return false;
         };
-        let Ok(m) = verify_message(s, &node_id, self.announce.as_ref()) else {
+        let Ok(m) = verify_message(s, &node_id, self.announce.as_ref(), self.signer.as_ref()) else {
             return false;
         };
         if m.recipient.is_some() && m.recipient.as_ref() != me {

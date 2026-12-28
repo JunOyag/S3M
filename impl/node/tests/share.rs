@@ -2,7 +2,9 @@
 //! autorisation signée du propriétaire, refus hors conditions, retrait,
 //! débit limité.
 
-use s3m_core::k_attach::derive_k_attach_as_user;
+#[path = "../../core/tests/support/attach.rs"]
+mod attach;
+
 use s3m_node::exchange::*;
 use s3m_protocol::exchange::*;
 use s3m_protocol::share::{sign_grant, ShareGrant, BLOCKS_PER_MINUTE};
@@ -20,7 +22,7 @@ fn pk(s: &[u8; 32]) -> Id {
 }
 
 fn owner_req(body: Body) -> Request {
-    let k = derive_k_attach_as_user(&OWNER, &pk(&NODE), &SALT).unwrap();
+    let k = attach::k_attach(&OWNER, &NODE, &SALT);
     Request {
         credential: Some(Credential::User {
             user_id: pk(&OWNER).to_vec(),
@@ -46,7 +48,7 @@ fn share_grant_reads_only_the_owner_blocks_until_revoked() {
     s.users.insert(
         pk(&OWNER),
         UserAccount {
-            salt: SALT.to_vec(),
+            salt: attach::attachment(&OWNER, &NODE, &SALT),
             quota_bytes: 1 << 30,
             used_bytes: 0,
             root: [0; 32],

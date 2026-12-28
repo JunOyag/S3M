@@ -43,10 +43,8 @@ table NodeConfig {
 /// Utilisateur rattaché à ce Nœud.
 table AttachedUser {
   user_id: [ubyte];                // = pub_user (clé publique Ed25519 brute, §2.1)
-  salt: [ubyte];                   // fixé par le Connecteur à l'attachement, pour re-dériver K_attach
+  salt: [ubyte];                   // attachement (1 136 o) : sel fixé par le Connecteur (16 o) ‖ kem_ciphertext ML-KEM-768 (1 088 o) ‖ signataire (32 o), pour re-dériver K_attach (§8.2)
   attached_at: uint64;
-  key_algorithm: uint8;            // 0 = Ed25519/X25519 (défaut) ; 1 = ML-DSA/ML-KEM ; 2 = hybride (§8.4)
-  kem_ciphertext: [ubyte];         // vide si key_algorithm=0 ; sinon ciphertext ML-KEM figé à l'attachement (§8.2)
   // Ajouts du 2026-11-25 : racine courante et son descripteur scellé
   // (crypto.k-self#k-root), servis après une restauration du Nœud ; vides : inconnus.
   root: [ubyte];
@@ -72,7 +70,7 @@ table PendingUserOp {
   id: uint64;
   kind: uint8;                     // 0 = changement d'identité ; 1 = purge de l'historique ; 2 = retrait du 2FA
   new_user_id: [ubyte];            // kind 0
-  new_salt: [ubyte];               // kind 0
+  new_salt: [ubyte];               // kind 0 : attachement (1 136 o)
   before: uint64;                  // kind 1
   created_at: uint64;
   due_at: uint64;

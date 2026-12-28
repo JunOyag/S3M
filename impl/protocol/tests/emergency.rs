@@ -59,9 +59,7 @@ fn merge_keeps_both_connectors_and_drops_a_stale_base() {
 #[test]
 fn deposit_and_release_signatures_are_bound_to_their_inputs() {
     let sig_priv_user = [3; 32];
-    let sig_pub_user = ed25519_dalek::SigningKey::from_bytes(&sig_priv_user)
-        .verifying_key()
-        .to_bytes();
+    let sig_pub_user = s3m_protocol::dht::signer_id(&sig_priv_user);
     let keys = emergency_keys(&[9; 32]).unwrap();
     let s = emergency_deposit_signature(&sig_priv_user, &keys.sig_pub, b"me", b"partner");
     assert!(verify_emergency_deposit(

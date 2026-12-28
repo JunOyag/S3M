@@ -2,9 +2,12 @@
 //! pseudo choisi localement, conservés dans `contacts.json` (données de
 //! l'identité). Les partages acceptent le pseudo d'un contact à la place de
 //! son identifiant ; les écrans l'affichent au lieu de l'empreinte.
+//! Synchronisés entre appareils par l'entrée User (`deploiement.contacts`) :
+//! [`Contacts::records`] à publier, [`Contacts::adopt`] à la lecture.
 
 use std::path::Path;
 
+use s3m_protocol::entries::{merge_contacts, ContactRec, MAX_CONTACTS};
 use serde::{Deserialize, Serialize};
 
 pub const CONTACTS_FILE: &str = "contacts.json";
@@ -16,12 +19,25 @@ pub struct Contact {
     pub pseudo: String,
     /// Identifiant S3m (`user_id`, hex).
     pub user_id: String,
+    /// Dernière modification : la plus récente l'emporte entre appareils.
+    #[serde(default)]
+    pub updated_at: u64,
+}
+
+/// Contact supprimé, gardé pour qu'un autre appareil ne le ramène pas.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Mark {
+    pub user_id: String,
+    pub updated_at: u64,
 }
 
 /// Carnet de contacts.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Contacts {
     pub list: Vec<Contact>,
+    /// Marques de suppression.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub marks: Vec<Mark>,
     /// Identifiant de l'identité elle-même (hex) : jamais un contact
     /// (`deploiement.contacts#fusion`, `deploiement.packaging#contacts`).
     #[serde(skip)]
@@ -60,12 +76,14 @@ impl Contacts {
         std::fs::rename(tmp, p)
     }
 
-    /// Ajoute, ou modifie le contact `previous` (identifiant hex).
+    /// Ajoute, ou modifie le contact `previous` (identifiant hex). Changer
+    /// l'identifiant supprime l'ancien contact et en crée un nouveau.
     pub fn upsert(
         &mut self,
         previous: Option<&str>,
         pseudo: &str,
         user_id: &str,
+        now: u64,
     ) -> Result<(), String> {
         let pseudo = s3m_protocol::pseudo::sanitize(pseudo.trim());
         let id = hex::encode(parse_user_id(user_id)?);
@@ -81,33 +99,105 @@ impl Contacts {
             && self
                 .list
                 .iter()
-                .any(|c| other(c) && c.pseudo.eq_ignore_ascii_case(&pseudo))
+                .any(|c| other(c) && c.pseudo.to_lowercase() == pseudo.to_lowercase())
         {
             return Err(format!("le pseudo « {pseudo} » est déjà pris"));
         }
         if pseudo.len() == 64 && parse_user_id(&pseudo).is_ok() {
             return Err("un pseudo ne peut pas être un identifiant".into());
         }
-        let c = Contact {
-            pseudo,
-            user_id: id,
-        };
-        match prev.and_then(|p| self.list.iter().position(|x| x.user_id == p)) {
-            Some(i) => self.list[i] = c,
-            None => self.list.push(c),
+        let current = prev.and_then(|p| self.list.iter().position(|x| x.user_id == p));
+        match current {
+            Some(i) if self.list[i].user_id == id => {
+                let c = &mut self.list[i];
+                if c.pseudo != pseudo {
+                    c.pseudo = pseudo;
+                    c.updated_at = now.max(c.updated_at + 1);
+                }
+            }
+            _ => {
+                if current.is_none() && self.list.len() >= MAX_CONTACTS {
+                    return Err("carnet plein : 200 contacts au plus".into());
+                }
+                if let Some(i) = current {
+                    let old = self.list[i].user_id.clone();
+                    self.remove(&old, now);
+                }
+                // Recréé après une suppression : plus récent que la marque.
+                let at = self.marks.iter().find(|m| m.user_id == id).map_or(0, |m| m.updated_at + 1);
+                self.marks.retain(|m| m.user_id != id);
+                self.list.push(Contact { pseudo, user_id: id, updated_at: now.max(at) });
+            }
         }
-        self.list.sort_by(|a, b| {
-            (a.pseudo.is_empty(), a.pseudo.to_lowercase())
-                .cmp(&(b.pseudo.is_empty(), b.pseudo.to_lowercase()))
-        });
+        self.tidy();
         Ok(())
     }
 
-    pub fn remove(&mut self, user_id: &str) -> bool {
+    /// Supprime un contact ; une marque le retient pour les autres appareils.
+    pub fn remove(&mut self, user_id: &str, now: u64) -> bool {
         let id = user_id.trim().to_lowercase();
-        let n = self.list.len();
-        self.list.retain(|c| c.user_id != id);
-        self.list.len() != n
+        let Some(i) = self.list.iter().position(|c| c.user_id == id) else {
+            return false;
+        };
+        let c = self.list.remove(i);
+        self.marks.push(Mark { user_id: id, updated_at: now.max(c.updated_at + 1) });
+        self.tidy();
+        true
+    }
+
+    /// Trie, et retire les marques les plus anciennes au-delà de 200 entrées.
+    fn tidy(&mut self) {
+        self.list.sort_by(|a, b| {
+            (a.pseudo.is_empty(), a.pseudo.to_lowercase(), &a.user_id)
+                .cmp(&(b.pseudo.is_empty(), b.pseudo.to_lowercase(), &b.user_id))
+        });
+        self.marks.sort_by(|a, b| (b.updated_at, &a.user_id).cmp(&(a.updated_at, &b.user_id)));
+        self.marks.truncate(MAX_CONTACTS.saturating_sub(self.list.len()));
+    }
+
+    /// Contacts et marques, au format de l'entrée User.
+    pub fn records(&self) -> Vec<ContactRec> {
+        let rec = |id: &str, pseudo: &str, updated_at, deleted| {
+            Some(ContactRec { user_id: parse_user_id(id).ok()?, pseudo: pseudo.to_string(), updated_at, deleted })
+        };
+        let live = self.list.iter().filter_map(|c| rec(&c.user_id, &c.pseudo, c.updated_at, false));
+        live.chain(self.marks.iter().filter_map(|m| rec(&m.user_id, "", m.updated_at, true))).collect()
+    }
+
+    /// Fusionne les contacts publiés par les autres appareils
+    /// (`deploiement.contacts#fusion`). Rend vrai si le carnet a changé.
+    pub fn adopt(&mut self, published: &[ContactRec], now: u64) -> bool {
+        // Sans identité connue, rien à exclure : aucun compte n'a cette clé.
+        let own = self.own.as_deref().and_then(|o| parse_user_id(o).ok()).unwrap_or_default();
+        let before = self.clone();
+        let (dead, live): (Vec<_>, Vec<_>) = merge_contacts(&self.records(), published, &own, now).into_iter().partition(|c| c.deleted);
+        self.list = live
+            .into_iter()
+            .map(|c| Contact { pseudo: c.pseudo, user_id: hex::encode(c.user_id), updated_at: c.updated_at })
+            .collect();
+        self.marks = dead.into_iter().map(|c| Mark { user_id: hex::encode(c.user_id), updated_at: c.updated_at }).collect();
+        self.tidy();
+        *self != before
+    }
+
+    /// Le contact `old` a renouvelé son identité, prouvé par son Nœud
+    /// (`protocols.partage#apres-rotation`) : il garde son pseudo sous `new`.
+    pub fn follow(&mut self, old: &str, new: &str, now: u64) -> bool {
+        let Some(c) = self.list.iter().find(|c| c.user_id == old).cloned() else {
+            return false;
+        };
+        if old == new || self.own.as_deref() == Some(new) {
+            return false;
+        }
+        match self.list.iter().find(|c| c.user_id == new).map(|n| n.pseudo.clone()) {
+            // Nouvel identifiant déjà ajouté à la main : un seul contact reste.
+            Some(kept) => {
+                self.remove(old, now);
+                let name = if kept.is_empty() { &c.pseudo } else { &kept };
+                self.upsert(Some(new), name, new, now).is_ok()
+            }
+            None => self.upsert(Some(old), &c.pseudo, new, now).is_ok(),
+        }
     }
 
     /// Destinataire saisi : vide (aucun), identifiant, ou pseudo d'un contact.
@@ -119,7 +209,7 @@ impl Contacts {
         if let Ok(id) = parse_user_id(s) {
             return Ok(Some(id));
         }
-        match self.list.iter().find(|c| c.pseudo.eq_ignore_ascii_case(s)) {
+        match self.list.iter().find(|c| c.pseudo.to_lowercase() == s.to_lowercase()) {
             Some(c) => parse_user_id(&c.user_id).map(Some),
             None => Err(format!(
                 "« {s} » : ni pseudo d'un contact, ni identifiant de 64 caractères"
@@ -149,11 +239,11 @@ impl Contacts {
     /// abandonné s'il est déjà pris), présents et son propre identifiant
     /// ignorés. Rend
     /// `(ajoutés, ignorés)`.
-    pub fn merge(&mut self, other: &Contacts) -> (usize, usize) {
+    pub fn merge(&mut self, other: &Contacts, now: u64) -> (usize, usize) {
         let (mut added, mut skipped) = (0, 0);
         for c in &other.list {
-            let ok = self.upsert(None, &c.pseudo, &c.user_id).is_ok()
-                || self.upsert(None, "", &c.user_id).is_ok();
+            let ok = self.upsert(None, &c.pseudo, &c.user_id, now).is_ok()
+                || self.upsert(None, "", &c.user_id, now).is_ok();
             if ok {
                 added += 1;
             } else {
@@ -163,10 +253,20 @@ impl Contacts {
         (added, skipped)
     }
 
+    /// Export : pseudos et identifiants seulement, sans date ni marque.
+    pub fn export(&self) -> String {
+        let list: Vec<_> = self
+            .list
+            .iter()
+            .map(|c| serde_json::json!({ "pseudo": c.pseudo, "user_id": c.user_id }))
+            .collect();
+        serde_json::to_string_pretty(&serde_json::json!({ "list": list })).expect("sérialisable")
+    }
+
     /// Contacts lus depuis un export (`{ "list": [...] }` ou une liste).
     pub fn parse(text: &str) -> Result<Contacts, String> {
         serde_json::from_str::<Contacts>(text)
-            .or_else(|_| serde_json::from_str::<Vec<Contact>>(text).map(|list| Contacts { list, own: None }))
+            .or_else(|_| serde_json::from_str::<Vec<Contact>>(text).map(|list| Contacts { list, ..Default::default() }))
             .map_err(|_| "contenu non reconnu : export de contacts S3m attendu".to_string())
     }
 

@@ -53,10 +53,17 @@ def run(w, case):
     @case("CLI-01", "Erreurs d'usage : message et code de sortie non nul")
     def _():
         for cmd in ("s3m-node", "s3m-node --net lune /data", "s3m-node /absent.json", "s3m-node /data",
-                    "s3m-connector", "s3m-connector /absent.json", "s3m-connector /data"):
+                    "s3m-connector /absent.json", "s3m-connector /data"):
             r = w.c3.ex("sh", "-c", f"timeout 20 {cmd}", ok=None)
             t = (r.stdout + r.stderr).decode(errors="replace").strip()
             check(r.returncode not in (0, 124) and t, f"`{cmd}` → {r.returncode} : {t.splitlines()[-1][:110]}")
+
+        # Sans argument : ce n'est plus une erreur, l'assistant est servi
+        # (`deploiement.packaging#ligne-de-commande`).
+        r = w.c3.ex("sh", "-c", "timeout 20 s3m-connector", ok=None)
+        t = (r.stdout + r.stderr).decode(errors="replace")
+        check(r.returncode == 124 and "http://" in t and "ssh -L" in t,
+              f"`s3m-connector` seul : assistant servi, adresse et commande ssh affichées (sortie {r.returncode})")
 
     @case("CLI-02", "`init` n'écrase jamais une identité existante")
     def _():

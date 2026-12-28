@@ -32,6 +32,9 @@ fn writable(p: &str) -> Result<(), String> {
     if p == "/" {
         return Err("la racine ne peut pas être modifiée".into());
     }
+    if crate::keychain::hidden(p) {
+        return Err("« .s3m » est réservé à S3m : choisissez un autre nom".into());
+    }
     if p == SHARED_DIR {
         return Err("« .shared » est réservé aux partages reçus : choisissez un autre nom".into());
     }
@@ -221,7 +224,7 @@ fn reencrypt(d: &mut crate::drive::Drive, p: &str) -> Result<u64, String> {
     }
     let m = d.stat(p).map_err(|e| e.to_string())?.ok_or("introuvable")?;
     if m.is_dir {
-        let mut n = 0;
+        let mut n = u64::from(d.rekey_empty_dir(p).map_err(|e| e.to_string())?);
         for (name, _) in d.list(p).map_err(|e| e.to_string())? {
             let c = format!("{}/{name}", p.trim_end_matches('/'));
             if writable(&c).is_ok() {
@@ -448,10 +451,7 @@ pub fn action(sh: &Arc<Shared>, name: &str, v: &Value) -> Option<Result<Value, S
             };
             let pseudos = sh.contacts.lock().unwrap().pseudos();
             // Trousseau des anciennes clés : jamais montré ni modifiable ici.
-            if p == "/" {
-                let hidden = crate::keychain::TREE_DIR.trim_start_matches('/');
-                entries.retain(|(n, _)| n != hidden);
-            }
+            let entries = crate::keychain::shown(&p, entries);
             let favs: Vec<String> = favorites(sh).into_iter().map(|f| f.chemin).collect();
             let tints = colors(sh);
             let shared: Vec<String> = sh

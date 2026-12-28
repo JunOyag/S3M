@@ -3,6 +3,9 @@
 //! l'appareil qu'une fois tous ses blocs dispersés, ou reçus par le Nœud et
 //! gardés chiffrés ici.
 
+#[path = "../../core/tests/support/attach.rs"]
+mod attach;
+
 use s3m_connector::daemon::{two_copies, Config};
 
 #[test]
@@ -63,7 +66,7 @@ async fn a_received_file_is_freed_while_its_encrypted_copy_stays_here() {
     let mut ns = NodeService::new(NODE);
     ns.users.insert(
         pub_user,
-        UserAccount { salt: salt.to_vec(), quota_bytes: 1 << 30, used_bytes: 0, root: [0; 32] },
+        UserAccount { salt: attach::attachment(&s3m_connector::daemon::user_keys(MNEMONIC, 0).unwrap().0, &NODE, &salt), quota_bytes: 1 << 30, used_bytes: 0, root: [0; 32] },
     );
     let service = Arc::new(s3m_node::service_lock::ServiceLock::new(ns));
     let clock: Arc<dyn Fn() -> u64 + Send + Sync> = Arc::new(|| 1_000_000);

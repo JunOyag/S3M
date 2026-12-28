@@ -9,7 +9,7 @@ use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use ed25519_dalek::{Signer, SigningKey, Verifier, VerifyingKey};
+use ed25519_dalek::SigningKey;
 use s3m_core::symmetric_suite::{canonical_encode, hash_sha256};
 use s3m_protocol::exchange::{Body, Request, Response};
 use serde::{Deserialize, Serialize};
@@ -46,11 +46,11 @@ fn marker_message(node_id: &[u8; 32], volume_id: u32) -> Vec<u8> {
 pub fn write_marker(mount: &Path, priv_node: &[u8; 32], volume_id: u32) -> std::io::Result<()> {
     let key = SigningKey::from_bytes(priv_node);
     let node_id = key.verifying_key().to_bytes();
-    let sig = key.sign(&marker_message(&node_id, volume_id));
+    let sig = s3m_core::hybrid::sign(priv_node, &marker_message(&node_id, volume_id)).map_err(std::io::Error::other)?;
     let m = Marker {
         node_id: hex::encode(node_id),
         volume_id,
-        signature: hex::encode(sig.to_bytes()),
+        signature: hex::encode(sig),
     };
     fs::create_dir_all(mount)?;
     fs::write(mount.join(MARKER_FILE), serde_json::to_vec_pretty(&m)?)
@@ -60,14 +60,8 @@ pub fn write_marker(mount: &Path, priv_node: &[u8; 32], volume_id: u32) -> std::
 pub fn read_marker(mount: &Path) -> Option<Marker> {
     let m: Marker = serde_json::from_slice(&fs::read(mount.join(MARKER_FILE)).ok()?).ok()?;
     let id: [u8; 32] = hex::decode(&m.node_id).ok()?.try_into().ok()?;
-    let sig: [u8; 64] = hex::decode(&m.signature).ok()?.try_into().ok()?;
-    VerifyingKey::from_bytes(&id)
-        .ok()?
-        .verify(
-            &marker_message(&id, m.volume_id),
-            &ed25519_dalek::Signature::from_bytes(&sig),
-        )
-        .ok()?;
+    let sig = hex::decode(&m.signature).ok()?;
+    s3m_core::hybrid::verify_identity(&id, &marker_message(&id, m.volume_id), &sig).ok()?;
     Some(m)
 }
 

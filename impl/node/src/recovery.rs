@@ -346,6 +346,8 @@ pub async fn restore_snapshot(
         manifest
             .users
             .iter()
+            // Ajouté par l'opérateur, jamais venu : rien à restaurer.
+            .filter(|u| !u.salt.is_empty())
             .map(|u| (u.user_id, u.salt.clone()))
             .collect(),
         manifest.partners.len(),

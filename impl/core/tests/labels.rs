@@ -8,10 +8,11 @@
 use std::collections::HashSet;
 
 use s3m_core::labels::{
-    AAD_CONTEXT_MASTER_KEY_WRAP, ALL_AAD_CONTEXTS, ALL_KDF_LABELS, ATTACH, ATTACHMENT_RECOVERY, NODE_CONFIG,
+    AAD_CONTEXT_MASTER_KEY_WRAP, ALL_AAD_CONTEXTS, ALL_KDF_LABELS, ATTACHMENT_RECOVERY, NODE_CONFIG,
     BLOCK, CHILD_WRAP, CONNECTOR_AUTH, DHT_LOOKUP, DHT_SIGNING, DISPERSAL_BLOCK, DISPERSAL_CONTENT,
     DISPERSAL_SIGNING, ELEMENT, EMERGENCY_CONTENT, EMERGENCY_SIGNING, KDF_PREFIX, MASTER_KEY_WRAP,
     NODE_RECOVERY, NODE_SNAPSHOT, RETIRED_LABELS, ROOT_DESCRIPTOR, SHARE_CONTENT, SHARE_INVITE, SHARE_SIGNING,
+    ROTATION_ENVELOPE, ATTACH_HYBRID, KEM_ENCAPS, KEM_KEYGEN, MLDSA_KEYGEN,
 };
 
 #[test]
@@ -39,7 +40,10 @@ fn retired_labels_are_never_reused() {
 fn labels_match_the_spec_registry() {
     assert_eq!(KDF_PREFIX, "s3m/kdf/v1");
     let expected = [
-        (ATTACH, "attach"),
+        (KEM_KEYGEN, "mlkem768-keygen"),
+        (KEM_ENCAPS, "mlkem768-encaps"),
+        (ATTACH_HYBRID, "attach-hybrid"),
+        (MLDSA_KEYGEN, "mldsa65-keygen"),
         (DISPERSAL_SIGNING, "dispersal-signing"),
         (DISPERSAL_CONTENT, "dispersal-content"),
         (DISPERSAL_BLOCK, "dispersal-block"),
@@ -60,10 +64,11 @@ fn labels_match_the_spec_registry() {
         (SHARE_CONTENT, "share-content"),
         (SHARE_SIGNING, "share-signing"),
         (SHARE_INVITE, "share-invite"),
+        (ROTATION_ENVELOPE, "rotation-envelope"),
     ];
     for (got, want) in expected {
         assert_eq!(got, want);
     }
-    assert_eq!(ALL_KDF_LABELS.len(), 22);
+    assert_eq!(ALL_KDF_LABELS.len(), 26);
     assert_eq!(AAD_CONTEXT_MASTER_KEY_WRAP, "master-key-wrap");
 }

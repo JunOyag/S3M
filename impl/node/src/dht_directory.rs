@@ -129,6 +129,7 @@ impl DhtNode {
                 cfg.set_record_filtering(kad::StoreInserts::FilterBoth);
                 cfg.set_publication_interval(None);
                 cfg.set_record_ttl(None);
+                cfg.set_max_packet_size(s3m_protocol::dht::MAX_KAD_MESSAGE);
                 let mut kad = kad::Behaviour::with_config(id, MemoryStore::new(id), cfg);
                 kad.set_mode(Some(kad::Mode::Server));
                 Behaviour {

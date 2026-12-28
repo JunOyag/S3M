@@ -40,7 +40,14 @@ pub struct TwoFa {
 /// Opération différée.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum PendingKind {
-    Rotate { new_user: String, salt: String },
+    Rotate {
+        new_user: String,
+        salt: String,
+        /// Nouvelle identité des autres appareils ; absentes du snapshot (un
+        /// Nœud reconstruit : l'appareil demande la nouvelle phrase).
+        #[serde(default)]
+        envelopes: Vec<crate::rotation::Stored>,
+    },
     Purge { before: u64 },
     Remove2fa,
 }
@@ -98,7 +105,7 @@ pub fn totp_step(secret: &[u8], code: &str, last_step: u64, now: u64) -> Option<
 pub fn to_snap(p: &Pending) -> s3m_protocol::snapshot::SnapPending {
     let mut s = s3m_protocol::snapshot::SnapPending { id: p.id, created_at: p.created_at, due_at: p.due_at, ..Default::default() };
     match &p.kind {
-        PendingKind::Rotate { new_user, salt } => {
+        PendingKind::Rotate { new_user, salt, .. } => {
             s.new_user_id = hex::decode(new_user).unwrap_or_default();
             s.new_salt = hex::decode(salt).unwrap_or_default();
         }
@@ -113,7 +120,7 @@ pub fn to_snap(p: &Pending) -> s3m_protocol::snapshot::SnapPending {
 
 pub fn from_snap(s: &s3m_protocol::snapshot::SnapPending) -> Option<Pending> {
     let kind = match s.kind {
-        0 => PendingKind::Rotate { new_user: hex::encode(&s.new_user_id), salt: hex::encode(&s.new_salt) },
+        0 => PendingKind::Rotate { new_user: hex::encode(&s.new_user_id), salt: hex::encode(&s.new_salt), envelopes: Vec::new() },
         1 => PendingKind::Purge { before: s.before },
         2 => PendingKind::Remove2fa,
         _ => return None,

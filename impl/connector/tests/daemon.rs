@@ -1,6 +1,9 @@
 //! `deploiement.packaging` (partie connector) : exécutable relié à un vrai
 //! Nœud sur TCP local.
 
+#[path = "../../core/tests/support/attach.rs"]
+mod attach;
+
 use std::sync::Arc;
 
 use s3m_connector::daemon::*;
@@ -90,7 +93,7 @@ async fn connector_watches_its_node_keeps_a_rescue_grant_and_serves_its_dashboar
     ns.users.insert(
         pub_user,
         UserAccount {
-            salt: salt.to_vec(),
+            salt: attach::attachment(&user_keys(MNEMONIC, 0).unwrap().0, &NODE, &salt),
             quota_bytes: 1 << 20,
             used_bytes: 0,
             root: [0; 32],

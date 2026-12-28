@@ -11,22 +11,35 @@ verified_by: []
 
 ## `key_algorithm` {: #key_algorithm }
 
-Chaque clé publique asymétrique (Node, User, recovery) porte un
-`key_algorithm: uint8` (0 = Ed25519/X25519 — schéma de référence, 1 =
-ML-DSA/ML-KEM, 2 = hybride) permettant à tout vérificateur de savoir quel
-schéma appliquer. Champ additif, cohérent avec la règle d'évolution de
-schéma — voir [`node.AttachedUser`](../02-schemas/node/AttachedUser.md).
+| Tag | Algorithmes | Accepté |
+|---|---|---|
+| 0 | Ed25519 / X25519 seuls | non |
+| 1 | ML-DSA / ML-KEM seuls | non |
+| **2** | **hybride : les deux ensemble** | **oui, seul** |
 
-Le VDF ([`network.vdf-identity`](../01-network-dht/vdf-identity.md)) n'est
-pas affecté par ce choix : `H(pub_key)` reste valide quel que soit
-l'algorithme, tant que `pub_key` inclut son tag.
+Le mode hybride est le **format unique** (décision du 2026-12-28) : S3m n'est
+pas en production, aucune identité ni donnée existante n'est à convertir. Il
+n'y a donc ni option, ni négociation, ni double format. Un format unique
+écarte aussi les attaques par repli vers l'algorithme le plus faible.
 
-## Mode hybride
+Le tag reste écrit pour permettre un changement ultérieur. Les tags 0 et 1
+sont rejetés « algorithme non supporté », tout autre tag « inconnu ».
 
-Pendant une période de transition, un mode hybride est recommandé :
-combiner les deux secrets (`KDF(X25519(...) || ML-KEM_secret, salt)`)
-plutôt qu'une bascule sèche, en défense en profondeur si une faiblesse
-était découverte dans l'un des deux schémas.
+## Pourquoi hybride
+
+ML-KEM et ML-DSA sont récents. Si une faiblesse y était découverte, X25519 et
+Ed25519 protégeraient encore ; si un ordinateur quantique cassait ces
+derniers, ML-KEM et ML-DSA protégeraient toujours. Voir
+[`agilite.k-attach-kem`](k-attach-kem.md) et
+[`agilite.signature-mldsa`](signature-mldsa.md).
+
+## Mise en service {: #mise-en-service }
+
+En service depuis le 2026-12-28 : `K_attach`, toutes les signatures et
+l'identité prouvée par la VDF. Ce qui reste classique, faute de prise en
+charge par `libp2p` ou parce que l'échange est ponctuel, est listé dans
+[`agilite.k-attach-kem`](k-attach-kem.md#limites) et
+[`agilite.signature-mldsa`](signature-mldsa.md#identites).
 
 <!-- GENERATED:BACKLINKS:START (ne pas éditer, voir gen_docs.py) -->
 

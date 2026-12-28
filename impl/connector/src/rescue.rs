@@ -267,7 +267,7 @@ impl Rescue {
         &self,
         sh: &Shared,
     ) -> Result<([u8; 32], s3m_protocol::dispersal::ManifestDesc), String> {
-        let k_attach = sh.session.k_attach();
+        let k_attach = sh.session.k_attach().map_err(|e| e.to_string())?;
         let kdc = derive_k_dispersal_content(&k_attach).map_err(|e| e.to_string())?;
         let env = dispersal_entry(sh, &k_attach).await?;
         let pointer = open_dispersal_entry(&k_attach, &env).map_err(|e| e.to_string())?;

@@ -1,8 +1,11 @@
 //! `protocols.echange-blocs` (partie node) : service et transport.
 
+#[path = "../../core/tests/support/attach.rs"]
+mod attach;
+
 use std::sync::Arc;
 
-use s3m_core::k_attach::derive_k_attach_as_user;
+use s3m_core::k_attach::ATTACHMENT_LEN;
 use s3m_core::symmetric_suite::hash_sha256;
 use s3m_node::exchange::*;
 use s3m_node::pos::challenge_response;
@@ -23,9 +26,9 @@ fn pk(s: &[u8; 32]) -> Id {
         .to_bytes()
 }
 
-fn account(quota_bytes: u64) -> UserAccount {
+fn account(node: &[u8; 32], quota_bytes: u64) -> UserAccount {
     UserAccount {
-        salt: SALT.to_vec(),
+        salt: attach::attachment(&USER, node, &SALT),
         quota_bytes,
         used_bytes: 0,
         root: [0; 32],
@@ -34,13 +37,13 @@ fn account(quota_bytes: u64) -> UserAccount {
 
 fn service_with_user(seed: [u8; 32], quota: u64) -> NodeService {
     let mut s = NodeService::new(seed);
-    s.users.insert(pk(&USER), account(quota));
+    s.users.insert(pk(&USER), account(&seed, quota));
     s
 }
 
 /// Requête du Connecteur vers le Nœud `node`, sur la connexion `from` → `local`.
 fn user_req(node: &[u8; 32], body: Body, from: &[u8], local: &[u8]) -> Request {
-    let k = derive_k_attach_as_user(&USER, &pk(node), &SALT).unwrap();
+    let k = attach::k_attach(&USER, node, &SALT);
     Request {
         credential: Some(Credential::User {
             user_id: pk(&USER).to_vec(),
@@ -229,7 +232,7 @@ fn partner_gets_signed_receipt_challenge_and_tombstone_within_barter_balance() {
         panic!("{r:?}")
     };
     assert_eq!(hash, h.to_vec());
-    assert!(verify_receipt(&pk(&PARTNER), &h, &pk(&NODE), &signature));
+    assert_eq!(verify_receipt(&pk(&PARTNER), &h, &pk(&NODE), &signature), Some(s3m_protocol::dht::signer_id(&PARTNER)));
     assert_eq!(
         p.handle(
             b"n",
@@ -402,7 +405,7 @@ fn partner_hosting_node_fragment() -> (NodeService, Id) {
 
 fn renew(service: &mut NodeService, seed: &[u8; 32], local: &[u8]) -> SignedGrant {
     let body = Body::RenewGrant {
-        grant_pub: pk(&DEVICE).to_vec(),
+        grant_pub: s3m_protocol::dht::signer_id(&DEVICE).to_vec(),
     };
     match service.handle(b"c", None, local, user_req(seed, body, b"c", local), NOW) {
         Response::GrantIssued(g) => g,
@@ -429,7 +432,7 @@ fn rescue_read_requires_a_grant_from_the_owner_and_is_rate_limited() {
         .count();
     assert!(limited > 0);
     // Autorisation d'un autre Nœud : ne couvre pas ce propriétaire.
-    let other = issue_grant(&NEW_NODE, &pk(&DEVICE), NOW, &[]);
+    let other = issue_grant(&NEW_NODE, &s3m_protocol::dht::signer_id(&DEVICE), NOW, &[]);
     assert_eq!(
         p.handle(b"c", None, b"p", rescue(&other, b"c", &h), NOW + 10),
         Response::Failure(Refusal::Unauthorized)
@@ -464,7 +467,7 @@ fn connector_audit_challenges_a_partner_under_its_rescue_grant() {
         p.handle(b"c", None, b"p", anonymous, NOW),
         Response::Failure(Refusal::Unauthorized)
     );
-    let other = issue_grant(&NEW_NODE, &pk(&DEVICE), NOW, &[]);
+    let other = issue_grant(&NEW_NODE, &s3m_protocol::dht::signer_id(&DEVICE), NOW, &[]);
     assert_eq!(
         p.handle(b"c", None, b"p", challenge(&other, &h, [9; 32]), NOW),
         Response::Failure(Refusal::Unauthorized)
@@ -480,7 +483,7 @@ fn connector_audit_challenges_a_partner_under_its_rescue_grant() {
 #[test]
 fn new_node_reads_old_fragments_by_delegation_after_total_loss() {
     let (mut p, h) = partner_hosting_node_fragment();
-    let g = issue_grant(&NODE, &pk(&DEVICE), NOW, &[]);
+    let g = issue_grant(&NODE, &s3m_protocol::dht::signer_id(&DEVICE), NOW, &[]);
     let d = delegate(&DEVICE, g, &pk(&NEW_NODE), NOW + 1000);
     let mut newn = service_with_user(NEW_NODE, 0);
     let handover = user_req(&NEW_NODE, Body::Delegate(d), b"c", b"nn");
@@ -508,7 +511,7 @@ fn new_node_reads_old_fragments_by_delegation_after_total_loss() {
 #[test]
 fn migration_pointer_switches_rescue_access_to_the_new_node() {
     let (mut p, h) = partner_hosting_node_fragment();
-    let old = issue_grant(&NODE, &pk(&DEVICE), NOW, &[]);
+    let old = issue_grant(&NODE, &s3m_protocol::dht::signer_id(&DEVICE), NOW, &[]);
     let mut newn = service_with_user(NEW_NODE, 0);
     newn.previous_node_ids = vec![pk(&NODE)];
     let new = renew(&mut newn, &NEW_NODE, b"nn");
@@ -584,7 +587,7 @@ async fn two_nodes_exchange_fragments_over_libp2p() {
     let Response::FragmentReceipt { signature, .. } = r else {
         panic!("{r:?}")
     };
-    assert!(verify_receipt(&pk(&PARTNER), &h, &pk(&NODE), &signature));
+    assert_eq!(verify_receipt(&pk(&PARTNER), &h, &pk(&NODE), &signature), Some(s3m_protocol::dht::signer_id(&PARTNER)));
     let r = send(Body::Challenge {
         hash: h.to_vec(),
         nonce: vec![1; 32],
@@ -623,13 +626,13 @@ fn rotation_moves_the_account_and_revokes_the_old_identity() {
     );
     let new = [0x77; 32];
     assert!(matches!(
-        call(&mut s, Body::RotateUser { new_user_id: new.to_vec(), new_salt: vec![9; 16], code: String::new(), assertion: None }),
+        call(&mut s, Body::RotateUser { new_user_id: new.to_vec(), new_salt: vec![9; ATTACHMENT_LEN], code: String::new(), assertion: None, envelopes: Vec::new() }),
         Response::Deferred { .. }
     ));
     assert!(s.users.contains_key(&pk(&USER)), "rien avant l'échéance");
     assert_eq!(s.run_due_ops(NOW + s3m_node::user2fa::DEFER_S), 1);
     let acc = &s.users[&new];
-    assert_eq!((acc.root, acc.salt.clone()), ([5; 32], vec![9; 16]));
+    assert_eq!((acc.root, acc.salt.clone()), ([5; 32], vec![9; ATTACHMENT_LEN]));
     assert!(!s.users.contains_key(&pk(&USER)));
     assert!(s.revoked_users.contains(&pk(&USER)));
     assert_eq!(s.store.get(s3m_node::chunk_store::Space::UserBlock, &h).unwrap().0, new);
@@ -640,6 +643,55 @@ fn rotation_moves_the_account_and_revokes_the_old_identity() {
         call(&mut s, Body::GetBlock { hash: h.to_vec() }),
         Response::Failure(Refusal::Unauthorized)
     );
+}
+
+/// Enveloppes de rotation (`securite.incidents-compromissions
+/// #autres-appareils`) : remises une fois, au seul appareil destinataire
+/// authentifié sous l'ancienne identité, pendant 30 jours.
+#[test]
+fn a_rotation_envelope_is_given_once_to_its_device_only() {
+    use s3m_protocol::rotation::{RotationEnvelope, CIPHERTEXT_LEN, ENVELOPE_TTL_S};
+    let env = |d: &[u8]| RotationEnvelope { device_peer_id: d.to_vec(), ephemeral_pub: vec![2; 32], ciphertext: vec![3; CIPHERTEXT_LEN] };
+    let rotate = |envelopes| Body::RotateUser { new_user_id: vec![0x77; 32], new_salt: vec![9; ATTACHMENT_LEN], code: String::new(), assertion: None, envelopes };
+    let call = |s: &mut NodeService, from: &[u8], body: Body, now: u64| s.handle(from, None, b"n", user_req(&NODE, body, from, b"n"), now);
+    let mut s = service_with_user(NODE, 1 << 20);
+    let unauthorized = Response::Failure(Refusal::Unauthorized);
+    let bad = RotationEnvelope { ciphertext: vec![3; 5], ..env(b"b") };
+    assert_eq!(call(&mut s, b"a", rotate(vec![bad]), NOW), Response::Failure(Refusal::Malformed));
+    // Identité pas remplacée : rien à remettre, et ce n'est pas « NotFound ».
+    assert_eq!(call(&mut s, b"b", Body::FetchRotation, NOW), unauthorized);
+    // Différée sans 2FA : les enveloppes attendent avec l'opération.
+    assert!(matches!(call(&mut s, b"a", rotate(vec![env(b"b"), env(b"d")]), NOW), Response::Deferred { .. }));
+    assert_eq!(call(&mut s, b"b", Body::FetchRotation, NOW), unauthorized);
+    let at = NOW + s3m_node::user2fa::DEFER_S;
+    assert_eq!(s.run_due_ops(at), 1);
+    // Conservées par un redémarrage du Nœud.
+    let state = s3m_node::daemon::SavedState::capture(&s, &Default::default());
+    let state: s3m_node::daemon::SavedState = serde_json::from_slice(&serde_json::to_vec(&state).unwrap()).unwrap();
+    let mut s = NodeService::new(NODE);
+    state.restore(&mut s).unwrap();
+    // Autre appareil : remplacée, sans enveloppe pour lui ; la succession
+    // signée par le Nœud (`protocols.partage#apres-rotation`).
+    // Comparée une fois ouverte : ML-DSA signe avec de l'aléa.
+    let node_succession = |r: Response| match r {
+        Response::UserSuccession(s) => s3m_protocol::share::open_succession(&s, &pk(&NODE)).unwrap(),
+        r => panic!("{r:?}"),
+    };
+    let succession = |new: Id, at: u64| s3m_protocol::share::Succession { old_user_id: pk(&USER), new_user_id: new, rotated_at: at };
+    let replaced = succession([0x77; 32], at);
+    assert_eq!(node_succession(call(&mut s, b"c", Body::FetchRotation, at)), replaced);
+    // Preuve d'une autre connexion : refusée.
+    let stolen = user_req(&NODE, Body::FetchRotation, b"b", b"n");
+    assert_eq!(s.handle(b"c", None, b"n", stolen, at), unauthorized);
+    assert_eq!(call(&mut s, b"b", Body::FetchRotation, at), Response::RotationEnvelope(env(b"b")));
+    assert_eq!(node_succession(call(&mut s, b"b", Body::FetchRotation, at)), replaced, "effacée");
+    // Seule requête acceptée pour l'ancienne identité.
+    assert_eq!(call(&mut s, b"d", Body::ListPending, at), unauthorized);
+    assert_eq!(node_succession(call(&mut s, b"d", Body::FetchRotation, at + ENVELOPE_TTL_S)), replaced, "30 jours");
+    assert!(s.rotations.values().all(|r| r.envelopes.is_empty()));
+    // Seconde rotation manquée : succession directe vers l'identité actuelle.
+    s.rotate_user([0x77; 32], [0x78; 32], vec![1; 16], at + 5);
+    assert_eq!(node_succession(call(&mut s, b"c", Body::FetchRotation, at + 6)), succession([0x78; 32], at + 5));
 }
 
 /// Maintenance déclarée par un partenaire : tolérée 24 h au plus, une fois
@@ -675,7 +727,7 @@ fn twofa_guards_identity_rotation_and_deferred_operations_can_be_cancelled() {
         s.handle(b"c", None, b"n", user_req(&NODE, body, b"c", b"n"), NOW)
     };
     // Sans 2FA : différé, prévenu, annulable.
-    let r = call(&mut s, Body::RotateUser { new_user_id: vec![0x61; 32], new_salt: vec![1; 16], code: String::new(), assertion: None });
+    let r = call(&mut s, Body::RotateUser { new_user_id: vec![0x61; 32], new_salt: vec![1; ATTACHMENT_LEN], code: String::new(), assertion: None, envelopes: Vec::new() });
     let Response::Deferred { id, due_at } = r else { panic!("{r:?}") };
     assert_eq!(due_at, NOW + DEFER_S);
     assert_eq!(s.channel.outbox.sent.len(), 1, "appareils prévenus");
@@ -691,7 +743,7 @@ fn twofa_guards_identity_rotation_and_deferred_operations_can_be_cancelled() {
     assert_eq!(call(&mut s, set("000000".into())), Response::Failure(Refusal::Unauthorized));
     assert_eq!(call(&mut s, set(code(NOW))), Response::Ack { freed: 0 });
     // Avec 2FA : sans code, refus (le pirate ne peut ni différer ni changer).
-    let rot = |c: &str| Body::RotateUser { new_user_id: vec![0x62; 32], new_salt: vec![2; 16], code: c.into(), assertion: None };
+    let rot = |c: &str| Body::RotateUser { new_user_id: vec![0x62; 32], new_salt: vec![2; ATTACHMENT_LEN], code: c.into(), assertion: None, envelopes: Vec::new() };
     assert_eq!(call(&mut s, rot("")), Response::Failure(Refusal::Unauthorized));
     assert_eq!(call(&mut s, Body::PurgeRoots { before: 0, code: String::new(), assertion: None }), Response::Failure(Refusal::Unauthorized));
     // Saisies qui ne sont pas un code à 6 chiffres : refusées, pas comptées.
@@ -709,7 +761,7 @@ fn twofa_guards_identity_rotation_and_deferred_operations_can_be_cancelled() {
     let mut later = s.twofa[&pk(&USER)].clone();
     assert!(later.verify(&code(NOW + 900), NOW + 900).is_ok(), "blocage fini");
     // Code de secours : accepté malgré le blocage, une seule fois.
-    assert_eq!(call(&mut s, rot("abcd efgh")), Response::Ack { freed: 0 });
+    assert!(matches!(call(&mut s, rot("abcd efgh")), Response::UserSuccession(_)));
     assert!(s.users.contains_key(&[0x62; 32]) && s.twofa.contains_key(&[0x62; 32]), "le 2FA suit le compte");
     assert!(s.twofa[&[0x62; 32]].recovery.is_empty());
     assert_eq!(s.twofa[&[0x62; 32]].locked_until, 0, "blocage levé");
@@ -764,7 +816,7 @@ fn a_lost_mfa_refuses_what_it_protected() {
     let call = |s: &mut NodeService, body: Body| s.handle(b"c", None, b"n", user_req(&NODE, body, b"c", b"n"), NOW);
     s.twofa_unknown.insert(s.users.keys().next().copied().unwrap());
     let refused = Response::Failure(Refusal::Unauthorized);
-    let rot = Body::RotateUser { new_user_id: vec![0x61; 32], new_salt: vec![1; 16], code: String::new(), assertion: None };
+    let rot = Body::RotateUser { new_user_id: vec![0x61; 32], new_salt: vec![1; ATTACHMENT_LEN], code: String::new(), assertion: None, envelopes: Vec::new() };
     let set = Body::Set2fa { secret: vec![9; 20], code: "123456".into(), recovery: vec![], current: String::new(), assertion: None };
     for b in [rot, set, Body::PurgeRoots { before: 0, code: String::new(), assertion: None }] {
         assert_eq!(call(&mut s, b), refused);
@@ -979,10 +1031,10 @@ mod security_keys {
         assert_eq!(call(&mut s, purge(Some(a.clone()), "")), ACK);
         assert_eq!(call(&mut s, purge(Some(a), "")), NO, "rejeu");
         // Changement d'identité : la clé suit le compte.
-        let (new, salt) = (pk(&[0x66; 32]), vec![1u8; 16]);
-        let a = sign(&mut s, &mut k, Op::Rotate, &[&new[..], &salt[..]].concat());
-        let r = Body::RotateUser { new_user_id: new.to_vec(), new_salt: salt, code: String::new(), assertion: Some(a) };
-        assert_eq!(call(&mut s, r), ACK);
+        let (new, salt) = (pk(&[0x66; 32]), vec![1u8; ATTACHMENT_LEN]);
+        let a = sign(&mut s, &mut k, Op::Rotate, &[&new[..], &salt[..16]].concat());
+        let r = Body::RotateUser { new_user_id: new.to_vec(), new_salt: salt, code: String::new(), assertion: Some(a), envelopes: Vec::new() };
+        assert!(matches!(call(&mut s, r), Response::UserSuccession(_)));
         assert_eq!(s.twofa[&new].keys.len(), 1);
     }
 

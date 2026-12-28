@@ -267,7 +267,9 @@ pub fn french_leftovers(v: &Value) -> Vec<String> {
             return false;
         }
         t.chars().any(|c| "éèêàçùôîœ«»".contains(c))
-            || t.split(|c: char| !c.is_alphabetic()).any(|w| WORDS.contains(&w.to_lowercase().as_str()) && w.len() > 1)
+            // Découpage aux non-alphanumériques : « LE4Y », groupe d'une
+            // empreinte tirée au hasard, n'est pas le mot « le ».
+            || t.split(|c: char| !c.is_alphanumeric()).any(|w| WORDS.contains(&w.to_lowercase().as_str()) && w.len() > 1)
     }
     fn walk(v: &Value, out: &mut Vec<String>) {
         match v {

@@ -40,7 +40,7 @@ et faire apparaître les améliorations importantes ou critiques à cadrer.
 | VOL-01 | P0 | Supprimer le dossier d'un volume pendant que le Nœud tourne | Maintenance sous 30 s, Utilisateurs prévenus, blocs reconstruits depuis la parité, fin de maintenance annoncée, aucune donnée perdue si tout était dispersé | ✅ `maintenance::a_deleted_volume_is_rebuilt_from_the_network` · E2E ✅ ADM-05, ADM-07 · 🟡 réel |
 | VOL-02 | P0 | Même suppression, Nœud arrêté, puis redémarrage | Le Nœud démarre, détecte la perte, même suite que VOL-01 | ✅ `disk_faults::a_deleted_volume_folder_does_not_prevent_startup` · 🟡 réel |
 | VOL-03 | P0 | « Ransomware » côté Nœud : chiffrer/écraser le contenu de tous les fichiers conteneurs (tailles inchangées) | Scrubbing : blocs altérés détectés, alerte « Blocs altérés / remplacer le disque », reconstruction depuis la parité, lectures du Connecteur toujours justes (hash vérifié) | ✅ `maintenance::a_burst_of_corrupted_blocks_triggers_a_full_repair` (2026-11-25, `62cc5be`) · E2E ✅ COR-01, COR-03 · 🟡 réel |
-| VOL-04 | P0 | Altérer quelques octets d'un bloc précis | Le Connecteur rejette le bloc (hash), lit la version reconstruite, signale l'incident ; le Nœud répare sa copie | ✅ `integrity::*`, `self_repair::*` (module non appelé par les binaires, voir SPEC_GAPS) · E2E ✅ COR-01 à COR-03 · 🟡 réel |
+| VOL-04 | P0 | Altérer quelques octets d'un bloc précis | Le Connecteur rejette le bloc (hash), lit la version reconstruite, signale l'incident ; le Nœud répare sa copie | ✅ `integrity::*`, `repairs::*`, `maintenance::a_block_sent_again_only_replaces_an_altered_copy_of_the_same_user` · E2E ✅ COR-01 à COR-03 · 🟡 réel |
 | VOL-05 | P0 | Perte simultanée du volume et de plus de `coef × k` partenaires d'un même stripe | Blocs déclarés irrécupérables, nombre exact annoncé aux Utilisateurs ; aucun bloc faux servi | ❌ |
 | VOL-06 | P1 | Débrancher le disque d'un volume (ou changer sa lettre) | Alerte « Volume introuvable », rien n'est oublié ni reconstruit, aucune allocation sur ce volume ; rebrancher efface l'alerte | ✅ `disk_faults::an_unplugged_disk_is_reported_without_forgetting_its_blocks` · 🟡 réel |
 | VOL-07 | P1 | Disque plein (remplir le disque hors S3m) | Alerte « Disque plein », refus propres des écritures, aucune corruption de la base | ❌ |
@@ -242,7 +242,7 @@ Machine de développement (Windows), 32 Mio, blocs de 64 Kio :
 
 | Priorité | Constat | Piste |
 |---|---|---|
-| P1 | L'écriture sur le stockage physique plafonne à 6,6 Mio/s : chaque bloc est synchronisé sur le disque un par un (données, en-tête, journal SQLite) ; un envoi de 1 Gio prend environ 2 min 30 côté Nœud | Écritures groupées : un `sync` et une transaction par lot de blocs reçus, réponse `Stored` après le lot. **Non corrigé au 2026-12-16** : aucune écriture groupée dans `impl/node/src/lib.rs` (`PRAGMA synchronous=FULL`, synchronisation par bloc) ; mesure non relancée |
+| P1 | L'écriture sur le stockage physique plafonne à 6,6 Mio/s : chaque bloc est synchronisé sur le disque un par un (données, en-tête, journal SQLite) ; un envoi de 1 Gio prend environ 2 min 30 côté Nœud | **En partie corrigé le 2026-12-28** : bloc et en-tête synchronisés ensemble, 2 synchronisations par bloc au lieu de 3 ; 5 mesures alternées avant/après, 6,4 → 9,2 Mio/s en moyenne, même durabilité. Reste : des lots n'auraient d'effet que si le Connecteur envoyait plusieurs blocs à la fois (il attend chaque réponse) ; à cadrer. Piste d'origine : écritures groupées, un `sync` et une transaction par lot de blocs reçus, réponse `Stored` après le lot |
 | P2 | Les scénarios Docker de `tests/integration/` sont des squelettes (pas de Dockerfile) | Images Nœud / Connecteur et scénarios NOD-01, VOL-01, CON-01 automatisés. **Fait** (2026-12-08/09, commits `a02c4dc`, `3cdd369`) : 14 scénarios, 88 cas, voir « Campagne de bout en bout de décembre » |
 | P2 | Bloc non dispersé perdu alors que sa copie locale a été abandonnée (au-delà de Q_max) | Signaler l'abandon de copie à l'Utilisateur, ou ralentir l'envoi plutôt qu'abandonner |
 
@@ -449,6 +449,26 @@ depuis cette branche ; preuve locale seulement (`tests/integration/resultats/`).
 Tests unitaires (Windows) : `impl/protocol` 114, `impl/node` 191 (+2
 ignorés), `impl/connector` 166, `impl/connector` `tray` 168 ; clippy sans
 avertissement. Campagne complète non rejouée.
+
+### Campagne complète du 2026-12-28
+
+Preuve locale seulement (`tests/integration/resultats/`), un seul hôte.
+
+| Exécution | Code | Périmètre | Résultat |
+|---|---|---|---|
+| `20261228-112154` | `18f3bf0` | campagne complète, 15 scénarios | **14 scénarios sur 15, 92 cas sur 93** ; seul échec CLI-01 (banc en retard : `s3m-connector` sans argument sert l'assistant), corrigé par `0108306` |
+| `20261228-132046` | `18f3bf0`, banc corrigé | rejeu ciblé | `api_et_cli` réussi, `compte` réussi 2 fois sur 2, `partner_offline_timeout` réussi 2 fois sur 2 |
+| `20261228-142321` | `b14c304` (`K_attach` hybride) | `api_et_cli`, `compte` | **22 cas sur 22** |
+| `20261228-145705` | `9fc7a20` (post-quantique complet, identités neuves) | campagne complète, 15 scénarios | **14 scénarios sur 15, 92 cas sur 93** ; seul échec ADM-01 (banc en retard : il testait le sel du rattachement manuel, champ supprimé) |
+| `20261228-165448` | `9fc7a20`, banc corrigé | `administration_noeud` | **10 cas sur 10** |
+
+Tests unitaires et d'intégration sur le même code (`cargo test`, Windows) :
+`impl/core` 91, `impl/protocol` 138, `impl/node` 281 (+2 ignorés),
+`impl/connector` 202, aucun échec ; `impl/core` `vdf` vert sous Docker.
+Variantes du Connecteur : `folder` 205, `tray` 205, aucun échec.
+
+ROT-01 et ABS-03, intermittents en décembre, n'ont pas été reproduits. Leur
+cause reste non établie.
 
 ## 10. Parcours débutant (mode simple)
 

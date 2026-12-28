@@ -135,7 +135,10 @@ L'unicité fait l'objet d'un test unitaire du noyau (`impl/core`,
 
 | Étiquette | Dérivée | Secret (IKM) | Sel | Entrées publiques | Page |
 |---|---|---|---|---|---|
-| `"attach"` | `K_attach` | secret partagé X25519 | sel d'attachement | — | [`crypto.k-attach`](k-attach.md) |
+| `"mlkem768-keygen"` | graine ML-KEM-768 du Nœud (deux moitiés de 32 o) | `priv_node` | — | `u8(moitié)` | [`agilite.k-attach-kem`](../08-agilite-crypto/k-attach-kem.md#cle-noeud) |
+| `"mlkem768-encaps"` | aléa d'encapsulation du Connecteur | `priv_user` | sel d'attachement | `pub_node_kem` | [`agilite.k-attach-kem`](../08-agilite-crypto/k-attach-kem.md#derivation) |
+| `"attach-hybrid"` | `K_attach` hybride | secret X25519 ‖ secret ML-KEM | sel d'attachement | `pub_node_kem`, `kem_ciphertext`, signataire | [`agilite.k-attach-kem`](../08-agilite-crypto/k-attach-kem.md#derivation) |
+| `"mldsa65-keygen"` | graine ML-DSA-65 | graine Ed25519 de la même clé | — | — | [`agilite.signature-mldsa`](../08-agilite-crypto/signature-mldsa.md) |
 | `"dispersal-signing"` | graine de `sig_priv_dispersal` | `K_attach` | — | — | [`crypto.k-attach`](k-attach.md) |
 | `"dispersal-content"` | `K_dispersal_content` | `K_attach` | — | — | [`crypto.k-dispersal`](k-dispersal.md) |
 | `"dispersal-block"` | `K_dispersal_block` | `K_dispersal_content` | sel du nœud d'index | — | [`crypto.k-dispersal`](k-dispersal.md) |
@@ -152,17 +155,15 @@ L'unicité fait l'objet d'un test unitaire du noyau (`impl/core`,
 | `"share-content"` | `K_share_content` | secret du partage `S` | — | — | [`protocols.partage`](../04-protocols/partage.md#cles) |
 | `"share-signing"` | graine de `sig_priv_share` | `priv_user` | — | `share_id` | [`protocols.partage`](../04-protocols/partage.md#cles) |
 | `"share-invite"` | clé de l'invitation d'un Utilisateur S3m | secret partagé X25519 (éphémère × destinataire) | — | clé publique éphémère | [`protocols.partage`](../04-protocols/partage.md#destinataire) |
+| `"rotation-envelope"` | clé de l'enveloppe de rotation remise à un autre appareil | secret partagé X25519 (éphémère × appareil) | — | clé publique éphémère | [`securite.incidents-compromissions`](../05-securite/incidents-compromissions.md#autres-appareils) |
 | `"master-key-wrap"` | `K_wrap` | `master_key[version_courante]` | — | `u16(version_wrappée)`, `u16(version_courante)` | cette page |
 | `"node-snapshot"` | `K_node_snapshot` (blocs du snapshot du NodeManifest) | `priv_node` | sel du snapshot (16 o) | `u32(index_du_bloc)` | [`deploiement.disaster-recovery`](../07-deploiement/disaster-recovery.md#snapshot) |
 | `"node-config"` | `K_node_config` (secrets locaux et configuration publiée du Nœud) | `priv_node` | — | — | [`deploiement.configuration-noeud`](../07-deploiement/configuration-noeud.md#cle) |
 | `"admin-totp"` | **ancien** secret TOTP du Nœud (20 premiers octets) : secret aléatoire depuis le 2026-12-23, dérivation gardée pour convertir les Nœuds existants | `priv_node` | — | `u32(numéro_de_série)` | [`deploiement.appairage-admin`](../07-deploiement/appairage-admin.md#administration) |
 | `"connector-auth"` | preuve d'authentification Connecteur → Nœud | `K_attach` | — | `PeerId` du Connecteur, `PeerId` du Nœud | [`protocols.echange-blocs`](../04-protocols/echange-blocs.md) |
 
-- `K_attach` n'est plus une exception : la V2 lui donnait un `info` vide, la
-  V3 lui attribue l'étiquette `"attach"`. Les variantes post-quantiques
-  ([`agilite.k-attach-kem`](../08-agilite-crypto/k-attach-kem.md),
-  [`agilite.tag-hybride`](../08-agilite-crypto/tag-hybride.md)) recevront
-  leur propre étiquette portant l'identifiant d'algorithme, à leur passe.
+- `K_attach` porte l'étiquette `"attach-hybrid"`. `"attach"`, sa version
+  X25519 seule, est retirée depuis le 2026-12-28 et jamais réutilisable.
 - `"master-key-wrap"` est aussi un contexte d'AAD : les deux registres sont
   distincts (l'un qualifie une dérivation, l'autre un chiffré), la
   coïncidence est sans effet.

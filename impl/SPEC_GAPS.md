@@ -9,10 +9,12 @@ improvisation silencieuse.
 
 Liste tenue à jour à chaque arbitrage ; le détail est dans l'entrée citée.
 
-Arbitrés le 2026-12-16, travail à faire (tâches de code distinctes) :
-**Modules testés mais jamais appelés par les binaires** (à implémenter et
-tester) ; **`network.reseaux` — Protocoles libp2p standard sur QUIC** (règle
-actuelle gardée, test à écrire).
+Arbitré le 2026-12-16, confirmé et fait le 2026-12-28 : **`network.reseaux` —
+Protocoles libp2p standard sur QUIC** (un relais est servi avant Identify,
+10 à 12 s ; règle gardée, filtrage seulement si un abus est constaté).
+
+Arbitré le 2026-12-16 et fait le 2026-12-28 : **Modules testés mais jamais
+appelés par les binaires** (cinq modules, quatre ids).
 
 Arbitré et fait le 2026-12-22 : **`protocols.echange-blocs` — Purge des
 partenaires silencieux jamais atteinte si le Nœud redémarre chaque jour** ;
@@ -50,6 +52,44 @@ référence du commit qui met à jour docs/ en conséquence)*
 ```
 
 ---
+
+## `agilite.*` — Post-quantique : format, clés et bibliothèque
+
+**Constat** (2026-12-28) : la Phase 7, reportée le 2026-11-19, est ouverte à
+la demande de l'utilisateur. Les pages décrivaient une bascule avec période de
+transition, un secret ML-KEM conservé par le Connecteur, et une clé ML-DSA-65
+de « ~2,6 Ko » (c'est ML-DSA-87 ; ML-DSA-65 : 1 952 octets). Rien ne disait
+comment lier la clé ML-DSA à une identité, ni ce que deviennent les tailles
+publiées. Aucune bibliothèque post-quantique Rust n'a d'audit publié.
+**Question** : quel format, quelles clés publiées, quelle bibliothèque ?
+**Impact si non résolu** : une clé ML-DSA simplement signée par Ed25519
+n'apporterait rien contre qui casse Ed25519.
+**Résolution** (orchestrateur, 2026-12-28) :
+
+1. **Hybride (tag 2) seul accepté**, sans option ni double format : projet pas
+   en production, pas de compatibilité à garder (décision de l'utilisateur).
+   Identités et Nœuds d'essai à recréer.
+2. Aléa d'encapsulation **dérivé** de `priv_user` : aucun secret à conserver ;
+   le champ `wrapped_shared_secret` devient inutile.
+3. Clé de signature désignée par un **identifiant de 32 octets** engageant les
+   deux clés publiques, celles-ci étant jointes à la signature : les champs
+   `sig_pub_*` et les clés de recherche gardent leur taille.
+4. Bibliothèque `aws-lc-rs`, dérogation au critère « auditée » notée dans
+   `impl/TECH_STACK.md`, contrôle croisé par une seconde implémentation.
+5. Rattachement manuel : l'opérateur ne saisit plus que l'identifiant. Le
+   chiffré ML-KEM (1 088 octets) ne se recopie pas ; l'attachement vient du
+   Connecteur, prouvé par `priv_user`
+   (`protocols.partenariat-automatique#manuel`).
+6. Invitations de partage, enveloppes de rotation et transport `libp2p` restent
+   en X25519 (`agilite.k-attach-kem#limites`).
+7. `node_id` et `user_id` restent la clé Ed25519, car `libp2p` n'authentifie
+   que celle-ci (`PeerId`). La clé hybride d'une identité est jointe à ses
+   signatures et **retenue au premier contact**. Une empreinte à la place de
+   `node_id` aurait levé la limite du premier contact, mais demandé partout
+   une correspondance `PeerId` ↔ identifiant, pour un transport qui reste
+   classique (`agilite.signature-mldsa#identites`).
+8. Ordre : briques du noyau, puis `K_attach`, puis signatures. Une page de
+   spec passe au tag 2 avec l'étape qui la met en service.
 
 ## Phases 3 à 5 — Protocole d'échange de blocs non spécifié
 
@@ -886,6 +926,20 @@ un test qui vérifie qu'aucun service relais ni AutoNAT n'est rendu à un pair
 avant son Identify (non vérifié au 2026-12-16). Filtrage en amont seulement
 si un abus est constaté.
 
+**Vérifié** (2026-12-28) : c'est faux, un service est rendu. Un pair sans
+Identify, joint en QUIC, obtient une réservation de relais en 20 ms et une
+réponse d'AutoNAT ; il est coupé vers 12 s, et peut revenir. Le test écrit
+couvre donc ce qui est garanti (coupure à l'échéance, réservation comprise),
+pas l'absence de service. Le filtrage en amont n'est pas ajouté : la décision
+ci-dessus le réserve à un abus constaté. S'il est voulu, retenir les flux
+relais et AutoNAT entrants jusqu'à l'Identify, sans les refuser (un pair
+légitime demande sa réservation dès la connexion).
+
+**Confirmé** (utilisateur, 2026-12-28, au vu de cette mesure) : règle gardée.
+
+**Constaté au passage** : le test « même réseau, QUIC » passait par la
+connexion TCP déjà ouverte, sur une adresse QUIC inexistante. Corrigé.
+
 ## network.decouverte-noeuds — Découverte de Nœuds ; mDNS des Nœuds configurés rétabli
 
 **Arbitrage** (utilisateur, 2026-11-30) : le Connecteur propose les Nœuds
@@ -1019,6 +1073,44 @@ enveloppe : message explicite et reprise des modifications après saisie.
 `docs/05-securite/incidents-compromissions.md#autres-appareils` ; schémas
 `RotationEnvelope`, `FetchRotation`.
 
+## securite.incidents-compromissions — Enveloppe de rotation non authentifiée
+
+**Constat** (2026-12-28, avant l'écriture du code) : `RotationEnvelope`
+n'était que chiffrée pour la clé publique de l'appareil, que le Nœud
+connaît (`PeerId`). Un Nœud malveillant pouvait donc refuser l'ancienne
+identité, remettre une enveloppe de sa fabrication, faire adopter une
+phrase qu'il connaît et lire les fichiers écrits ensuite.
+
+**Question** : comment l'appareil sait-il que l'enveloppe vient de son
+propriétaire ?
+
+**Impact si non résolu** : le Nœud principal pourrait lire les données de
+ses Utilisateurs (invariant NOD-14).
+
+**Résolution** (orchestrateur, 2026-12-28) : signature Ed25519 de l'ancienne
+identité dans le contenu chiffré, vérifiée avant toute application ; aucune
+structure du schéma ne change. Reste assumé : la personne qui détient
+l'ancienne phrase peut signer (limite déjà admise par la page, atténuée par
+le 2FA et le délai de 72 h). Précision de lecture : « signalé par une
+alerte » se lit à la lettre, tout appareil annoncé par un message
+« nouvel appareil » est décoché d'office, même s'il porte un nom.
+
+## securite.incidents-compromissions — Aucun geste pour annoncer un Nœud de remplacement
+
+**Constat** (2026-12-28) : la page dit que l'opérateur « signe et publie »
+le pointeur de migration, sans dire où ni comment ; aucun binaire ne
+l'émettait (entrée « Modules testés mais jamais appelés par les binaires »).
+
+**Question** : quel geste, avec quelle protection, et que devient l'ancien
+Nœud ?
+
+**Impact si non résolu** : mécanisme de remplacement inutilisable.
+
+**Résolution** (orchestrateur, 2026-12-28, en application de l'arbitrage de
+l'utilisateur du 2026-12-16 « à implémenter et tester ») : action critique du
+tableau de bord, retrait possible, ancien Nœud laissé en service.
+`docs/05-securite/incidents-compromissions.md#annonce-remplacement`.
+
 ## protocols.partage — Partages faits avant une rotation d'identité
 
 **Constat** (2026-12-09, lecture du code) : `share_reader` exige que
@@ -1045,6 +1137,45 @@ les destinataires (parade contre un pointeur forgé avec l'ancienne
 phrase) ; « Renouveler les partages » proposé une fois.
 `docs/04-protocols/partage.md#apres-rotation` ; schémas `UserSuccession`,
 `SharePointer.owner_successions`, `Ack.user_succession`.
+
+**Fait et précisé** (orchestrateur, 2026-12-28) :
+
+- La succession n'était remise que dans la réponse à un `RotateUser` exécuté
+  aussitôt : jamais après une rotation différée, ni aux autres appareils, qui
+  ont chacun leurs partages. `FetchRotation` la remet aussi, sans changement
+  de schéma.
+- La page demandait « un avis de migration valide » pour accepter un autre
+  Nœud, sans dire comment le destinataire l'obtient : il le demande à
+  l'ancien Nœud (`partage.md#changement-noeud`).
+- Après un changement de Nœud, un partage n'était republié qu'à la
+  modification de l'élément ou au bout de 30 jours : corrigé.
+- Les contacts gardaient encore l'ancien identifiant : réglé le 2026-12-28,
+  voir « `deploiement.contacts` — Cas non couverts par la page ».
+
+## deploiement.contacts — Cas non couverts par la page
+
+**Constat** (2026-12-28, implémentation) : la page ne disait pas quoi faire
+quand la fusion dépasse 200 contacts, quand deux appareils publient au même
+moment, quand un contact renouvelle son identité, ni quelle racine publier
+quand seul un contact change. Elle demandait une relecture toutes les
+10 minutes, alors que la même entrée est déjà relue toutes les 5 minutes
+pour les appareils.
+
+**Arbitrage** (2026-12-28, orchestrateur) :
+
+- Au-delà de 200, l'appareil garde tout et publie les 200 plus récents ;
+  supprimer des contacts sans le dire serait pire.
+- Une entrée à laquelle il manque un changement local est republiée ; une
+  entrée plus fournie ne l'est pas (sinon, republication sans fin).
+- Un contact suit la succession signée par son Nœud, comme les partages.
+- Une racine locale inchangée cède à celle déjà publiée par un autre
+  appareil.
+- Une seule relecture, toutes les 5 minutes.
+
+**Constaté au passage et corrigé** : un changement de pseudo, de nom
+d'appareil ou de seuil n'était publié qu'à la prochaine modification de
+fichier ; la limite de 64 Kio par message, inscrite dans la spec depuis le
+2026-11-23, n'était réglée ni sur le Nœud ni sur le Connecteur.
 
 ## protocols.echange-blocs — Validation confirmée perdue après un arrêt brutal du Nœud
 
@@ -1139,6 +1270,19 @@ binaires et testés sur ce chemin (invariants de dispersion dans
 `dispersal_engine.rs`, réparation et scrubbing, restauration, émission du
 pointeur de migration signé), une tâche de code par id. Statuts inchangés
 (`in_progress`) jusque-là.
+
+**Fait** (2026-12-28) pour `securite.incidents-compromissions` : le Nœud
+émet le pointeur (`incidents.rs`, publié par `publish.rs`) ;
+`connector/src/incidents.rs`, doublon de `daemon::rotate_identity`, est
+supprimé. La page demandait encore « index suivant si seule une clé dérivée a
+fuité », contre `#rotation-user` : une nouvelle phrase est toujours créée, ce
+qui couvre les deux cas. Le même jour,
+pour `protocols.dispersion-transactionnelle` (invariants vérifiés sur
+`dispersal_engine.rs`), `securite.integrite-autoreparation` (réparation
+effective, `connector/src/repairs.rs`) et `deploiement.disaster-recovery`
+(`restore.rs` doublait `recovery.rs`, qui restaure un Nœud depuis sa seule
+seed, `recovery::*`). `dispersion.rs`, `self_repair.rs` et `restore.rs` sont
+supprimés.
 
 ## Banc de bout en bout — Campagne du 2026-12-09 verte avec des correctifs non intégrés
 
@@ -1462,3 +1606,63 @@ trousseau est verrouillé, absent ou perdu ?
 d'identité suivent le rangement de celle de l'identité. Sous Windows et macOS, la
 phrase d'une identité neuve ne passe plus par un fichier en clair (même page,
 « Coffre local »).
+
+## securite.incidents-compromissions — Trousseau des anciennes clés supprimable
+
+**Constat** (2026-12-28) : après une rotation, `/.s3m/cles-anciennes.json` était
+masqué dans l'Explorateur seulement. Visible dans le lecteur et le dossier
+synchronisé, il pouvait être supprimé par erreur ; il n'était par ailleurs
+jamais supprimé une fois inutile, et rien n'expliquait son rôle. Un dossier vide
+restait à l'ancienne clé même après « Tout rechiffrer ici ».
+
+**Question** : comment le protéger, et quand le supprimer ?
+
+**Impact si non résolu** : anciens fichiers illisibles sur un appareil neuf, ou
+anciennes clés gardées sans fin.
+
+**Résolution** (cadrage validé par l'utilisateur) : masqué partout, recréé tant
+qu'il sert, compté dans « Mon compte », supprimé seul ensuite.
+`docs/05-securite/incidents-compromissions.md#trousseau`.
+
+## protocols.dispersion-transactionnelle — Ancienne version purgée avant la publication de la nouvelle
+
+**Constat** (2026-12-28, en écrivant les essais du moteur réel) : le délai de
+grâce d'un stripe remplacé (stripe partiel recréé, fragment déplacé par la
+réparation) partait de son remplacement et non de la publication. Si celle-ci
+échouait plus d'une heure, les fragments désignés par le catalogue encore
+publié étaient effacés ; ce catalogue n'était en outre plus republié. La page
+citait aussi `node.MutationLog` comme journal de la dispersion, ce qui n'a
+jamais été le cas.
+
+**Question** : de quand part le délai de grâce ?
+
+**Impact si non résolu** : blocs irrécupérables si le Nœud est perdu pendant
+une panne de publication.
+
+**Résolution** (orchestrateur, 2026-12-28) : de la publication, conformément à
+l'étape 4 ; l'ancien catalogue reste publié d'ici là.
+`docs/04-protocols/dispersion-transactionnelle.md`, étapes 4 et 5. Le module
+`impl/node/src/dispersion.rs`, jamais appelé, est retiré : ses essais sont
+remplacés par `dispersal_order::*`, sur le moteur du Nœud.
+
+## securite.integrite-autoreparation — Réparation par le Connecteur jamais effectuée
+
+**Constat** (2026-12-28) : le Connecteur lisait bien un bloc altéré depuis la
+parité, mais ne le signalait ni ne le renvoyait jamais ; le Nœud, qui détenait
+déjà ce hash, aurait d'ailleurs ignoré le bloc renvoyé. Un fichier
+irrécupérable n'était pas nommé à l'utilisateur. Côté Nœud, tout signalement
+comptait comme une altération, même infondé ou répété : trois suffisaient à
+déclencher la maintenance. Le seuil de 3 anomalies par volume n'existait que
+dans `self_repair.rs`, jamais appelé.
+
+**Question** : que vérifie le Nœud, et quand signaler un volume ?
+
+**Impact si non résolu** : une copie altérée reste chez le Nœud jusqu'au
+contrôle quotidien ; un Utilisateur peut mettre le Nœud en maintenance à
+volonté.
+
+**Résolution** (orchestrateur, 2026-12-28, en application de l'arbitrage du
+2026-12-16) : signalement vérifié par le Nœud, copie altérée remplacée par le
+bloc renvoyé, volume signalé dès la première anomalie, fichier perdu nommé.
+`docs/05-securite/integrite-autoreparation.md#auto-reparation`,
+`docs/04-protocols/integrite-lecture.md`. `self_repair.rs` est retiré.

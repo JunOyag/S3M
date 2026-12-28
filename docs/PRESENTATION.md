@@ -230,7 +230,7 @@ La recherche est automatique. Un nouveau partenaire ne reçoit que **16 Mio** de
 
 ![Utilisateurs rattachés et réglages du rattachement automatique](assets/noeud-expert-utilisateurs.png)
 
-Le rattachement automatique est **désactivé par défaut**. Activez-le le temps de vous inscrire, ou ajoutez-vous à la main avec votre identifiant et votre sel.
+Le rattachement automatique est **désactivé par défaut**. Activez-le le temps de vous inscrire, ou ajoutez-vous à la main avec votre identifiant.
 
 ---
 
@@ -335,7 +335,7 @@ Votre poste fait un calcul, une seule fois par identité : il décourage la cré
 
 ![En-tête « Rattachement refusé par votre Nœud » et étape 3 en erreur](assets/connecteur-refus.png)
 
-Le Nœud répond, mais son rattachement automatique est fermé ou complet. Transmettez votre identifiant et votre sel à son opérateur. S3m réessaie toutes les 10 minutes.
+Le Nœud répond, mais son rattachement automatique est fermé ou complet. Transmettez votre identifiant à son opérateur. Une fois ajouté, S3m se connecte seul.
 
 ---
 
@@ -344,7 +344,7 @@ Le Nœud répond, mais son rattachement automatique est fermé ou complet. Trans
 ![Section Nœud rattaché : adresse, joignabilité, dernier contact](assets/connecteur-mon-noeud.png)
 
 - **Rattachement automatique ouvert** : rien à faire, comptez 1 à 2 min de preuve d'identité.
-- **Fermé** : transmettez identifiant et sel à l'opérateur, qui les saisit dans Utilisateurs > Ajouter un utilisateur.
+- **Fermé** : transmettez votre identifiant à l'opérateur, qui le saisit dans Utilisateurs > Ajouter un utilisateur.
 
 ---
 
@@ -482,7 +482,7 @@ Le bouton « Éditer » ouvre la fiche. Le pseudo saisi ici reste local à votre
 | Quota par utilisateur | 10 Gio | Accordé à chaque inscription automatique. Réserve 3 fois ce volume chez vos partenaires. |
 | Nombre maxi d'utilisateurs | 10 | Quota × maximum = budget promis. C'est lui qui compte dans l'équilibre. |
 | Délai d'inactivité | 180 jours | Suppression après ce silence. 0 = jamais ; sinon 180 jours au moins. |
-| Ajouter un utilisateur | manuel | Identifiant, sel et quota. La voie propre quand le rattachement automatique est fermé. |
+| Ajouter un utilisateur | manuel | Identifiant et quota. La voie propre quand le rattachement automatique est fermé. |
 | Conservation des versions | 30 jours | Historique compté dans le quota de chacun. 0 = aucun retour arrière. |
 
 **Cas d'usage** : « la famille seulement ». Laissez l'automatique fermé, ajoutez chacun à la main, passez l'inactivité à 0 pour celui qui voyage six mois.
@@ -1256,7 +1256,7 @@ Aucune rotation régulière n'est utile : tournez une clé sur **événement**, 
 | Icône rouge | Conflit, quota, accès aux fichiers | Ouvrir le tableau de bord, lire l'accueil |
 | Lecteur absent | WinFsp ou `fuse3` manquant, lettre prise, dossier non vide | Installer WinFsp ou `fuse3`, changer de lettre ou de dossier |
 | « Connexion en attente de votre preuve d'identité » | Calcul en cours | Attendre 1 à 2 min |
-| « Rattachement refusé par votre Nœud » | Inscription fermée ou complète | Donner identifiant et sel à l'opérateur |
+| « Rattachement refusé par votre Nœud » | Inscription fermée ou complète | Donner son identifiant à l'opérateur |
 | Dossier « déjà utilisé » | Autre identité S3m, ou autre service de synchronisation | Choisir un autre dossier dans Accès aux fichiers |
 | Synchronisation bloquée | Modification massive | Accepter ou refuser, après vérification |
 | Quota dépassé | Historique, petits fichiers | Nettoyer les blocs, purger, demander plus |
@@ -1345,7 +1345,8 @@ Le reste attend sur votre Nœud, sans copie distante. **Ne supprimez pas vos anc
 | État local | SQLite en mode WAL |
 | Stockage | Conteneurs de 4 Gio, blocs de 64 Kio |
 | Anti-Sybil | VDF de Wesolowski |
-| Identité | Phrase BIP-39 de 24 mots, signatures Ed25519 |
+| Identité | Phrase BIP-39 de 24 mots, signatures hybrides Ed25519 et ML-DSA-65 |
+| Clé partagée avec le Nœud | Hybride X25519 et ML-KEM-768 |
 
 L'en-tête versionné permet de changer d'algorithme sans rendre illisibles les anciens blocs. Pour aller plus loin : la [spécification](index.md).
 
@@ -1378,7 +1379,7 @@ Règles détaillées : [configuration](07-deploiement/configuration-noeud.md), [
 
 ### G.1 Encore à venir
 
-La cryptographie **post-quantique** est spécifiée, pas développée. Le format des blocs porte déjà un numéro de version pour l'accueillir.
+Le chiffrement de **transport** (Noise, QUIC), les invitations de partage et l'enveloppe de rotation passeront au post-quantique quand `libp2p` le permettra. Les clés partagées avec le Nœud et les signatures y sont déjà.
 
 ---
 

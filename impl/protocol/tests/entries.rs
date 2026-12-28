@@ -26,7 +26,7 @@ fn proof_cache_roundtrips() {
 }
 
 /// L'entrée Node est acceptée sous `pub_node` ; la VDF est vérifiée sur
-/// `0x00 ‖ pub_node`.
+/// `0x02 ‖ clé hybride du Nœud`.
 #[test]
 fn node_entry_is_accepted_with_proof_on_tagged_pub_node() {
     let seed = [5u8; 32];
@@ -43,15 +43,30 @@ fn node_entry_is_accepted_with_proof_on_tagged_pub_node() {
             pub_node_announce: None,
             name: Some(" Nœud	de Paul "),
             config_ciphertext: None,
+            migration_pointer: None,
         },
         &[1; 12],
     )
     .unwrap();
     assert_eq!(node_entry_name(&env).as_deref(), Some("Nœudde Paul"));
-    let want = node_identity(&pk(&seed)).unwrap();
+    let want = node_identity(&seed).unwrap();
     let ok = accept_record(&pk(&seed), &env, None, 1_000, &|id, _| Ok(*id == want));
     assert!(ok.is_ok(), "{ok:?}");
     assert!(accept_record(&pk(&seed), &env, None, 1_000, &|_, _| Ok(false)).is_err());
+    // Casser Ed25519 ne suffit pas à remplacer une entrée détenue : la clé
+    // hybride doit rester la même.
+    let payload = {
+        let e = flatbuffers::root::<s3m_protocol::fb::dht::DhtEnvelope>(&env).unwrap();
+        e.payload().unwrap().bytes().to_vec()
+    };
+    let msg = s3m_protocol::dht::signed_message(s3m_protocol::dht::EntryKind::Node.signature_label(), &payload);
+    let (theirs, ed) = (s3m_core::hybrid::sign(&[9; 32], &msg).unwrap(), ed25519_dalek::SigningKey::from_bytes(&seed));
+    let half = ed25519_dalek::Signer::sign(&ed, &msg).to_bytes();
+    let forged = [&pk(&seed)[..], &theirs[32..1984], &half, &theirs[2048..]].concat();
+    let forged = s3m_protocol::dht::build_envelope(&payload, &forged);
+    let e = accept_record(&pk(&seed), &forged, Some(&env), 1_000, &|_, _| Ok(true)).unwrap_err();
+    assert!(matches!(e, s3m_protocol::dht::DhtError::BadSignature), "{e:?}");
+    assert!(accept_record(&pk(&seed), &env, Some(&env), 1_000, &|_, _| Ok(true)).is_ok());
     let (addrs, direct) = node_entry_addrs(&env).unwrap();
     assert!(addrs.is_empty());
     assert_eq!(direct, Some(("203.0.113.7".to_string(), 4002)));
@@ -70,6 +85,7 @@ fn node_entry_is_accepted_with_proof_on_tagged_pub_node() {
             pub_node_announce: None,
             name: None,
             config_ciphertext: None,
+            migration_pointer: None,
         },
         &[1; 12],
     )
@@ -91,12 +107,17 @@ fn user_entry_is_accepted_and_opens_with_the_user_key_only() {
         attachments: vec![Attachment {
             node_id: [4; 32],
             salt: vec![5; 16],
+            node_keys: vec![6; 1184],
             timestamp: 10,
             inactivity_detected_at: 0,
             node_label: "Maison".into(),
         }],
         pseudo: "Perso".into(),
         devices: vec![DeviceRec { device_id: [1; 16], peer_id: vec![2; 38], name: "PC bureau".into(), added_at: 5, updated_at: 6, deleted: false }],
+        contacts: vec![
+            ContactRec { user_id: [6; 32], pseudo: "Alice".into(), updated_at: 8, deleted: false },
+            ContactRec { user_id: [7; 32], updated_at: 9, deleted: true, ..Default::default() },
+        ],
         mass_change_threshold: 250,
         mass_change_threshold_at: 7,
     };
@@ -115,4 +136,76 @@ fn device_lists_merge_by_latest_change() {
     assert_eq!(m.iter().map(|x| x.name.as_str()).collect::<Vec<_>>(), vec!["PC", "B", "C"]);
     let many: Vec<_> = (0..40).map(|i| d(i, "x", i as u64)).collect();
     assert_eq!(merge_devices(&many, &[]).len(), MAX_DEVICES);
+}
+
+fn contact(id: u8, pseudo: &str, at: u64) -> ContactRec {
+    ContactRec { user_id: [id; 32], pseudo: pseudo.into(), updated_at: at, deleted: false }
+}
+
+fn mark(id: u8, at: u64) -> ContactRec {
+    ContactRec { user_id: [id; 32], updated_at: at, deleted: true, ..Default::default() }
+}
+
+const OWN: [u8; 32] = [0xEE; 32];
+
+#[test]
+fn contact_lists_merge_the_same_way_on_every_device() {
+    let merge = |a: &[ContactRec], b: &[ContactRec]| {
+        let m = merge_contacts(a, b, &OWN, 100);
+        assert_eq!(m, merge_contacts(b, a, &OWN, 100), "ordre des appareils sans effet");
+        assert_eq!(m, merge_contacts(&m, a, &OWN, 100), "refaire la fusion ne change rien");
+        assert_eq!(m, merge_contacts(&m, b, &OWN, 100));
+        m
+    };
+    // Le plus récent gagne ; l'absent est ajouté.
+    assert_eq!(merge(&[contact(1, "Vieux", 5), contact(2, "Bob", 1)], &[contact(1, "Neuf", 6)]), vec![contact(1, "Neuf", 6), contact(2, "Bob", 1)]);
+    // Égalité : suppression, puis plus petit pseudo en octets.
+    assert_eq!(merge(&[contact(1, "A", 5)], &[mark(1, 5)]), vec![mark(1, 5)]);
+    assert_eq!(merge(&[contact(1, "b", 5)], &[contact(1, "Z", 5)]), vec![contact(1, "Z", 5)]);
+    // Supprimé puis recréé.
+    assert_eq!(merge(&[mark(1, 5)], &[contact(1, "A", 6)]), vec![contact(1, "A", 6)]);
+    // Même pseudo sans casse : gardé par le plus récent, l'autre contact reste.
+    assert_eq!(merge(&[contact(1, "Élo", 5)], &[contact(2, "élo", 6)]), vec![contact(1, "", 5), contact(2, "élo", 6)]);
+    // Jamais soi-même, sans marque.
+    assert_eq!(merge(&[contact(0xEE, "Moi", 5)], &[]), vec![]);
+}
+
+#[test]
+fn a_deletion_mark_lasts_ninety_days() {
+    let end = 5 + CONTACT_MARK_S;
+    assert_eq!(CONTACT_MARK_S, 7_776_000);
+    assert_eq!(merge_contacts(&[mark(1, 5)], &[contact(1, "A", 4)], &OWN, end), vec![mark(1, 5)]);
+    assert_eq!(merge_contacts(&[mark(1, 5)], &[], &OWN, end + 1), vec![]);
+}
+
+#[test]
+fn at_most_200_contacts_are_published_oldest_marks_dropped_first() {
+    let mut list: Vec<_> = (0..195).map(|i| contact(i, "", 1)).collect();
+    list.extend((0..10).map(|i| mark(200 + i, 10 + u64::from(i))));
+    let out = published_contacts(&list);
+    assert_eq!(out.len(), MAX_CONTACTS);
+    assert_eq!(out.iter().filter(|c| !c.deleted).count(), 195);
+    assert_eq!(out.iter().filter(|c| c.deleted).map(|c| c.updated_at).min(), Some(15));
+}
+
+#[test]
+fn the_published_size_hides_the_number_of_contacts() {
+    let (priv_user, pub_user) = ([7u8; 32], pk(&[7u8; 32]));
+    let size = |n: usize, name: usize| {
+        let contacts = (0..n).map(|i| contact(i as u8, &"x".repeat(name), 1)).collect();
+        let plain = UserPlain { contacts, ..Default::default() };
+        let env = user_entry_envelope(&priv_user, &pub_user, 1_000, &proof(), &plain, &[2; 12]).unwrap().1;
+        assert_eq!(open_user_entry(&priv_user, &env).unwrap(), plain);
+        env.len()
+    };
+    let empty = size(0, 0);
+    // Sans contact ou avec quelques-uns : même taille, au-delà par pas de 4 Kio.
+    assert_eq!(empty, size(10, 20));
+    for n in 0..=MAX_CONTACTS {
+        for name in [0, 1, 7, 64] {
+            assert_eq!((size(n, name) - empty) % USER_PLAIN_BLOCK, 0, "{n} contacts, pseudo de {name}");
+        }
+    }
+    // Le carnet plein tient dans un message de l'annuaire (64 Kio).
+    assert!(size(MAX_CONTACTS, 64) < 48 * 1024);
 }

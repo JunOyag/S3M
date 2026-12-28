@@ -25,7 +25,7 @@ use serde::{Deserialize, Serialize};
 use crate::access::{AccessError, FileChain, Root, Volume, DIRECTORY_MIME};
 use crate::block_cache::{BlockCache, Kind};
 use crate::fs::{write_directory, write_file, BlockHash, Entry, Sealing};
-use crate::integrity::BlockSource;
+use crate::integrity::{BlockSource, RepairRequest};
 
 /// Version de clé maîtresse utilisée par ce Connecteur.
 pub const KEY_VERSION: u16 = 1;
@@ -524,8 +524,13 @@ pub struct Drive {
     clock: Arc<dyn Fn() -> u64 + Send + Sync>,
     nonce: Box<dyn FnMut() -> [u8; 12] + Send>,
     salt: Box<dyn FnMut() -> [u8; 16] + Send>,
-    /// Incidents d'intégrité relevés en lecture.
-    pub incidents: Vec<BlockHash>,
+    /// Blocs altérés ou absents chez le Nœud, reconstruits depuis la parité :
+    /// à lui renvoyer ([`crate::repairs`]).
+    pub repairs: Vec<RepairRequest>,
+    /// Éléments dont un bloc n'a pu être ni lu ni reconstruit, par chemin.
+    pub damaged: BTreeMap<String, Damaged>,
+    /// Blocs irrécupérables de l'opération en cours.
+    unreadable: Vec<BlockHash>,
     /// Dernier conflit de synchronisation (racine courante chez le Nœud).
     pub conflict: Option<BlockHash>,
     /// Conservation de l'historique (s) ; 0 : blocs remplacés libérés
@@ -546,6 +551,18 @@ pub struct Drive {
     /// modifié le).
     preseal_seen: HashMap<String, (String, u64)>,
 }
+
+/// Bloc illisible d'un élément (`protocols.integrite-lecture`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Damaged {
+    pub block: BlockHash,
+    /// Premier bloc de l'élément lors de la lecture : un autre depuis veut
+    /// dire que l'élément a été remplacé.
+    first: Option<BlockHash>,
+}
+
+/// Réparations et éléments illisibles gardés au plus.
+const REPAIRS_MAX: usize = 64;
 
 /// Chaînes gardées en mémoire au plus.
 const CHAINS_MAX: usize = 256;
@@ -653,7 +670,9 @@ impl Drive {
             clock,
             nonce: Box::new(random::<12>),
             salt: Box::new(random::<16>),
-            incidents: Vec::new(),
+            repairs: Vec::new(),
+            damaged: BTreeMap::new(),
+            unreadable: Vec::new(),
             conflict: None,
             retention_s: 0,
             version: KEY_VERSION,
@@ -715,6 +734,73 @@ impl Drive {
             let c = format!("{}/{n}", p.trim_end_matches('/'));
             c != SHARED_DIR && self.uses_old_key(&c, budget)
         })
+    }
+
+    /// Dossier vide encore à une clé antérieure : reconstruit sous la clé
+    /// courante (les autres le sont avec leur contenu). Rend `true` si fait.
+    pub fn rekey_empty_dir(&mut self, path: &str) -> Result<bool, DriveError> {
+        let p = norm(path);
+        if p == "/" || self.journal.changes.contains_key(&p) || !self.list(&p)?.is_empty() {
+            return Ok(false);
+        }
+        let Some(e) = self.remote_entry(&p)?.filter(|e| e.mime_type == DIRECTORY_MIME && e.key_version < self.version) else {
+            return Ok(false);
+        };
+        self.journal.changes.insert(p, Change::Dir { created_at: e.created_at });
+        self.persist()?;
+        Ok(true)
+    }
+
+    /// Éléments de la racine courante encore chiffrés avec une clé antérieure
+    /// (dossiers compris, trousseau exclu). `None` : modifications en attente,
+    /// partie illisible, ou plus de `max` éléments. `Some(0)` est vérifié en
+    /// relisant chaque répertoire avec la seule clé courante : un dossier
+    /// reconstruit après une rotation peut annoncer une version erronée.
+    pub fn old_key_items(&mut self, max: usize) -> Option<usize> {
+        if self.version <= KEY_VERSION || self.root.fs_root_hash == NO_ROOT {
+            return Some(0);
+        }
+        if !self.journal.changes.is_empty() {
+            return None;
+        }
+        let n = self.count_old(max)?;
+        if n > 0 {
+            return Some(n);
+        }
+        let current = *self.keys.get(&self.version)?;
+        let all = std::mem::replace(&mut self.keys, [(self.version, current)].into());
+        self.dirs = Default::default();
+        let sure = self.count_old(max);
+        self.keys = all;
+        self.dirs = Default::default();
+        sure
+    }
+
+    fn count_old(&mut self, max: usize) -> Option<usize> {
+        let (root, version) = (self.root.clone(), self.version);
+        let mut old = usize::from(root.key_version < version);
+        let mut seen = 0;
+        self.with_volume(root, |v| {
+            let mut todo = vec!["/".to_string()];
+            while let Some(d) = todo.pop() {
+                for e in v.list(&d)? {
+                    let p = format!("{}/{}", d.trim_end_matches('/'), e.name);
+                    if crate::keychain::hidden(&p) {
+                        continue;
+                    }
+                    seen += 1;
+                    old += usize::from(e.key_version < version);
+                    if seen > max {
+                        return Ok(None);
+                    }
+                    if e.mime_type == DIRECTORY_MIME && e.first_block_hash != NO_ROOT {
+                        todo.push(p);
+                    }
+                }
+            }
+            Ok(Some(old))
+        })
+        .ok()?
     }
 
     /// Conservation de l'historique, alignée sur celle du Nœud.
@@ -1362,8 +1448,12 @@ impl Drive {
         let v = Volume::new(&src, &self.keys, root).with_dirs(&self.dirs);
         let r = f(&v);
         let log = v.integrity.into_inner();
-        self.incidents
-            .extend(log.pending_incidents.iter().map(|i| i.block_hash));
+        for r in log.pending_repairs {
+            if self.repairs.len() < REPAIRS_MAX && !self.repairs.contains(&r) {
+                self.repairs.push(r);
+            }
+        }
+        self.unreadable.extend(log.corrupted);
         Ok(r?)
     }
 
@@ -1510,6 +1600,46 @@ impl Drive {
 
     /// Liste le répertoire `path` : `(nom, attributs)`.
     pub fn list(&mut self, path: &str) -> Result<Vec<(String, Meta)>, DriveError> {
+        self.unreadable.clear();
+        let r = self.list_any(path);
+        self.note_damage(path, r.is_err());
+        r
+    }
+
+    /// Élément dont la lecture vient d'échouer sur un bloc irrécupérable.
+    fn note_damage(&mut self, path: &str, failed: bool) {
+        let Some(block) = self.unreadable.pop().filter(|_| failed) else { return };
+        let p = norm(path);
+        let first = self.first_block(&p).ok().flatten();
+        if self.damaged.len() < REPAIRS_MAX || self.damaged.contains_key(&p) {
+            self.damaged.insert(p, Damaged { block, first });
+        }
+    }
+
+    /// Premier bloc distant de `p` ; `None` : modifié ici ou supprimé.
+    fn first_block(&mut self, p: &str) -> Result<Option<BlockHash>, DriveError> {
+        if self.journal.changes.contains_key(p) {
+            return Ok(None);
+        }
+        if p == "/" {
+            return Ok(Some(self.root.fs_root_hash));
+        }
+        Ok(self.remote_entry(p)?.map(|e| e.first_block_hash))
+    }
+
+    /// Oublie les éléments illisibles supprimés ou remplacés depuis ; rend les
+    /// autres.
+    pub fn still_damaged(&mut self) -> Vec<(String, BlockHash)> {
+        for (p, d) in self.damaged.clone() {
+            // Dossier parent illisible : on ne sait pas, gardé.
+            if self.first_block(&p).is_ok_and(|now| now.is_none() || d.first.is_some() && now != d.first) {
+                self.damaged.remove(&p);
+            }
+        }
+        self.damaged.iter().map(|(p, d)| (p.clone(), d.block)).collect()
+    }
+
+    fn list_any(&mut self, path: &str) -> Result<Vec<(String, Meta)>, DriveError> {
         let p = norm(path);
         if let (Some(rel), Some(t)) = (shared_rel(&p), self.shared.clone()) {
             return t.list(&rel);
@@ -1881,6 +2011,13 @@ impl Drive {
 
     /// Lit `len` octets à partir de `offset`.
     pub fn read(&mut self, path: &str, offset: u64, len: usize) -> Result<Vec<u8>, DriveError> {
+        self.unreadable.clear();
+        let r = self.read_any(path, offset, len);
+        self.note_damage(path, r.is_err());
+        r
+    }
+
+    fn read_any(&mut self, path: &str, offset: u64, len: usize) -> Result<Vec<u8>, DriveError> {
         let p = norm(path);
         if let (Some(rel), Some(t)) = (shared_rel(&p), self.shared.clone()) {
             return t.read(&rel, offset, len);

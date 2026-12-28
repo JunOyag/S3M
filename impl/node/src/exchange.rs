@@ -18,7 +18,7 @@ use libp2p::multiaddr::Protocol;
 use libp2p::request_response::{self, OutboundRequestId, ProtocolSupport};
 use libp2p::swarm::SwarmEvent;
 use libp2p::{identity, tcp, yamux, Multiaddr, PeerId, StreamProtocol, Swarm};
-use s3m_core::k_attach::derive_k_attach_as_node;
+use s3m_core::k_attach::{attachment_signer, derive_k_attach_as_node, ATTACHMENT_LEN, SALT_LEN};
 use s3m_core::symmetric_suite::hash_sha256;
 use s3m_protocol::dht::verify_migration_pointer;
 use s3m_protocol::exchange::*;
@@ -35,6 +35,8 @@ use crate::tombstones::{apply_received, PartnerLedger, TombstoneError, Tombstone
 /// Utilisateur rattaché (`node.AttachedUser`), vu du service d'échange.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UserAccount {
+    /// Attachement : sel ‖ `kem_ciphertext` ; vide : ajouté par l'opérateur,
+    /// en attente du premier contact (`protocols.partenariat-automatique#manuel`).
     pub salt: Vec<u8>,
     pub quota_bytes: u64,
     pub used_bytes: u64,
@@ -67,6 +69,20 @@ pub struct PartnerState {
     /// (`node.PartnerAccount#manquements`).
     pub maint_since: u64,
     pub maint_last: u64,
+    /// Clé de signature hybride constatée au premier échange signé ; nulle :
+    /// aucune encore (`agilite.signature-mldsa#identites`).
+    pub signer: Id,
+}
+
+impl PartnerState {
+    /// La clé hybride `signer` est-elle celle du partenaire ? La première
+    /// constatée est retenue.
+    pub fn recognizes(&mut self, signer: &Id) -> bool {
+        if self.signer == [0; 32] {
+            self.signer = *signer;
+        }
+        self.signer == *signer
+    }
 }
 
 /// Durée maximale d'une maintenance déclarée par un partenaire (s).
@@ -236,9 +252,17 @@ pub fn unpack_bits(bytes: &[u8], n: usize) -> Vec<bool> {
         .collect()
 }
 
+/// Sel seul d'un attachement `sel ‖ kem_ciphertext` : ce que le Nœud rend aux
+/// appareils, qui recalculent le reste.
+fn salt_only(attachment: &[u8]) -> Vec<u8> {
+    attachment[..attachment.len().min(SALT_LEN)].to_vec()
+}
+
 pub struct NodeService {
     priv_node: [u8; 32],
     node_id: Id,
+    /// Réponse à `NodeKeys`, signée une fois.
+    node_keys: Response,
     /// Anciens `node_id` couverts par les autorisations émises (migration).
     pub previous_node_ids: Vec<Id>,
     pub users: HashMap<Id, UserAccount>,
@@ -285,6 +309,9 @@ pub struct NodeService {
     /// Identités révoquées après rotation : plus jamais rattachées
     /// (`securite.incidents-compromissions#rotation-user`).
     pub revoked_users: std::collections::HashSet<Id>,
+    /// Rotations d'identité, par ancienne identité : enveloppes des autres
+    /// appareils (`securite.incidents-compromissions#autres-appareils`).
+    pub rotations: HashMap<Id, crate::rotation::Rotated>,
     /// Rotations à reporter dans l'état de dispersion : `(ancienne, nouvelle)`.
     pub renamed_users: Vec<(Id, Id)>,
     /// 2FA des Utilisateurs et opérations différées
@@ -421,6 +448,7 @@ impl NodeService {
         Self {
             priv_node,
             node_id,
+            node_keys: s3m_protocol::exchange::signed_node_keys(&priv_node).expect("clé ML-KEM dérivable"),
             previous_node_ids: Vec::new(),
             users: HashMap::new(),
             store,
@@ -441,6 +469,7 @@ impl NodeService {
             root_log: None,
             undispersed: Default::default(),
             revoked_users: Default::default(),
+            rotations: Default::default(),
             renamed_users: Vec::new(),
             twofa: Default::default(),
             mfa_challenges: Default::default(),
@@ -653,6 +682,10 @@ impl NodeService {
         now: u64,
     ) -> Result<Vec<u8>, Refusal> {
         let grant = authorize_rescue(cred, from, from_node, local, now)?;
+        let known = self.partners.get_mut(&grant.issuer_node_id);
+        if known.is_some_and(|st| !st.recognizes(&grant.issuer_signer)) {
+            return Err(Refusal::Unauthorized);
+        }
         if !self.limiter.allow(&grant.grant_pub, now) {
             return Err(Refusal::RateLimited);
         }
@@ -708,7 +741,7 @@ impl NodeService {
                 let ok = derive_k_attach_as_node(&self.priv_node, &u, &old)
                     .is_ok_and(|k| verify_connector_proof(&k, from, local, proof));
                 if ok {
-                    return Response::SaltRotated { new_salt: acc.salt.clone() };
+                    return Response::SaltRotated { new_salt: salt_only(&acc.salt) };
                 }
             }
         }
@@ -771,10 +804,10 @@ impl NodeService {
         let Some(Credential::Share { grant, signature }) = cred else {
             return Err(Refusal::Unauthorized);
         };
-        let g = s3m_protocol::share::verify_grant(grant, signature)
+        let (g, signer) = s3m_protocol::share::verify_grant(grant, signature)
             .map_err(|_| Refusal::Unauthorized)?;
         if g.node_id != self.node_id()
-            || !self.users.contains_key(&g.owner_user_id)
+            || self.signer_of(&g.owner_user_id) != Some(signer)
             || (g.expires_at != 0 && now >= g.expires_at)
             || self.revoked_shares.contains(&g.share_id)
         {
@@ -792,6 +825,20 @@ impl NodeService {
         Ok(g.owner_user_id)
     }
 
+    /// Avis de migration du propriétaire d'un partage, au destinataire qui
+    /// vérifie un changement de Nœud (`protocols.partage#changement-noeud`) :
+    /// ce Nœud atteste ainsi que l'avis lui a été remis.
+    fn share_owner_notice(&mut self, grant: &[u8], signature: &[u8], now: u64) -> Result<Response, Refusal> {
+        let (g, _) = s3m_protocol::share::verify_grant(grant, signature).map_err(|_| Refusal::Unauthorized)?;
+        if !self.limiter.allow(&g.share_id, now) {
+            return Err(Refusal::RateLimited);
+        }
+        let (owner, _) = self.current_identity(&g.owner_user_id);
+        let departed = self.migrations.departed.get(&hex::encode(owner)).and_then(|d| hex::decode(&d.notice).ok());
+        let notice = departed.or_else(|| self.migrations.frozen_notice(&owner)).ok_or(Refusal::NotFound)?;
+        Ok(Response::Migrated { notice })
+    }
+
     /// Nouveau Nœud lisant chez l'ancien sous l'autorisation de
     /// l'Utilisateur : vérifications avant tout accès disque, débit borné
     /// par `migration_id` (`protocols.echange-blocs#migration`).
@@ -800,7 +847,7 @@ impl NodeService {
             return Err(Refusal::Unauthorized);
         };
         let requester = from_node.ok_or(Refusal::Unauthorized)?;
-        let grant = s3m_protocol::migration::verify_grant(g, &self.node_id, &requester, now)?;
+        let grant = s3m_protocol::migration::verify_grant(g, |u| self.signer_of(u), &self.node_id, &requester, now)?;
         if !self.users.contains_key(&grant.user_id)
             || self.migrations.revoked.contains_key(&hex::encode(grant.migration_id))
         {
@@ -815,6 +862,11 @@ impl NodeService {
     /// Écriture refusée après le gel : l'avis de migration.
     fn frozen(&self, u: &Id) -> Option<Response> {
         self.migrations.frozen_notice(u).map(|notice| Response::Migrated { notice })
+    }
+
+    /// Clé de signature hybride d'un Utilisateur, liée à son attachement.
+    fn signer_of(&self, u: &Id) -> Option<Id> {
+        attachment_signer(&self.users.get(u)?.salt)
     }
 
     fn user(&self, cred: Option<&Credential>, from: &[u8], local: &[u8]) -> Result<Id, Refusal> {
@@ -862,7 +914,7 @@ impl NodeService {
             }
             Body::StartMigration { grant, old_node_addrs } => {
                 let u = self.user(cred, from, local)?;
-                let g = s3m_protocol::migration::verify_grant_as_new_node(&grant, &u, &self.node_id, now)?;
+                let g = s3m_protocol::migration::verify_grant_as_new_node(&grant, &u, self.signer_of(&u), &self.node_id, now)?;
                 if old_node_addrs.len() > 16 {
                     return Err(Refusal::Malformed);
                 }
@@ -887,6 +939,9 @@ impl NodeService {
                 Ok(Response::MigrationProgress(m.progress(now)))
             }
             Body::MigrationStatus => {
+                if let Some(Credential::Share { grant, signature }) = cred {
+                    return self.share_owner_notice(grant, signature, now);
+                }
                 let u = self.user(cred, from, local)?;
                 let m = self.migrations.incoming.get(&hex::encode(u)).ok_or(Refusal::NotFound)?;
                 Ok(Response::MigrationProgress(m.progress(now)))
@@ -924,7 +979,7 @@ impl NodeService {
                     let thaw = self
                         .migrations
                         .frozen_notice(&u)
-                        .and_then(|n| s3m_protocol::migration::open_notice(&n, &u).ok())
+                        .and_then(|n| s3m_protocol::migration::open_notice(&n, &u, None).ok())
                         .is_some_and(|n| hex::encode(n.migration_id) == mid);
                     if thaw {
                         self.migrations.frozen.remove(&key);
@@ -934,7 +989,7 @@ impl NodeService {
             }
             Body::FreezeForMigration { notice } => {
                 let u = self.user(cred, from, local)?;
-                let n = s3m_protocol::migration::open_notice(&notice, &u)?;
+                let n = s3m_protocol::migration::open_notice(&notice, &u, self.signer_of(&u).as_ref())?;
                 if n.old_node_id != self.node_id || n.new_node_id == self.node_id {
                     return Err(Refusal::Unauthorized);
                 }
@@ -944,7 +999,7 @@ impl NodeService {
             Body::ConcludeMigration { migration_id } => {
                 let u = self.user(cred, from, local)?;
                 let notice = self.migrations.frozen_notice(&u).ok_or(Refusal::Unauthorized)?;
-                let n = s3m_protocol::migration::open_notice(&notice, &u)?;
+                let n = s3m_protocol::migration::open_notice(&notice, &u, self.signer_of(&u).as_ref())?;
                 if n.migration_id.as_slice() != migration_id.as_slice() {
                     return Err(Refusal::Unauthorized);
                 }
@@ -969,7 +1024,9 @@ impl NodeService {
                 let key = hex::encode(u);
                 let acc = self.users.get_mut(&u).ok_or(Refusal::Unauthorized)?;
                 // Jamais un sel déjà utilisé (`#transition`).
-                if new_salt.len() != 16 || new_salt == acc.salt || self.salts.was_used(&key, &new_salt) {
+                if attachment_signer(&new_salt).is_none_or(|s| Some(s) != attachment_signer(&acc.salt))
+                    || salt_only(&new_salt) == salt_only(&acc.salt)
+                    || self.salts.was_used(&key, &new_salt) {
                     return Err(Refusal::Malformed);
                 }
                 let old = std::mem::replace(&mut acc.salt, new_salt);
@@ -1045,10 +1102,14 @@ impl NodeService {
                 new_salt,
                 code,
                 assertion,
+                envelopes,
             } => {
                 let old = self.user(cred, from, local)?;
+                if envelopes.iter().any(|e| !e.well_formed()) {
+                    return Err(Refusal::Malformed);
+                }
                 let new = id32(&new_user_id)?;
-                if new_salt.len() != 16
+                if new_salt.len() != ATTACHMENT_LEN
                     || new == old
                     || self.users.contains_key(&new)
                     || self.revoked_users.contains(&new)
@@ -1056,21 +1117,23 @@ impl NodeService {
                     return Err(Refusal::Unauthorized);
                 }
                 // MFA : un facteur exigé ; sans MFA : différé et annulable.
-                let params = [&new[..], &new_salt[..]].concat();
+                let params = [&new[..], &new_salt[..SALT_LEN]].concat();
                 match self.mfa_check(&old, from, MfaOperation::Rotate, &params, &code, assertion.as_ref(), now) {
                     Some(Ok(())) => {
                         self.rotate_user(old, new, new_salt, now);
-                        Ok(Response::Ack { freed: 0 })
+                        self.keep_envelopes(&old, envelopes);
+                        Ok(self.succession(&old))
                     }
                     Some(Err(e)) => Err(e),
                     None => Ok(self.defer(
                         old,
-                        crate::user2fa::PendingKind::Rotate { new_user: hex::encode(new), salt: hex::encode(&new_salt) },
+                        crate::user2fa::PendingKind::Rotate { new_user: hex::encode(new), salt: hex::encode(&new_salt), envelopes: envelopes.iter().map(Into::into).collect() },
                         crate::user2fa::DEFER_S,
                         now,
                     )),
                 }
             }
+            Body::FetchRotation => self.fetch_rotation(cred, from, local, now),
             Body::Set2fa { secret, code, recovery, current, assertion } => {
                 let u = self.user(cred, from, local)?;
                 if secret.len() < 16 || recovery.len() % 32 != 0 || recovery.len() > 32 * crate::user2fa::MAX_RECOVERY {
@@ -1414,12 +1477,20 @@ impl NodeService {
                 Ok(self.root_state(&u, from, false))
             }
             Body::ReportIncident { hash } => {
-                self.user(cred, from, local)?;
+                let u = self.user(cred, from, local)?;
                 let h = id32(&hash)?;
-                self.incidents.push(h);
-                self.corruption_events.push(now);
-                if let Some(p) = self.store.physical() {
-                    p.note_corrupted(&h);
+                // Vérifié sur place : ni un bloc sain, ni un bloc étranger, ni
+                // un bloc signalé deux fois ne comptent comme altération.
+                let altered = self
+                    .store
+                    .get(Space::UserBlock, &h)
+                    .is_some_and(|(o, b)| o == u && hash_sha256(&b) != h);
+                if altered && !self.incidents.contains(&h) {
+                    self.incidents.push(h);
+                    self.corruption_events.push(now);
+                    if let Some(p) = self.store.physical() {
+                        p.note_corrupted(&h);
+                    }
                 }
                 Ok(Response::Ack { freed: 0 })
             }
@@ -1500,11 +1571,11 @@ impl NodeService {
                 let notice = TombstoneNotice {
                     timestamp,
                     block_hashes: hashes.chunks(32).map(|c| c.try_into().unwrap()).collect(),
-                    signature: signature.try_into().map_err(|_| Refusal::Malformed)?,
+                    signature,
                 };
                 let store = &mut self.store;
                 let st = self.partners.get_mut(&p).ok_or(Refusal::Unauthorized)?;
-                let freed = apply_received(&mut st.ledger, &p, &notice, &mut |h| {
+                let freed = apply_received(st, &p, &notice, &mut |h| {
                     store.remove(Space::Fragment, &p, h)
                 })
                 .map_err(|e| match e {
@@ -1528,6 +1599,7 @@ impl NodeService {
                     owned: pack_bits(&bits),
                 })
             }
+            Body::NodeKeys => Ok(self.node_keys.clone()),
             Body::Probe { nonce } => Ok(Response::ProbeReply {
                 nonce,
                 node_name: self.name.clone(),
@@ -1555,6 +1627,18 @@ impl NodeService {
                 if self.revoked_users.contains(&pub_user) {
                     return Err(Refusal::Unauthorized);
                 }
+                // Ajouté par l'opérateur : le premier attachement prouvé par cet
+                // Utilisateur est retenu (`#manuel`).
+                if self.users.get(&pub_user).is_some_and(|a| a.salt.is_empty()) {
+                    let k = derive_k_attach_as_node(&self.priv_node, &pub_user, &salt)
+                        .map_err(|_| Refusal::Unauthorized)?;
+                    if !verify_connector_proof(&k, from, local, proof) {
+                        return Err(Refusal::Unauthorized);
+                    }
+                    let acc = self.users.get_mut(&pub_user).ok_or(Refusal::Unauthorized)?;
+                    acc.salt = salt;
+                    return Ok(Response::Attached { quota_bytes: acc.quota_bytes, salt: Vec::new() });
+                }
                 if self.users.contains_key(&pub_user) {
                     // Déjà rattaché : réponse idempotente si l'identifiant est bon.
                     if self.user(cred, from, local).is_ok() {
@@ -1570,20 +1654,17 @@ impl NodeService {
                     // (`protocols.partenariat-automatique#sel-retrouve`).
                     let k = derive_k_attach_as_node(&self.priv_node, &pub_user, &salt)
                         .map_err(|_| Refusal::Unauthorized)?;
-                    if salt.len() != 16 || !verify_connector_proof(&k, from, local, proof) {
+                    if !verify_connector_proof(&k, from, local, proof) {
                         return Err(Refusal::Unauthorized);
                     }
                     self.migrations.keep_on_return(&pub_user);
                     let acc = &self.users[&pub_user];
                     return Ok(Response::Attached {
                         quota_bytes: acc.quota_bytes,
-                        salt: acc.salt.clone(),
+                        salt: salt_only(&acc.salt),
                     });
                 }
                 let p = self.attach_policy;
-                if salt.len() != 16 {
-                    return Err(Refusal::Unauthorized);
-                }
                 let k = derive_k_attach_as_node(&self.priv_node, &pub_user, &salt)
                     .map_err(|_| Refusal::Unauthorized)?;
                 if !verify_connector_proof(&k, from, local, proof) {
@@ -1605,7 +1686,7 @@ impl NodeService {
                 {
                     return Err(Refusal::Unauthorized);
                 }
-                let identity = s3m_core::vdf::tagged_identity(0, &sig_pub)
+                let identity = s3m_core::vdf::tagged_identity(s3m_core::vdf::KEY_ALGORITHM_HYBRID, &sig_pub)
                     .map_err(|_| Refusal::Unauthorized)?;
                 let proof = s3m_core::vdf::VdfProof {
                     y: vdf_y,
@@ -1660,7 +1741,7 @@ impl NodeService {
                     return Err(Refusal::Unauthorized);
                 }
                 if !self.emergency_verified.contains(&identity) {
-                    let tagged = s3m_core::vdf::tagged_identity(0, &identity)
+                    let tagged = s3m_core::vdf::tagged_identity(s3m_core::vdf::KEY_ALGORITHM_HYBRID, &identity)
                         .map_err(|_| Refusal::Unauthorized)?;
                     let proof = s3m_core::vdf::VdfProof {
                         y: vdf_y.clone(),
@@ -1763,10 +1844,29 @@ impl NodeService {
         found
     }
 
+    /// Bloc déjà rangé dont la copie locale est altérée ou illisible :
+    /// remplacée par `data`, dont `hash` vient d'être calculé
+    /// (`securite.integrite-autoreparation#auto-reparation`).
+    fn mend(&mut self, u: &Id, hash: &Id, data: &[u8]) {
+        if !self.store.contains(hash) {
+            return;
+        }
+        let bad = match self.store.get(Space::UserBlock, hash) {
+            Some((o, b)) => o == *u && hash_sha256(&b) != *hash,
+            // Secteur illisible, ou bloc d'un autre espace : le stockage
+            // physique vérifie le propriétaire avant d'écrire.
+            None => self.store.physical().is_some(),
+        };
+        if bad && self.store.replace(Space::UserBlock, u, hash, data).is_ok() {
+            self.incidents.retain(|h| h != hash);
+        }
+    }
+
     /// Range un bloc de données de l'Utilisateur `u` dans la limite de son
     /// quota (`PutBlock`, intégration des blocs de secours) ; rend son hash.
     pub fn put_user_block(&mut self, u: &Id, data: &[u8]) -> Result<Id, Refusal> {
         let hash = hash_sha256(data);
+        self.mend(u, &hash, data);
         // Bloc libéré mais encore là : il sert de nouveau, recompté.
         if self.released.get(u).is_some_and(|r| r.contains_key(&hash)) {
             let acc = self.users.get(u).ok_or(Refusal::Unauthorized)?;
@@ -2069,11 +2169,12 @@ impl NodeService {
                 v.retain(|x| x.id != p.id);
             }
             match &p.kind {
-                crate::user2fa::PendingKind::Rotate { new_user, salt } => {
+                crate::user2fa::PendingKind::Rotate { new_user, salt, envelopes } => {
                     let (Ok(new), Ok(salt)) = (hex::decode(new_user), hex::decode(salt)) else { continue };
                     let Ok(new) = <Id>::try_from(new) else { continue };
                     if self.users.contains_key(u) && !self.users.contains_key(&new) {
                         self.rotate_user(*u, new, salt, now);
+                        self.keep_envelopes(u, envelopes.iter().filter_map(|e| e.open()).collect());
                     }
                 }
                 crate::user2fa::PendingKind::Purge { before } => self.purge_history(u, *before),
@@ -2084,7 +2185,58 @@ impl NodeService {
             }
         }
         self.pending_ops.retain(|_, v| !v.is_empty());
+        for r in self.rotations.values_mut() {
+            r.expire(now);
+        }
         due.len()
+    }
+
+    /// Enveloppes de la rotation de `old`, gardées 30 jours.
+    fn keep_envelopes(&mut self, old: &Id, envelopes: Vec<s3m_protocol::rotation::RotationEnvelope>) {
+        if let Some(r) = self.rotations.get_mut(old) {
+            r.envelopes = envelopes.iter().map(Into::into).collect();
+        }
+    }
+
+    /// Enveloppe d'un appareil d'une identité révoquée par rotation, remise
+    /// une fois (`securite.incidents-compromissions#autres-appareils`).
+    /// Sans enveloppe (ou déjà remise) : la succession signée.
+    fn fetch_rotation(&mut self, cred: Option<&Credential>, from: &[u8], local: &[u8], now: u64) -> Result<Response, Refusal> {
+        let Some(Credential::User { user_id, proof }) = cred else {
+            return Err(Refusal::Unauthorized);
+        };
+        let old = id32(user_id)?;
+        let r = self.rotations.get_mut(&old).ok_or(Refusal::Unauthorized)?;
+        let known = r.salts.iter().filter_map(|s| hex::decode(s).ok()).any(|s| {
+            derive_k_attach_as_node(&self.priv_node, &old, &s).is_ok_and(|k| verify_connector_proof(&k, from, local, proof))
+        });
+        if !known {
+            return Err(Refusal::Unauthorized);
+        }
+        r.expire(now);
+        Ok(match r.take(from) {
+            Some(e) => Response::RotationEnvelope(e),
+            None => self.succession(&old),
+        })
+    }
+
+    /// Identité actuelle d'une identité remplacée, et date du dernier
+    /// remplacement ; elle-même sinon.
+    fn current_identity(&self, u: &Id) -> (Id, u64) {
+        let (mut cur, mut at) = (*u, 0);
+        // Une identité révoquée ne revient jamais : pas de cycle.
+        while let Some((r, to)) = self.rotations.get(&cur).and_then(|r| Some((r, unhex_id(&r.to)?))) {
+            (cur, at) = (to, r.at);
+        }
+        (cur, at)
+    }
+
+    /// Succession « `old` → identité actuelle », signée par ce Nœud, même
+    /// après plusieurs rotations (`protocols.partage#apres-rotation`).
+    fn succession(&self, old: &Id) -> Response {
+        let (new_user_id, rotated_at) = self.current_identity(old);
+        let s = s3m_protocol::share::Succession { old_user_id: *old, new_user_id, rotated_at };
+        Response::UserSuccession(s3m_protocol::share::sign_succession(&self.priv_node, &s))
     }
 
     /// Transfère le compte de `old` à `new` et révoque `old`.
@@ -2092,6 +2244,10 @@ impl NodeService {
         let Some(mut acc) = self.users.remove(&old) else {
             return;
         };
+        // Ancien sel : il authentifie encore `FetchRotation`.
+        let mut salts = vec![hex::encode(&acc.salt)];
+        salts.extend(self.salts.previous_salt(&hex::encode(old), now).map(hex::encode));
+        self.rotations.insert(old, crate::rotation::Rotated { salts, at: now, to: hex::encode(new), envelopes: Vec::new() });
         acc.salt = new_salt;
         self.users.insert(new, acc);
         self.usage.lock().unwrap().rename_user(&old, &new);
@@ -2664,6 +2820,7 @@ pub fn body_kind(b: &Body) -> &'static str {
         Body::Tombstone { .. } => "Tombstone",
         Body::OwnershipQuery { .. } => "OwnershipQuery",
         Body::Probe { .. } => "Probe",
+        Body::NodeKeys => "NodeKeys",
         Body::ProposePartnership { .. } => "ProposePartnership",
         Body::Attach { .. } => "Attach",
         Body::EmergencyPut { .. } => "EmergencyPut",
@@ -2679,6 +2836,7 @@ pub fn body_kind(b: &Body) -> &'static str {
         Body::PurgeRoots { .. } => "PurgeRoots",
         Body::BlockStatus { .. } => "BlockStatus",
         Body::RotateUser { .. } => "RotateUser",
+        Body::FetchRotation => "FetchRotation",
         Body::Set2fa { .. } => "Set2fa",
         Body::Remove2fa { .. } => "Remove2fa",
         Body::GetMfaChallenge { .. } => "GetMfaChallenge",
@@ -2698,6 +2856,10 @@ pub fn body_kind(b: &Body) -> &'static str {
         Body::FreezeSpace { .. } => "FreezeSpace",
         Body::UnfreezeSpace { .. } => "UnfreezeSpace",
     }
+}
+
+fn unhex_id(s: &str) -> Option<Id> {
+    hex::decode(s).ok()?.try_into().ok()
 }
 
 /// Sert une requête entrante (hors de la boucle réseau : l'attente du

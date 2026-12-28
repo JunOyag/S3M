@@ -110,6 +110,10 @@ pub struct DriveFs {
 
 impl DriveFs {
     fn stat(&self, path: &str) -> winfsp::Result<Meta> {
+        // Trousseau des anciennes clés : absent pour les applications.
+        if crate::keychain::hidden(path) {
+            return Err(FspError::NTSTATUS(STATUS_OBJECT_NAME_NOT_FOUND));
+        }
         self.drive
             .lock()
             .unwrap()
@@ -191,6 +195,9 @@ impl FileSystemContext for DriveFs {
     ) -> winfsp::Result<Handle> {
         let path = path_of(file_name);
         let is_dir = create_options & FILE_DIRECTORY_FILE != 0;
+        if crate::keychain::hidden(&path) {
+            return Err(FspError::NTSTATUS(STATUS_ACCESS_DENIED));
+        }
         self.drive
             .lock()
             .unwrap()
@@ -279,7 +286,7 @@ impl FileSystemContext for DriveFs {
         }
         if let Ok(lock) = context.dir.acquire(marker.is_none(), None) {
             let path = context.path.lock().unwrap().clone();
-            let entries = self.drive.lock().unwrap().list(&path).map_err(ntstatus)?;
+            let entries = crate::keychain::shown(&path, self.drive.lock().unwrap().list(&path).map_err(ntstatus)?);
             let mut di: DirInfo = DirInfo::new();
             if path != "\\" && path != "/" {
                 for dot in [".", ".."] {
@@ -315,6 +322,9 @@ impl FileSystemContext for DriveFs {
         replace_if_exists: bool,
     ) -> winfsp::Result<()> {
         let (from, to) = (path_of(file_name), path_of(new_file_name));
+        if crate::keychain::hidden(&from) || crate::keychain::hidden(&to) {
+            return Err(FspError::NTSTATUS(STATUS_ACCESS_DENIED));
+        }
         self.drive
             .lock()
             .unwrap()

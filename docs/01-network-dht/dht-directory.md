@@ -48,7 +48,8 @@ l'expiration de sa durée de vie.
   Chaque type porte son propre `file_identifier` FlatBuffers (`"NODE"`,
   `"USER"`, `"DISP"`, `"EMRG"`, `"ALRT"`), vérifié avant tout décodage : un payload
   n'est jamais décodé sous un mauvais type.
-- `signature` est une signature **Ed25519** sur
+- `signature` est une signature **hybride**
+  ([`agilite.signature-mldsa`](../08-agilite-crypto/signature-mldsa.md), 5 357 octets, clé publique jointe) sur
   `L(libellé de signature du type) ‖ payload`, où `payload` désigne les
   **octets exacts tels que transmis**. Le vérificateur contrôle ces octets
   reçus et ne réserialise jamais ; le champ de signature n'est pas dans le
@@ -73,10 +74,16 @@ le protocole Kademlia devient `/s3m/<réseau>/kad/1.0.0`.
 | `MigrationPointerPayload` | `pub_node_recovery` | `"s3m/sig/migration-pointer/v1"` |
 | `AlertEntry` | `pub_node_announce` (en clair dans le payload) | `"s3m/sig/alert-entry/v1"` |
 
+`pub_node` est une identité : la clé hybride jointe à la signature doit
+porter cette clé Ed25519. Un pair qui détient déjà l'entrée d'un Nœud refuse
+celle qui viendrait d'une **autre clé hybride**. Les autres clés de la table
+sont des identifiants de clé hybride (32 octets), voir
+[`agilite.signature-mldsa`](../08-agilite-crypto/signature-mldsa.md#identites).
+
 ### Tags `key_algorithm`
 
-- Seul le tag **0** (Ed25519 / X25519) est accepté.
-- Les tags **1** (ML-DSA / ML-KEM) et **2** (hybride) sont reconnus et
+- Seul le tag **2** (hybride) est accepté.
+- Les tags **0** (Ed25519 / X25519) et **1** (ML-DSA / ML-KEM) sont reconnus et
   rejetés par une erreur dédiée « algorithme non supporté », distincte de
   « signature invalide ».
 - Un tag inconnu (ex. 255) est rejeté.
@@ -93,8 +100,9 @@ auto-certifiante dans l'entrée elle-même (même principe qu'IPNS) :
 graine de sig_priv_user = KDF(priv_user, "dht-signing", —, pub_user)
 ```
 
-La sortie de 32 octets est une graine Ed25519 (RFC 8032). La preuve VDF de
-l'entrée User porte sur `0x00 ‖ sig_pub_user`. Pour le DispersalManifest,
+La sortie de 32 octets est la graine d'une clé
+[hybride](../08-agilite-crypto/signature-mldsa.md#cles) ; `sig_pub_user` en est
+l'identifiant. La preuve VDF de l'entrée User porte sur `0x02 ‖ sig_pub_user`. Pour le DispersalManifest,
 `sig_priv_dispersal = KDF(K_attach, "dispersal-signing")` — voir
 [`crypto.k-attach`](../03-crypto/k-attach.md#portee-de-signature-derivee)
 pour le détail de cette dérivation et son asymétrie d'usage.
@@ -173,7 +181,10 @@ Les durées sont des **constantes de protocole en secondes fixes** ;
   republication et sans suppression** — elle expire à l'issue de cette
   durée.
 - **User** : durée de vie de 315 360 000 s ; republication **réactive** à
-  chaque écriture confirmée qui change `fs_root_hash`, et **de secours**
+  chaque écriture confirmée qui change `fs_root_hash` et à chaque
+  changement des contacts, appareils, noms ou seuil qu'elle porte
+  ([`deploiement.contacts`](../07-deploiement/contacts.md#publication)), et
+  **de secours**
   après 31 536 000 s sans écriture — voir
   [`network.bootstrap`](bootstrap.md) pour l'usage de la comparaison de
   timestamp au chemin rapide.
@@ -225,6 +236,10 @@ Pour les autres types, une entrée d'horodatage **inférieur** à celui de
 l'entrée déjà détenue sous la même clé est refusée (pas de retour en
 arrière, pas de résurrection d'une entrée supprimée).
 Le déchiffrement AEAD n'est possible qu'avec la clé correspondante.
+
+Un Connecteur qui relit une entrée qu'il a publiée lui-même interroge le
+réseau : un autre appareil a pu la remplacer. Sa propre copie ne sert que si
+aucun Nœud n'en rend une (attente de 5 s au plus ; ajout du 2026-12-28).
 
 <!-- GENERATED:BACKLINKS:START (ne pas éditer, voir gen_docs.py) -->
 

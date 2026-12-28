@@ -3,19 +3,19 @@
 //! docs/01-network-dht/dht-directory.md. Aucune I/O : l'adaptateur réseau
 //! (Kademlia) vit dans `impl/node` et `impl/connector`.
 //!
-//! - enveloppe signée : signature Ed25519 sur `L(libellé du type) ‖ payload`,
+//! - enveloppe signée : signature hybride (`agilite.signature-mldsa`) sur `L(libellé du type) ‖ payload`,
 //!   octets exacts reçus, jamais réserialisés ;
 //! - `file_identifier` par type, tag `key_algorithm`, preuve VDF (Node, User),
 //!   expiration et séquences vérifiés avant de rendre une entrée ;
 //! - blobs AEAD `nonce ‖ chiffré ‖ tag`, AAD = `L(libellé) ‖ u16be(1)` ;
 //! - TTL en secondes et lissage des republications.
 
-use ed25519_dalek::{Signature, Signer, SigningKey, VerifyingKey};
 use flatbuffers::FlatBufferBuilder;
 use s3m_core::symmetric_suite::{
     aead_open, aead_seal, canonical_encode, hash_sha256, AEAD_NONCE_LEN, AEAD_TAG_LEN,
 };
-use s3m_core::vdf::{check_key_algorithm, VdfProof, KEY_ALGORITHM_ED25519, TAGGED_IDENTITY_LEN};
+use s3m_core::hybrid;
+use s3m_core::vdf::{check_key_algorithm, VdfProof, KEY_ALGORITHM_HYBRID, TAGGED_IDENTITY_LEN};
 use s3m_core::CoreError;
 use thiserror::Error;
 
@@ -27,6 +27,9 @@ pub const TTL_SIX_MONTHS_S: u64 = 15_552_000;
 pub const ONE_YEAR_S: u64 = 31_536_000;
 /// « 10 ans » : durée de vie User.
 pub const TTL_TEN_YEARS_S: u64 = 315_360_000;
+/// Message Kademlia au plus, enregistrement compris (`network.dht-directory`,
+/// « Tailles ») : 16 Kio par défaut dans libp2p, trop peu pour les contacts.
+pub const MAX_KAD_MESSAGE: usize = 64 * 1024;
 /// Période de republication (« mensuelle »).
 pub const REPUBLISH_PERIOD_S: u64 = 2_592_000;
 /// Version de protocole portée par l'AAD des blobs (`schema_version`).
@@ -133,30 +136,31 @@ pub fn signed_message(label: &str, payload: &[u8]) -> Vec<u8> {
     m
 }
 
-/// Signe `payload` sous le libellé `label` avec la graine Ed25519 `seed`.
-pub fn sign(seed: &[u8; 32], label: &str, payload: &[u8]) -> [u8; 64] {
-    SigningKey::from_bytes(seed)
-        .sign(&signed_message(label, payload))
-        .to_bytes()
+/// Signe `payload` sous le libellé `label` avec la clé hybride tirée de `seed`
+/// ([`hybrid::SIGNATURE_LEN`] octets, clé publique jointe).
+pub fn sign(seed: &[u8; 32], label: &str, payload: &[u8]) -> Vec<u8> {
+    hybrid::sign(seed, &signed_message(label, payload)).expect("toute graine de 32 o donne une clé hybride")
 }
 
-/// Vérifie une signature sur les octets exacts reçus.
-pub fn verify_signature(
-    public_key: &[u8],
-    label: &str,
-    payload: &[u8],
-    signature: &[u8],
-) -> Result<(), DhtError> {
-    let pk: [u8; 32] = public_key.try_into().map_err(|_| DhtError::BadSignature)?;
-    let sig: [u8; 64] = signature.try_into().map_err(|_| DhtError::BadSignature)?;
-    let vk = VerifyingKey::from_bytes(&pk).map_err(|_| DhtError::BadSignature)?;
-    // `verify_strict` : rejette aussi les signatures malléables et les clés
-    // de petit ordre (entrée venant d'un pair hostile).
-    vk.verify_strict(
-        &signed_message(label, payload),
-        &Signature::from_bytes(&sig),
-    )
-    .map_err(|_| DhtError::BadSignature)
+/// Identifiant (32 o) de la clé de signature tirée de `seed` : ce qui est
+/// publié et comparé (`agilite.signature-mldsa#identifiant`).
+pub fn signer_id(seed: &[u8; 32]) -> [u8; 32] {
+    hybrid::signer_id(seed).expect("toute graine de 32 o donne une clé hybride")
+}
+
+/// Vérifie, sur les octets exacts reçus, la signature de la clé d'identifiant
+/// `signer`.
+pub fn verify_signature(signer: &[u8], label: &str, payload: &[u8], signature: &[u8]) -> Result<(), DhtError> {
+    let id: [u8; 32] = signer.try_into().map_err(|_| DhtError::BadSignature)?;
+    hybrid::verify(&id, &signed_message(label, payload), signature).map_err(|_| DhtError::BadSignature)
+}
+
+/// Vérifie la signature d'une identité (`node_id`, `user_id`) et rend
+/// l'identifiant de sa clé hybride, à comparer à celui retenu au premier
+/// contact (`agilite.signature-mldsa#identites`).
+pub fn verify_identity(identity: &[u8], label: &str, payload: &[u8], signature: &[u8]) -> Result<[u8; 32], DhtError> {
+    let id: [u8; 32] = identity.try_into().map_err(|_| DhtError::BadSignature)?;
+    hybrid::verify_identity(&id, &signed_message(label, payload), signature).map_err(|_| DhtError::BadSignature)
 }
 
 /// AAD d'un blob DHT : `L(libellé) ‖ u16be(schema_version)`.
@@ -223,15 +227,15 @@ pub fn alert_dht_key(pub_node_announce: &[u8]) -> [u8; 32] {
     hash_sha256(&[pub_node_announce, b"alert"].concat())
 }
 
-/// Sérialise une `DhtEnvelope` (tag 0).
-pub fn build_envelope(payload: &[u8], signature: &[u8; 64]) -> Vec<u8> {
+/// Sérialise une `DhtEnvelope` (tag 2).
+pub fn build_envelope(payload: &[u8], signature: &[u8]) -> Vec<u8> {
     let mut fbb = FlatBufferBuilder::new();
     let p = fbb.create_vector(payload);
     let s = fbb.create_vector(signature);
     let env = dht::DhtEnvelope::create(
         &mut fbb,
         &dht::DhtEnvelopeArgs {
-            key_algorithm: KEY_ALGORITHM_ED25519,
+            key_algorithm: KEY_ALGORITHM_HYBRID,
             payload: Some(p),
             signature: Some(s),
         },
@@ -332,8 +336,8 @@ pub fn verify_envelope(
             let key = ctx
                 .node_lookup_key
                 .ok_or(DhtError::Format("clé Node absente"))?;
-            verify_signature(key, label, payload, signature)?;
-            check_vdf(tag, key, e.vdf_proof(), vdf)?;
+            let signer = verify_identity(key, label, payload, signature)?;
+            check_vdf(tag, &signer, e.vdf_proof(), vdf)?;
             check_ttl(kind, e.timestamp(), ctx.now)?;
         }
         EntryKind::User => {
@@ -483,6 +487,11 @@ pub fn accept_record(
         EntryKind::Node => Some(key.try_into().map_err(|_| DhtError::Format("clé Node"))?),
         _ => None,
     };
+    // La clé hybride d'un Nœud ne change jamais : casser Ed25519 ne suffit pas
+    // à remplacer l'entrée détenue.
+    if summary.kind == EntryKind::Node && previous.is_some_and(|p| envelope_signer(p) != envelope_signer(envelope)) {
+        return Err(DhtError::BadSignature);
+    }
     let previous = previous
         .and_then(|p| inspect_envelope(p).ok())
         .filter(|p| p.kind == summary.kind);
@@ -499,6 +508,11 @@ pub fn accept_record(
     };
     verify_envelope(envelope, summary.kind, &ctx, vdf)?;
     Ok(summary.expires_at())
+}
+
+/// Clé hybride jointe à la signature d'une enveloppe, **non vérifiée**.
+pub fn envelope_signer(envelope: &[u8]) -> Option<[u8; 32]> {
+    hybrid::signer_of(flatbuffers::root::<dht::DhtEnvelope>(envelope).ok()?.signature()?.bytes())
 }
 
 /// Vérifie le `migration_pointer` d'une entrée Node : signature par
@@ -537,9 +551,7 @@ pub fn verify_migration_pointer(
 /// chiffré**, signée par `sig_priv_dispersal`, d'horodatage plus récent que
 /// l'entrée supprimée. Réservée au Nœud.
 pub fn dispersal_deletion_envelope(sig_priv_dispersal: &[u8; 32], timestamp: u64) -> Vec<u8> {
-    let sig_pub = SigningKey::from_bytes(sig_priv_dispersal)
-        .verifying_key()
-        .to_bytes();
+    let sig_pub = signer_id(sig_priv_dispersal);
     let mut fbb = FlatBufferBuilder::new();
     let key = fbb.create_vector(&sig_pub);
     let e = dht::DispersalEntry::create(

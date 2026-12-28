@@ -16,8 +16,6 @@
 /// Préfixe brut, en tête de tout `info` HKDF du protocole.
 pub const KDF_PREFIX: &str = "s3m/kdf/v1";
 
-/// `K_attach` — crypto.k-attach.
-pub const ATTACH: &str = "attach";
 /// `sig_priv_dispersal` — crypto.k-attach.
 pub const DISPERSAL_SIGNING: &str = "dispersal-signing";
 /// `K_dispersal_content` — crypto.k-dispersal.
@@ -50,6 +48,8 @@ pub const SHARE_CONTENT: &str = "share-content";
 pub const SHARE_SIGNING: &str = "share-signing";
 /// Clé d'une invitation de partage — protocols.partage.
 pub const SHARE_INVITE: &str = "share-invite";
+/// Clé d'une enveloppe de rotation — securite.incidents-compromissions.
+pub const ROTATION_ENVELOPE: &str = "rotation-envelope";
 /// `K_wrap` — crypto.symmetric-suite.
 pub const MASTER_KEY_WRAP: &str = "master-key-wrap";
 /// Preuve d'authentification Connecteur → Nœud — protocols.echange-blocs.
@@ -61,14 +61,27 @@ pub const ADMIN_TOTP: &str = "admin-totp";
 /// `K_node_config` — deploiement.configuration-noeud.
 pub const NODE_CONFIG: &str = "node-config";
 
-/// Les 22 étiquettes KDF du registre — source du test d'unicité.
-pub const ALL_KDF_LABELS: [&str; 22] = [
+/// Graine ML-KEM-768 d'un Nœud — agilite.k-attach-kem.
+pub const KEM_KEYGEN: &str = "mlkem768-keygen";
+/// Aléa d'encapsulation du Connecteur — agilite.k-attach-kem.
+pub const KEM_ENCAPS: &str = "mlkem768-encaps";
+/// `K_attach` hybride — agilite.k-attach-kem.
+pub const ATTACH_HYBRID: &str = "attach-hybrid";
+/// Graine ML-DSA-65 associée à une graine Ed25519 — agilite.signature-mldsa.
+pub const MLDSA_KEYGEN: &str = "mldsa65-keygen";
+
+/// Les 26 étiquettes KDF du registre — source du test d'unicité.
+pub const ALL_KDF_LABELS: [&str; 26] = [
+    KEM_KEYGEN,
+    KEM_ENCAPS,
+    ATTACH_HYBRID,
+    MLDSA_KEYGEN,
     ELEMENT,
     CHILD_WRAP,
     SHARE_CONTENT,
     SHARE_SIGNING,
     SHARE_INVITE,
-    ATTACH,
+    ROTATION_ENVELOPE,
     DISPERSAL_SIGNING,
     DISPERSAL_CONTENT,
     DISPERSAL_BLOCK,
@@ -88,7 +101,8 @@ pub const ALL_KDF_LABELS: [&str; 22] = [
 ];
 
 /// Étiquettes retirées en V3 — jamais réutilisables (test `tests/labels.rs`).
-pub const RETIRED_LABELS: [&str; 3] = [
+pub const RETIRED_LABELS: [&str; 4] = [
+    "attach",
     "s3m/block/v1",
     "s3m/synthetic-nonce/v1",
     "s3m/master-key-wrap/v1",

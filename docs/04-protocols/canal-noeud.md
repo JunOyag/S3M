@@ -18,7 +18,7 @@ extérieure à la seed peut encore authentifier un avertissement.
 
 ## Clé d'annonce {: #cle-annonce }
 
-- `priv_node_announce` (Ed25519) est tirée au hasard (32 o issus du CSPRNG du
+- `priv_node_announce` (graine d'une clé hybride) est tirée au hasard (32 o issus du CSPRNG du
   système), **hors seed**. Elle est remise une seule fois à l'opérateur sous
   forme d'une phrase BIP-39 de 24 mots (entropie = les 32 o), à conserver à
   part de la seed. Le Nœud ne la garde pas.

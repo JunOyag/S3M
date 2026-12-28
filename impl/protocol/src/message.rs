@@ -11,7 +11,7 @@ use flatbuffers::FlatBufferBuilder;
 use serde::{Deserialize, Serialize};
 
 use crate::dht::{
-    alert_dht_key, build_envelope, sign, verify_envelope, verify_signature, DhtError, EntryKind,
+    alert_dht_key, build_envelope, sign, verify_envelope, verify_identity, verify_signature, DhtError, EntryKind,
     VerifyContext,
 };
 use crate::exchange::{Id, Refusal};
@@ -146,11 +146,12 @@ pub fn sign_message(priv_key: &[u8; 32], m: &NodeMessage) -> Signed {
 }
 
 /// Vérifie un message de `node_id` : signature (clé du Nœud ou clé
-/// d'annonce épinglée), taille du texte, successeur réservé à l'alerte.
+/// d'annonce épinglée, et `signer`, clé hybride retenue du Nœud), taille du texte, successeur réservé à l'alerte.
 pub fn verify_message(
     s: &Signed,
     node_id: &Id,
     announce: Option<&Id>,
+    signer: Option<&Id>,
 ) -> Result<NodeMessage, Refusal> {
     let m = decode_message(&s.message)?;
     if &m.node_id != node_id {
@@ -159,16 +160,18 @@ pub fn verify_message(
     if m.text.len() > MAX_TEXT_BYTES {
         return Err(Refusal::TooLarge);
     }
-    let key: &[u8] = match m.kind {
+    let ok = match m.kind {
         Kind::Info if m.successor.is_some() => return Err(Refusal::Malformed),
         Kind::Alert if m.recipient.is_some() || m.announce_replacement.is_some() => {
             return Err(Refusal::Malformed)
         }
-        Kind::Info => node_id,
-        Kind::Alert => announce.ok_or(Refusal::Unauthorized)?,
+        Kind::Info => verify_identity(node_id, label(m.kind), &s.message, &s.signature)
+            .is_ok_and(|k| signer.is_none_or(|s| *s == k)),
+        Kind::Alert => announce.is_some_and(|a| verify_signature(a, label(m.kind), &s.message, &s.signature).is_ok()),
     };
-    verify_signature(key, label(m.kind), &s.message, &s.signature)
-        .map_err(|_| Refusal::Unauthorized)?;
+    if !ok {
+        return Err(Refusal::Unauthorized);
+    }
     Ok(m)
 }
 
@@ -215,7 +218,7 @@ impl Outbox {
 
     /// Ajoute un message déjà signé (vérifié pour `node_id`).
     pub fn push(&mut self, s: Signed, node_id: &Id, announce: Option<&Id>) -> Result<(), Refusal> {
-        let m = verify_message(&s, node_id, announce)?;
+        let m = verify_message(&s, node_id, announce, None)?;
         if m.seq < self.next_seq(m.kind) {
             return Err(Refusal::Replayed);
         }
@@ -363,9 +366,7 @@ impl Inbox {
 /// [`alert_dht_key`]. `timestamp` est celui de l'alerte : l'enveloppe est
 /// republiée telle quelle.
 pub fn alert_entry_envelope(priv_announce: &[u8; 32], alert: &Signed, timestamp: u64) -> Vec<u8> {
-    let announce = ed25519_dalek::SigningKey::from_bytes(priv_announce)
-        .verifying_key()
-        .to_bytes();
+    let announce = crate::dht::signer_id(priv_announce);
     let mut b = FlatBufferBuilder::new();
     let key = b.create_vector(&announce);
     let message = b.create_vector(&alert.message);

@@ -10,7 +10,7 @@ namespace S3m.Exchange;
 // anonyme d'appareil. Sérialisée puis signée (SignedRescueGrant).
 table RescueGrant {
   issuer_node_id: [ubyte];    // pub_node de l'émetteur (32 o)
-  grant_pub: [ubyte];         // clé Ed25519 anonyme de l'appareil (32 o)
+  grant_pub: [ubyte];         // identifiant de la clé anonyme de l'appareil (32 o)
   expires_at: uint64;         // secondes Unix ; au plus 15 552 000 s après émission
   covered_node_ids: [ubyte];  // anciens node_id couverts par un pointeur de migration (n × 32 o)
 }
@@ -18,7 +18,7 @@ table RescueGrant {
 // RescueGrant signé par priv_node de l'émetteur.
 table SignedRescueGrant {
   grant: [ubyte];       // RescueGrant sérialisé
-  signature: [ubyte];   // Ed25519 sur L("s3m/sig/rescue-grant/v1") ‖ grant
+  signature: [ubyte];   // hybride (§8.3) sur L("s3m/sig/rescue-grant/v1") ‖ grant
 }
 
 // Connecteur → son Nœud. Lien de session : identités Noise des deux pairs.
@@ -30,7 +30,7 @@ table UserCredential {
 // Connecteur → partenaire (Nœud injoignable).
 table RescueCredential {
   grant: SignedRescueGrant;
-  proof: [ubyte];       // Ed25519 par grant_priv sur L("s3m/sig/rescue-session/v1") ‖ L(peer_demandeur) ‖ L(peer_partenaire)
+  proof: [ubyte];       // hybride (§8.3) par grant_priv sur L("s3m/sig/rescue-session/v1") ‖ L(peer_demandeur) ‖ L(peer_partenaire)
 }
 
 // Nouveau Nœud → partenaire de l'ancien Nœud, sur délégation du Connecteur.
@@ -38,7 +38,7 @@ table DelegatedCredential {
   grant: SignedRescueGrant;
   delegate_node_id: [ubyte];  // pub_node du nouveau Nœud (32 o)
   expires_at: uint64;         // au plus celui de l'autorisation
-  signature: [ubyte];         // Ed25519 par grant_priv sur L("s3m/sig/rescue-delegation/v1") ‖ delegate_node_id ‖ u64be(expires_at)
+  signature: [ubyte];         // hybride (§8.3) par grant_priv sur L("s3m/sig/rescue-delegation/v1") ‖ delegate_node_id ‖ u64be(expires_at)
 }
 
 // Ajout du 2026-11-21 (protocols.espace-secours) : Connecteur → partenaire de
@@ -49,7 +49,7 @@ table EmergencyCredential {
   vdf_y: [ubyte];
   vdf_pi: [ubyte];
   emergency_pub: [ubyte];     // sig_pub_emergency (32 o) : identifie le dépôt
-  signature: [ubyte];         // Ed25519 par sig_priv_user sur L("s3m/sig/emergency-deposit/v1") ‖ emergency_pub ‖ L(peer_demandeur) ‖ L(peer_partenaire)
+  signature: [ubyte];         // hybride (§8.3) par sig_priv_user sur L("s3m/sig/emergency-deposit/v1") ‖ emergency_pub ‖ L(peer_demandeur) ‖ L(peer_partenaire)
 }
 
 // Ajout du 2026-11-22 (protocols.partage) : autorisation de lecture des blocs
@@ -63,7 +63,7 @@ table ShareGrant {
 // ShareGrant signé par priv_user du propriétaire.
 table SignedShareGrant {
   grant: [ubyte];             // ShareGrant sérialisé
-  signature: [ubyte];         // Ed25519 sur L("s3m/sig/share-grant/v1") ‖ grant
+  signature: [ubyte];         // hybride (§8.3) sur L("s3m/sig/share-grant/v1") ‖ grant
 }
 // N'importe quel Connecteur → Nœud du propriétaire : lecture (GetBlock) des
 // blocs de ce propriétaire, débit limité.
@@ -86,7 +86,7 @@ table MigrationGrant {
 // MigrationGrant signé par priv_user.
 table SignedMigrationGrant {
   grant: [ubyte];             // MigrationGrant sérialisé
-  signature: [ubyte];         // Ed25519 sur L("s3m/sig/migration-grant/v1") ‖ grant
+  signature: [ubyte];         // hybride (§8.3) sur L("s3m/sig/migration-grant/v1") ‖ grant
 }
 // Nouveau Nœud → ancien Nœud : ListBlocks et GetBlock des blocs de
 // l'Utilisateur, lecture seule.
@@ -107,7 +107,7 @@ table MigrationNotice {
 }
 table SignedMigrationNotice {
   notice: [ubyte];            // MigrationNotice sérialisé
-  signature: [ubyte];         // Ed25519 par priv_user sur L("s3m/sig/migration-notice/v1") ‖ notice
+  signature: [ubyte];         // hybride (§8.3) par priv_user sur L("s3m/sig/migration-notice/v1") ‖ notice
 }
 
 union Credential { UserCredential, RescueCredential, DelegatedCredential, EmergencyCredential, ShareCredential, MigrationCredential }
@@ -173,11 +173,11 @@ table ProposePartnership {
 // Connecteur → Nœud : rattachement automatique (credential UserCredential
 // calculé avec le K_attach de ce sel).
 table Attach {
-  salt: [ubyte];              // sel d'attachement (16 o)
+  salt: [ubyte];              // attachement (1 136 o) : sel (16 o) ‖ kem_ciphertext (1 088 o) ‖ signataire (32 o)
   sig_pub_user: [ubyte];      // identité VDF du User (32 o)
   vdf_y: [ubyte];
   vdf_pi: [ubyte];
-  signature: [ubyte];         // Ed25519 par sig_priv_user sur L("s3m/sig/attach/v1") ‖ pub_user ‖ node_id
+  signature: [ubyte];         // hybride (§8.3) par sig_priv_user sur L("s3m/sig/attach/v1") ‖ pub_user ‖ node_id
 }
 
 // Ajout du 2026-11-20 (protocols.gestion-volumes) : Nœud → partenaire,
@@ -204,7 +204,7 @@ table EmergencyRelease {
   emergency_pub: [ubyte];     // 32 o
   timestamp: uint64;          // strictement croissant par emergency_pub
   hashes: [ubyte];            // SHA-256 concaténés (32 o chacun, 1024 au plus)
-  signature: [ubyte];         // Ed25519 par sig_priv_emergency sur L("s3m/sig/emergency-release/v1") ‖ emergency_pub ‖ u64be(timestamp) ‖ hashes
+  signature: [ubyte];         // hybride (§8.3) par sig_priv_emergency sur L("s3m/sig/emergency-release/v1") ‖ emergency_pub ‖ u64be(timestamp) ‖ hashes
 }
 
 // Ajouts du 2026-11-21 (protocols.canal-noeud), Connecteur → son Nœud
@@ -276,7 +276,7 @@ table BlockStatus {
 // l'ancienne est révoquée. Réponse : Ack.
 table RotateUser {
   new_user_id: [ubyte];       // pub_user de la nouvelle identité
-  new_salt: [ubyte];          // sel du nouvel attachement (16 o)
+  new_salt: [ubyte];          // nouvel attachement (1 136 o) : sel ‖ kem_ciphertext ‖ signataire
   // Ajout du 2026-11-26 : code 2FA ou de secours ; vide sans 2FA :
   // rotation différée de 72 h (securite.incidents-compromissions#2fa).
   code: string;
@@ -293,12 +293,14 @@ table RotationEnvelope {
   device_peer_id: [ubyte];    // PeerId de l'appareil auprès de ce Nœud
   ephemeral_pub: [ubyte];     // X25519 (32 o)
   ciphertext: [ubyte];        // AEAD(KDF(X25519(éph, clé de l'appareil), "rotation-envelope", —, ephemeral_pub),
-                              //   aad = old_user_id ‖ device_peer_id, entropie de la phrase (32 o) ‖ new_salt (16 o))
+                              //   aad = old_user_id ‖ device_peer_id, nonce (12 o) en tête ; entropie de la phrase (32 o) ‖ new_salt (16 o)
+                              //   ‖ device_id de l'appareil d'origine (16 o) ‖ signature par l'ancienne identité (5 357 o), s3m/sig/rotation-envelope/v1)
 }
 
 // Ajout du 2026-12-09 : appareil dont l'identité a été révoquée par une
 // rotation → son Nœud, sous l'ancienne identité (seule requête encore
-// acceptée pour elle). Réponse : RotationEnvelope, ou Failure NotFound.
+// acceptée pour elle). Réponse : RotationEnvelope, une fois ; sinon Ack avec
+// user_succession (protocols.partage#apres-rotation).
 table FetchRotation {
 }
 
@@ -312,7 +314,7 @@ table UserSuccession {
 }
 table SignedUserSuccession {
   succession: [ubyte];        // UserSuccession sérialisé
-  signature: [ubyte];         // Ed25519 par priv_node sur L("s3m/sig/user-succession/v1") ‖ succession
+  signature: [ubyte];         // hybride (§8.3) par priv_node sur L("s3m/sig/user-succession/v1") ‖ succession
 }
 
 // Ajouts du 2026-11-26 (securite.incidents-compromissions#2fa) : Connecteur →
@@ -393,7 +395,7 @@ table ConcludeMigration {
 // Nœud (UserCredential sous le sel courant) : nouveau sel d'attachement.
 // Réponse : Ack.
 table RotateAttachment {
-  new_salt: [ubyte];          // 16 o d'un CSPRNG
+  new_salt: [ubyte];          // nouvel attachement (1 136 o) : sel (16 o d'un CSPRNG) ‖ kem_ciphertext ‖ signataire
 }
 
 // Ajout du 2026-12-10 (protocols.mesures-flux) : Connecteur → son Nœud
@@ -457,6 +459,11 @@ table RemoveSecurityKey {
   assertion: SecurityKeyAssertion;
 }
 
+// Ajout du 2026-12-28 (agilite.k-attach-kem) : clé ML-KEM du Nœud, demandée
+// sans identifiant avant le premier rattachement. Réponse : NodeKeysReply.
+table NodeKeys {
+}
+
 union RequestBody {
   GetBlock, PutBlock, CommitRoot, ReportIncident, RenewGrant, Delegate,
   StoreFragment, Challenge, FetchFragment, Tombstone,
@@ -471,7 +478,8 @@ union RequestBody {
   RotateAttachment, FetchRotation,
   GetUsage,
   FreezeSpace, UnfreezeSpace,
-  GetMfaChallenge, AddSecurityKey, RemoveSecurityKey
+  GetMfaChallenge, AddSecurityKey, RemoveSecurityKey,
+  NodeKeys
 }
 
 // Requête : une par flux libp2p request-response.

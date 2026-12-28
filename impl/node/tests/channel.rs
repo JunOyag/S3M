@@ -1,6 +1,8 @@
 //! Tests de `protocols.canal-noeud`, côté Nœud.
 
-use s3m_core::k_attach::derive_k_attach_as_user;
+#[path = "../../core/tests/support/attach.rs"]
+mod attach;
+
 use s3m_node::channel::*;
 use s3m_node::exchange::*;
 use s3m_protocol::exchange::*;
@@ -18,7 +20,7 @@ fn pk(s: &[u8; 32]) -> Id {
 }
 
 fn user_req(body: Body) -> Request {
-    let k = derive_k_attach_as_user(&USER, &pk(&NODE), &SALT).unwrap();
+    let k = attach::k_attach(&USER, &NODE, &SALT);
     Request {
         credential: Some(Credential::User {
             user_id: pk(&USER).to_vec(),
@@ -54,7 +56,7 @@ fn announce_phrase_roundtrips_and_only_it_signs_alerts() {
     let (announce, alert) = open_alert_entry(&env, NOW).unwrap();
     assert_eq!(Some(announce), c.announce);
     assert_eq!(key, s3m_protocol::dht::alert_dht_key(&announce));
-    let m = verify_message(&alert, &node, Some(&announce)).unwrap();
+    let m = verify_message(&alert, &node, Some(&announce), None).unwrap();
     assert_eq!((m.kind, m.successor), (Kind::Alert, Some([3; 32])));
     // Republication de la même enveloppe tous les 30 jours.
     c.alert_published_at = NOW;
@@ -68,7 +70,7 @@ fn attached_user_reads_node_messages_and_posts_within_the_daily_limit() {
     s.users.insert(
         pk(&USER),
         UserAccount {
-            salt: SALT.to_vec(),
+            salt: attach::attachment(&USER, &NODE, &SALT),
             quota_bytes: 1 << 20,
             used_bytes: 0,
             root: [0; 32],
@@ -95,7 +97,7 @@ fn attached_user_reads_node_messages_and_posts_within_the_daily_limit() {
     assert_eq!(list.len(), 1);
     assert_eq!(node_name.as_deref(), Some("Cheval"));
     assert_eq!(
-        verify_message(&list[0], &pk(&NODE), None).unwrap().text,
+        verify_message(&list[0], &pk(&NODE), None, None).unwrap().text,
         "maintenance dimanche"
     );
     let none = Body::ReadMessages {
@@ -148,7 +150,7 @@ fn user_messages_take_4_kib_of_quota_until_pruned_or_deleted() {
     s.users.insert(
         pk(&USER),
         UserAccount {
-            salt: SALT.to_vec(),
+            salt: attach::attachment(&USER, &NODE, &SALT),
             quota_bytes: 2 * MESSAGE_COST_BYTES + 10,
             used_bytes: 0,
             root: [0; 32],
@@ -204,6 +206,6 @@ fn addressed_message_and_announce_replacement() {
     assert_ne!(c.announce, old);
     let last = c.read(&bob, 2, 0);
     assert_eq!(last.len(), 1);
-    let m = verify_message(&last[0], &pk(&NODE), None).unwrap();
+    let m = verify_message(&last[0], &pk(&NODE), None, None).unwrap();
     assert_eq!(m.announce_replacement, c.announce);
 }

@@ -469,7 +469,7 @@ synchronisation courantes :
   part des utilisateurs des volumes,
   [`node.PartnerAccount#dimensionnement`](../02-schemas/node/PartnerAccount.md#dimensionnement)).
   Un texte explique quel Nœud choisir et rappelle le rattachement sur
-  invitation (identifiant et sel à transmettre à l'opérateur) ;
+  invitation (identifiant à transmettre à l'opérateur) ;
   bouton « Choisir » sur chaque Nœud trouvé (qui ne fait que le mettre en
   évidence) ou saisie manuelle de son adresse ; un bouton unique « Démarrer
   sous cette identité », en bas de page, prend en compte tout ce qui est

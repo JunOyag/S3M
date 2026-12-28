@@ -19,9 +19,7 @@ fn vdf(accept: bool) -> SharedVdfVerifier {
 }
 
 fn pub_of(seed: &[u8; 32]) -> [u8; 32] {
-    ed25519_dalek::SigningKey::from_bytes(seed)
-        .verifying_key()
-        .to_bytes()
+    s3m_protocol::dht::signer_id(seed)
 }
 
 async fn node(seed: u8, bootstrap: Vec<libp2p::Multiaddr>, accept_vdf: bool) -> DhtNode {
@@ -59,7 +57,7 @@ fn user_envelope(seed: &[u8; 32]) -> Vec<u8> {
     let pk = pub_of(seed);
     let mut fbb = FlatBufferBuilder::new();
     let key = fbb.create_vector(&pk);
-    let mut id = vec![0u8];
+    let mut id = vec![2u8];
     id.extend_from_slice(&pk);
     let identity = fbb.create_vector(&id);
     let y = fbb.create_vector(&[1u8; 100]);

@@ -3,6 +3,9 @@
 //! (threads du runtime occupés à attendre l'espace pendant qu'une
 //! synchronisation attend le réseau).
 
+#[path = "../../core/tests/support/attach.rs"]
+mod attach;
+
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -33,7 +36,7 @@ async fn importing_many_files_never_deadlocks_the_connector() {
     let mut ns = NodeService::new(NODE);
     ns.users.insert(
         pub_user,
-        UserAccount { salt: salt.to_vec(), quota_bytes: 1 << 30, used_bytes: 0, root: [0; 32] },
+        UserAccount { salt: attach::attachment(&user_keys(MNEMONIC, 0).unwrap().0, &NODE, &salt), quota_bytes: 1 << 30, used_bytes: 0, root: [0; 32] },
     );
     let service = Arc::new(s3m_node::service_lock::ServiceLock::new(ns));
     let clock: Arc<dyn Fn() -> u64 + Send + Sync> = Arc::new(|| 1_000_000);

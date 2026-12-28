@@ -63,6 +63,12 @@ pub enum CoreError {
     #[error("tag key_algorithm inconnu : {tag}")]
     UnknownKeyAlgorithm { tag: u8 },
 
+    #[error("opération post-quantique en échec ({operation})")]
+    PostQuantum { operation: &'static str },
+
+    #[error("signature hybride invalide")]
+    HybridSignature,
+
     #[error("paramètres d'effacement invalides (k, coef, N ≤ 256)")]
     ErasureParameters,
 

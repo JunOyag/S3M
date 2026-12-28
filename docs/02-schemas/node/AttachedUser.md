@@ -21,20 +21,21 @@ Un utilisateur rattaché à ce Nœud.
 ## `user_id` n'est pas un identifiant opaque
 
 `user_id` n'est autre que `pub_user` (clé publique Ed25519 brute) — pas un
-identifiant séparé. Combiné à `salt` (fixé par le Connecteur à
-l'attachement), le Nœud dispose directement des deux seules données
+identifiant séparé. Combiné à `salt` (attachement `sel ‖ kem_ciphertext ‖ signataire`
+remis par le Connecteur), le Nœud dispose directement des deux seules données
 externes nécessaires pour re-dériver
 [`crypto.k-attach`](../../03-crypto/k-attach.md) à tout moment, **sans
 consultation de la DHT**.
 
-## Agilité cryptographique
+## Attachement
 
-`key_algorithm` et `kem_ciphertext` sont des champs additifs (§3.5)
-préparant la bascule post-quantique — voir
+`salt` porte l'attachement entier, soit 1 136 octets : le sel (16), le
+chiffré ML-KEM (1 088), puis l'identifiant de la clé de signature hybride de
+l'Utilisateur (32), voir
 [`agilite.k-attach-kem`](../../08-agilite-crypto/k-attach-kem.md) et
-[`agilite.tag-hybride`](../../08-agilite-crypto/tag-hybride.md). En mode
-Ed25519/X25519 (`key_algorithm = 0`, valeur par défaut de ce document),
-`kem_ciphertext` reste vide.
+[`agilite.tag-hybride`](../../08-agilite-crypto/tag-hybride.md). Il est vide
+pour un Utilisateur ajouté par l'opérateur et pas encore venu
+([rattachement manuel](../../04-protocols/partenariat-automatique.md#manuel)).
 
 <!-- GENERATED:BACKLINKS:START (ne pas éditer, voir gen_docs.py) -->
 

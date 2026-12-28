@@ -10,6 +10,7 @@
 
 pub mod erasure;
 pub mod error;
+pub mod hybrid;
 pub mod identity_derivation;
 pub mod k_attach;
 pub mod k_block;
@@ -20,6 +21,7 @@ pub mod keys;
 pub mod labels;
 pub mod master_key_chain;
 pub mod network;
+pub mod rotation;
 pub mod share;
 pub mod symmetric_suite;
 pub mod vdf;

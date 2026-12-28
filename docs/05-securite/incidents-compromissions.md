@@ -11,10 +11,11 @@ verified_by: []
 
 - **Absence/Échec PoS (timeout)** : purge après 6 mois hors-ligne — voir
   [`protocols.volatilite-reparation`](../04-protocols/volatilite-reparation.md).
-- **Compromission clé User** : nouvelle identité User (index suivant si seule
-  une clé dérivée a fuité, nouvelle phrase mnémonique si la seed elle-même
-  a fuité — règle complète sur
-  [`crypto.identity-derivation`](../03-crypto/identity-derivation.md)),
+- **Compromission clé User** : nouvelle identité User. La règle générale
+  ([`crypto.identity-derivation`](../03-crypto/identity-derivation.md)) admet
+  l'index suivant si seule une clé dérivée a fuité ; le Connecteur crée
+  toujours une nouvelle phrase, qui couvre les deux cas
+  ([rotation](#rotation-user)) ;
   re-wrap de la chaîne de clés maîtresses ([`crypto.master-key-chain`](../03-crypto/master-key-chain.md))
   et réémission de l'entrée DHT. Les blocs existants ne sont **pas**
   rechiffrés.
@@ -29,8 +30,9 @@ confirmation) :
    d'attachement ; nouvelle clé maîtresse de version suivante ; anciennes
    clés chiffrées sous elle ([`crypto.master-key-chain`](../03-crypto/master-key-chain.md)).
 2. Le trousseau des anciennes clés est écrit sur l'appareil et dans
-   l'espace de l'Utilisateur (`/.s3m/cles-anciennes.json`, masqué dans
-   l'Explorateur), tant que l'ancienne identité lit encore l'arborescence.
+   l'espace de l'Utilisateur (`/.s3m/cles-anciennes.json`,
+   [masqué](#trousseau)), tant que l'ancienne identité lit encore
+   l'arborescence.
 3. `RotateUser { new_user_id, new_salt }`, sous l'identifiant de
    l'**ancienne** identité ([`protocols.echange-blocs`](../04-protocols/echange-blocs.md)) :
    le Nœud transfère le compte (quota, racine, blocs, historique,
@@ -61,6 +63,31 @@ fichiers avant la rotation, et peut la déclencher la première ; les
 autorisations de secours déjà émises pour l'ancienne identité restent
 valables jusqu'à leur expiration.
 
+### Trousseau des anciennes clés {: #trousseau }
+
+Ajout du 2026-12-28 (validé par l'utilisateur). Sans ce fichier, un appareil
+neuf ne peut pas lire les éléments encore à l'ancienne clé : il ne doit ni être
+supprimé par erreur, ni rester une fois inutile.
+
+- **Masqué et réservé** : `/.s3m` n'apparaît ni dans l'Explorateur, ni dans le
+  lecteur (Windows, Linux), ni dans le dossier synchronisé, ni dans le choix
+  d'un élément à partager. Ce nom, sans tenir compte de la casse, y est refusé
+  à la création et au renommage.
+- **Recréé** par tout appareil qui le détient s'il manque dans l'espace alors
+  que des éléments en dépendent, seulement quand la racine locale est celle du
+  Nœud (pas de copie de conflit).
+- **Compté** : « Mon compte » indique combien d'éléments, dossiers compris, ne
+  sont pas encore rechiffrés. « Tout rechiffrer ici » traite aussi les fichiers
+  et dossiers vides.
+- **Supprimé seul** quand plus rien n'en dépend : aucun élément de la racine
+  courante, vérifié en relisant tous les répertoires avec la seule clé
+  courante, et aucune version de l'historique d'avant le rechiffrement complet
+  (marge d'un jour), d'après le Nœud. Un doute (Nœud injoignable, modification en
+  attente, répertoire illisible) le conserve. Il est d'abord retiré de l'espace ;
+  une fois ce retrait validé et les éléments recomptés, l'appareil oublie sa
+  copie et l'annonce dans « Mon compte ». Chaque appareil fait sa propre
+  vérification.
+
 ### Autres appareils de l'identité {: #autres-appareils }
 
 Ajout du 2026-12-09 (`impl/SPEC_GAPS.md`, décision de l'orchestrateur sur
@@ -74,16 +101,26 @@ appareils passent à la nouvelle identité **sans ressaisir la phrase** :
    [« nouvel appareil »](#nouvel-appareil) est décoché, avec son
    empreinte. L'utilisateur n'a qu'à confirmer.
 2. **Enveloppes** : pour chaque appareil coché, le Connecteur chiffre
-   l'entropie de la nouvelle phrase et le nouveau sel pour la clé publique
+   l'entropie de la nouvelle phrase, le nouveau sel et son propre
+   identifiant d'appareil pour la clé publique
    de l'identité réseau de cet appareil auprès du Nœud (conversion
    Ed25519 → X25519 de [`crypto.k-attach`](../03-crypto/k-attach.md)) :
-   `RotationEnvelope`, jointe à `RotateUser`
+   `RotationEnvelope`, jointe à `RotateUser`. L'enveloppe contient aussi une
+   signature de l'**ancienne** identité (`priv_user`, étiquette
+   `s3m/sig/rotation-envelope/v1`) sur l'ancien et le nouvel identifiant,
+   l'appareil destinataire, la clé éphémère, l'entropie, le sel et
+   l'appareil d'origine (`device_id`, pour afficher son nom) : sans
+   elle, un Nœud malveillant, qui connaît la clé publique de l'appareil,
+   pourrait lui faire adopter une phrase de son choix et lire ses futurs
+   fichiers (ajout du 2026-12-28)
    ([`protocols.echange-blocs`](../04-protocols/echange-blocs.md)). Le
    Nœud les garde **30 jours** sans pouvoir les lire.
 3. **Réception** : refusé sous l'ancienne identité, l'appareil envoie
    `FetchRotation`, seule requête encore acceptée pour elle ; le Nœud ne
    remet l'enveloppe qu'au `PeerId` destinataire, authentifié par Noise,
-   puis l'efface. L'appareil l'ouvre avec sa clé locale et applique la
+   puis l'efface. L'appareil la garde (chiffrée) jusqu'à la fin de
+   l'opération, l'ouvre avec sa clé locale, vérifie la signature de
+   l'ancienne identité (sinon l'enveloppe est ignorée) et applique la
    rotation sur place, comme une rotation différée : même espace local,
    modifications en attente envoyées ensuite sous la nouvelle identité.
    Il affiche « Identité renouvelée depuis <appareil> », sans phrase à
@@ -101,7 +138,8 @@ n'est pas coché d'office.
 Les partages continuent sans interruption
 ([`protocols.partage#apres-rotation`](../04-protocols/partage.md#apres-rotation)) :
 le Nœud joint à sa réponse (`Ack.user_succession`) une succession
-d'identité qu'il signe.
+d'identité qu'il signe. Il la remet aussi à `FetchRotation` quand il n'a pas,
+ou plus, d'enveloppe pour l'appareil.
 
 ## 2FA de l'Utilisateur et opérations différées {: #2fa }
 
@@ -242,7 +280,7 @@ invalide leur attachement simultanément, nécessitant une réattache complète.
    [`network.SignedMigrationPointer`](../02-schemas/network/SignedMigrationPointer.md)
    portant `{old_node_id, new_node_id, seq, timestamp}` et la publie dans
    le champ `migration_pointer` de l'entrée DHT **de l'ancien** `node_id`.
-    - **Signature** : Ed25519 par `priv_node_recovery` sur
+    - **Signature** : hybride par `priv_node_recovery` sur
       `L("s3m/sig/migration-pointer/v1") ‖ payload` — règle de
       séparation de contexte commune à toutes les signatures DHT
       ([`network.dht-directory`](../01-network-dht/dht-directory.md)).
@@ -272,6 +310,22 @@ invalide leur attachement simultanément, nécessitant une réattache complète.
 4. **Continuité réseau** : si la même machine/IP/port est conservée, le
    nouveau Nœud peut être joignable à la même adresse sous sa nouvelle
    identité.
+
+### Annonce par l'opérateur {: #annonce-remplacement }
+
+Ajout du 2026-12-28 (`impl/SPEC_GAPS.md`) : la page Sécurité du tableau de
+bord du Nœud porte « Annoncer le remplacement ». L'opérateur installe
+d'abord le nouveau Nœud (autre dossier de données, identité à l'index
+suivant ou nouvelle phrase), puis saisit son identifiant sur l'ancien. Le
+Nœud signe le pointeur avec `priv_node_recovery`, dérivée de la phrase
+qu'il détient, et republie son entrée dans la minute.
+
+- **Action critique** du [2FA du Nœud](../07-deploiement/packaging.md#2fa-noeud) :
+  code ou clé de sécurité, sinon différée de 72 h et annulable.
+- **L'ancien Nœud continue de servir** : la migration de chaque Utilisateur
+  lit ses blocs chez lui.
+- **Retrait** : l'entrée est republiée sans pointeur ; `seq` est conservé et
+  la prochaine annonce prend le suivant.
 
 ### Limite fondamentale {: #limite-fondamentale }
 

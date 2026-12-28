@@ -1,6 +1,9 @@
 //! Traversée de NAT côté Connecteur (`network.traversee-nat`) : joindre un
 //! Nœud qui n'écoute nulle part, par sa seule adresse via relais.
 
+#[path = "../../core/tests/support/attach.rs"]
+mod attach;
+
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -58,7 +61,7 @@ async fn connector_reaches_a_node_behind_nat_through_its_relay() {
     ns.users.insert(
         pk(&USER),
         UserAccount {
-            salt: SALT.to_vec(),
+            salt: attach::attachment(&USER, &[0x73; 32], &SALT),
             quota_bytes: 1 << 20,
             used_bytes: 0,
             root: [0; 32],

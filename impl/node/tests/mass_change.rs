@@ -2,7 +2,9 @@
 //! l'espace après une modification massive, poste d'origine, retour
 //! arrière pendant le blocage, validation, persistance.
 
-use s3m_core::k_attach::derive_k_attach_as_user;
+#[path = "../../core/tests/support/attach.rs"]
+mod attach;
+
 use s3m_node::exchange::*;
 use s3m_protocol::exchange::*;
 use s3m_protocol::message::verify_message;
@@ -21,12 +23,12 @@ fn pk(s: &[u8; 32]) -> Id {
 
 fn service() -> NodeService {
     let mut s = NodeService::new(NODE);
-    s.users.insert(pk(&USER), UserAccount { salt: SALT.to_vec(), quota_bytes: 1 << 30, used_bytes: 0, root: [0; 32] });
+    s.users.insert(pk(&USER), UserAccount { salt: attach::attachment(&USER, &NODE, &SALT), quota_bytes: 1 << 30, used_bytes: 0, root: [0; 32] });
     s
 }
 
 fn call(s: &mut NodeService, from: &[u8], body: Body, now: u64) -> Response {
-    let k = derive_k_attach_as_user(&USER, &pk(&NODE), &SALT).unwrap();
+    let k = attach::k_attach(&USER, &NODE, &SALT);
     let req = Request {
         credential: Some(Credential::User { user_id: pk(&USER).to_vec(), proof: connector_proof(&k, from, b"n").to_vec() }),
         body,
@@ -54,7 +56,7 @@ fn messages(s: &mut NodeService) -> Vec<String> {
         panic!("messages attendus")
     };
     // Textes à clés du catalogue : relus en français.
-    messages.iter().map(|m| s3m_protocol::i18n::render_fr(&verify_message(m, &pk(&NODE), None).unwrap().text)).collect()
+    messages.iter().map(|m| s3m_protocol::i18n::render_fr(&verify_message(m, &pk(&NODE), None, None).unwrap().text)).collect()
 }
 
 /// Racines 1 → 2 (validées par l'autre appareil) → 3 (poste d'origine, massive).

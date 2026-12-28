@@ -6,6 +6,9 @@
 //! poste d'origine, puis lève le blocage. Une seconde modification massive
 //! est validée depuis le poste d'origine et adoptée par l'autre.
 
+#[path = "../../core/tests/support/attach.rs"]
+mod attach;
+
 use std::sync::atomic::Ordering::Relaxed;
 use std::sync::Arc;
 
@@ -85,7 +88,7 @@ async fn a_mass_change_is_held_by_the_other_devices_restored_then_approved() {
     let (_, pub_user) = user_keys(MNEMONIC, 0).unwrap();
     let salt = [7u8; 16];
     let mut ns = NodeService::new(NODE);
-    ns.users.insert(pub_user, UserAccount { salt: salt.to_vec(), quota_bytes: 1 << 30, used_bytes: 0, root: [0; 32] });
+    ns.users.insert(pub_user, UserAccount { salt: attach::attachment(&user_keys(MNEMONIC, 0).unwrap().0, &NODE, &salt), quota_bytes: 1 << 30, used_bytes: 0, root: [0; 32] });
     let service = Arc::new(s3m_node::service_lock::ServiceLock::new(ns));
     let clock: Arc<dyn Fn() -> u64 + Send + Sync> = Arc::new(|| 1_000_000);
     let node = BlockServer::start(NODE, "/ip4/127.0.0.1/tcp/0".parse().unwrap(), service.clone(), clock.clone())
@@ -254,7 +257,7 @@ async fn two_devices(dir: &std::path::Path) -> (Arc<Shared>, Arc<Shared>, BlockS
     let (_, pub_user) = user_keys(MNEMONIC, 0).unwrap();
     let salt = [7u8; 16];
     let mut ns = NodeService::new(NODE);
-    ns.users.insert(pub_user, UserAccount { salt: salt.to_vec(), quota_bytes: 1 << 30, used_bytes: 0, root: [0; 32] });
+    ns.users.insert(pub_user, UserAccount { salt: attach::attachment(&user_keys(MNEMONIC, 0).unwrap().0, &NODE, &salt), quota_bytes: 1 << 30, used_bytes: 0, root: [0; 32] });
     let service = Arc::new(s3m_node::service_lock::ServiceLock::new(ns));
     let clock: Arc<dyn Fn() -> u64 + Send + Sync> = Arc::new(|| 1_000_000);
     let node = BlockServer::start(NODE, "/ip4/127.0.0.1/tcp/0".parse().unwrap(), service, clock.clone()).await.unwrap();

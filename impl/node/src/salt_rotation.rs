@@ -59,7 +59,8 @@ impl SaltBook {
 
     /// Un sel déjà utilisé pour `u` ne redevient jamais courant (`#transition`).
     pub fn was_used(&self, u: &str, salt: &[u8]) -> bool {
-        self.previous.get(u).is_some_and(|p| p.salt == hex::encode(salt))
+        let n = 2 * s3m_core::k_attach::SALT_LEN;
+        self.previous.get(u).is_some_and(|p| salt.len() * 2 >= n && p.salt.get(..n) == hex::encode(salt).get(..n))
     }
 
     /// Fin de transition : anciens sels oubliés.

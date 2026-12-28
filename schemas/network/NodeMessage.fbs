@@ -21,8 +21,8 @@ table NodeMessage {
   announce_replacement: [ubyte]; // nouvelle pub_node_announce proposée (32 o), acceptée par chaque Utilisateur
 }
 
-// Info : Ed25519 par priv_node sur L("s3m/sig/node-message/v1") ‖ message.
-// Alert : Ed25519 par priv_node_announce sur L("s3m/sig/node-alert/v1") ‖ message.
+// Info : signature hybride par priv_node sur L("s3m/sig/node-message/v1") ‖ message.
+// Alert : signature hybride par priv_node_announce sur L("s3m/sig/node-alert/v1") ‖ message.
 table SignedNodeMessage {
   message: [ubyte];           // NodeMessage sérialisé
   signature: [ubyte];

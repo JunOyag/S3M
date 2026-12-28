@@ -2,6 +2,9 @@
 //! § Libération) : quota rendu, liste, annulation, effacement différé.
 
 
+#[path = "../../core/tests/support/attach.rs"]
+mod attach;
+
 use s3m_node::chunk_store::Space;
 use s3m_node::dispersal_engine::*;
 use s3m_node::exchange::*;
@@ -24,7 +27,7 @@ fn released_blocks_refund_quota_and_are_erased_after_the_grace_period() {
         s.users.insert(
             u,
             UserAccount {
-                salt: vec![7; 16],
+                salt: attach::attachment(&USER, &NODE, &[7; 16]),
                 quota_bytes: 10 * BLOCK as u64,
                 used_bytes: 0,
                 root: [0; 32],

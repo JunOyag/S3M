@@ -17,9 +17,10 @@ use flatbuffers::{FlatBufferBuilder, UnionWIPOffset, WIPOffset};
 use s3m_core::labels::CONNECTOR_AUTH;
 use s3m_core::symmetric_suite::{canonical_encode, kdf};
 
-use crate::dht::{sign, verify_signature};
+use crate::dht::{sign, signer_id, verify_identity, verify_signature};
 use crate::fb::exchange as fb;
 use crate::mfa::{Assertion, KeyInfo, MfaOperation};
+use crate::rotation::RotationEnvelope;
 
 // Nom du protocole libp2p requête/réponse : `crate::network::blocks_protocol`.
 /// Taille maximale d'un message (requête ou réponse), préfixe exclu.
@@ -40,6 +41,7 @@ pub const SIG_LABEL_RESCUE_SESSION: &str = "s3m/sig/rescue-session/v1";
 pub const SIG_LABEL_RESCUE_DELEGATION: &str = "s3m/sig/rescue-delegation/v1";
 pub const SIG_LABEL_FRAGMENT_RECEIPT: &str = "s3m/sig/fragment-receipt/v1";
 pub const SIG_LABEL_ATTACH: &str = "s3m/sig/attach/v1";
+pub const SIG_LABEL_NODE_KEYS: &str = "s3m/sig/node-keys/v1";
 pub const SIG_LABEL_EMERGENCY_DEPOSIT: &str = "s3m/sig/emergency-deposit/v1";
 pub const SIG_LABEL_EMERGENCY_RELEASE: &str = "s3m/sig/emergency-release/v1";
 /// Nombre maximal de hashes d'un `EmergencyRelease`.
@@ -272,7 +274,12 @@ pub enum Body {
         code: String,
         /// Clé de sécurité, à la place du code (`securite.mfa`).
         assertion: Option<Assertion>,
+        /// Nouvelle identité pour chacun des autres appareils retenus
+        /// (`securite.incidents-compromissions#autres-appareils`).
+        envelopes: Vec<RotationEnvelope>,
     },
+    /// Appareil d'une identité révoquée par rotation : son enveloppe.
+    FetchRotation,
     /// Active ou remplace le 2FA (`securite.incidents-compromissions#2fa`).
     Set2fa {
         secret: Vec<u8>,
@@ -290,6 +297,8 @@ pub enum Body {
         /// Retire le TOTP seul (il doit rester une clé).
         totp_only: bool,
     },
+    /// Clé ML-KEM du Nœud, sans identifiant (`agilite.k-attach-kem#cle-noeud`).
+    NodeKeys,
     /// Défi WebAuthn pour une opération (`securite.mfa#verification`).
     GetMfaChallenge {
         operation: MfaOperation,
@@ -629,11 +638,22 @@ pub enum Response {
         /// TOTP actif.
         totp: bool,
     },
+    /// Réponse à `NodeKeys` (`agilite.k-attach-kem#cle-noeud`).
+    NodeKeys {
+        keys: Vec<u8>,
+        signature: Vec<u8>,
+    },
     /// Réponse à `GetMfaChallenge`.
     MfaChallenge {
         nonce: Vec<u8>,
         expires_at: u64,
     },
+    /// Réponse à `FetchRotation`.
+    RotationEnvelope(RotationEnvelope),
+    /// `Ack` d'une identité remplacée, avec la succession signée par le Nœud
+    /// (`SignedUserSuccession`) : réponse à `RotateUser` exécuté, et à
+    /// `FetchRotation` sans enveloppe (`protocols.partage#apres-rotation`).
+    UserSuccession(Vec<u8>),
     /// Réponse à `ListDevices`.
     DeviceList {
         devices: Vec<DeviceSeen>,
@@ -1042,6 +1062,10 @@ pub fn encode_request(r: &Request) -> Vec<u8> {
             let o = fb::Remove2fa::create(&mut b, &fb::Remove2faArgs { code: c, assertion: a, totp_only: *totp_only });
             (fb::RequestBody::Remove2fa, o.as_union_value())
         }
+        Body::NodeKeys => {
+            let o = fb::NodeKeys::create(&mut b, &fb::NodeKeysArgs {});
+            (fb::RequestBody::NodeKeys, o.as_union_value())
+        }
         Body::GetMfaChallenge { operation, binding } => {
             let v = b.create_vector(binding);
             let o = fb::GetMfaChallenge::create(
@@ -1104,7 +1128,10 @@ pub fn encode_request(r: &Request) -> Vec<u8> {
             new_salt,
             code,
             assertion,
+            envelopes,
         } => {
+            let list: Vec<_> = envelopes.iter().map(|e| envelope_fb(&mut b, e)).collect();
+            let list = (!list.is_empty()).then(|| b.create_vector(&list));
             let u = b.create_vector(new_user_id);
             let s = b.create_vector(new_salt);
             let c = (!code.is_empty()).then(|| b.create_string(code));
@@ -1116,10 +1143,14 @@ pub fn encode_request(r: &Request) -> Vec<u8> {
                     new_salt: Some(s),
                     code: c,
                     assertion: a,
-                    ..Default::default()
+                    envelopes: list,
                 },
             );
             (fb::RequestBody::RotateUser, o.as_union_value())
+        }
+        Body::FetchRotation => {
+            let o = fb::FetchRotation::create(&mut b, &fb::FetchRotationArgs {});
+            (fb::RequestBody::FetchRotation, o.as_union_value())
         }
         Body::StartMigration {
             grant,
@@ -1526,6 +1557,7 @@ pub fn decode_request(buf: &[u8]) -> Result<Request, Refusal> {
             let x = r.body_as_remove_2fa().ok_or(m)?;
             Body::Remove2fa { code: text(x.code()), assertion: assertion(x.assertion()), totp_only: x.totp_only() }
         }
+        fb::RequestBody::NodeKeys => Body::NodeKeys,
         fb::RequestBody::GetMfaChallenge => {
             let x = r.body_as_get_mfa_challenge().ok_or(m)?;
             Body::GetMfaChallenge {
@@ -1567,13 +1599,19 @@ pub fn decode_request(buf: &[u8]) -> Result<Request, Refusal> {
         }
         fb::RequestBody::RotateUser => {
             let x = r.body_as_rotate_user().ok_or(m)?;
+            let envelopes: Vec<_> = x.envelopes().into_iter().flatten().map(envelope_of).collect();
+            if envelopes.len() > crate::rotation::MAX_ENVELOPES {
+                return Err(m);
+            }
             Body::RotateUser {
                 new_user_id: bytes(x.new_user_id()),
                 new_salt: bytes(x.new_salt()),
                 code: text(x.code()),
                 assertion: assertion(x.assertion()),
+                envelopes,
             }
         }
+        fb::RequestBody::FetchRotation => Body::FetchRotation,
         fb::RequestBody::StartMigration => {
             let x = r.body_as_start_migration().ok_or(m)?;
             Body::StartMigration {
@@ -1701,6 +1739,11 @@ pub fn encode_response(r: &Response) -> Vec<u8> {
         }
         Response::Ack { freed } => {
             let o = fb::Ack::create(&mut b, &fb::AckArgs { freed: *freed, ..Default::default() });
+            (fb::ResponseBody::Ack, o.as_union_value())
+        }
+        Response::UserSuccession(s) => {
+            let s = b.create_vector(s);
+            let o = fb::Ack::create(&mut b, &fb::AckArgs { user_succession: Some(s), ..Default::default() });
             (fb::ResponseBody::Ack, o.as_union_value())
         }
         Response::GrantIssued(g) => {
@@ -1849,6 +1892,11 @@ pub fn encode_response(r: &Response) -> Vec<u8> {
             let o = fb::Deferred::create(&mut b, &fb::DeferredArgs { id: *id, due_at: *due_at });
             (fb::ResponseBody::Deferred, o.as_union_value())
         }
+        Response::NodeKeys { keys, signature } => {
+            let (k, s) = (b.create_vector(keys), b.create_vector(signature));
+            let o = fb::NodeKeysReply::create(&mut b, &fb::NodeKeysReplyArgs { keys: Some(k), signature: Some(s) });
+            (fb::ResponseBody::NodeKeysReply, o.as_union_value())
+        }
         Response::MfaChallenge { nonce, expires_at } => {
             let n = b.create_vector(nonce);
             let o = fb::MfaChallenge::create(&mut b, &fb::MfaChallengeArgs { nonce: Some(n), expires_at: *expires_at });
@@ -1877,6 +1925,10 @@ pub fn encode_response(r: &Response) -> Vec<u8> {
             let keys = b.create_vector(&keys);
             let o = fb::PendingList::create(&mut b, &fb::PendingListArgs { twofa: *twofa, ops: Some(list), security_keys: Some(keys), totp: *totp });
             (fb::ResponseBody::PendingList, o.as_union_value())
+        }
+        Response::RotationEnvelope(e) => {
+            let o = envelope_fb(&mut b, e);
+            (fb::ResponseBody::RotationEnvelope, o.as_union_value())
         }
         Response::DeviceList { devices } => {
             let list: Vec<_> = devices
@@ -2106,9 +2158,13 @@ pub fn decode_response(buf: &[u8]) -> Result<Response, Refusal> {
         fb::ResponseBody::ChallengeResponse => {
             Response::ChallengeResponse(bytes(r.body_as_challenge_response().ok_or(m)?.digest()))
         }
-        fb::ResponseBody::Ack => Response::Ack {
-            freed: r.body_as_ack().ok_or(m)?.freed(),
-        },
+        fb::ResponseBody::Ack => {
+            let a = r.body_as_ack().ok_or(m)?;
+            match a.user_succession() {
+                Some(s) if !s.is_empty() => Response::UserSuccession(s.bytes().to_vec()),
+                _ => Response::Ack { freed: a.freed() },
+            }
+        }
         fb::ResponseBody::ProbeReply => {
             let x = r.body_as_probe_reply().ok_or(m)?;
             Response::ProbeReply {
@@ -2195,6 +2251,10 @@ pub fn decode_response(buf: &[u8]) -> Result<Response, Refusal> {
             let x = r.body_as_deferred().ok_or(m)?;
             Response::Deferred { id: x.id(), due_at: x.due_at() }
         }
+        fb::ResponseBody::NodeKeysReply => {
+            let x = r.body_as_node_keys_reply().ok_or(m)?;
+            Response::NodeKeys { keys: bytes(x.keys()), signature: bytes(x.signature()) }
+        }
         fb::ResponseBody::MfaChallenge => {
             let x = r.body_as_mfa_challenge().ok_or(m)?;
             Response::MfaChallenge { nonce: bytes(x.nonce()), expires_at: x.expires_at() }
@@ -2227,6 +2287,7 @@ pub fn decode_response(buf: &[u8]) -> Result<Response, Refusal> {
                     .unwrap_or_default(),
             }
         }
+        fb::ResponseBody::RotationEnvelope => Response::RotationEnvelope(envelope_of(r.body_as_rotation_envelope().ok_or(m)?)),
         fb::ResponseBody::DeviceList => {
             let x = r.body_as_device_list().ok_or(m)?;
             Response::DeviceList {
@@ -2364,6 +2425,8 @@ pub fn verify_connector_proof(
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Grant {
     pub issuer_node_id: Id,
+    /// Clé hybride de l'émetteur, constatée à la vérification.
+    pub issuer_signer: Id,
     pub grant_pub: Id,
     pub expires_at: u64,
     pub covered_node_ids: Vec<Id>,
@@ -2387,7 +2450,7 @@ pub fn issue_grant(priv_node: &[u8; 32], grant_pub: &Id, now: u64, covered: &[Id
     );
     b.finish_minimal(g);
     let grant = b.finished_data().to_vec();
-    let signature = sign(priv_node, SIG_LABEL_RESCUE_GRANT, &grant).to_vec();
+    let signature = sign(priv_node, SIG_LABEL_RESCUE_GRANT, &grant);
     SignedGrant { grant, signature }
 }
 
@@ -2395,7 +2458,7 @@ pub fn issue_grant(priv_node: &[u8; 32], grant_pub: &Id, now: u64, covered: &[Id
 pub fn open_grant(sg: &SignedGrant, now: u64) -> Result<Grant, Refusal> {
     let g = flatbuffers::root::<fb::RescueGrant>(&sg.grant).map_err(|_| Refusal::Malformed)?;
     let issuer = id(&bytes(g.issuer_node_id()))?;
-    verify_signature(&issuer, SIG_LABEL_RESCUE_GRANT, &sg.grant, &sg.signature)
+    let issuer_signer = verify_identity(&issuer, SIG_LABEL_RESCUE_GRANT, &sg.grant, &sg.signature)
         .map_err(|_| Refusal::Unauthorized)?;
     if now >= g.expires_at() {
         return Err(Refusal::Unauthorized);
@@ -2406,6 +2469,7 @@ pub fn open_grant(sg: &SignedGrant, now: u64) -> Result<Grant, Refusal> {
     }
     Ok(Grant {
         issuer_node_id: issuer,
+        issuer_signer,
         grant_pub: id(&bytes(g.grant_pub()))?,
         expires_at: g.expires_at(),
         covered_node_ids: cov.chunks(32).map(|c| c.try_into().unwrap()).collect(),
@@ -2424,7 +2488,6 @@ pub fn rescue_session_proof(
         SIG_LABEL_RESCUE_SESSION,
         &canonical_encode(&[requester_peer, partner_peer]),
     )
-    .to_vec()
 }
 
 fn delegation_payload(delegate: &[u8], expires_at: u64) -> Vec<u8> {
@@ -2444,8 +2507,7 @@ pub fn delegate(
         grant_priv,
         SIG_LABEL_RESCUE_DELEGATION,
         &delegation_payload(delegate_node_id, expires_at),
-    )
-    .to_vec();
+    );
     Delegation {
         grant,
         delegate_node_id: delegate_node_id.to_vec(),
@@ -2524,18 +2586,18 @@ pub fn sign_receipt(priv_node: &[u8; 32], hash: &Id, depositor: &Id) -> Vec<u8> 
         SIG_LABEL_FRAGMENT_RECEIPT,
         &[&hash[..], &depositor[..]].concat(),
     )
-    .to_vec()
 }
 
 /// Vérifie un reçu : seul un reçu valide compte parmi les k+2 confirmations.
-pub fn verify_receipt(partner: &Id, hash: &Id, depositor: &Id, signature: &[u8]) -> bool {
-    verify_signature(
+/// Rend la clé hybride du partenaire, à comparer à celle retenue.
+pub fn verify_receipt(partner: &Id, hash: &Id, depositor: &Id, signature: &[u8]) -> Option<Id> {
+    verify_identity(
         partner,
         SIG_LABEL_FRAGMENT_RECEIPT,
         &[&hash[..], &depositor[..]].concat(),
         signature,
     )
-    .is_ok()
+    .ok()
 }
 
 // ------------------------------------------------------------------ débit
@@ -2569,6 +2631,35 @@ fn attach_payload(pub_user: &Id, node_id: &Id) -> Vec<u8> {
     [&pub_user[..], &node_id[..]].concat()
 }
 
+/// Clé ML-KEM du Nœud, signée par lui : réponse à `NodeKeys`.
+pub fn signed_node_keys(priv_node: &[u8; 32]) -> Result<Response, s3m_core::CoreError> {
+    let keys = s3m_core::hybrid::node_kem_public(priv_node)?;
+    let signature = sign(priv_node, SIG_LABEL_NODE_KEYS, &keys);
+    Ok(Response::NodeKeys { keys, signature })
+}
+
+/// La clé reçue est-elle bien celle du Nœud `node_id` ? Rend alors ses clés à
+/// retenir : `ML-KEM ‖ identifiant de sa clé de signature`.
+pub fn verify_node_keys(node_id: &Id, keys: &[u8], signature: &[u8]) -> Option<Vec<u8>> {
+    if keys.len() != s3m_core::hybrid::KEM_PUBLIC_LEN {
+        return None;
+    }
+    let signer = verify_identity(node_id, SIG_LABEL_NODE_KEYS, keys, signature).ok()?;
+    Some([keys, &signer].concat())
+}
+
+/// Taille des clés retenues d'un Nœud ([`verify_node_keys`]).
+pub const NODE_KEYS_LEN: usize = s3m_core::hybrid::KEM_PUBLIC_LEN + 32;
+
+/// `(clé ML-KEM, identifiant de la clé de signature)` des clés retenues.
+pub fn split_node_keys(keys: &[u8]) -> Option<(&[u8], Id)> {
+    if keys.len() != NODE_KEYS_LEN {
+        return None;
+    }
+    let (kem, signer) = keys.split_at(s3m_core::hybrid::KEM_PUBLIC_LEN);
+    Some((kem, signer.try_into().ok()?))
+}
+
 /// Signature de `sig_priv_user` liant l'identité VDF à `pub_user` et au Nœud.
 pub fn attach_signature(sig_priv_user: &[u8; 32], pub_user: &Id, node_id: &Id) -> Vec<u8> {
     sign(
@@ -2576,7 +2667,6 @@ pub fn attach_signature(sig_priv_user: &[u8; 32], pub_user: &Id, node_id: &Id) -
         SIG_LABEL_ATTACH,
         &attach_payload(pub_user, node_id),
     )
-    .to_vec()
 }
 
 pub fn verify_attach_signature(
@@ -2615,7 +2705,6 @@ pub fn emergency_deposit_signature(
         SIG_LABEL_EMERGENCY_DEPOSIT,
         &deposit_payload(emergency_pub, requester_peer, partner_peer),
     )
-    .to_vec()
 }
 
 pub fn verify_emergency_deposit(
@@ -2643,14 +2732,13 @@ fn release_payload(emergency_pub: &[u8], timestamp: u64, hashes: &[u8]) -> Vec<u
 
 /// Corps d'un `EmergencyRelease` signé par `sig_priv_emergency`.
 pub fn emergency_release(sig_priv_emergency: &[u8; 32], timestamp: u64, hashes: &[Id]) -> Body {
-    let emergency_pub = pub_of(sig_priv_emergency);
+    let emergency_pub = signer_id(sig_priv_emergency);
     let hashes: Vec<u8> = hashes.concat();
     let signature = sign(
         sig_priv_emergency,
         SIG_LABEL_EMERGENCY_RELEASE,
         &release_payload(&emergency_pub, timestamp, &hashes),
-    )
-    .to_vec();
+    );
     Body::EmergencyRelease {
         emergency_pub: emergency_pub.to_vec(),
         timestamp,
@@ -2672,4 +2760,19 @@ pub fn verify_emergency_release(
         signature,
     )
     .is_ok()
+}
+
+fn envelope_fb<'a>(b: &mut FlatBufferBuilder<'a>, e: &RotationEnvelope) -> flatbuffers::WIPOffset<fb::RotationEnvelope<'a>> {
+    let p = b.create_vector(&e.device_peer_id);
+    let k = b.create_vector(&e.ephemeral_pub);
+    let c = b.create_vector(&e.ciphertext);
+    fb::RotationEnvelope::create(b, &fb::RotationEnvelopeArgs { device_peer_id: Some(p), ephemeral_pub: Some(k), ciphertext: Some(c) })
+}
+
+fn envelope_of(e: fb::RotationEnvelope<'_>) -> RotationEnvelope {
+    RotationEnvelope {
+        device_peer_id: bytes(e.device_peer_id()),
+        ephemeral_pub: bytes(e.ephemeral_pub()),
+        ciphertext: bytes(e.ciphertext()),
+    }
 }

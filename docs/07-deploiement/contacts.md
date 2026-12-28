@@ -56,14 +56,39 @@ chaque lecture.
   ([`deploiement.packaging`](packaging.md#contacts)) ; cette règle retire
   ceux qui avaient été enregistrés avant.
 
+- **Pas de dépassement perdu** (ajout du 2026-12-28) : deux carnets de
+  moins de 200 contacts peuvent en donner plus une fois fusionnés.
+  L'appareil les garde tous ; seuls les 200 modifiés le plus récemment
+  sont publiés, et l'ajout est refusé jusqu'à repasser sous 200.
+
+## Contact qui renouvelle son identité {: #rotation }
+
+Ajout du 2026-12-28. Un contact change d'identifiant quand il renouvelle sa
+phrase ([`securite.incidents-compromissions`](../05-securite/incidents-compromissions.md)).
+Le Connecteur l'apprend par un partage reçu de lui : la succession y est
+signée par son Nœud
+([`protocols.partage`](../04-protocols/partage.md#apres-rotation)). Le
+contact garde alors son pseudo sous le nouvel identifiant ; l'ancien devient
+une marque. Si le nouvel identifiant est déjà dans le carnet, un seul contact
+reste. Sans partage reçu de ce contact, rien ne prouve le changement :
+l'utilisateur modifie l'identifiant à la main.
+
+Pour l'utilisateur qui renouvelle sa propre identité, le carnet local passe
+tel quel à la nouvelle identité, dont l'entrée User le publie.
+
 ## Publication et lecture {: #publication }
 
 - Toute modification (ajout, édition, suppression, import) déclenche une
   réémission de l'entrée User, regroupée sur 30 s : une rafale de
   modifications ne publie qu'une fois.
-- L'entrée est relue au démarrage puis toutes les 10 minutes ; une entrée
-  plus récente que la dernière lue est fusionnée avec la copie locale, qui
-  est publiée à son tour si la fusion l'a modifiée.
+- L'entrée est relue au démarrage, toutes les 5 minutes (avec les appareils,
+  même lecture) et juste avant chaque publication, puis fusionnée avec la
+  copie locale. Elle est republiée s'il lui manque un changement local (deux
+  appareils ont publié au même moment) ; ce qu'elle a en plus ne déclenche
+  rien, pour que deux appareils ne se republient pas l'un après l'autre.
+- Republier pour un contact ne ramène jamais une ancienne racine de fichiers :
+  si la racine locale n'a pas changé depuis la dernière publication, celle
+  d'un autre appareil, publiée entre-temps, est gardée.
 - Une réémission pour une autre raison (racine des fichiers, pseudo) porte
   toujours la liste fusionnée courante.
 

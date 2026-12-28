@@ -22,7 +22,6 @@
 //! (network.dht-directory, spec V3).
 
 use curve25519_dalek::edwards::{CompressedEdwardsY, EdwardsPoint};
-use ed25519_dalek::SigningKey;
 use sha2::{Digest, Sha512};
 use zeroize::Zeroize;
 
@@ -76,15 +75,6 @@ pub fn derive_sig_priv_user(
     pub_user: &[u8; 32],
 ) -> Result<[u8; 32], CoreError> {
     kdf(priv_user, labels::DHT_SIGNING, &[], &[pub_user])
-}
-
-/// Clé publique Ed25519 de la graine `sig_priv_user` — clé de vérification
-/// de l'entrée User, publiée en clair et prouvée par la VDF
-/// (`0x00 ‖ sig_pub_user`).
-pub fn derive_sig_pub_user(sig_priv_user: &[u8; 32]) -> [u8; 32] {
-    SigningKey::from_bytes(sig_priv_user)
-        .verifying_key()
-        .to_bytes()
 }
 
 /// `user_dht_key = KDF(priv_user, "dht-lookup", —, pub_user)` — clé de

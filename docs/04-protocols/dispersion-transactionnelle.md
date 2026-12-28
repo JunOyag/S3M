@@ -28,7 +28,7 @@ l'ancienne version reste intégralement valide et récupérable.
    aux pannes n'est alors plus garantie et le tableau de bord l'indique)
    confirmations partenaires avant que le niveau parent ne soit dispersé à
    son tour.
-   Testé par `dispersion::parent_waits_for_k_plus_2_confirmations_on_every_child`
+   Testé par `dispersal_order::each_level_waits_for_k_plus_2_confirmations_and_publication_comes_last`
    (`impl/node`) : un partenaire ne compte qu'une fois par stripe.
 3. **Commit = publication DHT** : une fois la racine confirmée, publication
    **fire-and-forget** de la nouvelle entrée DHT (`dispersal_root_hash` +
@@ -37,10 +37,15 @@ l'ancienne version reste intégralement valide et récupérable.
    pour le détail des champs publiés.
 4. **Purge différée** : après un délai de grâce, tombstones bilatéraux
    ([`protocols.tombstones`](tombstones.md)) sur les blocs orphelins de
-   l'ancienne version.
-5. **Reprise après crash** : chaque étape est journalisée
-   ([`node.MutationLog`](../02-schemas/node/MutationLog.md)) ; adressage par
-   hash ⇒ reprise idempotente. État de dispersion entièrement perdu :
+   l'ancienne version. Le délai part de la publication de la nouvelle
+   (précision du 2026-12-28) : tant qu'elle n'a pas eu lieu (DHT injoignable,
+   partenaires sans place), les fragments que désigne le catalogue publié sont
+   gardés, et ce catalogue continue d'être republié à son échéance.
+5. **Reprise après crash** : l'état de dispersion est enregistré après chaque
+   cycle dans la base du stockage
+   ([`protocols.stockage-physique`](stockage-physique.md#surveillance-base)) ;
+   adressage par hash ⇒ reprise idempotente. État de dispersion entièrement
+   perdu :
    voir [reprise depuis le catalogue publié](#reprise-catalogue).
 
 ## Orchestration par le Nœud {: #orchestration }

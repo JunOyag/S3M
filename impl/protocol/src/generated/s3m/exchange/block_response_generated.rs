@@ -412,6 +412,21 @@ impl<'a> BlockResponse<'a> {
     }
   }
 
+  #[inline]
+  #[allow(non_snake_case)]
+  pub fn body_as_node_keys_reply(&self) -> Option<NodeKeysReply<'a>> {
+    if self.body_type() == ResponseBody::NodeKeysReply {
+      self.body().map(|t| {
+       // Safety:
+       // Created from a valid Table for this object
+       // Which contains a valid union in this slot
+       unsafe { NodeKeysReply::init_from_table(t) }
+     })
+    } else {
+      None
+    }
+  }
+
 }
 
 impl flatbuffers::Verifiable for BlockResponse<'_> {
@@ -447,6 +462,7 @@ impl flatbuffers::Verifiable for BlockResponse<'_> {
           ResponseBody::RotationEnvelope => v.verify_union_variant::<flatbuffers::ForwardsUOffset<RotationEnvelope>>("ResponseBody::RotationEnvelope", pos),
           ResponseBody::UsageReport => v.verify_union_variant::<flatbuffers::ForwardsUOffset<UsageReport>>("ResponseBody::UsageReport", pos),
           ResponseBody::MfaChallenge => v.verify_union_variant::<flatbuffers::ForwardsUOffset<MfaChallenge>>("ResponseBody::MfaChallenge", pos),
+          ResponseBody::NodeKeysReply => v.verify_union_variant::<flatbuffers::ForwardsUOffset<NodeKeysReply>>("ResponseBody::NodeKeysReply", pos),
           _ => Ok(()),
         }
      })?
@@ -664,6 +680,13 @@ impl core::fmt::Debug for BlockResponse<'_> {
         },
         ResponseBody::MfaChallenge => {
           if let Some(x) = self.body_as_mfa_challenge() {
+            ds.field("body", &x)
+          } else {
+            ds.field("body", &"InvalidFlatbuffer: Union discriminant does not match value.")
+          }
+        },
+        ResponseBody::NodeKeysReply => {
+          if let Some(x) = self.body_as_node_keys_reply() {
             ds.field("body", &x)
           } else {
             ds.field("body", &"InvalidFlatbuffer: Union discriminant does not match value.")

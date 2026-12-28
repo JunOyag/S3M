@@ -47,6 +47,8 @@ use crate::write_queue::{Op, Queued, ReplaySink};
 pub enum ExchangeError {
     #[error("réseau : {0}")]
     Network(String),
+    #[error("clé du Nœud absente ou non signée par lui")]
+    NodeKeys,
     #[error("adresse sans /p2p/<PeerId>")]
     NoPeerId,
     #[error("refus : {0}")]
@@ -262,6 +264,20 @@ fn peer_of(addr: &Multiaddr) -> Option<PeerId> {
     }
 }
 
+/// Nœud (`pub_node`) désigné par une adresse `…/p2p/<PeerId>`.
+pub fn node_of(addr: &Multiaddr) -> Option<[u8; 32]> {
+    crate::usage::node_id_of(&peer_of(addr)?)
+}
+
+/// Suite d'un changement d'identité demandé au Nœud.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RotateOutcome {
+    /// Fait ; succession signée par le Nœud (`protocols.partage#apres-rotation`).
+    Done(Vec<u8>),
+    /// Programmé, sans 2FA.
+    Deferred { id: u64, due_at: u64 },
+}
+
 async fn run(
     mut swarm: Swarm<Behaviour>,
     mut rx: mpsc::Receiver<Box<(Multiaddr, Vec<u8>, Reply)>>,
@@ -332,6 +348,40 @@ async fn run(
 
 // --------------------------------------------------------- session Nœud
 
+/// Clé ML-KEM du Nœud et ce qui en découle pour un attachement.
+#[derive(Clone)]
+struct Attached {
+    node_keys: Vec<u8>,
+    k_attach: [u8; 32],
+    /// `sel ‖ kem_ciphertext`, remis au Nœud.
+    attachment: Vec<u8>,
+}
+
+/// Clé ML-KEM du Nœud gardée sur l'appareil : `clé ‖ SHA-256(clé)`.
+fn node_keys_file(dir: &std::path::Path, pub_node: &[u8; 32]) -> std::path::PathBuf {
+    dir.join(format!("node-keys-{}.bin", hex::encode(&pub_node[..8])))
+}
+
+/// Garde la clé ML-KEM d'un Nœud, déjà vérifiée ou lue dans l'entrée User
+/// (`agilite.k-attach-kem#re-derivation`).
+pub fn save_node_keys(dir: &std::path::Path, pub_node: &[u8; 32], keys: &[u8]) -> std::io::Result<()> {
+    std::fs::create_dir_all(dir)?;
+    let (path, tmp) = (node_keys_file(dir, pub_node), node_keys_file(dir, pub_node).with_extension("tmp"));
+    std::fs::write(&tmp, [keys, &s3m_core::symmetric_suite::hash_sha256(keys)].concat())?;
+    std::fs::rename(tmp, path)
+}
+
+/// Clé ML-KEM des clés retenues d'un Nœud.
+pub fn kem_of(keys: &[u8]) -> Result<&[u8], ExchangeError> {
+    s3m_protocol::exchange::split_node_keys(keys).map(|(k, _)| k).ok_or(ExchangeError::NodeKeys)
+}
+
+fn load_node_keys(dir: &std::path::Path, pub_node: &[u8; 32]) -> Option<Vec<u8>> {
+    let mut b = std::fs::read(node_keys_file(dir, pub_node)).ok()?;
+    let sum = b.split_off(b.len().checked_sub(32)?);
+    (s3m_core::symmetric_suite::hash_sha256(&b)[..] == sum).then_some(b)
+}
+
 /// Session authentifiée Connecteur → Nœud (`UserCredential`).
 /// Racine connue `(racine, sel, version)`.
 type KnownRoot = (BlockHash, [u8; 16], u16);
@@ -352,8 +402,14 @@ pub struct Security {
 pub struct NodeSession {
     client: BlockClient,
     node_addr: std::sync::Arc<std::sync::Mutex<Multiaddr>>,
-    credential: Credential,
-    k_attach: [u8; 32],
+    pub_user: [u8; 32],
+    pub_node: [u8; 32],
+    salt: Vec<u8>,
+    /// Calculé dès que la clé ML-KEM du Nœud est connue : gardée sur
+    /// l'appareil, sinon demandée au Nœud à la première requête.
+    attached: std::sync::Arc<std::sync::OnceLock<Attached>>,
+    /// Dossier où cette clé est gardée.
+    keys_dir: Option<std::path::PathBuf>,
     /// Dernier `(quota, occupé)` communiqué par le Nœud (`RootState`).
     space: std::sync::Arc<std::sync::Mutex<Option<(u64, u64)>>>,
     priv_user: [u8; 32],
@@ -399,17 +455,15 @@ impl NodeSession {
         pub_node: &[u8; 32],
         salt: &[u8],
     ) -> Result<Self, ExchangeError> {
-        let node_peer = peer_of(&node_addr).ok_or(ExchangeError::NoPeerId)?;
-        let k = derive_k_attach_as_user(priv_user, pub_node, salt)?;
-        let proof = connector_proof(&k, &client.peer_id().to_bytes(), &node_peer.to_bytes());
+        peer_of(&node_addr).ok_or(ExchangeError::NoPeerId)?;
         Ok(Self {
             client,
             node_addr: std::sync::Arc::new(std::sync::Mutex::new(node_addr)),
-            credential: Credential::User {
-                user_id: pub_user.to_vec(),
-                proof: proof.to_vec(),
-            },
-            k_attach: k,
+            pub_user: *pub_user,
+            pub_node: *pub_node,
+            salt: salt.to_vec(),
+            attached: Default::default(),
+            keys_dir: None,
             space: Default::default(),
             priv_user: *priv_user,
             roots: Default::default(),
@@ -419,6 +473,67 @@ impl NodeSession {
             migrated: Default::default(),
             guard: Default::default(),
         })
+    }
+
+    /// Garde la clé ML-KEM du Nœud dans `dir`, et l'y relit : `K_attach` est
+    /// alors connu même Nœud éteint.
+    pub fn with_keys_dir(mut self, dir: &std::path::Path) -> Self {
+        self.keys_dir = Some(dir.to_path_buf());
+        if let Some(keys) = load_node_keys(dir, &self.pub_node) {
+            let _ = self.set_node_keys(keys);
+        }
+        self
+    }
+
+    /// Reprend la clé du Nœud d'une autre session vers le même Nœud.
+    pub fn with_keys_of(self, other: &NodeSession) -> Self {
+        if let Some(a) = other.attached.get().filter(|_| other.pub_node == self.pub_node) {
+            let _ = self.set_node_keys(a.node_keys.clone());
+        }
+        self
+    }
+
+    /// Clé publiée par un autre appareil, si celui-ci ne l'a pas encore.
+    pub fn adopt_node_keys(&self, keys: &[u8]) {
+        if self.attached.get().is_none() && self.set_node_keys(keys.to_vec()).is_ok() {
+            if let Some(d) = &self.keys_dir {
+                let _ = save_node_keys(d, &self.pub_node, keys);
+            }
+        }
+    }
+
+    fn set_node_keys(&self, node_keys: Vec<u8>) -> Result<(), ExchangeError> {
+        let (k_attach, attachment) = derive_k_attach_as_user(&self.priv_user, &self.pub_node, kem_of(&node_keys)?, &self.salt)?;
+        let _ = self.attached.set(Attached { node_keys, k_attach, attachment });
+        Ok(())
+    }
+
+    /// Clé ML-KEM du Nœud, demandée et vérifiée si elle manque.
+    async fn attached(&self) -> Result<Attached, ExchangeError> {
+        if let Some(a) = self.attached.get() {
+            return Ok(a.clone());
+        }
+        let addr = self.node_addr.lock().unwrap().clone();
+        let Response::NodeKeys { keys, signature } = self.client.request(addr, Request { credential: None, body: Body::NodeKeys }).await? else {
+            return Err(ExchangeError::Unexpected);
+        };
+        let keys = s3m_protocol::exchange::verify_node_keys(&self.pub_node, &keys, &signature).ok_or(ExchangeError::NodeKeys)?;
+        if let Some(Err(e)) = self.keys_dir.as_ref().map(|d| save_node_keys(d, &self.pub_node, &keys)) {
+            eprintln!("{}", s3m_protocol::i18n::tr(&format!("clé du Nœud non enregistrée : {e}")));
+        }
+        self.set_node_keys(keys)?;
+        self.attached.get().cloned().ok_or(ExchangeError::Unexpected)
+    }
+
+    /// Clé de signature hybride retenue de ce Nœud
+    /// (`agilite.signature-mldsa#identites`).
+    pub fn node_signer(&self) -> Option<Id> {
+        s3m_protocol::exchange::split_node_keys(&self.attached.get()?.node_keys).map(|(_, s)| s)
+    }
+
+    /// Clés du Nœud, si elles sont connues (publiées avec l'attachement).
+    pub fn node_keys(&self) -> Option<Vec<u8>> {
+        self.attached.get().map(|a| a.node_keys.clone())
     }
 
     /// Le Nœud a-t-il échoué récemment (requêtes court-circuitées) ?
@@ -553,25 +668,52 @@ impl NodeSession {
 
     /// Transfère le compte à une nouvelle identité et révoque celle-ci
     /// (`securite.incidents-compromissions#rotation-user`).
-    /// `Ok(None)` : fait ; `Ok(Some((id, échéance)))` : différé sans 2FA.
     pub async fn rotate_user(
         &self,
-        new_user: &[u8; 32],
+        (new_priv, new_user): (&[u8; 32], &[u8; 32]),
         new_salt: &[u8],
         f: &Factor,
-    ) -> Result<Option<(u64, u64)>, ExchangeError> {
+        envelopes: Vec<s3m_protocol::rotation::RotationEnvelope>,
+    ) -> Result<RotateOutcome, ExchangeError> {
+        let keys = self.attached().await?.node_keys;
+        let (_, new_salt) = derive_k_attach_as_user(new_priv, &self.pub_node, kem_of(&keys)?, new_salt)?;
         match self
             .call(Body::RotateUser {
                 new_user_id: new_user.to_vec(),
-                new_salt: new_salt.to_vec(),
+                new_salt,
                 code: f.code.clone(),
                 assertion: f.assertion.clone(),
+                envelopes,
             })
             .await?
         {
-            Response::Ack { .. } => Ok(None),
-            Response::Deferred { id, due_at } => Ok(Some((id, due_at))),
+            Response::UserSuccession(s) => Ok(RotateOutcome::Done(s)),
+            Response::Ack { .. } => Ok(RotateOutcome::Done(Vec::new())),
+            Response::Deferred { id, due_at } => Ok(RotateOutcome::Deferred { id, due_at }),
             _ => Err(ExchangeError::Unexpected),
+        }
+    }
+
+    /// Identité remplacée depuis un autre appareil ? `Ok(Some)` : enveloppe
+    /// de cet appareil ; `Ok(None)` : remplacée, sans enveloppe pour lui ;
+    /// `Refused(Unauthorized)` : pas remplacée
+    /// (`securite.incidents-compromissions#autres-appareils`).
+    pub async fn fetch_rotation(&self) -> Result<Option<s3m_protocol::rotation::RotationEnvelope>, ExchangeError> {
+        match self.call(Body::FetchRotation).await? {
+            Response::RotationEnvelope(e) => Ok(Some(e)),
+            Response::UserSuccession(_) => Ok(None),
+            _ => Err(ExchangeError::Unexpected),
+        }
+    }
+
+    /// Succession signée de l'ancienne identité vers l'actuelle, demandée
+    /// sous l'ancienne une fois l'enveloppe reçue. Vide si le Nœud refuse.
+    pub async fn fetch_succession(&self) -> Result<Vec<u8>, ExchangeError> {
+        match self.call(Body::FetchRotation).await {
+            Ok(Response::UserSuccession(s)) => Ok(s),
+            Ok(_) => Err(ExchangeError::Unexpected),
+            Err(ExchangeError::Refused(_)) => Ok(Vec::new()),
+            Err(e) => Err(e),
         }
     }
 
@@ -652,8 +794,9 @@ impl NodeSession {
     }
 
     /// `K_attach` de l'attachement (clés de secours).
-    pub fn k_attach(&self) -> [u8; 32] {
-        self.k_attach
+    /// Erreur tant que le Nœud n'a jamais été joint.
+    pub fn k_attach(&self) -> Result<[u8; 32], ExchangeError> {
+        self.attached.get().map(|a| a.k_attach).ok_or(ExchangeError::NodeKeys)
     }
 
     /// `(quota, occupé)` en octets, s'il a été communiqué par le Nœud.
@@ -668,14 +811,18 @@ impl NodeSession {
         self.call_now(body).await
     }
 
+    async fn request_as_user(&self, body: Body) -> Result<Response, ExchangeError> {
+        let k = self.attached().await?.k_attach;
+        let addr = self.node_addr.lock().unwrap().clone();
+        let node_peer = peer_of(&addr).ok_or(ExchangeError::NoPeerId)?;
+        let proof = connector_proof(&k, &self.client.peer_id().to_bytes(), &node_peer.to_bytes());
+        let credential = Some(Credential::User { user_id: self.pub_user.to_vec(), proof: proof.to_vec() });
+        self.client.request(addr, Request { credential, body }).await
+    }
+
     /// Requête sans court-circuit ; mémorise l'état du Nœud.
     async fn call_now(&self, body: Body) -> Result<Response, ExchangeError> {
-        let req = Request {
-            credential: Some(self.credential.clone()),
-            body,
-        };
-        let addr = self.node_addr.lock().unwrap().clone();
-        let r = self.client.request(addr, req).await;
+        let r = self.request_as_user(body).await;
         *self.down.lock().unwrap() = match &r {
             Err(ExchangeError::Network(_)) => Some(std::time::Instant::now()),
             _ => None,
@@ -774,7 +921,9 @@ impl NodeSession {
 
     /// Nouveau sel d'attachement (`securite.rotation-attachement`).
     pub async fn rotate_attachment(&self, new_salt: &[u8; 16]) -> Result<(), ExchangeError> {
-        self.ack(Body::RotateAttachment { new_salt: new_salt.to_vec() }).await.map(|_| ())
+        let keys = self.attached().await?.node_keys;
+        let (_, new_salt) = derive_k_attach_as_user(&self.priv_user, &self.pub_node, kem_of(&keys)?, new_salt)?;
+        self.ack(Body::RotateAttachment { new_salt }).await.map(|_| ())
     }
 
     /// Ancien Nœud : gel des écritures, avec l'avis signé.
@@ -988,13 +1137,12 @@ impl NodeSession {
     /// un autre sel, ce sel (`#sel-retrouve`) ; vide sinon.
     pub async fn attach(
         &self,
-        salt: &[u8],
         sig_pub_user: &Id,
         proof: &s3m_core::vdf::VdfProof,
         signature: Vec<u8>,
     ) -> Result<(u64, Vec<u8>), ExchangeError> {
         let body = Body::Attach {
-            salt: salt.to_vec(),
+            salt: self.attached().await?.attachment,
             sig_pub_user: sig_pub_user.to_vec(),
             vdf_y: proof.y.clone(),
             vdf_pi: proof.pi.clone(),
@@ -1004,6 +1152,14 @@ impl NodeSession {
             Response::Attached { quota_bytes, salt } => Ok((quota_bytes, salt)),
             _ => Err(ExchangeError::Unexpected),
         }
+    }
+
+    /// Rattachement sans preuve d'identité : accepté si l'opérateur a déjà
+    /// ajouté cet Utilisateur, ou si le Nœud le connaît sous un autre sel,
+    /// alors rendu (`protocols.partenariat-automatique#manuel`).
+    pub async fn attach_known(&self) -> Result<(u64, Vec<u8>), ExchangeError> {
+        let none = s3m_core::vdf::VdfProof { y: Vec::new(), pi: Vec::new() };
+        self.attach(&[0; 32], &none, Vec::new()).await
     }
 
     /// Remet une délégation au (nouveau) Nœud de cette session.
@@ -1034,9 +1190,7 @@ impl GrantKeeper {
     }
 
     pub fn grant_pub(&self) -> Id {
-        ed25519_dalek::SigningKey::from_bytes(&self.grant_priv)
-            .verifying_key()
-            .to_bytes()
+        s3m_protocol::dht::signer_id(&self.grant_priv)
     }
 
     /// À renouveler s'il reste moins de la moitié de la durée de validité.

@@ -1,6 +1,9 @@
 //! `protocols.echange-blocs` (partie connector) : bout en bout sur TCP
 //! local avec un vrai Nœud et un vrai partenaire.
 
+#[path = "../../core/tests/support/attach.rs"]
+mod attach;
+
 use std::sync::Arc;
 
 use s3m_connector::exchange::*;
@@ -23,9 +26,9 @@ fn pk(s: &[u8; 32]) -> Id {
         .to_bytes()
 }
 
-fn account() -> UserAccount {
+fn account(node: &[u8; 32]) -> UserAccount {
     UserAccount {
-        salt: SALT.to_vec(),
+        salt: attach::attachment(&USER, node, &SALT),
         quota_bytes: 1 << 20,
         used_bytes: 0,
         root: [0; 32],
@@ -49,7 +52,7 @@ async fn server(seed: [u8; 32], service: NodeService) -> (BlockServer, libp2p::M
 #[tokio::test(flavor = "multi_thread")]
 async fn connector_writes_reads_then_rescues_from_partner_when_node_is_down() {
     let mut ns = NodeService::new(NODE);
-    ns.users.insert(pk(&USER), account());
+    ns.users.insert(pk(&USER), account(&NODE));
     let (node, node_addr) = server(NODE, ns).await;
     let mut ps = NodeService::new(PARTNER);
     ps.partners.insert(
@@ -176,7 +179,7 @@ async fn delegation_reaches_the_new_node_which_reads_old_fragments() {
     keeper.grant = Some(issue_grant(&NODE, &keeper.grant_pub(), NOW, &[]));
 
     let mut nn = NodeService::new(NEW_NODE);
-    nn.users.insert(pk(&USER), account());
+    nn.users.insert(pk(&USER), account(&NEW_NODE));
     let shared = Arc::new(s3m_node::service_lock::ServiceLock::new(nn));
     let clock: Arc<dyn Fn() -> u64 + Send + Sync> = Arc::new(|| NOW);
     let new_node = BlockServer::start(
@@ -210,7 +213,7 @@ async fn delegation_reaches_the_new_node_which_reads_old_fragments() {
 #[tokio::test(flavor = "multi_thread")]
 async fn block_source_and_replay_sink_use_the_network() {
     let mut ns = NodeService::new(NODE);
-    ns.users.insert(pk(&USER), account());
+    ns.users.insert(pk(&USER), account(&NODE));
     let (_node, node_addr) = server(NODE, ns).await;
     let client = BlockClient::start().unwrap();
     let session =
@@ -256,7 +259,7 @@ async fn block_source_and_replay_sink_use_the_network() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_new_device_recovers_the_root_salt_from_the_node() {
     let mut ns = NodeService::new(NODE);
-    ns.users.insert(pk(&USER), account());
+    ns.users.insert(pk(&USER), account(&NODE));
     let (_node, node_addr) = server(NODE, ns).await;
     let session = |c: BlockClient| {
         NodeSession::new(c, node_addr.clone(), &USER, &pk(&USER), &pk(&NODE), &SALT).unwrap()
@@ -273,4 +276,44 @@ async fn a_new_device_recovers_the_root_salt_from_the_node() {
     assert_eq!(current, root.to_vec());
     assert_eq!(new.root_from_node(&root), Some((salt, 1)));
     assert_eq!(new.root_from_node(&[9; 32]), None);
+}
+
+/// Clé ML-KEM du Nœud (`agilite.k-attach-kem`) : vérifiée, gardée sur
+/// l'appareil, relue Nœud éteint.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_node_kem_key_is_checked_kept_and_reread_while_the_node_is_off() {
+    use s3m_connector::exchange::ExchangeError;
+    let mut ns = NodeService::new(NODE);
+    ns.users.insert(pk(&USER), account(&NODE));
+    let (node, addr) = server(NODE, ns).await;
+    let tmp = std::env::temp_dir().join(format!("s3m-node-keys-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&tmp);
+    std::fs::create_dir_all(&tmp).unwrap();
+    let open = |id: &[u8; 32]| {
+        NodeSession::new(BlockClient::start().unwrap(), addr.clone(), &USER, &pk(&USER), id, &SALT)
+            .unwrap()
+            .with_keys_dir(&tmp)
+    };
+    // Clé signée par un autre que le Nœud attendu : refusée, rien de gardé.
+    let wrong = open(&pk(&NEW_NODE));
+    assert!(matches!(wrong.put_block(vec![1; 10]).await, Err(ExchangeError::NodeKeys)));
+    assert!(wrong.k_attach().is_err());
+    assert_eq!(std::fs::read_dir(&tmp).unwrap().count(), 0);
+
+    let s = open(&pk(&NODE));
+    assert!(s.k_attach().is_err(), "Nœud jamais joint");
+    s.put_block(vec![1; 10]).await.unwrap();
+    let k = attach::k_attach(&USER, &NODE, &SALT);
+    assert_eq!(s.k_attach().unwrap(), k);
+    let (kem, signer) = (s3m_core::hybrid::node_kem_public(&NODE).unwrap(), s3m_protocol::dht::signer_id(&NODE));
+    assert_eq!(s.node_keys().unwrap(), [&kem[..], &signer[..]].concat());
+    drop(node);
+    assert_eq!(open(&pk(&NODE)).k_attach().unwrap(), k);
+    // Copie abîmée : ignorée, donc redemandée.
+    let file = std::fs::read_dir(&tmp).unwrap().next().unwrap().unwrap().path();
+    let mut b = std::fs::read(&file).unwrap();
+    b[5] ^= 1;
+    std::fs::write(&file, b).unwrap();
+    assert!(open(&pk(&NODE)).k_attach().is_err());
+    let _ = std::fs::remove_dir_all(&tmp);
 }

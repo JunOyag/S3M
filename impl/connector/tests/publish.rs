@@ -80,6 +80,7 @@ async fn user_entry_is_published_on_new_roots_and_restores_a_new_device() {
         attachments: vec![Attachment {
             node_id: [0x11; 32],
             salt: vec![7; 16],
+            node_keys: vec![8; 1184],
             timestamp: 5,
             inactivity_detected_at: 0,
             ..Default::default()

@@ -11,7 +11,7 @@
 
 use flatbuffers::FlatBufferBuilder;
 
-use crate::dht::{sign, verify_signature};
+use crate::dht::{sign, verify_identity};
 use crate::exchange::{Id, Refusal};
 use crate::fb::exchange as fb;
 
@@ -82,7 +82,7 @@ pub fn issue_grant(
     );
     b.finish_minimal(g);
     let grant = b.finished_data().to_vec();
-    let signature = sign(priv_user, SIG_LABEL_MIGRATION_GRANT, &grant).to_vec();
+    let signature = sign(priv_user, SIG_LABEL_MIGRATION_GRANT, &grant);
     SignedGrant { grant, signature }
 }
 
@@ -101,13 +101,15 @@ pub fn read_grant(sg: &SignedGrant) -> Result<Grant, Refusal> {
 }
 
 /// Vérifications de l'ancien Nœud (`protocols.echange-blocs#migration`) :
-/// signature par `user_id`, ancien Nœud = `me`, demandeur = `new_node_id`,
+/// signature par `user_id` avec la clé hybride de son attachement
+/// (`signer_of`), ancien Nœud = `me`, demandeur = `new_node_id`,
 /// durée au plus 24 h, non expirée.
-pub fn verify_grant(sg: &SignedGrant, me: &Id, requester: &Id, now: u64) -> Result<Grant, Refusal> {
+pub fn verify_grant(sg: &SignedGrant, signer_of: impl Fn(&Id) -> Option<Id>, me: &Id, requester: &Id, now: u64) -> Result<Grant, Refusal> {
     let g = read_grant(sg)?;
-    verify_signature(&g.user_id, SIG_LABEL_MIGRATION_GRANT, &sg.grant, &sg.signature)
+    let signed_by = verify_identity(&g.user_id, SIG_LABEL_MIGRATION_GRANT, &sg.grant, &sg.signature)
         .map_err(|_| Refusal::Unauthorized)?;
-    if g.old_node_id != *me
+    if signer_of(&g.user_id) != Some(signed_by)
+        || g.old_node_id != *me
         || g.new_node_id != *requester
         || g.expires_at > g.issued_at.saturating_add(GRANT_MAX_S)
         || now >= g.expires_at
@@ -120,11 +122,12 @@ pub fn verify_grant(sg: &SignedGrant, me: &Id, requester: &Id, now: u64) -> Resu
 /// Vérifications du nouveau Nœud à `StartMigration` : signature par
 /// `user`, nouveau Nœud = `me`, ancien Nœud ≠ `me`, durée au plus 24 h,
 /// non expirée.
-pub fn verify_grant_as_new_node(sg: &SignedGrant, user: &Id, me: &Id, now: u64) -> Result<Grant, Refusal> {
+pub fn verify_grant_as_new_node(sg: &SignedGrant, user: &Id, signer: Option<Id>, me: &Id, now: u64) -> Result<Grant, Refusal> {
     let g = read_grant(sg)?;
-    verify_signature(&g.user_id, SIG_LABEL_MIGRATION_GRANT, &sg.grant, &sg.signature)
+    let signed_by = verify_identity(&g.user_id, SIG_LABEL_MIGRATION_GRANT, &sg.grant, &sg.signature)
         .map_err(|_| Refusal::Unauthorized)?;
-    if g.user_id != *user
+    if signer != Some(signed_by)
+        || g.user_id != *user
         || g.new_node_id != *me
         || g.old_node_id == *me
         || g.expires_at > g.issued_at.saturating_add(GRANT_MAX_S)
@@ -171,7 +174,7 @@ pub fn sign_notice(priv_user: &[u8; 32], n: &Notice) -> Vec<u8> {
     );
     b.finish_minimal(t);
     let notice = b.finished_data().to_vec();
-    let signature = sign(priv_user, SIG_LABEL_MIGRATION_NOTICE, &notice).to_vec();
+    let signature = sign(priv_user, SIG_LABEL_MIGRATION_NOTICE, &notice);
     let mut b = FlatBufferBuilder::new();
     let nv = b.create_vector(&notice);
     let sv = b.create_vector(&signature);
@@ -183,13 +186,17 @@ pub fn sign_notice(priv_user: &[u8; 32], n: &Notice) -> Vec<u8> {
     b.finished_data().to_vec()
 }
 
-/// Vérifie un avis signé par `user_id` attendu ; rend son contenu.
-pub fn open_notice(signed: &[u8], user_id: &Id) -> Result<Notice, Refusal> {
+/// Vérifie un avis signé par `user_id` attendu, avec sa clé hybride `signer` si
+/// elle est connue ; rend son contenu.
+pub fn open_notice(signed: &[u8], user_id: &Id, signer: Option<&Id>) -> Result<Notice, Refusal> {
     let s = flatbuffers::root::<fb::SignedMigrationNotice>(signed).map_err(|_| Refusal::Malformed)?;
     let notice = s.notice().map(|v| v.bytes()).ok_or(Refusal::Malformed)?;
     let signature = s.signature().map(|v| v.bytes()).ok_or(Refusal::Malformed)?;
-    verify_signature(user_id, SIG_LABEL_MIGRATION_NOTICE, notice, signature)
+    let signed_by = verify_identity(user_id, SIG_LABEL_MIGRATION_NOTICE, notice, signature)
         .map_err(|_| Refusal::Unauthorized)?;
+    if signer.is_some_and(|s| *s != signed_by) {
+        return Err(Refusal::Unauthorized);
+    }
     let n = flatbuffers::root::<fb::MigrationNotice>(notice).map_err(|_| Refusal::Malformed)?;
     let out = Notice {
         user_id: id32(n.user_id())?,

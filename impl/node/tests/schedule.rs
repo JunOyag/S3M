@@ -1,5 +1,8 @@
 //! Relevé des traitements programmés (`deploiement.packaging#planification`).
 
+#[path = "../../core/tests/support/attach.rs"]
+mod attach;
+
 use std::sync::Arc;
 
 use s3m_node::schedule::*;
@@ -356,7 +359,7 @@ fn engine_cfg() -> EngineConfig {
 fn node(n: u8, blocks: u8) -> (ServiceLock<NodeService>, Mem) {
     let mut s = NodeService::new(NODE);
     s.partner_policy.filler = false;
-    s.users.insert(pk(&USER), UserAccount { salt: vec![7; 16], quota_bytes: 1 << 30, used_bytes: 0, root: [0; 32] });
+    s.users.insert(pk(&USER), UserAccount { salt: attach::attachment(&USER, &NODE, &[7; 16]), quota_bytes: 1 << 30, used_bytes: 0, root: [0; 32] });
     for b in 1..=blocks {
         let data: Vec<u8> = (0..65_536u32).map(|i| (i as u8).wrapping_mul(b).wrapping_add(b)).collect();
         let h = hash_sha256(&data);

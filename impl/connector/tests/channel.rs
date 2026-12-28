@@ -33,9 +33,9 @@ fn first_announce_key_is_pinned_and_a_later_one_is_ignored() {
     let node = pk(&PRIV_NODE);
     let mut c = ChannelState::default();
     c.pin(&node, None);
-    c.pin(&node, Some(pk(&PRIV_ANNOUNCE)));
+    c.pin(&node, Some(s3m_protocol::dht::signer_id(&PRIV_ANNOUNCE)));
     c.pin(&node, Some(pk(&PRIV_THIEF)));
-    assert_eq!(c.announce, Some(pk(&PRIV_ANNOUNCE)));
+    assert_eq!(c.announce, Some(s3m_protocol::dht::signer_id(&PRIV_ANNOUNCE)));
     // Alerte du voleur (seed volée) : signée par la clé du Nœud ou par sa propre clé.
     assert!(!c.accept(
         &sign_message(&PRIV_NODE, &m(1, Kind::Alert, Some([9; 32]))),
@@ -65,7 +65,7 @@ fn first_announce_key_is_pinned_and_a_later_one_is_ignored() {
 #[test]
 fn alert_from_the_directory_is_accepted_once_and_republished_unchanged() {
     let node = pk(&PRIV_NODE);
-    let announce = pk(&PRIV_ANNOUNCE);
+    let announce = s3m_protocol::dht::signer_id(&PRIV_ANNOUNCE);
     let mut c = ChannelState::default();
     c.pin(&node, Some(announce));
     let alert = sign_message(&PRIV_ANNOUNCE, &m(1, Kind::Alert, None));
@@ -88,7 +88,7 @@ fn addressed_messages_and_announce_replacement_need_the_user() {
     let node = pk(&PRIV_NODE);
     let me = [0xa1; 32];
     let mut c = ChannelState::default();
-    c.pin(&node, Some(pk(&PRIV_ANNOUNCE)));
+    c.pin(&node, Some(s3m_protocol::dht::signer_id(&PRIV_ANNOUNCE)));
     let mut other = m(1, Kind::Info, None);
     other.recipient = Some([0xb2; 32]);
     assert!(!c.accept(&sign_message(&PRIV_NODE, &other), Some(&me)));
@@ -98,17 +98,17 @@ fn addressed_messages_and_announce_replacement_need_the_user() {
     assert!(c.received.last().unwrap().personal);
     // Remplacement proposé (seed volée ou opérateur) : en attente.
     let mut rep = m(3, Kind::Info, None);
-    rep.announce_replacement = Some(pk(&PRIV_THIEF));
+    rep.announce_replacement = Some(s3m_protocol::dht::signer_id(&PRIV_THIEF));
     assert!(c.accept(&sign_message(&PRIV_NODE, &rep), Some(&me)));
-    assert_eq!(c.announce, Some(pk(&PRIV_ANNOUNCE)));
-    assert_eq!(c.pending_announce, Some((pk(&PRIV_THIEF), 3)));
-    assert_eq!(c.decide_replacement(false), Some(pk(&PRIV_ANNOUNCE)));
+    assert_eq!(c.announce, Some(s3m_protocol::dht::signer_id(&PRIV_ANNOUNCE)));
+    assert_eq!(c.pending_announce, Some((s3m_protocol::dht::signer_id(&PRIV_THIEF), 3)));
+    assert_eq!(c.decide_replacement(false), Some(s3m_protocol::dht::signer_id(&PRIV_ANNOUNCE)));
     assert!(c.pending_announce.is_none());
     // Nouvelle demande, acceptée : la nouvelle clé signe désormais les alertes.
     let mut rep2 = m(4, Kind::Info, None);
-    rep2.announce_replacement = Some(pk(&PRIV_THIEF));
+    rep2.announce_replacement = Some(s3m_protocol::dht::signer_id(&PRIV_THIEF));
     assert!(c.accept(&sign_message(&PRIV_NODE, &rep2), Some(&me)));
-    assert_eq!(c.decide_replacement(true), Some(pk(&PRIV_THIEF)));
+    assert_eq!(c.decide_replacement(true), Some(s3m_protocol::dht::signer_id(&PRIV_THIEF)));
     assert!(c.accept(
         &sign_message(&PRIV_THIEF, &m(1, Kind::Alert, None)),
         Some(&me)

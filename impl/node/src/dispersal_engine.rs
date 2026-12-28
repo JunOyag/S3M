@@ -125,6 +125,14 @@ pub trait Fabric: Send + Sync {
     ) -> Result<s3m_protocol::exchange::Response, String>;
 }
 
+/// Reçu valide, signé par la clé hybride retenue pour ce partenaire.
+pub(crate) fn receipt_ok(service: &crate::service_lock::ServiceLock<NodeService>, partner: &Id, hash: &Id, me: &Id, signature: &[u8]) -> bool {
+    let Some(signer) = verify_receipt(partner, hash, me, signature) else {
+        return false;
+    };
+    service.lock().unwrap().partners.get_mut(partner).is_none_or(|st| st.recognizes(&signer))
+}
+
 /// Requête `Tombstone` d'un avis.
 pub fn tombstone_request(n: &TombstoneNotice) -> Request {
     Request {
@@ -132,7 +140,7 @@ pub fn tombstone_request(n: &TombstoneNotice) -> Request {
         body: Body::Tombstone {
             timestamp: n.timestamp,
             hashes: n.block_hashes.concat(),
-            signature: n.signature.to_vec(),
+            signature: n.signature.clone(),
         },
     }
 }
@@ -169,6 +177,10 @@ pub struct Retired {
     pub at: u64,
     pub hash: String,
     pub partner: String,
+    /// Encore désigné par le catalogue publié : ni purgé ni daté avant la
+    /// publication suivante (`protocols.dispersion-transactionnelle`, étape 4).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub held: bool,
 }
 
 /// État de dispersion d'un Utilisateur.
@@ -439,7 +451,7 @@ pub(crate) async fn place(
         for (((i, frag), p), r) in round.into_iter().zip(sent) {
             let h = hash_sha256(&frag);
             match r {
-                Ok(sig) if verify_receipt(&p, &h, &me, &sig) => {
+                Ok(sig) if receipt_ok(service, &p, &h, &me, &sig) => {
                     if let Some(st) = service.lock().unwrap().partners.get_mut(&p) {
                         st.ledger.hosted_for_partner += 1;
                     }
@@ -662,7 +674,15 @@ pub(crate) fn retire(rec: &StripeRec, retired: &mut Vec<Retired>, now: u64) {
         at: now,
         hash: h.clone(),
         partner: p.clone(),
+        held: false,
     }));
+}
+
+/// Comme [`retire`], pour un stripe que le catalogue publié désigne encore.
+fn retire_held(rec: &StripeRec, retired: &mut Vec<Retired>, now: u64) {
+    let n = retired.len();
+    retire(rec, retired, now);
+    retired[n..].iter_mut().for_each(|r| r.held = true);
 }
 
 /// Table `Partner` du manifeste : `node_id` → `partner_id` (1, 2, …).
@@ -781,7 +801,12 @@ async fn publish_tree(
     let result = emit_tree(service, fabric, cfg, user, k_attach, &kdc, u, &mut emitted, now).await;
     match result {
         Ok(new_index) => {
-            // Commit : les stripes d'index remplacés deviennent orphelins.
+            // Commit : le délai de grâce de l'ancienne version commence, et
+            // les stripes d'index remplacés deviennent orphelins.
+            for r in u.retired.iter_mut().filter(|r| r.held) {
+                r.held = false;
+                r.at = now;
+            }
             let kept: std::collections::HashSet<&str> =
                 new_index.iter().map(|r| r.id.as_str()).collect();
             let old = std::mem::take(&mut u.index);
@@ -956,7 +981,7 @@ async fn disperse_pending(
         let mut pending = real;
         pending.append(&mut u.pending);
         u.pending = pending;
-        retire(&old, &mut u.retired, now);
+        retire_held(&old, &mut u.retired, now);
         u.dirty = true;
     }
     loop {
@@ -1023,10 +1048,19 @@ async fn purge(
         .users
         .values()
         .filter(|u| u.rekey_salt.is_empty())
-        .map(|u| &u.retired)
-        .chain(std::iter::once(&state.snapshot.retired));
-    for list in lists {
-        for r in list.iter().filter(|r| r.at + cfg.grace_s <= now) {
+        // Plus aucune donnée : plus de catalogue à protéger ni à venir.
+        .map(|u| (&u.retired, u.stripes.is_empty() && u.pending.is_empty()))
+        .chain(std::iter::once((&state.snapshot.retired, true)));
+    for (list, empty) in lists {
+        let held: std::collections::HashSet<(&str, &str)> = list
+            .iter()
+            .filter(|r| r.held && !empty)
+            .map(|r| (r.hash.as_str(), r.partner.as_str()))
+            .collect();
+        for r in list
+            .iter()
+            .filter(|r| r.at + cfg.grace_s <= now && !held.contains(&(r.hash.as_str(), r.partner.as_str())))
+        {
             by_partner
                 .entry(r.partner.clone())
                 .or_default()
@@ -1169,6 +1203,17 @@ pub async fn run_cycle(
                 if result.is_ok() {
                     report.published += 1;
                 }
+            }
+        }
+        // Nouvelle version pas encore publiée : l'ancienne reste en DHT.
+        if u.dirty && now >= u.next_republish {
+            let old = u.pointer.as_deref().and_then(|p| hex::decode(p).ok()).and_then(|b| decode_root_pointer(&b).ok());
+            if let Some(p) = old {
+                let last = u.published_at;
+                if publish(fabric, &user, &node_id, &k_attach, &p, &mut u, now).await.is_ok() {
+                    report.published += 1;
+                }
+                u.published_at = last;
             }
         }
         if let Err(e) = &result {

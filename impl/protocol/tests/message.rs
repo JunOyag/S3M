@@ -26,38 +26,41 @@ fn msg(node: &Id, seq: u64, kind: Kind, successor: Option<Id>) -> NodeMessage {
 fn info_is_signed_by_the_node_and_alert_only_by_the_pinned_announce_key() {
     let (priv_node, priv_announce, priv_thief) = ([1u8; 32], [2u8; 32], [3u8; 32]);
     let node = pk(&priv_node);
-    let announce = pk(&priv_announce);
+    let announce = s3m_protocol::dht::signer_id(&priv_announce);
     let info = sign_message(&priv_node, &msg(&node, 1, Kind::Info, None));
-    assert_eq!(verify_message(&info, &node, None).unwrap().seq, 1);
+    assert_eq!(verify_message(&info, &node, None, None).unwrap().seq, 1);
+    let mine = s3m_protocol::dht::signer_id(&priv_node);
+    assert!(verify_message(&info, &node, None, Some(&mine)).is_ok());
+    assert_eq!(verify_message(&info, &node, None, Some(&[8; 32])), Err(Refusal::Unauthorized), "clé retenue différente");
     assert_eq!(
-        verify_message(&info, &[9; 32], None),
+        verify_message(&info, &[9; 32], None, None),
         Err(Refusal::Unauthorized)
     );
     // Une alerte signée par la clé du Nœud (seed volée) est refusée.
     let forged = sign_message(&priv_node, &msg(&node, 1, Kind::Alert, Some([7; 32])));
     assert_eq!(
-        verify_message(&forged, &node, Some(&announce)),
+        verify_message(&forged, &node, Some(&announce), None),
         Err(Refusal::Unauthorized)
     );
     let thief = sign_message(&priv_thief, &msg(&node, 1, Kind::Alert, None));
     assert_eq!(
-        verify_message(&thief, &node, Some(&announce)),
+        verify_message(&thief, &node, Some(&announce), None),
         Err(Refusal::Unauthorized)
     );
     let alert = sign_message(&priv_announce, &msg(&node, 1, Kind::Alert, Some([7; 32])));
     assert_eq!(
-        verify_message(&alert, &node, None),
+        verify_message(&alert, &node, None, None),
         Err(Refusal::Unauthorized)
     );
-    let m = verify_message(&alert, &node, Some(&announce)).unwrap();
+    let m = verify_message(&alert, &node, Some(&announce), None).unwrap();
     assert_eq!(m.successor, Some([7; 32]));
     // Successeur réservé à l'alerte ; texte borné.
     let bad = sign_message(&priv_node, &msg(&node, 2, Kind::Info, Some([7; 32])));
-    assert_eq!(verify_message(&bad, &node, None), Err(Refusal::Malformed));
+    assert_eq!(verify_message(&bad, &node, None, None), Err(Refusal::Malformed));
     let mut long = msg(&node, 3, Kind::Info, None);
     long.text = "x".repeat(MAX_TEXT_BYTES + 1);
     let long = sign_message(&priv_node, &long);
-    assert_eq!(verify_message(&long, &node, None), Err(Refusal::TooLarge));
+    assert_eq!(verify_message(&long, &node, None, None), Err(Refusal::TooLarge));
 }
 
 #[test]
@@ -108,7 +111,7 @@ fn outbox_reads_since_cursor_prunes_and_inbox_is_rate_limited() {
 fn alert_entry_is_bound_to_the_announce_key_and_survives_republication() {
     let (priv_node, priv_announce) = ([1u8; 32], [2u8; 32]);
     let node = pk(&priv_node);
-    let announce = pk(&priv_announce);
+    let announce = s3m_protocol::dht::signer_id(&priv_announce);
     let alert = sign_message(&priv_announce, &msg(&node, 1, Kind::Alert, None));
     let env = alert_entry_envelope(&priv_announce, &alert, 1_000);
     let (k, a) = open_alert_entry(&env, 2_000).unwrap();
@@ -175,10 +178,10 @@ fn addressed_info_reaches_only_its_recipient_and_alerts_cannot_carry_it() {
     let mut replace = msg(&node, 2, Kind::Info, None);
     replace.announce_replacement = Some([0xcc; 32]);
     let s = sign_message(&priv_node, &to_alice);
-    let back = verify_message(&s, &node, None).unwrap();
+    let back = verify_message(&s, &node, None, None).unwrap();
     assert_eq!(back.recipient, Some(alice));
     assert_eq!(
-        verify_message(&sign_message(&priv_node, &replace), &node, None)
+        verify_message(&sign_message(&priv_node, &replace), &node, None, None)
             .unwrap()
             .announce_replacement,
         Some([0xcc; 32])
@@ -190,7 +193,7 @@ fn addressed_info_reaches_only_its_recipient_and_alerts_cannot_carry_it() {
         message: encode_message(&forged),
         signature: s.signature.clone(),
     };
-    assert!(verify_message(&tampered, &node, None).is_err());
+    assert!(verify_message(&tampered, &node, None, None).is_err());
     // Une alerte ne porte ni destinataire ni remplacement.
     let priv_announce = [2u8; 32];
     let mut bad = msg(&node, 1, Kind::Alert, None);
@@ -198,7 +201,8 @@ fn addressed_info_reaches_only_its_recipient_and_alerts_cannot_carry_it() {
     assert!(verify_message(
         &sign_message(&priv_announce, &bad),
         &node,
-        Some(&pk(&priv_announce))
+        Some(&s3m_protocol::dht::signer_id(&priv_announce)),
+        None
     )
     .is_err());
     // Remise : Alice voit le sien et le message général, Bob seulement ce dernier.

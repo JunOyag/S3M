@@ -6,9 +6,7 @@ use s3m_protocol::dht::{sign, verify_signature, EntryKind};
 use s3m_protocol::network::{self, *};
 
 fn pub_of(seed: &[u8; 32]) -> [u8; 32] {
-    ed25519_dalek::SigningKey::from_bytes(seed)
-        .verifying_key()
-        .to_bytes()
+    s3m_protocol::dht::signer_id(seed)
 }
 
 /// Invariant 4 : une signature (entrée DHT, message…) d'un réseau ne vaut

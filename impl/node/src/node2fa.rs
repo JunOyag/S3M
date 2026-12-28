@@ -21,6 +21,8 @@ const LEGACY_FILE: &str = "operations-noeud.json";
 pub const CRITICAL: &[&str] = &[
     "replace_announce_key",
     "send_alert",
+    "announce_replacement",
+    "withdraw_replacement",
     "regenerate_totp",
     "vault_plain",
     "disable_node_2fa",
@@ -275,6 +277,8 @@ pub fn label(name: &str) -> &'static str {
     match name {
         "replace_announce_key" => "remplacement de la clé d'annonce",
         "send_alert" => "envoi d'une alerte de compromission aux utilisateurs",
+        "announce_replacement" => "annonce d'un Nœud de remplacement",
+        "withdraw_replacement" => "retrait de l'annonce de remplacement",
         "regenerate_totp" => "régénération du 2FA",
         "vault_plain" => "remise en clair de la phrase secrète du Nœud",
         "disable_node_2fa" => "désactivation du 2FA du Nœud",

@@ -27,7 +27,7 @@ use std::time::{Duration, Instant};
 use s3m_core::erasure::{encode_parity, padding_block, reconstruct_data};
 use s3m_core::symmetric_suite::hash_sha256;
 use s3m_protocol::dispersal::{by_xor_distance, Id};
-use s3m_protocol::exchange::{verify_receipt, Body, Refusal, Request, Response};
+use s3m_protocol::exchange::{Body, Refusal, Request, Response};
 use serde::{Deserialize, Serialize};
 
 use crate::blacklist::REASON_POS_INVALID;
@@ -314,6 +314,7 @@ async fn replace_with(
                 at: now,
                 hash: slot.1.clone(),
                 partner: slot.2.clone(),
+                held: true,
             });
             *slot = (*i, hx(h), hx(p));
         } else {
@@ -560,7 +561,7 @@ async fn fillers(
                 let data = filler_data(&priv_node, index);
                 let h = hash_sha256(&data);
                 match fabric.store(p, data).await {
-                    Ok(sig) if verify_receipt(p, &h, &me, &sig) => {
+                    Ok(sig) if crate::dispersal_engine::receipt_ok(service, p, &h, &me, &sig) => {
                         up.filler_next += 1;
                         if let Some(s) = service.lock().unwrap().partners.get_mut(p) {
                             s.ledger.hosted_for_partner += 1;
@@ -1371,10 +1372,10 @@ async fn heal_local(
     if hash_sha256(block) != h {
         return false;
     }
-    service
-        .lock()
-        .unwrap()
-        .store
-        .replace(Space::UserBlock, user, &h, block)
-        .is_ok()
+    let mut s = service.lock().unwrap();
+    let ok = s.store.replace(Space::UserBlock, user, &h, block).is_ok();
+    if ok {
+        s.incidents.retain(|x| *x != h);
+    }
+    ok
 }
