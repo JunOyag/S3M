@@ -27,6 +27,9 @@ protège vos données.
 - **Sans datacenter dédié** : l'essaim utilise l'espace disque de serveurs déjà allumés, chez des utilisateurs
   comme vous. Aucun site central à construire, à saisir ou à faire tomber.
 - **Du troc, pas de facture** : pour 1 Go protégé, vous hébergez environ 3 Go de fragments pour les autres.
+- **IPv4 et IPv6** : votre serveur utilise les deux, sans réglage. Avec une adresse IPv6 publique, il est
+  joignable directement même quand votre opérateur partage votre IPv4, à condition d'autoriser son port dans le
+  pare-feu de la box.
 - **Aucun verrouillage** : ni compte, ni hébergeur imposé. Vous changez de serveur en gardant votre identité.
 - **Continue sans votre serveur** : s'il tombe en panne, vos modifications sont déposées, chiffrées, sur des
   [serveurs de secours](docs/04-protocols/espace-secours.md) jusqu'à son retour.
@@ -37,7 +40,7 @@ l'**essaim**.
 
 ## Limites à connaître
 
-- **Projet jeune** (version 0.1.0-beta.7) : gardez une autre copie de vos données.
+- **Projet jeune** (version 0.1.0-beta.8) : gardez une autre copie de vos données.
 - **Démarrage lent** : il faut 12 partenaires, et leur confiance se gagne en semaines.
 - **Aucune récupération** si vous perdez la phrase et tous vos appareils.
 - **Métadonnées visibles** : votre Nœud voit volumes, horaires et adresse IP ; l'adresse des Nœuds est
@@ -53,6 +56,14 @@ Le détail est dans [Threat model et limites](docs/PRESENTATION.md#annexe-f).
 
 ## Nouveautés
 
+> **Vous venez de la 0.1.0-beta.7 ?** Le post-quantique a changé les formats, sans conversion : la beta.8 refuse
+> les identités et les données des versions précédentes. Copiez d'abord vos fichiers hors de S3M, puis
+> réinstallez à neuf vos Nœuds **et** vos Connecteurs.
+
+- **IPv6** : [connexions directes en IPv6](docs/01-network-dht/traversee-nat.md#ipv6) entre Nœuds et depuis le
+  Connecteur. L'adresse n'est publiée qu'après la connexion réussie d'un autre Nœud. Essayé sous Docker, pas
+  encore derrière une vraie box.
+- **Post-quantique** : [clés et signatures hybrides](docs/08-agilite-crypto/tag-hybride.md), seul format accepté.
 - **Configuration du Nœud** : secrets [chiffrés sur le disque](docs/07-deploiement/configuration-noeud.md)
   (SMTP, webhook, MFA) et configuration sauvegardée, chiffrée, dans l'annuaire.
 - **Monitoring du Nœud** : [processeur, mémoire, disques et réseau](docs/07-deploiement/monitoring.md) sur
