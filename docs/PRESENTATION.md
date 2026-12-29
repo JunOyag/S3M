@@ -214,7 +214,9 @@ Le Nœud essaie dans cet ordre :
 
 **À la main** : redirigez 4001 TCP **et** UDP sur la box, puis renseignez « adresse IP publique » dans Réseau > Connexion (mode expert).
 
-Derrière un CGNAT, demandez une IPv4 dédiée à votre opérateur ou prenez un petit VPS. Le Nœud écoute en IPv4.
+**En IPv6** : le Nœud écoute aussi, sans réglage. Autorisez 4001 TCP **et** UDP vers lui dans le pare-feu IPv6 de la box : S3m ne l'ouvre pas. L'adresse est publiée dès qu'un autre Nœud a réussi à s'y connecter.
+
+Derrière un CGNAT, l'IPv6 suffit pour les pairs qui l'ont aussi ; les autres passent par un relais. Sinon, demandez une IPv4 dédiée à votre opérateur ou prenez un petit VPS.
 
 ---
 
@@ -648,7 +650,7 @@ En haut, ce que vous offrez ; en bas, ce que vous cherchez.
 | Confiance initiale | 256 fragments | 16 Mio. L'augmenter expose davantage à un inconnu qui disparaît. |
 | Période de confiance | 7 jours | La confiance double à chaque période sans manquement. |
 | Remplissage de l'espace promis | oui | Données factices qui prouvent que l'espace promis existe. Consomme de l'upload. |
-| Partenaires par sous-réseau | 2 | Par /24. Évite que 12 « partenaires » soient la même baie. |
+| Partenaires par sous-réseau | 2 | Par /24 en IPv4, par /48 en IPv6. Évite que 12 « partenaires » soient la même baie. |
 
 **Cas d'usage** : « entre copains ». Montez la confiance initiale avec des gens connus, mais gardez la limite par sous-réseau. La démo est à 0 car tout tient sur un PC.
 
@@ -703,7 +705,7 @@ La carte est vide ici : base de géolocalisation absente et adresses locales. En
 
 ![Adresses, ports et accès depuis Internet](assets/noeud-expert-connexion.png)
 
-L'écran à ouvrir en premier quand « Joignabilité » n'est pas verte.
+L'écran à ouvrir en premier quand « Joignabilité » n'est pas verte. UPnP et IPv6 sont désactivés ici : la démonstration n'écoute que sur le PC lui-même.
 
 ---
 
@@ -715,6 +717,8 @@ L'écran à ouvrir en premier quand « Joignabilité » n'est pas verte.
 |---|---|---|
 | Adresse d'écoute | 0.0.0.0:4001 | TCP et UDP sur le même port. À changer si le port est pris. |
 | Adresse IP publique, port public | vide | À renseigner si UPnP est absent : redirection manuelle, VPS. |
+| IPv6 | oui | Écoute aussi en IPv6, même port. Sans effet sur une machine sans IPv6. |
+| Adresse IPv6 publique | vide | Vide : détectée, puis publiée après l'essai réussi d'un autre Nœud. Renseignée : publiée telle quelle. |
 | Nœuds d'amorçage | liste du réseau | Points d'entrée dans l'annuaire. À compléter pour un réseau privé. |
 | Ouverture de port UPnP | oui après l'assistant | Non si vous gérez vous-même le pare-feu. |
 | Annonce sur le réseau local | oui | mDNS : vos Connecteurs trouvent le Nœud. Coupez-la sur un réseau partagé. |
@@ -1252,6 +1256,7 @@ Aucune rotation régulière n'est utile : tournez une clé sur **événement**, 
 | Symptôme | Cause probable | Geste |
 |---|---|---|
 | Joignabilité rouge | NAT, UPnP absent | Rediriger 4001 TCP **et** UDP, renseigner l'IP publique |
+| « Non joignable en IPv6 » | Pare-feu IPv6 de la box | Y autoriser 4001 TCP **et** UDP vers le Nœud. Nouvel essai toutes les 10 minutes |
 | Aucun partenaire | Amorçage injoignable, heure fausse | Vérifier les Nœuds d'amorçage, l'horloge (NTP) |
 | Partenaires qui partent | Coupures, upload saturé | Limiter les coupures, regarder Flux et espace |
 | Redondance sous 300 % | Moins de 12 partenaires | Attendre la réparation, élargir la recherche |
@@ -1379,6 +1384,7 @@ L'en-tête versionné permet de changer d'algorithme sans rendre illisibles les 
 
 | Nouveauté | Ce qu'elle apporte |
 |---|---|
+| **[IPv6](01-network-dht/traversee-nat.md#ipv6)** | Connexions directes en IPv6, même derrière une IPv4 partagée. L'adresse n'est publiée qu'une fois vérifiée par un autre Nœud. |
 | **Cryptographie post-quantique** | Clé partagée avec le Nœud et signatures : l'algorithme classique **et** son successeur. Il faut casser les deux. |
 | **Changement d'identité complet** | Les appareils cochés suivent seuls, les partages et les contacts continuent, les anciennes clés s'effacent quand elles ne servent plus. |
 | **Contacts sur tous vos appareils** | Un contact ajouté sur le PC est aussi sur le portable. |
@@ -1390,7 +1396,7 @@ L'en-tête versionné permet de changer d'algorithme sans rendre illisibles les 
 | **[Clés de sécurité](#cles-securite)** | Clé USB FIDO2, Windows Hello ou Touch ID, en plus du code ou à sa place. |
 | **Code 2FA du Nœud indépendant des 24 mots** | Tiré au hasard, jamais publié : voler la phrase ne donne plus le code. Nouveau QR code à scanner après une restauration. |
 
-**Mettez à jour Nœuds et Connecteurs ensemble** : les versions d'avant le post-quantique ne se comprennent plus avec les nouvelles.
+**Depuis la 0.1.0-beta.7, réinstallez à neuf** Nœuds et Connecteurs : les formats d'avant le post-quantique sont refusés, sans conversion. Copiez d'abord vos fichiers hors de S3M.
 
 Règles détaillées : [post-quantique](08-agilite-crypto/tag-hybride.md), [changement d'identité](05-securite/incidents-compromissions.md), [monitoring](07-deploiement/monitoring.md), [MFA](05-securite/mfa.md).
 
