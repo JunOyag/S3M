@@ -474,6 +474,20 @@ Après le socle du changement d'algorithme et les corrections du même jour
 284 (+2 ignorés), `impl/connector` 204, variantes `folder` et `tray` 207,
 aucun échec. Campagne de bout en bout non rejouée sur ce code.
 
+### Campagne complète du 2026-12-29
+
+Même code que `main` au `3b5990b` : post-quantique, socle du changement
+d'algorithme et IPv6. Preuve locale seulement (`tests/integration/resultats/`),
+un seul hôte ; l'IPv6 n'a pas encore été essayée derrière une vraie box.
+
+| Exécution | Code | Périmètre | Résultat |
+|---|---|---|---|
+| `20261229-092913` | `3b5990b` | campagne complète, 16 scénarios (`ipv6` compris) | **16 scénarios sur 16, 98 cas sur 98** |
+
+`impl/core` avec la feature `vdf` (Docker) : 108 tests, aucun échec ; clippy
+sans avertissement. Tests `protocol`, `node` et `connector` verts sur GitHub
+(Windows et Linux, lancement `release` du même commit).
+
 ROT-01 et ABS-03, intermittents en décembre, n'ont pas été reproduits. Leur
 cause reste non établie.
 
