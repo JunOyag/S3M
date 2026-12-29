@@ -87,7 +87,7 @@ chiffré.
   vol ([`deploiement.appairage-admin`](appairage-admin.md#administration)).
 - **Non publiés**, car propres à la machine : `seed_file`, `identity_index`,
   `data_dir`, `volumes`, `listen`, `dht_listen`, `blocks_listen`, `api_port`,
-  `admin_listen`, `public_ip`, `public_port`. Tout nouveau réglage est classé
+  `admin_listen`, `public_ip`, `public_ip6`, `public_port`. Tout nouveau réglage est classé
   « publié » ou « propre à la machine » ; un test refuse un réglage non classé.
 - **Non publiés**, car trop changeants : dernier pas TOTP, compteurs de
   signatures et d'essais.

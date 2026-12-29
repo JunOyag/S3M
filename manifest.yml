@@ -1777,6 +1777,7 @@ pages:
     section: "§7.1, §7.3"
     refs: [crypto.k-node-self, crypto.symmetric-suite, network.dht-directory, network.NodeEntry, network.NodeConfigBackup, deploiement.disaster-recovery, deploiement.packaging, securite.mfa, node.AttachedUser]
     verified_by:
+      - daemon::settings_apply_edits_file
       - node_config::the_two_uses_of_the_key_are_separated
       - secrets::plain_secrets_of_an_older_version_are_encrypted_then_removed
       - secrets::an_interrupted_conversion_starts_again

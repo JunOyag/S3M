@@ -40,6 +40,8 @@ fn config(dir: &std::path::Path) -> Config {
         upkeep: Default::default(),
         public_ip: None,
         public_port: None,
+        public_ip6: None,
+        ipv6: true,
         partnering: Default::default(),
         partner_policy: Default::default(),
         attach: Default::default(),
@@ -353,6 +355,13 @@ fn settings_apply_edits_file() {
     assert_eq!(boot(named).unwrap().config.bootstrap, [named]);
     assert!(boot("/dns4/boot.example.org/tcp/1").err().unwrap().contains("sans PeerId"));
     assert_eq!(Config::load(&path).unwrap().bootstrap, [named]);
+    // Adresse IPv6 publique : refusée si elle ne peut pas être publiée.
+    let v6 = |v: &str| apply(&path, &serde_json::json!({ "adresse IPv6 publique": v }));
+    assert_eq!(v6(" 2001:DB8::5 ").unwrap().config.public_ip6.as_deref(), Some("2001:db8::5"));
+    for bad in ["fe80::1", "fd00::1", "203.0.113.5", "2001:db8::5/64", "box"] {
+        assert!(v6(bad).err().unwrap().contains("valeur invalide"), "{bad}");
+    }
+    assert_eq!(v6("").unwrap().config.public_ip6, None);
     // Ports d'écoute réglables (plusieurs Nœuds sur une machine).
     let a = apply(
         &path,
@@ -663,6 +672,38 @@ fn only_configured_or_upnp_public_addresses_are_published() {
         assert_eq!(announced_direct(&c, &observed), None, "{ip}");
         assert_eq!(announced_direct(&c, &upnp), Some(("203.0.113.9".into(), 24001)), "{ip}");
     }
+}
+
+/// IPv6 paramétrée (`network.traversee-nat#ipv6`) : port d'écoute, après
+/// l'IPv4 ; et une clé d'index par famille (`network.decouverte-noeuds`).
+#[test]
+fn a_configured_ipv6_address_is_published_next_to_the_ipv4_one() {
+    let mut c = config(&temp_dir("announce6"));
+    c.listen = "/ip4/0.0.0.0/tcp/4001".into();
+    c.public_ip = Some("198.51.100.4".into());
+    c.public_port = Some(14001);
+    c.public_ip6 = Some(" 2001:DB8::5 ".into());
+    let a: Vec<String> = declared_external(&c).iter().map(|a| a.to_string()).collect();
+    assert_eq!(a, [
+        "/ip4/198.51.100.4/tcp/14001",
+        "/ip4/198.51.100.4/udp/14001/quic-v1",
+        "/ip6/2001:db8::5/tcp/4001",
+        "/ip6/2001:db8::5/udp/4001/quic-v1",
+    ]);
+    let ips = s3m_node::daemon::published_ips(announced_addr(&c).as_ref(), &a);
+    assert_eq!(ips.iter().map(|i| i.to_string()).collect::<Vec<_>>(), ["198.51.100.4", "2001:db8::5"]);
+    for bad in ["fe80::1", "fd00::1", "::ffff:198.51.100.4", "198.51.100.4", ""] {
+        c.public_ip6 = Some(bad.into());
+        assert_eq!(declared_external(&c).len(), 2, "{bad}");
+    }
+    c.public_ip6 = Some("2001:db8::5".into());
+    c.ipv6 = false;
+    assert_eq!(declared_external(&c).len(), 2, "IPv6 désactivé");
+    // Ancien fichier sans ces réglages : IPv6 active, rien de déclaré.
+    let mut v = serde_json::to_value(&c).unwrap();
+    v.as_object_mut().unwrap().retain(|k, _| k != "ipv6" && k != "public_ip6");
+    let old: Config = serde_json::from_value(v).unwrap();
+    assert!(old.ipv6 && old.public_ip6.is_none());
 }
 
 /// Pendant un cycle (état de dispersion verrouillé), la page Partenaires

@@ -24,6 +24,7 @@ pub const PUBLISHED: &[&str] = &[
     "store_check",
     "monitoring",
     "upnp",
+    "ipv6",
     "relay_server",
     "relay_limits",
     "relays",
@@ -44,6 +45,7 @@ pub const MACHINE: &[&str] = &[
     "api_port",
     "admin_listen",
     "public_ip",
+    "public_ip6",
     "public_port",
     "disk_thresholds",
 ];

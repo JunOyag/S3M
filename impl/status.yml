@@ -2117,6 +2117,7 @@ entries:
     status: done
     owner: claude-code
     tests:
+      - daemon::settings_apply_edits_file
       - node_config::the_two_uses_of_the_key_are_separated
       - secrets::plain_secrets_of_an_older_version_are_encrypted_then_removed
       - secrets::an_interrupted_conversion_starts_again
@@ -2127,7 +2128,7 @@ entries:
       - secrets::close_changes_are_published_together
       - secrets::an_unknown_or_invalid_setting_does_not_stop_the_others
       - secrets::a_new_installation_gets_the_published_settings_back
-    notes: "node/src/secrets.rs (secrets.bin, conversion, reprise) et node/src/config_backup.rs (réglages publiés ou propres à la machine, délai de publication). Publication relue par un annuaire local : node/tests/publish.rs ; MFA relu dans le snapshot : node/tests/recovery.rs."
+    notes: "2026-12-28 : réglages ipv6 (publié) et public_ip6 (propre à la machine). node/src/secrets.rs (secrets.bin, conversion, reprise) et node/src/config_backup.rs (réglages publiés ou propres à la machine, délai de publication). Publication relue par un annuaire local : node/tests/publish.rs ; MFA relu dans le snapshot : node/tests/recovery.rs."
   deploiement.monitoring:
     kind: narrative
     status: done
