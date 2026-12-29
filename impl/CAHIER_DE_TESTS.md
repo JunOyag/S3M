@@ -492,8 +492,14 @@ sans avertissement. Tests `protocol`, `node` et `connector` verts sur GitHub
 
 Exécution `20261229-213415`, branche `feat/protocols.partage` (invitations et
 enveloppe de rotation hybrides) : `echanges`, `compte` et
-`rotation_attachement`, 22 cas sur 22. Campagne complète non rejouée sur ce
-code.
+`rotation_attachement`, 22 cas sur 22. Puis campagne complète sur `a59b481`
+(`20261229-221103`) : **15 scénarios sur 16**, IND-01 en échec (« lectures de
+secours comptées : 0 »). Défaut du banc : le Nœud était gelé avant que le
+Connecteur sache ses blocs dispersés ; 51 copies locales restaient, et les
+fichiers étaient lus sur l'appareil. Le banc attend maintenant ce signal :
+`node_temporarily_unavailable` rejoué trois fois (`20261230-001144`,
+`-001410`, `-001627`), 5 cas sur 5 à chaque fois. `impl/core` avec la feature
+`vdf` (Docker) sur `a59b481` : 110 tests, aucun échec.
 
 ROT-01 et ABS-03, intermittents en décembre, n'ont pas été reproduits. Leur
 cause reste non établie.
