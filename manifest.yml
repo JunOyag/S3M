@@ -1500,6 +1500,7 @@ pages:
       - cloud_folder::folder_shows_placeholders_hydrates_and_records_local_changes
       - rotation::only_the_device_opens_its_envelope
       - rotation::an_envelope_forged_by_the_node_is_refused
+      - rotation::breaking_x25519_alone_does_not_open_a_copied_envelope
       - exchange::a_rotation_envelope_is_given_once_to_its_device_only
       - publish::a_replacement_node_is_published_replaced_and_withdrawn
       - daemon::the_operator_announces_then_withdraws_a_replacement_node

@@ -1404,7 +1404,7 @@ Règles détaillées : [post-quantique](08-agilite-crypto/tag-hybride.md), [chan
 
 ### G.1 Encore à venir
 
-Le chiffrement de **transport** (Noise, QUIC), les invitations de partage et l'enveloppe de rotation passeront au post-quantique quand `libp2p` le permettra. Les clés partagées avec le Nœud et les signatures y sont déjà.
+Le chiffrement de **transport** (Noise, QUIC) passera au post-quantique quand `libp2p` le permettra. Les invitations de partage emploient encore l'algorithme classique seul. Les clés partagées avec le Nœud, les signatures et la remise d'une nouvelle phrase à vos autres appareils sont déjà protégées.
 
 **Et si un algorithme doit être remplacé ?** Le changement est [prévu](08-agilite-crypto/migration-vehicule.md) :
 

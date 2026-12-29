@@ -293,7 +293,7 @@ table RotateUser {
 table RotationEnvelope {
   device_peer_id: [ubyte];    // PeerId de l'appareil auprès de ce Nœud
   ephemeral_pub: [ubyte];     // X25519 (32 o)
-  ciphertext: [ubyte];        // AEAD(KDF(X25519(éph, clé de l'appareil), "rotation-envelope", —, ephemeral_pub),
+  ciphertext: [ubyte];        // AEAD(KDF(X25519(éph, clé de l'appareil) ‖ secret de l'ancienne phrase, "rotation-envelope-mixed", —, ephemeral_pub),
                               //   aad = old_user_id ‖ device_peer_id, nonce (12 o) en tête ; entropie de la phrase (32 o) ‖ new_salt (16 o)
                               //   ‖ device_id de l'appareil d'origine (16 o) ‖ signature par l'ancienne identité (5 357 o), s3m/sig/rotation-envelope/v1)
 }

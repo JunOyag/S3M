@@ -1349,6 +1349,7 @@ entries:
       - cloud_folder::folder_shows_placeholders_hydrates_and_records_local_changes
       - rotation::only_the_device_opens_its_envelope
       - rotation::an_envelope_forged_by_the_node_is_refused
+      - rotation::breaking_x25519_alone_does_not_open_a_copied_envelope
       - exchange::a_rotation_envelope_is_given_once_to_its_device_only
       - publish::a_replacement_node_is_published_replaced_and_withdrawn
       - daemon::the_operator_announces_then_withdraws_a_replacement_node
@@ -1368,7 +1369,7 @@ entries:
       connector : rotation User par daemon::rotate_identity (nouvelle
       phrase, re-wrap plat des anciennes clés dans keychain.rs, anciens blocs
       lisibles sans rechiffrement) ; rotation.rs, autres appareils mis à jour
-      sans ressaisir la phrase (enveloppe signée par l'ancienne identité,
+      sans ressaisir la phrase (enveloppe signée par l'ancienne identité, chiffrée aussi avec un secret de celle-ci,
       FetchRotation, modifications en attente gardées). node : incidents.rs,
       annonce d'un Nœud de remplacement (action critique, pointeur signé par
       la clé de secours, publié dans l'entrée du Nœud, retrait possible) ;

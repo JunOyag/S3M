@@ -12,7 +12,7 @@ use s3m_core::labels::{
     BLOCK, CHILD_WRAP, CONNECTOR_AUTH, DHT_LOOKUP, DHT_SIGNING, DISPERSAL_BLOCK, DISPERSAL_CONTENT,
     DISPERSAL_SIGNING, ELEMENT, EMERGENCY_CONTENT, EMERGENCY_SIGNING, KDF_PREFIX, MASTER_KEY_WRAP,
     NODE_RECOVERY, NODE_SNAPSHOT, RETIRED_LABELS, ROOT_DESCRIPTOR, SHARE_CONTENT, SHARE_INVITE, SHARE_SIGNING,
-    ROTATION_ENVELOPE, ATTACH_HYBRID, KEM_ENCAPS, KEM_KEYGEN, MLDSA_KEYGEN,
+    ROTATION_ENVELOPE, ROTATION_SECRET, ATTACH_HYBRID, KEM_ENCAPS, KEM_KEYGEN, MLDSA_KEYGEN,
 };
 
 #[test]
@@ -64,11 +64,12 @@ fn labels_match_the_spec_registry() {
         (SHARE_CONTENT, "share-content"),
         (SHARE_SIGNING, "share-signing"),
         (SHARE_INVITE, "share-invite"),
-        (ROTATION_ENVELOPE, "rotation-envelope"),
+        (ROTATION_ENVELOPE, "rotation-envelope-mixed"),
+        (ROTATION_SECRET, "rotation-envelope-secret"),
     ];
     for (got, want) in expected {
         assert_eq!(got, want);
     }
-    assert_eq!(ALL_KDF_LABELS.len(), 26);
+    assert_eq!(ALL_KDF_LABELS.len(), 27);
     assert_eq!(AAD_CONTEXT_MASTER_KEY_WRAP, "master-key-wrap");
 }

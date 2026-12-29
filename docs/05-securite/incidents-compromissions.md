@@ -107,7 +107,8 @@ appareils passent à la nouvelle identité **sans ressaisir la phrase** :
    l'entropie de la nouvelle phrase, le nouveau sel et son propre
    identifiant d'appareil pour la clé publique
    de l'identité réseau de cet appareil auprès du Nœud (conversion
-   Ed25519 → X25519 de [`crypto.k-attach`](../03-crypto/k-attach.md)) :
+   Ed25519 → X25519 de [`crypto.k-attach`](../03-crypto/k-attach.md)) **et**
+   avec un secret tiré de l'ancienne phrase ([clé](#cle-enveloppe)) :
    `RotationEnvelope`, jointe à `RotateUser`. L'enveloppe contient aussi une
    signature de l'**ancienne** identité (`priv_user`, étiquette
    `s3m/sig/rotation-envelope/v1`) sur l'ancien et le nouvel identifiant,
@@ -133,8 +134,24 @@ appareils passent à la nouvelle identité **sans ressaisir la phrase** :
    phrase ». Une fois la phrase saisie, ses modifications en attente sont
    reprises de la même façon.
 
+**Clé de l'enveloppe**{: #cle-enveloppe } (révisée le 2026-12-29) :
+
+```
+secret = KDF(priv_user de l'ancienne identité, "rotation-envelope-secret", —, pub éphémère)
+clé    = KDF(X25519(éph, clé de l'appareil) ‖ secret, "rotation-envelope-mixed", —, pub éphémère)
+```
+
+Le Nœud garde l'enveloppe et pourrait en conserver une copie. Avec X25519
+seul, un futur ordinateur quantique l'ouvrirait, donc obtiendrait la nouvelle
+phrase et les fichiers. Le secret l'en empêche : ni le Nœud, ni qui observe le
+réseau n'a l'ancienne phrase, et casser Ed25519 donne le scalaire de
+l'identité, pas la graine `priv_user`. **Limite** : qui aurait à la fois
+l'ancienne phrase, une copie de l'enveloppe et un ordinateur quantique
+l'ouvrirait. Une clé ML-KEM par appareil écarterait ce cas pour un voleur
+passif seulement : celui qui a la phrase peut publier de fausses clés.
+
 Le tiers qui ne détient que l'ancienne phrase ne reçoit rien : les
-enveloppes s'ouvrent avec la clé locale de chaque appareil, qui ne dérive
+enveloppes demandent aussi la clé locale de chaque appareil, qui ne dérive
 pas de la phrase. Un appareil qu'il aurait connecté a été signalé et
 n'est pas coché d'office.
 

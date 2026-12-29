@@ -45,9 +45,9 @@ l'**essaim**.
 - **Aucune récupération** si vous perdez la phrase et tous vos appareils.
 - **Métadonnées visibles** : votre Nœud voit volumes, horaires et adresse IP ; l'adresse des Nœuds est
   publique. Un poste infecté voit tout ce que vous ouvrez.
-- **Post-quantique, pas encore partout** : le transport (Noise, QUIC), les invitations de partage et la
-  remise de nouvelles clés à vos autres appareils (rotation) restent classiques. Vos fichiers sont chiffrés avant l'envoi, mais un dossier **partagé** n'est pas
-  mieux protégé que son invitation ([détail](docs/08-agilite-crypto/k-attach-kem.md#limites)).
+- **Post-quantique, pas encore partout** : le transport (Noise, QUIC) et les invitations de partage restent
+  classiques. Vos fichiers sont chiffrés avant l'envoi, mais un dossier **partagé** n'est pas mieux protégé
+  que son invitation ([détail](docs/08-agilite-crypto/k-attach-kem.md#limites)).
 - **C'est vous l'administrateur** : NAT, disques, alertes, mises à jour.
 - **Pas d'API compatible S3**. Le lecteur existe sous Windows et Linux, le dossier synchronisé sous
   Windows seulement ; ailleurs, l'accès se fait par la page web locale.
