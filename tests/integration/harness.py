@@ -58,8 +58,9 @@ def sh(*args, input=None, timeout=120, ok=(0,)):
     return p
 
 
-def compose(*args, **kw):
-    return sh("docker", "compose", "-p", PROJECT, "-f", str(COMPOSE), *args, timeout=kw.pop("timeout", 300), **kw)
+def compose(*args, overlay=None, **kw):
+    files = ["-f", str(COMPOSE)] + (["-f", str(ROOT / overlay)] if overlay else [])
+    return sh("docker", "compose", "-p", PROJECT, *files, *args, timeout=kw.pop("timeout", 300), **kw)
 
 
 def poll(what, fn, timeout, every=2.0):
@@ -141,6 +142,7 @@ class Box:
     def __init__(self, name, api_port):
         self.name, self.c, self.port = name, f"{PROJECT}-{name}", api_port
         self.token = None
+        self.stack = "v4"        # "v4", "v6" ou "dual" (docker-compose.ipv6.yml)
 
     # — processus et pannes —
     def ex(self, *cmd, root=False, **kw):
@@ -193,6 +195,10 @@ class Box:
         if self.name in NODES:
             return f"203.0.113.{10 + NODES.index(self.name)}"
         return f"203.0.113.{100 + CONNECTORS.index(self.name)}"
+
+    @property
+    def ip6(self):
+        return "2001:db8:53::" + self.ip.rsplit(".", 1)[1]
 
     def out(self):
         return self.read("/data/out.log").decode(errors="replace")
@@ -271,8 +277,9 @@ class Node(Box):
             self.sh(f"mkdir -p {self.data}", root=False)
             self.write(f"{self.data}/vdf_proof.bin", (idn / "vdf_proof.bin").read_bytes())
         c = json.loads(self.read("/data/node.json"))
-        c.update(public_ip=self.ip, trusted_bootstrap=False, upnp=False, mdns=False,
-                 bootstrap=list(bootstrap))
+        # L'IPv6 n'est jamais déclarée : le Nœud doit la faire vérifier.
+        c.update(public_ip=None if self.stack == "v6" else self.ip, trusted_bootstrap=False, upnp=False,
+                 mdns=False, bootstrap=list(bootstrap))
         # Délais raccourcis par les réglages documentés du Nœud ; seuils,
         # k, coef et confirmations gardent leurs valeurs normales.
         c["dispersal"].update(idle_timeout_s=10, publish_interval_s=60, grace_s=60)
@@ -311,7 +318,11 @@ class Node(Box):
 
     @property
     def addr(self):
-        return f"/ip4/{self.ip}/tcp/4001/p2p/{self.peer}"
+        return self.addr6 if self.stack == "v6" else f"/ip4/{self.ip}/tcp/4001/p2p/{self.peer}"
+
+    @property
+    def addr6(self):
+        return f"/ip6/{self.ip6}/tcp/4001/p2p/{self.peer}"
 
     def save_identity(self):
         d = CACHE / self.name
@@ -420,18 +431,23 @@ class Connector(Box):
 class World:
     """Une pile neuve par scénario : aucun état ne passe de l'un à l'autre."""
 
-    def __init__(self):
+    def __init__(self, overlay=None, stack=None):
+        self.overlay = overlay
         self.nodes = {n: Node(n) for n in NODES}
         self.conns = {c: Connector(c) for c in CONNECTORS}
         self.host, self.host2 = self.nodes["node-host"], self.nodes["node-host-2"]
         self.partners = [self.nodes[p] for p in PARTNERS]
         self.c1, self.c2, self.c3 = self.conns.values()
         self.state = {}
+        for b in [*self.nodes.values(), *self.conns.values()]:
+            b.stack = (stack or {}).get(b.name, "dual" if overlay else "v4")
 
     def up(self, nodes=None, config=None):
         self.down()
-        compose("up", "-d")
+        compose("up", "-d", overlay=self.overlay)
         self.check_isolation()
+        if self.overlay:
+            self.routes()
         names = NODES if nodes is None else nodes
         if not names:
             return self
@@ -440,8 +456,9 @@ class World:
         boot.provision(config=cfg.get("partner-01"))
         poll("Nœud d'amorçage démarré", boot.identify, 400)
         others = [self.nodes[n] for n in names if n != "partner-01"]
+        boots = [boot.addr] if boot.stack == "v4" else [boot.addr, boot.addr6]
         with ThreadPoolExecutor(8) as ex:
-            list(ex.map(lambda n: n.provision([boot.addr], config=cfg.get(n.name)), others))
+            list(ex.map(lambda n: n.provision(boots, config=cfg.get(n.name)), others))
             list(ex.map(lambda n: poll(f"{n.name} démarré", n.identify, 400), others))
         self.active = [boot] + others
         poll("preuves d'identité (VDF) prêtes", lambda: all(
@@ -450,17 +467,28 @@ class World:
             n.save_identity()
         return self
 
+    def routes(self):
+        """Un réseau `internal` n'a pas de route par défaut : S3m croirait la
+        machine hors ligne. Route posée sur l'interface même, sans passerelle :
+        le réseau reste isolé, seules les familles présentes se voient."""
+        for b in [*self.nodes.values(), *self.conns.values()]:
+            for fam, there in (("-4", b.stack != "v6"), ("-6", b.stack != "v4")):
+                if there:
+                    b.sh(f"ip {fam} route replace default dev "
+                         f"$(ip -o {fam} addr show scope global | awk '{{print $2; exit}}')")
+
     def check_isolation(self):
-        r = sh("docker", "network", "inspect", "-f", "{{.Internal}}", NET).stdout.strip()
-        if r != b"true":
-            raise RuntimeError("réseau de test non isolé : arrêt")
+        for net in [NET] + ([f"{PROJECT}_p2p-v6"] if self.overlay else []):
+            r = sh("docker", "network", "inspect", "-f", "{{.Internal}}", net).stdout.strip()
+            if r != b"true":
+                raise RuntimeError(f"réseau de test {net} non isolé : arrêt")
 
     def partnered(self, node, n=PARITY, timeout=300):
         poll(f"{node.name} a au moins {n} partenaires",
              lambda: len(active_partners(node)) >= n, timeout, 5)
 
     def down(self):
-        compose("down", "-v", "--remove-orphans", "-t", "1")
+        compose("down", "-v", "--remove-orphans", "-t", "1", overlay=self.overlay)
 
     def dump(self, dest):
         """Journaux et derniers états, gardés en cas d'échec."""

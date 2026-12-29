@@ -100,6 +100,8 @@ et faire apparaître les améliorations importantes ou critiques à cadrer.
 | DHT-03 | P1 | Entrée User absente (> 6 mois) | Appareil neuf : Nœud retrouvé par identité ou empreinte, sel et racine rendus par le Nœud | ✅ unitaires · ❌ bout en bout |
 | DHT-04 | P1 | Éclipse : un attaquant contrôle tous les voisins d'une clé | Lecture échoue ou rend une entrée signée valide ; jamais une entrée forgée | ❌ |
 | DHT-05 | P1 | Partition réseau (deux moitiés pendant 1 h) puis réunion | Convergence des entrées, aucune incohérence durable | ❌ |
+| DHT-07 | P1 | Adresse IPv6 filtrée par la box, ou changement de préfixe | Jamais publiée sans la connexion réelle d'un autre Nœud ; retirée dès qu'elle disparaît | ✅ `reach6`, `nat` · E2E ✅ V6-00 (publication ; filtrage et changement de préfixe : unitaires seulement) · 🟡 réel |
+| DHT-08 | P1 | Nœud ou Connecteur sans IPv4, pair sans IPv6 | Fonctionnement normal en IPv6 ; joint par un relais à deux familles | E2E ✅ V6-01 à V6-04 (2026-12-29) · 🟡 réel |
 | DHT-06 | P2 | Aucun Nœud sur le réseau local, aucun pair connu | Message clair dans l'assistant ; saisie d'une adresse permet d'entrer | 🟡 |
 
 ## 5. Connecteur et données

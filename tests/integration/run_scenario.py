@@ -77,7 +77,7 @@ def build():
 def run(name, out, keep):
     mod = importlib.import_module(f"scenarios.{name}")
     h.log(f"\n=== {name} ===\n    Réf.    : {mod.SPEC_REF}\n    Attendu : {mod.EXPECTED}")
-    w, case, t0, setup = h.World(), Cases(), time.time(), ""
+    w, case, t0, setup = h.World(getattr(mod, "OVERLAY", None), getattr(mod, "STACK", None)), Cases(), time.time(), ""
     try:
         w.up(getattr(mod, "NODES", None), getattr(mod, "CONFIG", None))
         mod.run(w, case)
