@@ -508,15 +508,20 @@ impl AdminServer {
 
 /// Démarre le canal sur `listen` avec l'identité `key` ; `announce` : annonce
 /// mDNS (identité temporaire).
+#[allow(clippy::too_many_arguments)]
 pub async fn serve(
     key: identity::Keypair,
     listen: &str,
+    ipv6: bool,
     announce: bool,
     mode: Mode,
     status: StatusFn,
     action: ActionFn,
     map: Option<StatusFn>,
 ) -> Result<AdminServer, String> {
+    let twin: Option<Multiaddr> = s3m_protocol::network::dual_listen(&[listen.to_string()], ipv6)
+        .get(1)
+        .and_then(|a| a.parse().ok());
     let listen: Multiaddr = listen.parse().map_err(|e| format!("admin_listen : {e}"))?;
     let me = key.public().to_peer_id();
     // Prologue Noise et protocole du réseau (`network.reseaux`).
@@ -548,6 +553,10 @@ pub async fn serve(
         .with_swarm_config(|c| c.with_idle_connection_timeout(Duration::from_secs(60)))
         .build();
     swarm.listen_on(listen).map_err(|e| e.to_string())?;
+    // Machine sans IPv6 : l'écoute IPv4 suffit.
+    if let Some(t) = twin {
+        let _ = swarm.listen_on(t);
+    }
     let addrs = Arc::new(Mutex::new(Vec::new()));
     let a2 = addrs.clone();
     let mut auth = Auth::new(mode, me).with_map(map);

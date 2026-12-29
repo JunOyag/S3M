@@ -26,6 +26,7 @@ async fn temporary_node(n: Network) -> ([u8; 32], String, AdminServer) {
     let server = serve(
         key,
         "/ip4/0.0.0.0/tcp/0",
+        false,
         true,
         Mode::Setup { code: "ABCD2345".into() },
         switch.status_fn(),

@@ -1844,6 +1844,7 @@ pages:
     section: "§7.3"
     refs: [deploiement.packaging, crypto.identity-derivation, crypto.symmetric-suite, crypto.key-hierarchy, network.bootstrap, network.vdf-identity, network.dht-directory, deploiement.disaster-recovery, securite.incidents-compromissions, securite.mfa, deploiement.configuration-noeud]
     verified_by:
+      - appairage::a_node_is_administered_over_ipv6
       - recovery_code::base32_matches_rfc4648_vectors
       - recovery_code::admin_totp_secret_is_deterministic_and_rotates_with_serial
       - admin::messages_have_one_key_each

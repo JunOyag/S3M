@@ -1881,6 +1881,7 @@ entries:
     status: done
     owner: claude-code
     tests:
+      - appairage::a_node_is_administered_over_ipv6
       - recovery_code::base32_matches_rfc4648_vectors
       - recovery_code::admin_totp_secret_is_deterministic_and_rotates_with_serial
       - admin::messages_have_one_key_each
@@ -1897,6 +1898,7 @@ entries:
       - appairage::the_admin_address_is_short_and_always_targets_the_known_node
       - daemon::the_admin_address_to_type_prefers_the_lan
     notes: >-
+      2026-12-28 : canal d'administration aussi en IPv6.
       2026-11-30 : configuration initiale sans UPnP, avec mDNS ; identité
       fixée dans l'assistant -> upnp: true, mdns: false enregistrés [périmé :
       mdns gardé à true depuis la révision du 2026-11-30, SPEC_GAPS

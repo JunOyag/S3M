@@ -76,6 +76,7 @@ pub async fn wait(config: &Config, switch: &Arc<Switch>) -> Result<(), String> {
             match admin::serve(
                 key,
                 &config.admin_listen,
+                config.ipv6,
                 false,
                 Mode::Locked { unlock: try_unlock },
                 switch.status_fn(),

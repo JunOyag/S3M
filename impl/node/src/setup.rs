@@ -197,6 +197,7 @@ pub async fn run(config: &mut Config, switch: &Arc<Switch>) -> Result<(), String
     let server = admin::serve(
         key,
         &config.admin_listen,
+        config.ipv6,
         config.mdns,
         Mode::Setup { code: code.clone() },
         switch.status_fn(),

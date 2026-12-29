@@ -386,7 +386,7 @@ pub fn admin_addr_text(m: &Multiaddr) -> Option<String> {
         Protocol::Ip4(ip) => ip.to_string(),
         Protocol::Ip6(ip) => format!("[{ip}]"),
         // Nom : seule la forme libp2p est relue.
-        Protocol::Dns(_) | Protocol::Dns4(_) => {
+        Protocol::Dns(_) | Protocol::Dns4(_) | Protocol::Dns6(_) => {
             return Some(m.iter().filter(|p| !matches!(p, Protocol::P2p(_))).collect::<Multiaddr>().to_string());
         }
         _ => return None,
