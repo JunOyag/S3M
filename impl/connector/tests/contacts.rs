@@ -42,7 +42,7 @@ fn contacts_are_added_edited_resolved_and_removed() {
     assert!(!c.remove(&n, NOW));
     assert_eq!(c.list.len(), 1);
     // Import : nouveaux ajoutés, présents gardés, pseudo pris abandonné.
-    let export = c.export();
+    let export = c.export(&Default::default());
     assert!(!export.contains("marks") && !export.contains("updated_at"), "{export}");
     let mut other = Contacts::parse(&export).unwrap();
     other.upsert(None, "Alice", &"ee".repeat(32), NOW).unwrap_err();

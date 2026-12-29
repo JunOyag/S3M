@@ -136,6 +136,8 @@ et faire apparaître les améliorations importantes ou critiques à cadrer.
 | PAR-03 | P1 | Partage expiré, débit de lecture excessif | Refus, limitation | ✅ |
 | PAR-04 | P1 | Lien de partage transmis à un tiers | Documenter la portée (le porteur lit) | 🟡 |
 | PAR-05 | P2 | Propriétaire supprimé pour inactivité | Partages caducs, message clair au destinataire | ❌ |
+| PAR-06 | P0 | Invitation hybride (X25519 + ML-KEM) : code de contact manquant, altéré, ou d'un algorithme inconnu | Refus expliqué, jamais d'invitation affaiblie | ✅ `share`, `contact_card`, `share_rotation` · E2E ✅ CNT-01 (2026-12-29) |
+| PAR-07 | P1 | QR code d'un code de contact lu par la caméra | Code complet lu | 🟡 caméra simulée dans Chrome le 2026-12-29 ; vraie caméra à essayer |
 
 ## 8. Identités utilisateur
 
@@ -487,6 +489,11 @@ un seul hôte ; l'IPv6 n'a pas encore été essayée derrière une vraie box.
 `impl/core` avec la feature `vdf` (Docker) : 108 tests, aucun échec ; clippy
 sans avertissement. Tests `protocol`, `node` et `connector` verts sur GitHub
 (Windows et Linux, lancement `release` du même commit).
+
+Exécution `20261229-213415`, branche `feat/protocols.partage` (invitations et
+enveloppe de rotation hybrides) : `echanges`, `compte` et
+`rotation_attachement`, 22 cas sur 22. Campagne complète non rejouée sur ce
+code.
 
 ROT-01 et ABS-03, intermittents en décembre, n'ont pas été reproduits. Leur
 cause reste non établie.

@@ -135,7 +135,7 @@ L'unicité fait l'objet d'un test unitaire du noyau (`impl/core`,
 
 | Étiquette | Dérivée | Secret (IKM) | Sel | Entrées publiques | Page |
 |---|---|---|---|---|---|
-| `"mlkem768-keygen"` | graine ML-KEM-768 du Nœud (deux moitiés de 32 o) | `priv_node` | — | `u8(moitié)` | [`agilite.k-attach-kem`](../08-agilite-crypto/k-attach-kem.md#cle-noeud) |
+| `"mlkem768-keygen"` | graine ML-KEM-768 d'une identité, Nœud ou Utilisateur (deux moitiés de 32 o) | `priv_node` ou `priv_user` | — | `u8(moitié)` | [`agilite.k-attach-kem`](../08-agilite-crypto/k-attach-kem.md#cle-noeud) |
 | `"mlkem768-encaps"` | aléa d'encapsulation du Connecteur | `priv_user` | sel d'attachement | `pub_node_kem` | [`agilite.k-attach-kem`](../08-agilite-crypto/k-attach-kem.md#derivation) |
 | `"attach-hybrid"` | `K_attach` hybride | secret X25519 ‖ secret ML-KEM | sel d'attachement | `pub_node_kem`, `kem_ciphertext`, signataire | [`agilite.k-attach-kem`](../08-agilite-crypto/k-attach-kem.md#derivation) |
 | `"mldsa65-keygen"` | graine ML-DSA-65 | graine Ed25519 de la même clé | — | — | [`agilite.signature-mldsa`](../08-agilite-crypto/signature-mldsa.md) |
@@ -154,7 +154,7 @@ L'unicité fait l'objet d'un test unitaire du noyau (`impl/core`,
 | `"child-wrap"` | `K_child_wrap` (clés des enfants d'un répertoire) | `K_elem` du répertoire | — | — | [`protocols.partage`](../04-protocols/partage.md#cles-element) |
 | `"share-content"` | `K_share_content` | secret du partage `S` | — | — | [`protocols.partage`](../04-protocols/partage.md#cles) |
 | `"share-signing"` | graine de `sig_priv_share` | `priv_user` | — | `share_id` | [`protocols.partage`](../04-protocols/partage.md#cles) |
-| `"share-invite"` | clé de l'invitation d'un Utilisateur S3m | secret partagé X25519 (éphémère × destinataire) | — | clé publique éphémère | [`protocols.partage`](../04-protocols/partage.md#destinataire) |
+| `"share-invite-hybrid"` | clé de l'invitation d'un Utilisateur S3m | secret partagé X25519 (éphémère × destinataire) ‖ secret ML-KEM | — | clé publique éphémère, clé ML-KEM du destinataire, `kem_ciphertext` | [`protocols.partage`](../04-protocols/partage.md#destinataire) |
 | `"rotation-envelope-secret"` | secret mêlé à la clé de l'enveloppe de rotation | `priv_user` de l'ancienne identité | — | clé publique éphémère | [`securite.incidents-compromissions`](../05-securite/incidents-compromissions.md#autres-appareils) |
 | `"rotation-envelope-mixed"` | clé de l'enveloppe de rotation remise à un autre appareil | secret partagé X25519 (éphémère × appareil) ‖ secret ci-dessus | — | clé publique éphémère | [`securite.incidents-compromissions`](../05-securite/incidents-compromissions.md#autres-appareils) |
 | `"master-key-wrap"` | `K_wrap` | `master_key[version_courante]` | — | `u16(version_wrappée)`, `u16(version_courante)` | cette page |
@@ -165,7 +165,7 @@ L'unicité fait l'objet d'un test unitaire du noyau (`impl/core`,
 
 - `K_attach` porte l'étiquette `"attach-hybrid"`. `"attach"`, sa version
   X25519 seule, est retirée depuis le 2026-12-28 et jamais réutilisable. Il en
-  va de même de `"rotation-envelope"`, X25519 seule, depuis le 2026-12-29.
+  va de même de `"rotation-envelope"` et de `"share-invite"`, X25519 seule, depuis le 2026-12-29.
 - `"master-key-wrap"` est aussi un contexte d'AAD : les deux registres sont
   distincts (l'un qualifie une dérivation, l'autre un chiffré), la
   coïncidence est sans effet.

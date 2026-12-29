@@ -212,7 +212,7 @@ impl Contacts {
         match self.list.iter().find(|c| c.pseudo.to_lowercase() == s.to_lowercase()) {
             Some(c) => parse_user_id(&c.user_id).map(Some),
             None => Err(format!(
-                "« {s} » : ni pseudo d'un contact, ni identifiant de 64 caractères"
+                "« {s} » : ni pseudo d'un contact, ni code de contact"
             )),
         }
     }
@@ -253,12 +253,13 @@ impl Contacts {
         (added, skipped)
     }
 
-    /// Export : pseudos et identifiants seulement, sans date ni marque.
-    pub fn export(&self) -> String {
+    /// Export : pseudos, identifiants et codes de contact connus, sans date ni
+    /// marque.
+    pub fn export(&self, keys: &crate::contact_keys::ContactKeys) -> String {
         let list: Vec<_> = self
             .list
             .iter()
-            .map(|c| serde_json::json!({ "pseudo": c.pseudo, "user_id": c.user_id }))
+            .map(|c| serde_json::json!({ "pseudo": c.pseudo, "user_id": c.user_id, "code": keys.code_of(&c.user_id) }))
             .collect();
         serde_json::to_string_pretty(&serde_json::json!({ "list": list })).expect("sérialisable")
     }

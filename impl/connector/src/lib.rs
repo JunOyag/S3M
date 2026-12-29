@@ -17,6 +17,7 @@ pub mod channel;
 pub mod cli;
 #[cfg(all(windows, feature = "folder"))]
 pub mod cloud_folder;
+pub mod contact_keys;
 pub mod contacts;
 pub mod daemon;
 #[cfg(all(target_os = "linux", feature = "tray"))]

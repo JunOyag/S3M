@@ -30,11 +30,16 @@ def run(w, case):
 
     @case("CNT-01", "Contacts : ajout, doublon, identifiant invalide, export, import, suppression", needs=["ECH-00"])
     def _():
+        code = b.act("copy_my_id")["révéler"]["à copier"]
+        check(code.startswith("S3MC1:"), "code de contact de Bob")
+        a.refused("add_contact", "code de contact tronqué", pseudo="Bob", identifiant=code[:-20])
         a.act("add_contact", pseudo="Bob", identifiant=b.user_id)
+        a.refused("create_share", "code de Bob pas encore reçu", _={"élément": "/projet", "destinataire": "Bob", "expiration (jours)": ""})
+        a.act("add_contact", pseudo="", identifiant=code)
         a.refused("add_contact", "identifiant invalide", pseudo="X", identifiant="pas-un-identifiant")
         a.refused("add_contact", "pseudo déjà pris", pseudo="Bob", identifiant=e.user_id)
         exp = a.act("export_contacts")["télécharger"]["contenu"]
-        check(b.user_id in exp, "export : identifiant de Bob présent")
+        check(b.user_id in exp and code in exp, "export : identifiant et code de Bob présents")
         e.act("import_contacts", contacts=exp)
         check(b.user_id in str(e.status()["contacts"]), "import : Bob retrouvé chez Eve")
         e.refused("import_contacts", "fichier invalide", contacts="{pas du json")

@@ -299,3 +299,65 @@ async fn a_new_node_is_followed_only_when_the_former_one_confirms_the_move() {
     assert_eq!(got().pointer.unwrap().seq, 2);
     close(bob).await;
 }
+
+/// Invitation hybride (`protocols.partage#code-de-contact`) : le code du
+/// destinataire est exigé, le sien lui revient par le partage, et un
+/// renouvellement garde en place ce qu'il ne peut pas réinviter.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_invitation_needs_the_contact_code_and_brings_back_the_owner_one() {
+    let w = world("cartes").await;
+    let (alice, bob) = (w.open("alice", ALICE).await, w.open("bob", BOB).await);
+    let bob_id = hex::encode(user_keys(BOB, 0).unwrap().1);
+    let (alice_priv, alice_id) = user_keys(ALICE, 0).unwrap();
+    for (sh, text) in [(&alice, "pour Bob"), (&bob, "pour Alice")] {
+        let s = sh.clone();
+        blocking(move || {
+            {
+                let mut d = s.drive.as_ref().unwrap().lock().unwrap();
+                d.create("/a.txt", false).unwrap();
+                d.write("/a.txt", 0, text.as_bytes()).unwrap();
+            }
+            sync_drive(&s).unwrap().unwrap();
+        })
+        .await;
+    }
+    let contact = |sh: &Arc<Shared>, name: &'static str, v: Value| {
+        let s = sh.clone();
+        blocking(move || contact_action(&s, name, &v))
+    };
+    // Identifiant seul : contact gardé, invitation refusée avec la marche à suivre.
+    contact(&alice, "add_contact", json!({ "pseudo": "Bob", "identifiant": bob_id })).await.unwrap();
+    let e = act(&alice, "create_share", json!({ "élément": "a.txt", "destinataire": "Bob" })).await.unwrap_err();
+    assert!(e.contains("il manque le code de contact de « Bob »"), "{e}");
+    assert!(alice.shares.lock().unwrap().given.is_empty());
+    // Code de Bob, coupé par une messagerie : il complète le contact existant.
+    let r = contact(&bob, "copy_my_id", json!({})).await.unwrap();
+    let code = r["révéler"]["à copier"].as_str().unwrap().to_string();
+    let r = contact(&alice, "add_contact", json!({ "pseudo": "", "identifiant": format!("{}\n{}", &code[..70], &code[70..]) })).await.unwrap();
+    assert_eq!(r["message"], "Code de contact ajouté");
+    assert_eq!(alice.contacts.lock().unwrap().pseudos(), ["Bob"]);
+    let r = act(&alice, "create_share", json!({ "élément": "a.txt", "destinataire": "Bob" })).await.unwrap();
+    let invite = r["révéler"]["à copier"].as_str().unwrap().to_string();
+    assert!(invite.starts_with("S3MS2:"));
+    tick(&alice).await;
+    act(&bob, "add_received", json!({ "lien ou invitation": invite })).await.unwrap();
+    refresh_until(&bob, "partage reçu", |r| r.pointer.is_some()).await;
+    assert_eq!(read_shared(&bob).await.as_deref(), Some("pour Bob"));
+    // Bob a reçu la clé d'Alice avec le partage : il l'invite sans son code.
+    assert_eq!(bob.contact_keys.lock().unwrap().kem_of(&alice_id).unwrap(), Some(s3m_core::hybrid::user_kem_public(&alice_priv).unwrap()));
+    let r = act(&bob, "create_share", json!({ "élément": "a.txt", "destinataire": hex::encode(alice_id) })).await.unwrap();
+    let back = r["révéler"]["à copier"].as_str().unwrap().to_string();
+    act(&alice, "add_received", json!({ "lien ou invitation": back })).await.unwrap();
+
+    // Renouvellement sans le code de Bob : son partage reste, le lien change.
+    act(&alice, "create_share", json!({ "élément": "a.txt" })).await.unwrap();
+    alice.contact_keys.lock().unwrap().forget(&bob_id);
+    act(&alice, "renew_shares", json!({})).await.unwrap();
+    {
+        let s = alice.shares.lock().unwrap();
+        let live = |r: bool| s.given.iter().filter(|g| g.recipient.is_some() == r && !g.revoked).count();
+        assert_eq!((live(true), live(false), s.given.len(), s.offer_renewal), (1, 1, 3, true));
+    }
+    close(alice).await;
+    close(bob).await;
+}

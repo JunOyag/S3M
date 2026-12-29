@@ -101,6 +101,24 @@ erreur, « entrée écrite par un logiciel plus récent », sans bandeau : ce ta
 n'est couvert par aucune signature vérifiable, et n'importe qui pourrait
 sinon faire croire à une mise à jour nécessaire.
 
+## Invitations et codes de contact {: #invitations }
+
+Ajout du 2026-12-29. Un [code de contact](../04-protocols/partage.md#code-de-contact)
+et une [invitation](../04-protocols/partage.md#invitation) portent leur
+`key_algorithm`, couvert par la signature ou le chiffrement.
+
+- **Avant J** : un logiciel à jour publie ses **deux** clés dans son code et
+  dans ses partages, et retient celles de ses contacts.
+- **À partir de J** : il invite avec la nouvelle clé. Un contact dont il n'a
+  que l'ancienne doit renvoyer son code ; ceux dont il reçoit un partage n'ont
+  rien à faire.
+- **Jusqu'à J + 15 552 000 s** : une invitation de l'ancien algorithme peut
+  encore être ouverte. Un partage déjà ajouté n'en dépend pas.
+
+Changer d'algorithme ne protège pas une invitation déjà copiée : si l'ancien
+est cassé, renouveler les partages. L'enveloppe de rotation d'identité
+n'emploie pas ML-KEM et n'est pas concernée.
+
 ## Partenaires non migrés {: #partenaires }
 
 - **Avant J** : rien ne change entre partenaires. Le tableau de bord du Nœud

@@ -1,10 +1,12 @@
 //! Partage (`protocols.partage`), partie commune sans I/O : autorisation de
 //! lecture signée, pointeur chiffré publié dans l'annuaire, jeton, lien
-//! `s3m://partage#…` et invitation `S3MS1:…`. Réf. spec :
+//! `s3m://partage#…` et invitation `S3MS2:…`. Réf. spec :
 //! docs/04-protocols/partage.md.
 
 use flatbuffers::FlatBufferBuilder;
 use s3m_core::identity_derivation::{base32_decode, base32_encode};
+pub use s3m_core::share::InviteRandom;
+use s3m_core::CoreError;
 use s3m_core::share::{open_invite, seal_invite, share_content_key, share_dht_key, share_id};
 
 use crate::dht::{
@@ -23,7 +25,9 @@ pub const MAX_SUCCESSIONS: usize = 64;
 /// Préfixe d'un lien de partage.
 pub const LINK_PREFIX: &str = "s3m://partage#";
 /// Préfixe d'une invitation chiffrée pour un Utilisateur S3m.
-pub const INVITE_PREFIX: &str = "S3MS1:";
+pub const INVITE_PREFIX: &str = "S3MS2:";
+/// Invitations chiffrées par X25519 seul, refusées depuis le 2026-12-29.
+const OLD_INVITE_PREFIX: &str = "S3MS1:";
 /// Débit servi par partage : blocs par minute.
 pub const BLOCKS_PER_MINUTE: u32 = 1_000;
 
@@ -161,6 +165,8 @@ pub struct SharePointer {
     /// Successions d'identité du propriétaire (`SignedUserSuccession`), de la
     /// plus ancienne à la plus récente.
     pub owner_successions: Vec<Vec<u8>>,
+    /// Code de contact du propriétaire (`contact_card`) ; vide : inconnu.
+    pub owner_card: Vec<u8>,
 }
 
 fn signed_grant_bytes(g: &(Vec<u8>, Vec<u8>)) -> Vec<u8> {
@@ -209,6 +215,7 @@ fn pointer_bytes(p: &SharePointer) -> Vec<u8> {
         })
         .collect();
     let successions = (!list.is_empty()).then(|| b.create_vector(&list));
+    let card = (!p.owner_card.is_empty()).then(|| b.create_vector(&p.owner_card));
     let t = fbd::SharePointer::create(
         &mut b,
         &fbd::SharePointerArgs {
@@ -225,6 +232,7 @@ fn pointer_bytes(p: &SharePointer) -> Vec<u8> {
             grant: Some(grant),
             revoked: p.revoked,
             owner_successions: successions,
+            owner_card: card,
         },
     );
     b.finish_minimal(t);
@@ -254,6 +262,7 @@ fn pointer_of(bytes: &[u8]) -> Result<SharePointer, DhtError> {
             .owner_successions()
             .map(|v| v.iter().take(MAX_SUCCESSIONS).filter_map(|s| Some(s.signed()?.bytes().to_vec())).collect())
             .unwrap_or_default(),
+        owner_card: t.owner_card().map(|v| v.bytes().to_vec()).unwrap_or_default(),
     })
 }
 
@@ -304,14 +313,15 @@ impl ShareToken {
         format!("{LINK_PREFIX}{}", base32_encode(&self.bytes()))
     }
 
-    /// Invitation chiffrée pour `recipient_pub_user` seul.
+    /// Invitation chiffrée pour `recipient_pub_user` seul, dont
+    /// `recipient_kem` est la clé ML-KEM (`contact_card`).
     pub fn invite(
         &self,
         recipient_pub_user: &Id,
-        ephemeral: &[u8; 32],
-        nonce: &[u8; 12],
+        recipient_kem: &[u8],
+        random: &InviteRandom,
     ) -> Result<String, DhtError> {
-        let sealed = seal_invite(recipient_pub_user, ephemeral, nonce, &self.bytes())?;
+        let sealed = seal_invite(recipient_pub_user, recipient_kem, random, &self.bytes())?;
         Ok(format!("{INVITE_PREFIX}{}", base32_encode(&sealed)))
     }
 
@@ -325,11 +335,16 @@ impl ShareToken {
         let up = t.to_ascii_uppercase();
         if let Some(rest) = up.strip_prefix(INVITE_PREFIX) {
             let b = base32_decode(rest).ok_or("invitation illisible")?;
-            let token = open_invite(priv_user, pub_user, &b)
-                .map_err(|_| "cette invitation n'est pas adressée à cette identité")?;
+            let token = open_invite(priv_user, pub_user, &b).map_err(|e| match e {
+                CoreError::UnknownKeyAlgorithm { .. } => "cette invitation vient d'une version plus récente de S3m : mettez S3m à jour",
+                _ => "cette invitation n'est pas adressée à cette identité",
+            })?;
             return Self::from_bytes(&token).ok_or_else(|| "invitation illisible".into());
         }
-        Err("lien s3m://partage#… ou invitation S3MS1:… attendu".into())
+        if up.starts_with(OLD_INVITE_PREFIX) {
+            return Err("cette invitation vient d'une ancienne version de S3m : demandez-en une nouvelle au propriétaire".into());
+        }
+        Err("lien s3m://partage#… ou invitation S3MS2:… attendu".into())
     }
 }
 
