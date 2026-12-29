@@ -1771,6 +1771,7 @@ entries:
       - lan::repeated_scans_leave_no_task_behind
       - node_moved::changing_node_sets_the_old_configuration_aside_and_keeps_the_identity
     notes: >-
+      2026-12-28 : IPv6 comparée et indexée par préfixe /64 ; une déclaration par famille publiée.
       Livré le 2026-11-30. protocol : ip_key (index par IP publique, lié au
       réseau). node : déclaration de fournisseur Kademlia pour l'adresse
       directe publiée (TTL 3 h, republication 1 h, retrait au changement

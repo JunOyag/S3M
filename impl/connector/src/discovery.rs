@@ -3,7 +3,7 @@
 //!
 //! Trois provenances, toutes du réseau S3m courant et confirmées par un
 //! `Probe` : réseau local (mDNS, `crate::lan`), même adresse IP publique
-//! (fournisseurs Kademlia de `ip_key`, vérifiés par l'entrée Node signée) et
+//! ou même réseau IPv6 (fournisseurs Kademlia de `ip_key`, vérifiés par l'entrée Node signée) et
 //! 20 Nœuds les plus proches de `pub_user` (distance XOR).
 
 use std::collections::HashSet;
@@ -13,30 +13,13 @@ use std::time::Duration;
 use libp2p::multiaddr::Protocol;
 use libp2p::{Multiaddr, PeerId};
 use s3m_protocol::exchange::{Body, Request, Response};
+use s3m_protocol::network::home_of;
 
 use crate::dht_directory::DhtClient;
 use crate::exchange::BlockClient;
 use crate::lan::{node_id_of, FoundNode, Origin};
 
-/// Adresse IP publiquement routable : hors réseaux privés, boucle locale,
-/// lien local, adresses partagées (CGNAT 100.64.0.0/10) et IPv6 locales.
-pub fn is_public_ip(ip: &IpAddr) -> bool {
-    match ip {
-        IpAddr::V4(v) => {
-            let o = v.octets();
-            !(v.is_private()
-                || v.is_loopback()
-                || v.is_link_local()
-                || v.is_unspecified()
-                || v.is_broadcast()
-                || o[0] == 100 && (o[1] & 0xc0) == 64)
-        }
-        IpAddr::V6(v) => {
-            let s = v.segments()[0];
-            !(v.is_loopback() || v.is_unspecified() || (s & 0xfe00) == 0xfc00 || (s & 0xffc0) == 0xfe80)
-        }
-    }
-}
+pub use s3m_protocol::network::is_public_ip;
 
 /// Adresse IPv4 locale de la route par défaut (aucun paquet envoyé).
 fn lan_ipv4() -> Option<std::net::Ipv4Addr> {
@@ -65,28 +48,34 @@ pub async fn box_public_ip() -> Option<IpAddr> {
     is_public_ip(&ip).then_some(ip)
 }
 
-/// Adresse IP publique du Connecteur : celle de la box (UPnP), sinon celle
-/// vue par un pair de l'annuaire (Identify) ; `None` si privée ou inconnue.
-pub async fn public_ip(client: &DhtClient) -> Option<IpAddr> {
-    match box_public_ip().await {
+/// Adresses IP publiques du Connecteur : IPv4 de la box (UPnP), sinon vue par
+/// un pair de l'annuaire (Identify) ; IPv6 de cette machine. Sans adresse
+/// privée ou inconnue.
+pub async fn public_ips(client: &DhtClient) -> Vec<IpAddr> {
+    let v4 = match box_public_ip().await {
         Some(ip) => Some(ip),
         None => client.observed_ip(),
-    }
+    };
+    let v6 = s3m_protocol::network::outgoing_ipv6().map(IpAddr::V6);
+    v4.into_iter().chain(v6).collect()
 }
 
-/// L'entrée Node publie-t-elle `ip` comme adresse directe ?
+/// L'entrée Node publie-t-elle `ip` comme adresse directe ? En IPv6 : une
+/// adresse du même réseau /64.
 pub fn entry_publishes_ip(envelope: &[u8], ip: &IpAddr) -> bool {
     let Some((addrs, direct)) = s3m_protocol::entries::node_entry_addrs(envelope) else {
         return false;
     };
-    if direct.is_some_and(|(d, _)| d.parse::<IpAddr>().ok().as_ref() == Some(ip)) {
+    let home = home_of(ip);
+    let same = |a: IpAddr| home_of(&a) == home;
+    if direct.is_some_and(|(d, _)| d.parse::<IpAddr>().is_ok_and(same)) {
         return true;
     }
     addrs.iter().filter_map(|a| a.parse::<Multiaddr>().ok()).any(|m| {
         !m.iter().any(|p| matches!(p, Protocol::P2pCircuit))
             && m.iter().any(|p| match p {
-                Protocol::Ip4(v) => IpAddr::V4(v) == *ip,
-                Protocol::Ip6(v) => IpAddr::V6(v) == *ip,
+                Protocol::Ip4(v) => same(IpAddr::V4(v)),
+                Protocol::Ip6(v) => same(IpAddr::V6(v)),
                 _ => false,
             })
     })
@@ -182,7 +171,7 @@ pub async fn discover(dht: Option<&DhtClient>, pub_user: &[u8; 32], lan: &[Found
     let mut out: Vec<FoundNode> = lan.iter().filter(|n| !n.to_configure).cloned().collect();
     if let Some(dht) = dht {
         if let Ok(blocks) = BlockClient::start() {
-            if let Some(ip) = public_ip(dht).await {
+            for ip in public_ips(dht).await {
                 out.extend(same_ip(dht, &blocks, ip, lan).await);
             }
             out.extend(near(dht, &blocks, pub_user, lan).await);

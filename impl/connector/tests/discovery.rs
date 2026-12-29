@@ -88,6 +88,11 @@ fn an_entry_publishes_an_ip_only_as_a_direct_address() {
     assert!(entry_publishes_ip(&entry(0x11, "", 0, &["/ip4/203.0.113.9/udp/4001/quic-v1".into()]), &ip));
     assert!(!entry_publishes_ip(&entry(0x11, "", 0, &[relayed]), &ip), "relais : pas une adresse du Nœud");
     assert!(!entry_publishes_ip(&entry(0x11, "198.51.100.1", 4001, &[]), &ip));
+    // IPv6 : une autre machine du même réseau /64 est de la même box.
+    let v6: IpAddr = "2001:db8:1:2::9".parse().unwrap();
+    assert!(entry_publishes_ip(&entry(0x11, "203.0.113.9", 4001, &["/ip6/2001:db8:1:2:aaaa::1/tcp/4001".into()]), &v6));
+    assert!(entry_publishes_ip(&entry(0x11, "2001:db8:1:2::7", 4001, &[]), &v6));
+    assert!(!entry_publishes_ip(&entry(0x11, "2001:db8:1:3::7", 4001, &[]), &v6));
     assert!(is_public_ip(&ip));
     for p in ["192.168.1.1", "10.0.0.1", "127.0.0.1", "100.64.0.1", "fe80::1"] {
         assert!(!is_public_ip(&p.parse().unwrap()), "{p}");

@@ -267,7 +267,7 @@ impl DhtClient {
         rx.await.map_err(|_| DhtClientError::Stopped)
     }
 
-    /// Adresse IP publique de ce Connecteur vue par un pair (Identify), si
+    /// Adresse IPv4 publique de ce Connecteur vue par un pair (Identify), si
     /// elle est publique.
     pub fn observed_ip(&self) -> Option<std::net::IpAddr> {
         *self.observed.lock().unwrap()
@@ -392,7 +392,6 @@ async fn run(
                 if let SwarmEvent::Behaviour(BehaviourEvent::Identify(libp2p::identify::Event::Received { info, .. })) = &event {
                     if let Some(ip) = info.observed_addr.iter().find_map(|p| match p {
                         Protocol::Ip4(v) => Some(std::net::IpAddr::V4(v)),
-                        Protocol::Ip6(v) => Some(std::net::IpAddr::V6(v)),
                         _ => None,
                     }) {
                         if crate::discovery::is_public_ip(&ip) {
