@@ -631,6 +631,7 @@ entries:
     status: done
     owner: claude-code
     tests:
+      - boot_names::the_name_form_chooses_the_address_family
       - bootstrap::cold_path_resolves_current_node_from_seed_alone
       - bootstrap::fast_path_adopts_newer_dht_entry_otherwise_keeps_cache
       - bootstrap::unknown_user_without_cache_is_an_explicit_error
@@ -651,6 +652,7 @@ entries:
       - boot_names::a_short_lived_client_resolves_names_before_its_queries
       - daemon::settings_apply_edits_file
     notes: >-
+      2026-12-28 : /dns6 et /dns acceptés, noms résolus en IPv4 et en IPv6.
       2026-12-23 : noms de domaine /dns4 des adresses d'amorçage
       (network.bootstrap#noms) — protocol/boot_names.rs (lecture, tri, adresses
       publiques), node/boot_names.rs et connector/boot_names.rs (résolution par
