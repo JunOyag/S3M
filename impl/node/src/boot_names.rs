@@ -3,12 +3,12 @@
 //! Réf. spec : docs/01-network-dht/bootstrap.md#noms.
 //!
 //! S3m résout le nom par le résolveur du système et ne donne à libp2p que
-//! des adresses `/ip4/…`. Le transport DNS de libp2p n'est jamais activé :
+//! des adresses IP. Le transport DNS de libp2p n'est jamais activé :
 //! un nom reçu d'un pair n'est donc jamais résolu.
 
 use std::collections::HashMap;
 use std::future::Future;
-use std::net::{IpAddr, Ipv4Addr};
+use std::net::IpAddr;
 use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Duration;
@@ -23,8 +23,8 @@ pub const RETRY: Duration = Duration::from_secs(300);
 /// Attente maximale d'une réponse du résolveur.
 const TIMEOUT: Duration = Duration::from_secs(10);
 
-type Resolved = Pin<Box<dyn Future<Output = Result<Vec<Ipv4Addr>, String>> + Send>>;
-/// Résolveur : nom → adresses IPv4 (remplacé dans les tests).
+type Resolved = Pin<Box<dyn Future<Output = Result<Vec<IpAddr>, String>> + Send>>;
+/// Résolveur : nom → adresses IP (remplacé dans les tests).
 pub type Resolver = Arc<dyn Fn(String) -> Resolved + Send + Sync>;
 
 /// Résolveur du système d'exploitation.
@@ -35,12 +35,7 @@ pub fn system_resolver() -> Resolver {
                 .await
                 .map_err(|_| "timeout".to_string())?
                 .map_err(|e| e.to_string())?;
-            Ok(found
-                .filter_map(|a| match a.ip() {
-                    IpAddr::V4(v) => Some(v),
-                    IpAddr::V6(_) => None,
-                })
-                .collect())
+            Ok(found.map(|a| a.ip()).collect())
         })
     })
 }
@@ -64,7 +59,7 @@ pub async fn run(
                 for n in &names {
                     let addrs = resolve(n.host.clone()).await.and_then(|ips| {
                         let a = n.addresses(&ips, allow_private);
-                        if a.is_empty() { Err("no public IPv4 address".into()) } else { Ok(a) }
+                        if a.is_empty() { Err("no public address".into()) } else { Ok(a) }
                     });
                     match addrs {
                         Ok(a) => {

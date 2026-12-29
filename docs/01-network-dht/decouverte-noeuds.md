@@ -41,8 +41,11 @@ Kademlia (enregistrement « provider » de libp2p) de la clé :
 ip_key = SHA-256("s3m/<réseau>/ip-publique/v1" ‖ IP)
 ```
 
-`IP` est l'adresse publiée, en texte (`203.0.113.9`, IPv6 sous forme
-canonique). Durée de vie de la déclaration : **3 h** ; republication toutes
+`IP` est, en texte : l'adresse IPv4 publiée (`203.0.113.9`), ou le
+**réseau /64** de l'adresse IPv6 publiée, sous forme canonique
+(`2001:db8:1:2::/64`) — derrière une même box, chaque machine a sa propre
+adresse IPv6, seul ce préfixe est commun (révision du 2026-12-28). Un Nœud qui
+publie les deux se déclare sous les deux clés. Durée de vie de la déclaration : **3 h** ; republication toutes
 les heures et dès que l'adresse publiée change. Un Nœud qui ne publie aucune
 adresse directe ne se déclare pas, et n'est donc pas trouvé ainsi.
 
@@ -50,7 +53,9 @@ adresse directe ne se déclare pas, et n'est donc pas trouvé ainsi.
 
 Demandée à la box par UPnP (lecture de l'adresse externe seule, aucune
 ouverture de port) ; à défaut, adresse observée par le Nœud d'amorçage
-(Identify). Une adresse privée, partagée (CGNAT, 100.64.0.0/10) ou inconnue :
+(Identify). En IPv6 : l'adresse de la machine pour sortir sur Internet, sans
+rien demander à la box. La recherche porte sur chaque famille disponible. Une
+adresse privée, partagée (CGNAT, 100.64.0.0/10) ou inconnue :
 pas de recherche par adresse.
 
 ### Vérification
@@ -59,7 +64,7 @@ Les déclarations de fournisseur ne sont pas signées. Le Connecteur relit
 l'entrée Node ([`network.NodeEntry`](../02-schemas/network/NodeEntry.md),
 signée, identité prouvée par la VDF) de chaque Nœud déclaré et ne le garde
 que si l'adresse publiée (`ip`, ou l'une des `addrs` directes) est bien
-`IP`, puis s'il répond au `Probe`.
+`IP` (en IPv6 : du même /64), puis s'il répond au `Probe`.
 
 ### Joindre un Nœud derrière la même box
 

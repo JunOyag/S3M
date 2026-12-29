@@ -1,0 +1,36 @@
+# Surcouche du scénario `ipv6` : second réseau isolé, IPv6 seule
+# (2001:db8::/32, RFC 3849 : plage de documentation que S3m tient pour
+# publique). Trois sortes de machines : IPv4 seule, IPv6 seule, double pile.
+# NET_ADMIN : route par défaut posée par harness.py (`routes`).
+# `enable_ipv4: false` : Docker Engine 27.3 et Compose 2.33 au moins.
+
+networks:
+  p2p-v6:
+    driver: bridge
+    internal: true
+    enable_ipv4: false
+    enable_ipv6: true
+    ipam:
+      config:
+        - subnet: 2001:db8:53::/64
+
+services:
+  node-host: { cap_add: [NET_ADMIN], networks: !override { p2p-v6: { ipv6_address: "2001:db8:53::10" } } }
+  partner-01: { cap_add: [NET_ADMIN], networks: { p2p-v6: { ipv6_address: "2001:db8:53::12" } } }
+  partner-02: { cap_add: [NET_ADMIN], networks: { p2p-v6: { ipv6_address: "2001:db8:53::13" } } }
+  partner-03: { cap_add: [NET_ADMIN], networks: { p2p-v6: { ipv6_address: "2001:db8:53::14" } } }
+  partner-04: { cap_add: [NET_ADMIN], networks: { p2p-v6: { ipv6_address: "2001:db8:53::15" } } }
+  partner-05: { cap_add: [NET_ADMIN], networks: { p2p-v6: { ipv6_address: "2001:db8:53::16" } } }
+  partner-06: { cap_add: [NET_ADMIN], networks: { p2p-v6: { ipv6_address: "2001:db8:53::17" } } }
+  partner-07: { cap_add: [NET_ADMIN], networks: { p2p-v6: { ipv6_address: "2001:db8:53::18" } } }
+  partner-08: { cap_add: [NET_ADMIN], networks: { p2p-v6: { ipv6_address: "2001:db8:53::19" } } }
+  partner-09: { cap_add: [NET_ADMIN], networks: { p2p-v6: { ipv6_address: "2001:db8:53::20" } } }
+  partner-10: { cap_add: [NET_ADMIN], networks: { p2p-v6: { ipv6_address: "2001:db8:53::21" } } }
+  partner-11: { cap_add: [NET_ADMIN], networks: { p2p-v6: { ipv6_address: "2001:db8:53::22" } } }
+  partner-12: { cap_add: [NET_ADMIN], networks: { p2p-v6: { ipv6_address: "2001:db8:53::23" } } }
+  partner-13: { cap_add: [NET_ADMIN], networks: !override { p2p-v6: { ipv6_address: "2001:db8:53::24" } } }
+  connector: { cap_add: [NET_ADMIN], networks: !override { p2p-v6: { ipv6_address: "2001:db8:53::100" } } }
+  connector-3: { cap_add: [NET_ADMIN], networks: { p2p-v6: { ipv6_address: "2001:db8:53::102" } } }
+  node-host-2: { cap_add: [NET_ADMIN] }
+  partner-14: { cap_add: [NET_ADMIN] }
+  connector-2: { cap_add: [NET_ADMIN] }

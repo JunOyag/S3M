@@ -54,6 +54,8 @@ fn init(dir: &Path, identity: bool) -> Result<(), Box<dyn std::error::Error>> {
         upkeep: Default::default(),
         public_ip: None,
         public_port: None,
+        public_ip6: None,
+        ipv6: true,
         partnering: Default::default(),
         partner_policy: Default::default(),
         attach: Default::default(),

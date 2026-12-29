@@ -1731,3 +1731,27 @@ une fausse demande de mise à jour.
 **Résolution** (orchestrateur, 2026-12-28) : non. Erreur distincte seulement ;
 le bandeau vient d'un interlocuteur authentifié par la connexion.
 `docs/08-agilite-crypto/migration-vehicule.md#information`.
+
+## network.traversee-nat — Joignabilité IPv6 : protocole propre à S3m
+
+**Constat** (2026-12-28) : la spec veut qu'une adresse IPv6 ne soit publiée
+qu'après la connexion réelle d'un autre Nœud. AutoNAT ne le permet pas : la
+version 1 (libp2p) remplace l'adresse demandée par celle qu'elle observe,
+souvent l'adresse temporaire de la machine ; la version 2 ne refait jamais un
+essai manqué.
+
+**Question** : comment vérifier une adresse IPv6 précise, et la revérifier ?
+
+**Impact si non résolu** : des Nœuds publieraient des adresses filtrées par
+leur box, essayées en vain par tous leurs pairs.
+
+**Résolution** (orchestrateur, 2026-12-28) : petit protocole entre Nœuds,
+`/s3m/<réseau>/joignable/1`, borné contre l'abus (adresse IPv6 publique du
+demandeur seulement, port d'au moins 1024, un essai par minute et par
+demandeur). Aucun schéma FlatBuffers modifié.
+`docs/01-network-dht/traversee-nat.md#verification-ipv6`.
+
+**Limite admise** : une machine sans aucun accès IPv4 ne peut pas ouvrir
+elle-même une connexion vers un Nœud public en IPv4 seulement, car celui-ci
+ne réserve pas de relais. Le lui imposer chargerait les relais pour tous les
+Nœuds IPv4 publics.

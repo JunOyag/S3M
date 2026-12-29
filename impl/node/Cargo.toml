@@ -33,7 +33,7 @@ lettre = { version = "0.11", default-features = false, features = ["smtp-transpo
 sysinfo = { version = "0.40", default-features = false, features = ["system", "disk", "network", "component"] }
 
 [target.'cfg(windows)'.dependencies]
-windows = { version = "=0.62.2", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging"] }
+windows = { version = "=0.62.2", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging", "Win32_NetworkManagement_IpHelper", "Win32_NetworkManagement_Ndis", "Win32_Networking_WinSock"] }
 
 [target.'cfg(windows)'.build-dependencies]
 embed-resource = "=3.0.12"

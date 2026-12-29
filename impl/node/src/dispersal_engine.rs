@@ -1301,21 +1301,19 @@ impl Fabric for NetFabric {
             .copied()
             .filter(|p| !excluded.contains(p))
             .collect();
+        let direct = self.service.lock().unwrap().catalog_addrs.clone();
         let addrs = self.addrs.lock().unwrap();
         known
             .into_iter()
             .filter_map(|id| {
-                let a: libp2p::Multiaddr = addrs.get(&id)?.parse().ok()?;
-                let mut ip = String::new();
-                let mut port = 0;
-                for p in a.iter() {
-                    match p {
-                        libp2p::multiaddr::Protocol::Ip4(v) => ip = v.to_string(),
-                        libp2p::multiaddr::Protocol::Ip6(v) => ip = v.to_string(),
-                        libp2p::multiaddr::Protocol::Tcp(v) => port = v,
-                        _ => {}
-                    }
-                }
+                let a = addrs.get(&id)?;
+                // Sans adresse directe (relais) : vide, l'entrée Node du
+                // partenaire donne ses adresses.
+                let (ip, port) = direct
+                    .get(&id)
+                    .cloned()
+                    .or_else(|| crate::partnering::catalog_addr(std::slice::from_ref(a)))
+                    .unwrap_or_default();
                 Some(Reachable {
                     node_id: id,
                     ip,

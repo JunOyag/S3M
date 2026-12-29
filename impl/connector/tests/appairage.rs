@@ -104,6 +104,7 @@ async fn a_configured_node_is_administered_with_the_totp_code_only() {
         key,
         "/ip4/127.0.0.1/tcp/0",
         false,
+        false,
         Mode::Node { secret, keys: None, unlock: None },
         st,
         act,
@@ -181,6 +182,34 @@ fn the_admin_address_is_short_and_always_targets_the_known_node() {
     std::fs::remove_file(&f).unwrap();
 }
 
+/// Administration en IPv6 (`network.traversee-nat#ipv6`), avec l'adresse
+/// telle qu'on la saisit.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_node_is_administered_over_ipv6() {
+    use s3m_connector::admin_client::{admin_addr_text, typed_admin_addr};
+    if std::net::TcpListener::bind("[::1]:0").is_err() {
+        return; // machine sans IPv6
+    }
+    let key = libp2p::identity::Keypair::generate_ed25519();
+    let peer = key.public().to_peer_id();
+    let secret: SecretFn = Arc::new(|| Some([5u8; 20]));
+    let st: StatusFn = Arc::new(|| json!({ "titre": "Nœud" }));
+    let act: ActionFn = Arc::new(|_, _| Ok(json!({})));
+    let mode = Mode::Node { secret, keys: None, unlock: None };
+    let server = serve(key, "/ip6/::1/tcp/0", true, false, mode, st, act, None).await.unwrap();
+    let listen = server.listen.lock().unwrap().clone();
+    let typed = admin_addr_text(&listen[0]).unwrap();
+    assert!(typed.starts_with("[::1]:"), "{typed}");
+    let node = format!("/ip6/::1/tcp/4001/p2p/{peer}");
+    let addr = typed_admin_addr(&node, &typed).unwrap();
+    assert_eq!(addr, admin_addr(&listen, peer));
+    assert_eq!(typed_admin_addr(&node, "").unwrap().to_string(), format!("/ip6/::1/tcp/4003/p2p/{peer}"));
+    let unix = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
+    let code = format!("{:06}", hotp(&[5u8; 20], unix / TOTP_STEP, 6));
+    assert!(AdminClient::start().unwrap().login(&addr, &code).await.is_ok());
+    server.stop().await;
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn the_remote_dashboard_keeps_the_world_map() {
     let key = libp2p::identity::Keypair::generate_ed25519();
@@ -192,6 +221,7 @@ async fn the_remote_dashboard_keeps_the_world_map() {
     let server = serve(
         key,
         "/ip4/127.0.0.1/tcp/0",
+        false,
         false,
         Mode::Node { secret, keys: None, unlock: None },
         st,

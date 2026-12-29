@@ -23,6 +23,18 @@ fn a_name_gives_one_ip4_address_per_public_ipv4() {
     );
 }
 
+/// Invariant 1, IPv6 : `/dns4`, `/dns6` et `/dns` choisissent la famille.
+#[test]
+fn the_name_form_chooses_the_address_family() {
+    let ips = ["203.0.113.4", "2001:db8::7", "fe80::1", "::ffff:10.0.0.1"].map(|i| i.parse().unwrap());
+    let v4 = format!("/ip4/203.0.113.4/tcp/24500/p2p/{PEER}");
+    let v6 = format!("/ip6/2001:db8::7/tcp/24500/p2p/{PEER}");
+    for (form, want) in [("dns4", vec![&v4]), ("dns6", vec![&v6]), ("dns", vec![&v4, &v6])] {
+        let n = BootName::parse(&format!("/{form}/boot.example.org/tcp/24500/p2p/{PEER}")).unwrap();
+        assert_eq!(n.addresses(&ips, false).iter().collect::<Vec<_>>(), want, "{form}");
+    }
+}
+
 /// Invariant 2 : un nom ne dirige jamais vers le réseau local.
 #[test]
 fn a_name_never_leads_to_the_local_network() {
@@ -51,8 +63,6 @@ fn a_name_without_peer_id_is_refused() {
         assert!(e.starts_with("adresse nommée sans PeerId valide"), "{e}");
     }
     for a in [
-        format!("/dns/boot.example.org/tcp/1/p2p/{PEER}"),
-        format!("/dns6/boot.example.org/tcp/1/p2p/{PEER}"),
         format!("/dnsaddr/boot.example.org/p2p/{PEER}"),
         format!("/dns4/boot.example.org/udp/1/p2p/{PEER}"),
         format!("/dns4/boot.example.org/tcp/0/p2p/{PEER}"),

@@ -108,11 +108,27 @@ pub const FIELDS: &[Field] = &[
     ),
     f(
         "Réseau",
+        "IPv6",
+        "ipv6",
+        Kind::Bool,
+        false,
+        "Écoute aussi en IPv6, sur le même port. Sans effet sur une machine sans IPv6.",
+    ),
+    f(
+        "Réseau",
+        "adresse IPv6 publique",
+        "public_ip6",
+        Kind::Text,
+        false,
+        "Vide : l'adresse de cette machine, publiée une fois qu'un autre Nœud a réussi à s'y connecter. Le port d'écoute doit être autorisé dans le pare-feu IPv6 de la box.",
+    ),
+    f(
+        "Réseau",
         "nœuds d'amorçage",
         "bootstrap",
         Kind::List,
         false,
-        "Adresses /ip4/…/tcp/…/p2p/… ou /dns4/<nom>/tcp/…/p2p/…, séparées par des virgules.",
+        "Adresses /ip4/… ou /ip6/…, ou noms /dns/<nom>/tcp/…/p2p/…, séparés par des virgules.",
     ),
     f(
         "Réseau",
@@ -498,6 +514,14 @@ fn parse(field: &Field, raw: &Value) -> Result<Value, String> {
             "true" | "oui" | "1" | "on"
         )),
         Kind::Text | Kind::Secret if s.is_empty() => Value::Null,
+        // Mal saisie, elle serait ignorée sans que rien ne le dise.
+        Kind::Text if field.path == "public_ip6" => {
+            let ip = s.parse::<std::net::Ipv6Addr>().map_err(|_| bad())?;
+            if !crate::net::is_public_ip(&ip.into()) {
+                return Err(bad());
+            }
+            json!(ip.to_string())
+        }
         Kind::Text | Kind::Secret => json!(s),
         Kind::Number if s.is_empty() => Value::Null,
         Kind::Number => json!(s.parse::<u64>().map_err(|_| bad())?),

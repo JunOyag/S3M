@@ -34,6 +34,8 @@ le banc pendant une campagne.
 
 - `docker-compose.test.yml` : 16 Nœuds et 3 Connecteurs sur un réseau Docker
   `internal`, sans accès à Internet ni à un Nœud d'amorçage public.
+- `docker-compose.ipv6.yml` : second réseau isolé, en IPv6 seule, ajouté pour
+  le scénario `ipv6` (Docker Engine 27.3 et Compose 2.33 au moins).
 - `harness.py` : pilotage par l'API locale (jeton du tableau de bord), pannes
   (arrêt, gel, débranchement, corruption ou effacement sur disque), lecture
   des blocs sur disque avec hash recalculé.

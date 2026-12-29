@@ -25,9 +25,11 @@ use std::time::Duration;
 use futures::StreamExt;
 use libp2p::kad::store::MemoryStore;
 use libp2p::multiaddr::Protocol;
-use libp2p::request_response::{self, ProtocolSupport};
+use libp2p::core::ConnectedPoint;
+use libp2p::request_response::{self, ProtocolSupport, ResponseChannel};
 use libp2p::swarm::behaviour::toggle::Toggle;
-use libp2p::swarm::{NetworkBehaviour, SwarmEvent};
+use libp2p::swarm::dial_opts::{DialOpts, PeerCondition};
+use libp2p::swarm::{ConnectionId, NetworkBehaviour, SwarmEvent};
 use libp2p::{
     autonat, dcutr, identify, identity, kad, mdns, noise, relay, tcp, yamux, Multiaddr, PeerId,
     StreamProtocol, Swarm,
@@ -39,6 +41,7 @@ use tokio::sync::mpsc;
 use crate::dht_directory::{
     Command as DhtCommand, DhtLoop, DhtNode, SharedVdfVerifier,
 };
+use crate::reach6::{self, Asker, Change, Judge, ReachRequest, ReachResponse, Verdict};
 use crate::exchange::{
     BlockServer, Cmd as BlockCmd, ExchangeLoop, FrameCodec, NodeService, RrHost,
 };
@@ -103,8 +106,8 @@ pub struct NetConfig {
     pub relays: Vec<Multiaddr>,
     /// Réserver des relais même sans NAT détecté (tests, dépannage).
     pub force_relay: bool,
-    /// Adresses externes déclarées (`public_ip` de la configuration) :
-    /// publiées si publiques.
+    /// Adresses externes déclarées (`public_ip`, `public_ip6` de la
+    /// configuration) : publiées si publiques.
     pub external: Vec<Multiaddr>,
     /// Tests en boucle locale uniquement : adresses d'écoute tenues pour
     /// publiques et publiées, adresses privées admises. Jamais en production.
@@ -121,12 +124,15 @@ pub struct NatState {
     /// `inconnu`, `public`, `derrière un NAT`.
     pub status: String,
     pub upnp: String,
+    /// Joignabilité IPv6 (`network.traversee-nat#verification-ipv6`).
+    pub ipv6: String,
     /// Adresses externes confirmées (avec `/p2p/<soi>`) : diagnostic et
     /// carte, jamais publiées (une adresse observée par un pair peut être
     /// celle d'un réseau local).
     pub external: Vec<String>,
     /// Adresses directes publiables (avec `/p2p/<soi>`) : `public_ip`
-    /// déclarée, sinon adresse de la box et port ouverts par UPnP.
+    /// déclarée, sinon adresse de la box et port ouverts par UPnP ; en IPv6,
+    /// `public_ip6` déclarée, sinon adresses vérifiées par un autre Nœud.
     pub published: Vec<String>,
     /// Adresses via relais (avec `/p2p/<soi>`).
     pub relayed: Vec<String>,
@@ -152,8 +158,8 @@ impl NatState {
     }
 
     /// Multiaddrs à publier (`network.traversee-nat#annonce`) : directes
-    /// publiables (TCP puis QUIC), puis via relais d'adresse publique.
-    /// Jamais d'adresse de réseau local.
+    /// publiables (IPv4 puis IPv6, TCP puis QUIC), puis via relais d'adresse
+    /// publique. Jamais d'adresse de réseau local.
     pub fn announced(&self) -> Vec<String> {
         let mut direct: Vec<String> = self
             .published
@@ -161,7 +167,7 @@ impl NatState {
             .filter(|a| self.publishable(a))
             .cloned()
             .collect();
-        direct.sort_by_key(|a| a.contains("/quic"));
+        direct.sort_by_key(|a| (a.starts_with("/ip6/"), a.contains("/quic")));
         direct.extend(self.relayed.iter().filter(|a| self.publishable(a)).cloned());
         let mut seen = std::collections::HashSet::new();
         direct.retain(|a| seen.insert(a.clone()));
@@ -173,20 +179,68 @@ impl NatState {
         self.external.iter().find_map(|a| tcp_of(a))
     }
 
-    /// Adresse TCP directe publiable `(ip, port)` : `ip`/`port` de l'entrée
-    /// Node.
+    /// Adresse TCP directe publiable `(ip, port)`, IPv4 d'abord : `ip`/`port`
+    /// de l'entrée Node.
     pub fn published_tcp(&self) -> Option<(String, u16)> {
-        self.published
-            .iter()
-            .filter(|a| self.publishable(a))
-            .find_map(|a| tcp_of(a))
+        let mut all: Vec<_> = self.published.iter().filter(|a| self.publishable(a)).collect();
+        all.sort_by_key(|a| a.starts_with("/ip6/"));
+        all.into_iter().find_map(|a| tcp_of(a))
     }
 
-    fn add_published(&mut self, a: String) {
+    /// Joignable en IPv6 (adresse vérifiée ou paramétrée), sans adresse IPv4
+    /// directe : des relais restent nécessaires pour les pairs en IPv4
+    /// (`network.traversee-nat#ipv6`).
+    pub fn only_ipv6(&self) -> bool {
+        !self.direct_v4() && self.announced().iter().any(|a| a.starts_with("/ip6/") && !a.contains("/p2p-circuit"))
+    }
+
+    /// Une adresse IPv4 directe est-elle publiée ?
+    fn direct_v4(&self) -> bool {
+        self.published.iter().any(|a| a.starts_with("/ip4/") && self.publishable(a))
+    }
+
+    /// Relais différents en service (un relais peut donner deux adresses).
+    fn relays(&self) -> usize {
+        self.relayed.iter().filter_map(|a| relay_of(a)).collect::<HashSet<_>>().len()
+    }
+
+    pub fn add_published(&mut self, a: String) {
         if !self.published.contains(&a) {
             self.published.push(a);
         }
     }
+}
+
+/// Relais d'une adresse `…/p2p/<relais>/p2p-circuit/…`.
+fn relay_of(a: &str) -> Option<String> {
+    let (before, _) = a.split_once("/p2p-circuit")?;
+    Some(before.rsplit_once("/p2p/")?.1.to_string())
+}
+
+/// Adresse du même relais dans l'autre famille d'adresses, prise dans celles
+/// qu'il présente (`network.traversee-nat#ipv6`).
+pub fn other_family(circuit: &Multiaddr, relay_addrs: &[Multiaddr], public: impl Fn(&Multiaddr) -> bool) -> Option<Multiaddr> {
+    let v6 = matches!(circuit.iter().next()?, Protocol::Ip6(_));
+    let relay = circuit.iter().find_map(|p| match p {
+        Protocol::P2p(r) => Some(r),
+        _ => None,
+    })?;
+    let quic = |a: &Multiaddr| a.iter().any(|p| matches!(p, Protocol::Udp(_)));
+    let mut same: Vec<&Multiaddr> = relay_addrs
+        .iter()
+        .filter(|a| match a.iter().next() {
+            Some(Protocol::Ip4(_)) => v6,
+            Some(Protocol::Ip6(_)) => !v6,
+            _ => false,
+        })
+        .filter(|a| !a.iter().any(|p| matches!(p, Protocol::P2pCircuit)) && public(a))
+        .collect();
+    same.sort_by_key(|a| quic(a));
+    let mut a = (*same.first()?).clone();
+    if matches!(a.iter().last(), Some(Protocol::P2p(_))) {
+        a.pop();
+    }
+    Some(a.with(Protocol::P2p(relay)).with(Protocol::P2pCircuit))
 }
 
 fn tcp_of(a: &str) -> Option<(String, u16)> {
@@ -215,6 +269,7 @@ pub(crate) struct NodeBehaviour {
     relay_client: relay::client::Behaviour,
     dcutr: dcutr::Behaviour,
     mdns: Toggle<mdns::tokio::Behaviour>,
+    reach: request_response::json::Behaviour<ReachRequest, ReachResponse>,
 }
 
 impl RrHost for Swarm<NodeBehaviour> {
@@ -242,11 +297,13 @@ fn new_port(addr: Multiaddr) -> libp2p::swarm::dial_opts::DialOpts {
 }
 
 fn first_direct(sw: &Swarm<NodeBehaviour>) -> Option<Multiaddr> {
+    // IPv4 d'abord : c'est l'adresse affichée et donnée aux essais.
     sw.listeners()
-        .find(|a| {
+        .filter(|a| {
             !a.iter()
                 .any(|p| matches!(p, Protocol::P2pCircuit | Protocol::Udp(_)))
         })
+        .min_by_key(|a| matches!(a.iter().next(), Some(Protocol::Ip6(_))))
         .cloned()
 }
 
@@ -279,8 +336,7 @@ fn is_lan(a: &Multiaddr) -> bool {
     matches!(a.iter().next(), Some(Protocol::Ip4(v)) if v.is_private())
 }
 
-/// Adresse publiquement routable : hors réseaux privés, boucle locale,
-/// lien local, adresses partagées (CGNAT 100.64.0.0/10) et IPv6 locales.
+/// Adresse publiquement routable ([`is_public_ip`]).
 pub fn is_public(a: &Multiaddr) -> bool {
     a.iter().all(|p| match p {
         Protocol::Ip4(v) => is_public_ip(&std::net::IpAddr::V4(v)),
@@ -289,27 +345,7 @@ pub fn is_public(a: &Multiaddr) -> bool {
     })
 }
 
-/// Adresse IP publiquement routable (voir [`is_public`]).
-pub fn is_public_ip(ip: &std::net::IpAddr) -> bool {
-    match ip {
-        std::net::IpAddr::V4(v) => {
-            let o = v.octets();
-            !(v.is_private()
-                || v.is_loopback()
-                || v.is_link_local()
-                || v.is_unspecified()
-                || v.is_broadcast()
-                || o[0] == 100 && (o[1] & 0xc0) == 64)
-        }
-        std::net::IpAddr::V6(v) => {
-            let s = v.segments()[0];
-            !(v.is_loopback()
-                || v.is_unspecified()
-                || (s & 0xfe00) == 0xfc00
-                || (s & 0xffc0) == 0xfe80)
-        }
-    }
-}
+pub use s3m_protocol::network::is_public_ip;
 
 /// Poignées sur la pile réseau du Nœud.
 pub struct NodeNet {
@@ -370,13 +406,25 @@ pub async fn start(cfg: NetConfig) -> Result<NodeNet, String> {
                         .then(|| mdns::tokio::Behaviour::new(mdns::Config::default(), id).ok())
                         .flatten(),
                 ),
+                reach: request_response::json::Behaviour::new(
+                    [(StreamProtocol::try_from_owned(s3m_net::reach_protocol(n)).expect("protocole valide"), ProtocolSupport::Full)],
+                    request_response::Config::default().with_request_timeout(2 * reach6::TRY),
+                ),
             }
         })
         .map_err(|e| net(&e))?
         .with_swarm_config(|c| c.with_idle_connection_timeout(Duration::from_secs(60)))
         .build();
+    // Machine sans IPv6 : l'écoute IPv4 suffit (`network.traversee-nat#ipv6`).
+    let has_v4 = cfg.listen.iter().any(|a| matches!(a.iter().next(), Some(Protocol::Ip4(_))));
+    let mut v6_listen = false;
     for a in &cfg.listen {
-        swarm.listen_on(a.clone()).map_err(|e| net(&e))?;
+        let any_v6 = matches!(a.iter().next(), Some(Protocol::Ip6(v)) if v.is_unspecified());
+        match swarm.listen_on(a.clone()) {
+            Ok(_) => v6_listen |= matches!(a.iter().next(), Some(Protocol::Ip6(_))),
+            Err(_) if any_v6 && has_v4 => continue,
+            Err(e) => return Err(net(&e)),
+        }
         if let Some(q) = quic_of(a) {
             let _ = swarm.listen_on(q);
         }
@@ -402,6 +450,7 @@ pub async fn start(cfg: NetConfig) -> Result<NodeNet, String> {
         } else {
             "désactivé".into()
         },
+        ipv6: if v6_listen { "aucune adresse IPv6 publique" } else { "désactivé" }.into(),
         published: cfg
             .external
             .iter()
@@ -448,6 +497,11 @@ pub async fn start(cfg: NetConfig) -> Result<NodeNet, String> {
         dl.refresh_after_bootstrap();
     }
     let el = ExchangeLoop::new(peer_id, Some(cfg.service), cfg.clock);
+    let declared = |v6: bool| {
+        cfg.external.iter().any(|a| {
+            matches!(a.iter().next(), Some(Protocol::Ip6(_))) == v6 && (cfg.assume_listen_public || is_public(a))
+        })
+    };
     let opts = RunOpts {
         static_relays: cfg.relays,
         force_relay: cfg.force_relay,
@@ -455,14 +509,40 @@ pub async fn start(cfg: NetConfig) -> Result<NodeNet, String> {
         upnp_addrs: urx,
         records,
         network: n,
-        declared: cfg.external.iter().any(|a| cfg.assume_listen_public || is_public(a)),
+        declared: declared(false),
+        ask_v6: v6_listen && !declared(true),
     };
+    if declared(true) {
+        nat.lock().unwrap().ipv6 = "adresse IPv6 paramétrée".into();
+    }
     tokio::spawn(run(swarm, drx, brx, dl, el, nat.clone(), opts));
     Ok(NodeNet {
         dht: DhtNode::from_parts(peer_id, dtx),
         blocks: BlockServer::from_parts(peer_id, btx),
         nat,
     })
+}
+
+/// Publie ou retire une adresse IPv6 selon l'essai.
+fn apply_v6(
+    swarm: &mut Swarm<NodeBehaviour>,
+    nat: &Mutex<NatState>,
+    me: PeerId,
+    changes: impl IntoIterator<Item = Change>,
+) {
+    for c in changes {
+        match c {
+            Change::Publish(a) => {
+                nat.lock().unwrap().add_published(with_self(&a, me));
+                swarm.add_external_address(a);
+            }
+            Change::Withdraw(a) => {
+                let s = with_self(&a, me);
+                nat.lock().unwrap().published.retain(|b| *b != s);
+                swarm.remove_external_address(&a);
+            }
+        }
+    }
 }
 
 struct RunOpts {
@@ -474,9 +554,11 @@ struct RunOpts {
     /// Fichier des entrées de l'annuaire, sauvegardé toutes les minutes.
     records: Option<(std::path::PathBuf, Arc<dyn Fn() -> u64 + Send + Sync>)>,
     network: Network,
-    /// Adresse publique paramétrée : prioritaire, l'adresse UPnP n'est
+    /// Adresse IPv4 publique paramétrée : prioritaire, l'adresse UPnP n'est
     /// alors pas publiée.
     declared: bool,
+    /// Faire vérifier les adresses IPv6 de la machine (aucune paramétrée).
+    ask_v6: bool,
 }
 
 async fn run(
@@ -496,7 +578,17 @@ async fn run(
         records,
         network,
         declared,
+        ask_v6,
     } = opts;
+    // Joignabilité IPv6 (`reach6.rs`) : adresses écoutées, pairs capables de
+    // faire l'essai, essais en cours pour d'autres.
+    let mut v6_listened: Vec<Multiaddr> = Vec::new();
+    let mut asker = Asker::default();
+    let mut judge = Judge::default();
+    let mut helpers: HashSet<PeerId> = HashSet::new();
+    let mut trying: HashMap<ConnectionId, (ResponseChannel<ReachResponse>, std::time::Instant)> = HashMap::new();
+    // Joint en IPv4 selon AutoNAT : aucun relais nécessaire.
+    let mut v4_public = false;
     // Réponses servies hors de cette boucle (`ExchangeLoop::on_done`).
     let mut done = el.take_done();
     // Pairs identifiés sur ce réseau, en attente d'Identify, refusés.
@@ -557,16 +649,47 @@ async fn run(
                     awaiting.remove(&p);
                     let _ = swarm.disconnect_peer_id(p);
                 }
+                // Essais faits pour d'autres : délai dépassé.
+                let over: Vec<ConnectionId> = trying
+                    .iter()
+                    .filter(|(_, (_, at))| at.elapsed() >= reach6::TRY)
+                    .map(|(c, _)| *c)
+                    .collect();
+                for c in over {
+                    if let Some((ch, _)) = trying.remove(&c) {
+                        let _ = swarm.behaviour_mut().reach.send_response(ch, ReachResponse { result: Verdict::Failed });
+                    }
+                }
+                if ask_v6 {
+                    let now = std::time::Instant::now();
+                    let ready: Vec<PeerId> = helpers.iter().filter(|p| swarm.is_connected(p)).copied().collect();
+                    if let Some((peer, addr)) = asker.next(&ready, now) {
+                        swarm.behaviour_mut().reach.send_request(&peer, ReachRequest { addr: addr.to_string() });
+                    }
+                    nat.lock().unwrap().ipv6 = asker.summary().into();
+                }
             }
             _ = tick.tick() => {
-                // Derrière un NAT (ou forcé) : réservations chez des relais.
-                let active = nat.lock().unwrap().relayed.len();
-                if (private || force_relay) && active < TARGET_RELAYS && relays_requested.len() < TARGET_RELAYS + 2 {
+                if ask_v6 && !v6_listened.is_empty() {
+                    let c = reach6::candidates(&v6_listened, &reach6::system_flags(), assume_listen_public);
+                    let gone = asker.set(c, std::time::Instant::now());
+                    apply_v6(&mut swarm, &nat, me, gone);
+                }
+                // Derrière un NAT (ou forcé), ou joignable en IPv6 seulement :
+                // réservations chez des relais.
+                let (active, only_ipv6) = {
+                    let n = nat.lock().unwrap();
+                    (n.relays(), n.only_ipv6())
+                };
+                if (private || force_relay || only_ipv6 && !v4_public) && active < TARGET_RELAYS && relays_requested.len() < TARGET_RELAYS + 2 {
                     let mut candidates: Vec<Multiaddr> = static_relays.clone();
+                    let families = s3m_net::Families::of_this_machine();
                     for (peer, addrs) in &relay_capable {
                         if relays_requested.contains(peer) {
                             continue;
                         }
+                        let mut addrs = addrs.clone();
+                        families.usable_first(&mut addrs);
                         let best = addrs.iter().find(|a| is_public(a) && !a.iter().any(|p| matches!(p, Protocol::P2pCircuit)))
                             .or_else(|| addrs.iter().find(|a| !a.iter().any(|p| matches!(p, Protocol::P2pCircuit) )));
                         if let Some(a) = best {
@@ -591,7 +714,7 @@ async fn run(
                 }
             },
             event = swarm.select_next_some() => match event {
-                SwarmEvent::ConnectionEstablished { peer_id, endpoint, .. } => {
+                SwarmEvent::ConnectionEstablished { peer_id, connection_id, endpoint, .. } => {
                     if refused.contains(&peer_id) {
                         let _ = swarm.disconnect_peer_id(peer_id);
                         continue;
@@ -600,8 +723,25 @@ async fn run(
                         awaiting.entry(peer_id).or_insert_with(std::time::Instant::now);
                     }
                     el.on_connected(&mut swarm, peer_id, endpoint.get_remote_address());
+                    // Essai demandé par ce pair : son adresse répond.
+                    if let Some((ch, _)) = trying.remove(&connection_id) {
+                        let _ = swarm.behaviour_mut().reach.send_response(ch, ReachResponse { result: Verdict::Ok });
+                    }
+                    if let ConnectedPoint::Listener { send_back_addr, .. } = &endpoint {
+                        if reach6::ip6_of(send_back_addr).is_some() {
+                            let c = asker.on_inbound(&peer_id, std::time::Instant::now());
+                            apply_v6(&mut swarm, &nat, me, c);
+                        }
+                    }
                     if let Some(c) = relays_pending.remove(&peer_id) {
                         let _ = swarm.listen_on(c.with(Protocol::P2pCircuit));
+                    }
+                }
+                // Essai fait pour un autre Nœud : son échec ne dit rien de nos
+                // échanges avec lui.
+                SwarmEvent::OutgoingConnectionError { connection_id, .. } if trying.contains_key(&connection_id) => {
+                    if let Some((ch, _)) = trying.remove(&connection_id) {
+                        let _ = swarm.behaviour_mut().reach.send_response(ch, ReachResponse { result: Verdict::Failed });
                     }
                 }
                 SwarmEvent::OutgoingConnectionError { peer_id: Some(p), error, .. } => {
@@ -615,18 +755,40 @@ async fn run(
                     {
                         let mut n = nat.lock().unwrap();
                         if circuit {
-                            n.relayed.push(with_self(&address, me));
+                            let twin = address
+                                .iter()
+                                .find_map(|p| match p {
+                                    Protocol::P2p(r) => relay_capable.get(&r),
+                                    _ => None,
+                                })
+                                .and_then(|known| other_family(&address, known, |a| assume_listen_public || is_public(a)));
+                            for a in [Some(address.clone()), twin].into_iter().flatten() {
+                                let a = with_self(&a, me);
+                                if !n.relayed.contains(&a) {
+                                    n.relayed.push(a);
+                                }
+                            }
                         } else {
+                            if reach6::ip6_of(&address).is_some() {
+                                v6_listened.push(address.clone());
+                            }
                             n.listen.push(address.to_string());
                             if is_lan(&address) {
                                 n.lan.push(with_self(&address, me));
                             }
                         }
                     }
+                    if ask_v6 && reach6::ip6_of(&address).is_some() {
+                        let c = reach6::candidates(&v6_listened, &reach6::system_flags(), assume_listen_public);
+                        let gone = asker.set(c, std::time::Instant::now());
+                        apply_v6(&mut swarm, &nat, me, gone);
+                    }
                     // Écoute directe sur une adresse publique : joignable tel
                     // quel (diagnostic) ; publiée seulement en essai local.
                     if !circuit && (assume_listen_public || is_public(&address)) {
-                        if assume_listen_public {
+                        // IPv6 : seulement une fois vérifiée, en essai aussi.
+                        let v6 = ask_v6 && reach6::ip6_of(&address).is_some();
+                        if assume_listen_public && !v6 {
                             nat.lock().unwrap().add_published(with_self(&address, me));
                         }
                         swarm.add_external_address(address);
@@ -642,8 +804,18 @@ async fn run(
                 }
                 SwarmEvent::ExpiredListenAddr { address, .. } => {
                     let s = with_self(&address, me);
+                    v6_listened.retain(|a| *a != address);
+                    // Adresse IPv6 disparue de la machine : plus annoncée.
+                    if ask_v6 && reach6::ip6_of(&address).is_some() {
+                        let c = reach6::candidates(&v6_listened, &reach6::system_flags(), assume_listen_public);
+                        let gone = asker.set(c, std::time::Instant::now());
+                        apply_v6(&mut swarm, &nat, me, gone);
+                    }
                     let mut n = nat.lock().unwrap();
-                    n.relayed.retain(|a| *a != s);
+                    // Relais perdu : ses deux adresses.
+                    if let Some(r) = relay_of(&s) {
+                        n.relayed.retain(|a| relay_of(a).as_ref() != Some(&r));
+                    }
                     n.lan.retain(|a| *a != s);
                     n.listen.retain(|a| *a != address.to_string());
                 }
@@ -686,6 +858,16 @@ async fn run(
                                 swarm.behaviour_mut().kad.add_address(&peer_id, a.clone());
                             }
                         }
+                        // Peut vérifier nos adresses IPv6 : il en a une lui-même.
+                        if info.protocols.iter().any(|p| p.as_ref() == s3m_net::reach_protocol(network))
+                            && info.listen_addrs.iter().any(|a| {
+                                reach6::ip6_of(a).is_some() && (assume_listen_public || is_public(a))
+                            })
+                        {
+                            helpers.insert(peer_id);
+                        } else {
+                            helpers.remove(&peer_id);
+                        }
                         if info.protocols.iter().any(|p| p.as_ref() == RELAY_HOP) {
                             relay_capable.insert(peer_id, info.listen_addrs.clone());
                         }
@@ -700,12 +882,16 @@ async fn run(
                     NodeBehaviourEvent::Autonat(autonat::Event::StatusChanged { new, .. }) => {
                         let mut n = nat.lock().unwrap();
                         match new {
-                            autonat::NatStatus::Public(_) => {
+                            // Joint par la famille de la connexion : IPv6
+                            // seulement ne dit rien de l'IPv4.
+                            autonat::NatStatus::Public(a) => {
                                 n.status = "public".into();
+                                v4_public = reach6::ip6_of(&a).is_none();
                                 private = false;
                             }
                             autonat::NatStatus::Private => {
                                 n.status = "derrière un NAT".into();
+                                v4_public = false;
                                 private = true;
                             }
                             autonat::NatStatus::Unknown => n.status = "inconnu".into(),
@@ -717,6 +903,44 @@ async fn run(
                     }
                     NodeBehaviourEvent::RelayServer(relay::Event::CircuitReqAccepted { .. }) => {
                         nat.lock().unwrap().relay_circuits_served += 1;
+                    }
+                    NodeBehaviourEvent::Reach(request_response::Event::Message { peer, message }) => match message {
+                        request_response::Message::Request { request, channel, .. } => {
+                            let now = std::time::Instant::now();
+                            let able = v6_listened.iter().any(|a| assume_listen_public || is_public(a));
+                            let ok = able && identified.contains(&peer);
+                            match ok.then(|| judge.admit(&peer, &request.addr, assume_listen_public, now)).flatten() {
+                                Some(a) => {
+                                    let opts = DialOpts::peer_id(peer)
+                                        .addresses(vec![a])
+                                        .condition(PeerCondition::Always)
+                                        .allocate_new_port()
+                                        .build();
+                                    let id = opts.connection_id();
+                                    match swarm.dial(opts) {
+                                        Ok(()) => {
+                                            trying.insert(id, (channel, now));
+                                        }
+                                        Err(_) => {
+                                            let r = ReachResponse { result: Verdict::Failed };
+                                            let _ = swarm.behaviour_mut().reach.send_response(channel, r);
+                                        }
+                                    }
+                                }
+                                None => {
+                                    let r = ReachResponse { result: Verdict::Refused };
+                                    let _ = swarm.behaviour_mut().reach.send_response(channel, r);
+                                }
+                            }
+                        }
+                        request_response::Message::Response { response, .. } => {
+                            let c = asker.on_reply(&peer, Some(response.result), std::time::Instant::now());
+                            apply_v6(&mut swarm, &nat, me, c);
+                        }
+                    },
+                    NodeBehaviourEvent::Reach(request_response::Event::OutboundFailure { peer, .. }) => {
+                        let c = asker.on_reply(&peer, None, std::time::Instant::now());
+                        apply_v6(&mut swarm, &nat, me, c);
                     }
                     // Nœuds du réseau local : jamais dans la table de routage.
                     NodeBehaviourEvent::Mdns(_) => {}

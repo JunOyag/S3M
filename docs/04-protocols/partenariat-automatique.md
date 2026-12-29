@@ -75,7 +75,9 @@ son nombre maximal de partenaires et, sauf réglage contraire, si la
 `partner_policy.subnet_limit` partenaires (**2 par défaut ; 0 =
 désactivé**, pour des essais sur une seule machine) par sous-réseau IPv4
 /24 ou IPv6 /48. La même limite s'applique aux candidats que le Nœud
-démarche.
+démarche. Un partenaire compte dans **chacun** des sous-réseaux de ses
+adresses directes publiées ; il est refusé dès que l'un d'eux est plein
+(précision du 2026-12-28).
 
 **Partenaires manquants** : si un stripe ne trouve pas coef×k partenaires
 distincts qui acceptent l'échange, le Nœud relève sa cible du nombre
