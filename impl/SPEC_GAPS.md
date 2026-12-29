@@ -1113,6 +1113,25 @@ le 2FA et le délai de 72 h). Précision de lecture : « signalé par une
 alerte » se lit à la lettre, tout appareil annoncé par un message
 « nouvel appareil » est décoché d'office, même s'il porte un nom.
 
+## protocols.partage — Invitations exposées à un ordinateur quantique
+
+**Constat** (2026-12-29) : une invitation, souvent envoyée par courriel et
+gardée des années, était chiffrée par X25519 seul. La spec l'écrivait en
+« base64url », le code en base32.
+
+**Question** : comment l'invitant obtient-il la clé ML-KEM du destinataire, et
+que se passe-t-il au prochain changement d'algorithme ?
+
+**Impact si non résolu** : contenu partagé lisible plus tard, mises à jour
+comprises, par qui garde une copie de l'invitation.
+
+**Résolution** (validée par l'utilisateur, 2026-12-29) : code de contact signé
+portant une liste de clés, invitation X25519 et ML-KEM au format unique, code du
+propriétaire joint à chaque partage, clés gardées dans le dossier masqué. Écarté :
+une entrée d'annuaire publique, qui révélerait l'existence de l'Utilisateur et
+demanderait une protection contre les abus. Base32 gardé et inscrit dans la
+spec : un QR code le code plus densément.
+
 ## securite.incidents-compromissions — Enveloppe de rotation exposée à un ordinateur quantique
 
 **Constat** (2026-12-29) : l'enveloppe était chiffrée par X25519 seul, et le

@@ -99,16 +99,28 @@ pub fn node_kem_public(priv_node: &[u8; 32]) -> Result<Vec<u8>, CoreError> {
     if ok && len == KEM_PUBLIC_LEN { Ok(out) } else { Err(fail("clé publique ML-KEM")) }
 }
 
+/// Clé publique ML-KEM-768 de l'Utilisateur, remise à ses contacts
+/// (`protocols.partage#code-de-contact`). Même dérivation que celle du Nœud,
+/// depuis `priv_user` : retrouvée avec la phrase.
+pub fn user_kem_public(priv_user: &[u8; 32]) -> Result<Vec<u8>, CoreError> {
+    node_kem_public(priv_user)
+}
+
 /// Côté Connecteur : `(kem_ciphertext, secret)`. L'aléa d'encapsulation est
 /// dérivé de `priv_user`, du sel et de la clé du Nœud : le Connecteur retrouve
 /// le même secret à tout moment, sans rien conserver.
 fn encapsulate(priv_user: &[u8; 32], node_kem: &[u8], salt: &[u8]) -> Result<(Vec<u8>, Zeroizing<[u8; 32]>), CoreError> {
-    if node_kem.len() != KEM_PUBLIC_LEN {
-        return Err(CoreError::InvalidKeyLength { expected: KEM_PUBLIC_LEN, got: node_kem.len() });
+    encapsulate_with(node_kem, &Zeroizing::new(kdf(priv_user, labels::KEM_ENCAPS, salt, &[node_kem])?))
+}
+
+/// `(kem_ciphertext, secret)` pour la clé publique `public`, avec l'aléa
+/// `coins`, à ne jamais réutiliser pour une autre clé.
+pub(crate) fn encapsulate_with(public: &[u8], coins: &[u8; 32]) -> Result<(Vec<u8>, Zeroizing<[u8; 32]>), CoreError> {
+    if public.len() != KEM_PUBLIC_LEN {
+        return Err(CoreError::InvalidKeyLength { expected: KEM_PUBLIC_LEN, got: public.len() });
     }
-    let coins = Zeroizing::new(kdf(priv_user, labels::KEM_ENCAPS, salt, &[node_kem])?);
-    // SAFETY: longueur de `node_kem` contrôlée ci-dessus ; pointeur vérifié.
-    let key = unsafe { sys::EVP_PKEY_kem_new_raw_public_key(sys::NID_MLKEM768, node_kem.as_ptr(), node_kem.len()) };
+    // SAFETY: longueur de `public` contrôlée ci-dessus ; pointeur vérifié.
+    let key = unsafe { sys::EVP_PKEY_kem_new_raw_public_key(sys::NID_MLKEM768, public.as_ptr(), public.len()) };
     if key.is_null() {
         return Err(fail("clé publique ML-KEM"));
     }
@@ -126,7 +138,7 @@ fn encapsulate(priv_user: &[u8; 32], node_kem: &[u8], salt: &[u8]) -> Result<(Ve
     if ok && ct_len == KEM_CIPHERTEXT_LEN && ss_len == 32 { Ok((ct, ss)) } else { Err(fail("encapsulation ML-KEM")) }
 }
 
-fn decapsulate(priv_node: &[u8; 32], ct: &[u8]) -> Result<Zeroizing<[u8; 32]>, CoreError> {
+pub(crate) fn decapsulate(priv_node: &[u8; 32], ct: &[u8]) -> Result<Zeroizing<[u8; 32]>, CoreError> {
     if ct.len() != KEM_CIPHERTEXT_LEN {
         return Err(CoreError::InvalidKeyLength { expected: KEM_CIPHERTEXT_LEN, got: ct.len() });
     }

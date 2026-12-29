@@ -337,7 +337,7 @@
 ["label.public_port", "port public", "public port", "공개 포트"],
 ["label.vdf_proof", "preuve VDF", "VDF proof", "VDF 증명"],
 ["label.ready", "prêt", "ready", "준비됨"],
-["label.nickname_or_identifier", "pseudo ou identifiant", "nickname or identifier", "닉네임 또는 식별자"],
+["label.nickname_or_identifier", "pseudo ou code de contact", "nickname or contact code", "닉네임 또는 연락처 코드"],
 ["label.analysis_period", "période d'analyse", "analysis period", "분석 주기"],
 ["label.trust_period", "période de confiance", "trust period", "신뢰 기간"],
 ["label.local_check_period", "période de vérification locale", "local check period", "로컬 점검 주기"],

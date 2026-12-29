@@ -889,7 +889,7 @@ Un partage transmet des clés, pas une copie : quelqu'un qui a déjà lu un fich
 
 | Option | Défaut | Effet, et quand y toucher |
 |---|---|---|
-| Partager avec un contact | - | Seul son identifiant peut déchiffrer. |
+| Partager avec un contact | - | Lui seul peut déchiffrer. Il faut son code de contact (sa page Contacts, « Copier mon code de contact »). |
 | Lien public | - | Toute personne qui a le lien peut lire. À traiter comme un mot de passe. |
 | Expiration | à choisir | Fixez-en toujours une pour un lien public. |
 | Ajouter un partage reçu | - | Collez le lien ou l'invitation ; le contenu apparaît dans `.shared`. |
@@ -900,14 +900,14 @@ Un partage transmet des clés, pas une copie : quelqu'un qui a déjà lu un fich
 
 ### B.5 Contacts
 
-![Contacts, identifiant et QR code](assets/connecteur-expert-contacts.png)
+![Contacts, code de contact et QR code](assets/connecteur-expert-contacts.png)
 
 | Action | Effet et cas d'usage |
 |---|---|
-| Ajouter un contact | Identifiant ou QR code. **Comparez l'empreinte de vive voix.** |
+| Ajouter un contact | Son code de contact `S3MC1:…`, collé ou lu en QR code. **Comparez l'empreinte de vive voix.** Sans ce code, vous ne pouvez pas l'inviter à un partage ; il arrive seul avec un partage reçu de lui. |
 | Exporter / importer | Pour donner la liste à un proche. Vos propres appareils ont déjà tous la même. |
 
-Un contact change d'identité ? Sa fiche suit seule s'il partage quelque chose avec vous. Sinon, demandez-lui son nouvel identifiant.
+Un contact change d'identité ? Sa fiche suit seule s'il partage quelque chose avec vous. Sinon, demandez-lui son nouveau code de contact.
 
 ---
 
@@ -1309,7 +1309,7 @@ docker exec s3m-node ls /data       # configuration et données
 | Opérateur du Nœud | Volumes, horaires, IP | Pas les contenus ; audit de dispersion |
 | Observateur de l'annuaire | Nœuds, adresses, fiches signées | Rien : c'est public par conception |
 | Attaquant Sybil | Quelques places | Preuve VDF, confiance lente, limite par sous-réseau |
-| Futur ordinateur quantique | Le trafic enregistré aujourd'hui : métadonnées, invitations de partage | Contenus, clés du Nœud et signatures déjà protégés ; transport à venir ([G.1](#evolutions)) |
+| Futur ordinateur quantique | Le trafic enregistré aujourd'hui : métadonnées | Contenus, clés du Nœud, signatures et invitations de partage déjà protégés ; transport à venir ([G.1](#evolutions)) |
 | Page web malveillante | Rien | API locale sur `localhost`, jeton, contrôle d'`Origin` |
 | **Malware sur votre PC** | **Tout ce que vous ouvrez** | Rien dans S3M |
 
@@ -1385,7 +1385,7 @@ L'en-tête versionné permet de changer d'algorithme sans rendre illisibles les 
 | Nouveauté | Ce qu'elle apporte |
 |---|---|
 | **[IPv6](01-network-dht/traversee-nat.md#ipv6)** | Connexions directes en IPv6, même derrière une IPv4 partagée. L'adresse n'est publiée qu'une fois vérifiée par un autre Nœud. |
-| **Cryptographie post-quantique** | Clé partagée avec le Nœud et signatures : l'algorithme classique **et** son successeur. Il faut casser les deux. |
+| **Cryptographie post-quantique** | Clé partagée avec le Nœud, signatures et invitations de partage : l'algorithme classique **et** son successeur. Il faut casser les deux. |
 | **Changement d'identité complet** | Les appareils cochés suivent seuls, les partages et les contacts continuent, les anciennes clés s'effacent quand elles ne servent plus. |
 | **Contacts sur tous vos appareils** | Un contact ajouté sur le PC est aussi sur le portable. |
 | **Réparation automatique** | Un bloc abîmé chez le Nœud est reconstruit et remplacé. La page Santé montre les réparations. |
@@ -1404,7 +1404,7 @@ Règles détaillées : [post-quantique](08-agilite-crypto/tag-hybride.md), [chan
 
 ### G.1 Encore à venir
 
-Le chiffrement de **transport** (Noise, QUIC) passera au post-quantique quand `libp2p` le permettra. Les invitations de partage emploient encore l'algorithme classique seul. Les clés partagées avec le Nœud, les signatures et la remise d'une nouvelle phrase à vos autres appareils sont déjà protégées.
+Le chiffrement de **transport** (Noise, QUIC) passera au post-quantique quand `libp2p` le permettra. Les clés partagées avec le Nœud, les signatures, les invitations de partage et la remise d'une nouvelle phrase à vos autres appareils sont déjà protégées.
 
 **Et si un algorithme doit être remplacé ?** Le changement est [prévu](08-agilite-crypto/migration-vehicule.md) :
 

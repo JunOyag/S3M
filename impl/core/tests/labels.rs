@@ -63,7 +63,7 @@ fn labels_match_the_spec_registry() {
         (CHILD_WRAP, "child-wrap"),
         (SHARE_CONTENT, "share-content"),
         (SHARE_SIGNING, "share-signing"),
-        (SHARE_INVITE, "share-invite"),
+        (SHARE_INVITE, "share-invite-hybrid"),
         (ROTATION_ENVELOPE, "rotation-envelope-mixed"),
         (ROTATION_SECRET, "rotation-envelope-secret"),
     ];

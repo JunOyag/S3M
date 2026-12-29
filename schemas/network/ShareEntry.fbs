@@ -27,6 +27,10 @@ table SharePointer {
   // d'identité du propriétaire depuis la création du partage, de la plus
   // ancienne à la plus récente.
   owner_successions: [OwnerSuccession];
+  // Ajout du 2026-12-29 (protocols.partage#code-de-contact) : code de contact
+  // du propriétaire (identifiant, clés publiques, signature), pour que le
+  // destinataire puisse l'inviter à son tour. Vide : inconnu.
+  owner_card: [ubyte];
 }
 
 // Ajout du 2026-12-09 : une succession d'identité du propriétaire.

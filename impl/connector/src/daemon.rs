@@ -913,6 +913,8 @@ pub struct Shared {
     pub shares: Arc<Mutex<crate::shares::ShareStore>>,
     /// Contacts (`contacts.json`).
     pub contacts: Mutex<crate::contacts::Contacts>,
+    /// Clés des contacts (`cles-contacts.json`).
+    pub contact_keys: Mutex<crate::contact_keys::ContactKeys>,
     /// Un seul tour de partages à la fois : deux prendraient le même `seq`.
     pub share_turn: tokio::sync::Mutex<()>,
     /// Blocs réparés et fichiers illisibles (`repairs`).
@@ -2784,6 +2786,7 @@ pub struct TrayView {
 /// Page « Contacts » : liste, panneau d'édition, ajout.
 fn contacts_status(sh: &Shared, v: &mut Value) {
     let list = sh.contacts.lock().unwrap().list.clone();
+    let keys = sh.contact_keys.lock().unwrap().clone();
     v["contacts"] = json!(list
         .iter()
         .map(|c| {
@@ -2792,9 +2795,10 @@ fn contacts_status(sh: &Shared, v: &mut Value) {
                 .unwrap_or_default();
             let name = if c.pseudo.is_empty() { fp.clone() } else { c.pseudo.clone() };
             let (given, received) = crate::share_ops::shares_with(sh, &c.user_id);
+            let code = if keys.code_of(&c.user_id).is_some() { "reçu" } else { "à demander pour l'inviter à un partage" };
             let panel = json!({
                 "titre": format!("Contact {name}"),
-                "contenu": { "pseudo": c.pseudo, "empreinte": fp, "identifiant": c.user_id,
+                "contenu": { "pseudo": c.pseudo, "empreinte": fp, "identifiant": c.user_id, "code de contact": code,
                              "partagés avec lui": given, "reçus de lui": received },
                 "formulaires": [
                     { "nom": "edit_contact", "titre": "Modifier", "libellé": "Enregistrer",
@@ -2802,28 +2806,29 @@ fn contacts_status(sh: &Shared, v: &mut Value) {
                       "valeurs": { "pseudo": c.pseudo, "identifiant": c.user_id },
                       "fixes": { "ancien": c.user_id },
                       "aide": { "pseudo": "Visible par vous seul ; vide pour aucun",
-                                "identifiant": "Identifiant S3m (64 caractères) ; vérifiez l'empreinte avec la personne" } },
+                                "identifiant": "Collez ici son code de contact S3MC1:… pour pouvoir l'inviter ; vérifiez l'empreinte avec la personne" } },
                     { "nom": "delete_contact", "libellé": "Supprimer le contact", "style": "danger",
                       "champs": [], "fixes": { "identifiant": c.user_id },
                       "confirmer": "Supprimer ce contact ? Les partages déjà faits ne changent pas." }
                 ],
             });
             json!({ "pseudo": if c.pseudo.is_empty() { Value::Null } else { json!(c.pseudo) },
-                    "empreinte": fp, "identifiant": c.user_id,
+                    "empreinte": fp, "identifiant": c.user_id, "code de contact": code,
                     "_ouvrir": panel.clone(),
                     "_actions": [{ "nom": "edit_contact", "libellé": "Éditer", "panneau": panel }] })
         })
         .collect::<Vec<_>>());
-    // Mon identifiant, à communiquer pour qu'on m'ajoute.
+    // Mon code de contact, à communiquer pour qu'on m'ajoute.
     let me = hex::encode(sh.pub_user);
+    let code = my_code(sh);
     v["mon identifiant"] = json!({
         "_contenu": {
             "identifiant": me,
             "empreinte": s3m_protocol::pseudo::fingerprint(&sh.pub_user),
-            "QR code": qr_svg(&me),
+            "QR code": code_qr_svg(&code),
         },
-        "_formulaires": [{ "nom": "copy_my_id", "libellé": "Copier mon identifiant", "style": "secondary",
-            "texte": "Communiquez votre identifiant (ou faites scanner le QR code) : on vous ajoute à ses contacts, puis on peut vous partager des fichiers. Vérifiez ensemble l'empreinte.",
+        "_formulaires": [{ "nom": "copy_my_id", "libellé": "Copier mon code de contact", "style": "secondary",
+            "texte": "Communiquez votre code de contact (ou faites scanner le QR code) : on vous ajoute à ses contacts, puis on peut vous partager des fichiers. Vérifiez ensemble l'empreinte.",
             "champs": [] }],
     });
     let contacts = v["contacts"].take();
@@ -2832,7 +2837,7 @@ fn contacts_status(sh: &Shared, v: &mut Value) {
             "texte": "Le pseudo remplace l'identifiant dans S3m (partages) ; il n'est visible que par vous.",
             "champs": ["pseudo", "identifiant"], "scanner": "identifiant",
             "aide": { "pseudo": "Nom de votre choix, unique dans vos contacts ; facultatif",
-                      "identifiant": "Identifiant S3m de la personne (64 caractères, page « Contacts » de son S3m) ; vérifiez ensemble l'empreinte" } }] } },
+                      "identifiant": "Code de contact S3MC1:… de la personne (page « Contacts » de son S3m, « Copier mon code de contact ») ; vérifiez ensemble l'empreinte" } }] } },
         // Export : fichier JSON téléchargé ; import : fichier choisi sur l'appareil.
         { "nom": "export_contacts", "libellé": "Exporter", "style": "secondary", "champs": [] },
         { "nom": "import_contacts", "libellé": "Importer", "style": "secondary", "champs": [],
@@ -2845,6 +2850,20 @@ fn text_of(v: &Value, k: &str) -> String {
         .unwrap_or("")
         .trim()
         .to_string()
+}
+
+/// Code de contact de cette identité.
+fn my_code(sh: &Shared) -> String {
+    s3m_protocol::contact_card::own_card(&sh.priv_user).map(|c| s3m_protocol::contact_card::text(&c)).unwrap_or_default()
+}
+
+/// QR code d'un code de contact (environ 2 000 caractères) : correction
+/// minimale, pour des points aussi gros que possible.
+fn code_qr_svg(code: &str) -> String {
+    match qrcode::QrCode::with_error_correction_level(code.as_bytes(), qrcode::EcLevel::L) {
+        Ok(c) => c.render::<qrcode::render::svg::Color>().min_dimensions(480, 480).quiet_zone(true).build(),
+        Err(_) => String::new(),
+    }
 }
 
 /// QR code (SVG) d'un texte.
@@ -2869,10 +2888,10 @@ pub fn contact_action(sh: &Shared, name: &str, v: &Value) -> Result<Value, Strin
             .to_string()
     };
     if name == "copy_my_id" {
-        let me = hex::encode(sh.pub_user);
+        let me = my_code(sh);
         return Ok(
-            json!({ "ok": true, "message": "Identifiant affiché", "révéler": {
-            "titre": "Mon identifiant S3m",
+            json!({ "ok": true, "message": "Code de contact affiché", "révéler": {
+            "titre": "Mon code de contact S3m",
             "texte": [format!("Empreinte à vérifier ensemble : {}", s3m_protocol::pseudo::fingerprint(&sh.pub_user)),
                       "La personne l'ajoute dans S3m, page Contacts, « Ajouter un contact ».".to_string()],
             "à copier": me } }),
@@ -2881,7 +2900,7 @@ pub fn contact_action(sh: &Shared, name: &str, v: &Value) -> Result<Value, Strin
     let now = (sh.clock)();
     let mut c = sh.contacts.lock().unwrap();
     if name == "export_contacts" {
-        let text = c.export();
+        let text = c.export(&sh.contact_keys.lock().unwrap());
         let dir = text_of(v, "dossier");
         if dir.is_empty() {
             return Ok(
@@ -2906,27 +2925,47 @@ pub fn contact_action(sh: &Shared, name: &str, v: &Value) -> Result<Value, Strin
         let other = crate::contacts::Contacts::parse(&content)?;
         let (added, skipped) = c.merge(&other, now);
         c.save(&sh.config.data_dir).map_err(|e| e.to_string())?;
+        for code in crate::contact_keys::codes_in(&content) {
+            let _ = crate::contact_keys::learn(sh, &code);
+        }
         return Ok(
             json!({ "ok": true, "message": format!("{added} contact(s) ajouté(s), {skipped} ignoré(s)") }),
         );
     }
+    // Code de contact, ou identifiant seul (code à demander plus tard).
+    let (id, code) = crate::contact_keys::read_input(&text("identifiant"))?;
+    if let Some(code) = &code {
+        sh.contact_keys.lock().unwrap().check(code)?;
+    }
     let msg = match name {
+        "add_contact" if code.is_some() && c.list.iter().any(|x| x.user_id == id) => {
+            // Contact connu par son seul identifiant : son code le complète.
+            let pseudo = c.pseudo_of(&id).unwrap_or_else(|| text("pseudo"));
+            c.upsert(Some(&id), &pseudo, &id, now)?;
+            "Code de contact ajouté"
+        }
         "add_contact" => {
-            c.upsert(None, &text("pseudo"), &text("identifiant"), now)?;
+            c.upsert(None, &text("pseudo"), &id, now)?;
             "Contact ajouté"
         }
         "edit_contact" => {
-            c.upsert(Some(&text("ancien")), &text("pseudo"), &text("identifiant"), now)?;
+            c.upsert(Some(&text("ancien")), &text("pseudo"), &id, now)?;
             "Contact modifié"
         }
         _ => {
-            if !c.remove(&text("identifiant"), now) {
+            if !c.remove(&id, now) {
                 return Err("contact introuvable".into());
             }
+            let mut k = sh.contact_keys.lock().unwrap();
+            k.forget(&id);
+            k.save(&sh.config.data_dir).map_err(|e| e.to_string())?;
             "Contact supprimé"
         }
     };
     c.save(&sh.config.data_dir).map_err(|e| e.to_string())?;
+    if let Some(code) = &code {
+        crate::contact_keys::learn(sh, code)?;
+    }
     Ok(json!({ "ok": true, "message": msg }))
 }
 
@@ -5588,6 +5627,7 @@ pub async fn start(
         names: Mutex::new(load_names(&config).unwrap_or_default()),
         shares: crate::share_ops::load(&config.data_dir),
         contacts: Mutex::new(crate::contacts::Contacts::load(&config.data_dir).for_identity(&pub_user)),
+        contact_keys: Mutex::new(crate::contact_keys::ContactKeys::load(&config.data_dir)),
         share_turn: Default::default(),
         integrity: Default::default(),
         old_items: Default::default(),
@@ -5843,6 +5883,7 @@ pub async fn start(
                 if reachable && !sh.paused.load(std::sync::atomic::Ordering::Relaxed) {
                     follow_remote_root(&sh).await;
                     crate::old_keys::tick(&sh, false).await;
+                    crate::contact_keys::tick(&sh).await;
                 } else if reachable && sh.held_freeze.load(std::sync::atomic::Ordering::Relaxed) {
                     watch_held_freeze(&sh).await;
                 }

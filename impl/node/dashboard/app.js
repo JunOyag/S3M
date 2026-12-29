@@ -156,9 +156,9 @@ const LABELS = {
   "partages donnés": ["Partages donnés", "Vos fichiers et dossiers confiés en lecture à un utilisateur S3m ou par un lien."],
   "partages reçus": ["Partages reçus", "Partages ajoutés avec leur lien ou leur invitation ; visibles dans le dossier « .shared »."],
   "élément": ["Élément", "Fichier ou dossier de votre espace S3m."],
-  "destinataire": ["Destinataire", "Identifiant de l'utilisateur S3m ; vide pour un lien."],
+  "destinataire": ["Destinataire", "Pseudo d'un contact, ou son code de contact ; vide pour un lien."],
   "expiration (jours)": ["Expiration (jours)", "Vide ou 0 : sans expiration."],
-  "lien ou invitation": ["Lien ou invitation", "Lien s3m://partage#… ou invitation S3MS1:…"],
+  "lien ou invitation": ["Lien ou invitation", "Lien s3m://partage#… ou invitation S3MS2:…"],
   "ajouté le": ["Ajouté le", ""],
   "expire le": ["Expire le", ""],
   "créé le": ["Créé le", ""],
@@ -469,8 +469,12 @@ function scanQr() {
     d.addEventListener("close", () => finish(null));
     try {
       const jsQR = await loadJsQR();
-      // Caméra arrière d'un téléphone si possible.
-      stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment" }, audio: false });
+      // Caméra arrière d'un téléphone si possible. Haute définition : un code
+      // de contact donne un QR code dense, illisible en 640 × 480.
+      stream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: "environment", width: { ideal: 1920 }, height: { ideal: 1080 } },
+        audio: false,
+      });
       video.srcObject = stream;
       await video.play();
       const canvas = document.createElement("canvas");
@@ -1014,6 +1018,8 @@ function valueNode(v, k) {
     const i = el("img", undefined, "qr");
     i.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(v);
     i.alt = "QR code";
+    // Code de contact : QR code dense, illisible en petit.
+    if (v.length > 40000) i.classList.add("large");
     return i;
   }
   if (copyable(k, v)) {
@@ -1031,7 +1037,7 @@ function copyable(k, v) {
   // Phrase envoyée sous forme de clé (`⟦…⟧`, ex. « 0 sur 8 ») : rien à copier.
   if (typeof v === "string" && v.includes("⟦")) return false;
   if (typeof v !== "string" || v.length < 12 || v.includes("…") || /\s/.test(v.trim())) return false;
-  return COPY_KEY.test(k || "") || /^[0-9a-f]{32,}$/i.test(v) || /^12D3Koo/.test(v) || /^(S3MS1:|s3m:\/\/)/.test(v);
+  return COPY_KEY.test(k || "") || /^[0-9a-f]{32,}$/i.test(v) || /^12D3Koo/.test(v) || /^(S3MS2:|S3MC1:|s3m:\/\/)/.test(v);
 }
 
 function copyButton(text) {

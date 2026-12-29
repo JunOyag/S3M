@@ -734,13 +734,16 @@ Ajout du 2026-11-23 : page « Contacts » du dashboard Connecteur. Un contact
 uniques ; copie locale dans `contacts.json` (données de l'identité),
 synchronisée entre appareils, chiffrée, par l'entrée User
 ([`deploiement.contacts`](contacts.md)). Édition par ligne (pseudo, identifiant, suppression). Le
-destinataire d'un partage accepte le pseudo d'un contact ou un identifiant ;
+destinataire d'un partage accepte le pseudo d'un contact ou un
+[code de contact](../04-protocols/partage.md#code-de-contact) ;
 les écrans affichent le pseudo d'un contact à la place de l'empreinte
 (destinataire d'un partage donné, propriétaire d'un partage reçu, lu dans
 son autorisation signée). Fiche d'un contact : partages faits avec lui
 et reçus de lui, « Partager avec… ». Partage reçu d'un inconnu : « Ajouter
 aux contacts » (identifiant lu dans l'autorisation). « Mon identifiant » :
-identifiant, empreinte et QR code à communiquer. « Exporter » (à côté de
+identifiant, empreinte et code de contact à communiquer (« Copier mon code de
+contact », ou QR code ; révisé le 2026-12-29). Chaque fiche dit si le code du
+contact est reçu. « Exporter » (à côté de
 « Ajouter un contact ») télécharge `contacts-s3m.json` ; « Importer »
 ouvre le choix d'un fichier JSON (contacts déjà présents gardés, pseudo
 déjà pris abandonné). **Son propre identifiant est refusé** (ajout du
@@ -752,8 +755,12 @@ fiche d'un contact ne propose plus de partager (c'est l'Explorateur qui
 partage). Ajout du 2026-11-26 : la fenêtre
 « Ajouter un contact » propose « Scanner un QR code » (caméra du PC ou du
 téléphone, décodeur jsQR embarqué, aucun envoi d'image) qui remplit
-l'identifiant ; le bouton est grisé, avec une explication au survol, sans
-caméra ou hors contexte sûr (tableau de bord ouvert en http distant).
+le code de contact ; le bouton est grisé, avec une explication au survol, sans
+caméra ou hors contexte sûr (tableau de bord ouvert en http distant). Un code
+de contact donne un QR code dense : il est affiché en grand, et la caméra est
+demandée en haute définition (révisé le 2026-12-29). Image nette, il est lu
+s'il occupe un peu plus de la moitié de la hauteur en 1080p ; sinon, le code
+se copie et se colle.
 
 ### Partages {: #partages }
 

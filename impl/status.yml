@@ -1955,6 +1955,10 @@ entries:
       - share_keys::share_keys_match_vectors_and_invites_open_only_for_their_recipient
       - share::grant_is_signed_by_its_owner
       - share::links_and_invites_carry_the_token
+      - share_keys::breaking_x25519_alone_does_not_open_a_copied_invite
+      - contact_card::a_contact_card_carries_the_identifier_and_the_key_and_cannot_be_altered
+      - contact_card::a_card_with_a_newer_key_still_works_and_an_unknown_one_asks_for_an_update
+      - share_rotation::an_invitation_needs_the_contact_code_and_brings_back_the_owner_one
       - share::share_requests_roundtrip
       - share::share_grant_reads_only_the_owner_blocks_until_revoked
       - shares::shared_folder_is_readable_by_the_recipient_and_read_only
@@ -2081,6 +2085,10 @@ entries:
       - contacts::at_most_200_contacts_and_marks_give_way
       - contacts::a_contact_keeps_its_name_after_renewing_its_identity
       - contacts_sync::contacts_follow_the_identity_on_all_its_devices
+      - contact_keys::a_known_key_is_never_replaced_by_another_one
+      - contact_keys::codes_travel_with_an_export_and_survive_on_disk
+      - contact_keys::codes_reach_the_other_devices_through_the_hidden_folder
+      - contact_keys::the_copy_is_rewritten_under_the_new_master_key
       - share_rotation::shares_survive_the_rotation_and_the_old_phrase_cannot_forge_them
     notes: >-
       Carnet local (impl/connector/src/contacts.rs, contacts.json), publié et fusionné par l'entrée User (publish.rs, daemon.rs publish_user_entry), marques, 200 au plus, suivi d'une rotation d'identité (share_ops.rs), messages de l'annuaire jusqu'à 64 Kio (Nœud et Connecteur). Non essayé entre deux machines réelles ni dans la campagne de bout en bout.

@@ -86,16 +86,61 @@ que du chiffré : il ne sait ni ce qui est partagé ni avec qui.
 ## Destinataire {: #destinataire }
 
 - **Utilisateur S3m** : le propriétaire désigne le destinataire par son
-  identifiant (`user_id`, dont il vérifie l'empreinte). L'invitation
-  `S3MS1:<base64url>` chiffre le jeton pour lui seul : clé éphémère
-  X25519, `KDF(X25519(éph, pub_user_x25519 du destinataire), "share-invite",
-  —, pub éphémère)`, AEAD (conversion Ed25519 → X25519 de
-  [`crypto.k-attach`](../03-crypto/k-attach.md)). Le propriétaire la
-  transmet par le moyen de son choix (courriel, messagerie) ; seul le
+  [code de contact](#code-de-contact), dont il vérifie l'empreinte, ou par le
+  pseudo du contact qui l'a déjà. L'[invitation](#invitation) `S3MS2:…`
+  chiffre le jeton pour lui seul. Le propriétaire la transmet par le moyen de son choix (courriel, messagerie) ; seul le
   destinataire peut l'ouvrir.
-- **Lien S3m** : `s3m://partage#<base64url(jeton)>`. Le jeton est après le
+- **Lien S3m** : `s3m://partage#<base32(jeton)>`. Le jeton est après le
   `#` : il n'est jamais envoyé à un serveur. Qui détient le lien lit ; il
   s'ouvre dans n'importe quelle installation de S3m, même sans compte.
+
+## Code de contact {: #code-de-contact }
+
+Ajout du 2026-12-29 (validé par l'utilisateur). Le `user_id` donne la clé
+X25519 d'un Utilisateur, pas sa clé ML-KEM. Il la remet donc avec son
+identifiant, dans un texte à copier ou un QR code :
+
+```
+clé ML-KEM = ML-KEM-768.KeyGen(graine tirée de priv_user)        # comme celle du Nœud
+corps      = user_id (32 o) ‖ n (u8) ‖ n × (key_algorithm (u8) ‖ longueur (u16 BE) ‖ clé)
+code       = "S3MC1:" ‖ base32(corps ‖ Ed25519(priv_user, L("s3m/sig/contact-card/v1") ‖ corps))
+```
+
+La clé se retrouve avec la phrase : rien de plus à sauvegarder. Le code fait
+environ 2 000 caractères ; espaces et retours à la ligne sont ignorés.
+
+- **Une clé retenue ne change pas** : pour un même `user_id` et un même
+  algorithme, une autre clé est refusée. Ed25519 suffit donc pour signer le
+  code : la falsifier demanderait un ordinateur quantique au moment du premier
+  échange.
+- **Aucun repli** : sans la clé du destinataire, l'invitation est refusée et
+  S3m dit quel code demander. Un identifiant seul reste accepté pour ajouter un
+  contact.
+- **Échange automatique** : chaque pointeur porte le code de son propriétaire
+  (`owner_card`). Le destinataire peut l'inviter à son tour sans rien lui
+  demander, y compris après une rotation d'identité du propriétaire.
+- **Conservation** : [`deploiement.contacts`](../07-deploiement/contacts.md#cles).
+- **Plusieurs clés** : le code en porte deux pendant un changement d'algorithme
+  ([`agilite.migration-vehicule`](../08-agilite-crypto/migration-vehicule.md#invitations)).
+  Une clé d'algorithme inconnu est ignorée ; un code qui n'en a aucune connue
+  demande de mettre S3m à jour.
+
+## Invitation {: #invitation }
+
+```
+(secret_pq, kem_ciphertext) = ML-KEM-768.Encaps(clé ML-KEM du destinataire, aléa neuf)
+K = KDF(X25519(éph, pub_user_x25519) ‖ secret_pq, "share-invite-hybrid", —,
+        pub éphémère, clé ML-KEM du destinataire, kem_ciphertext)
+invitation = "S3MS2:" ‖ base32(key_algorithm (0x02) ‖ pub éphémère ‖ kem_ciphertext ‖ nonce ‖ AEAD(K, jeton))
+AAD = L("s3m/share-invite", user_id du destinataire, key_algorithm)
+```
+
+Conversion Ed25519 → X25519 de [`crypto.k-attach`](../03-crypto/k-attach.md).
+Qui garde une copie de l'invitation doit casser les **deux** échanges pour
+l'ouvrir. Un `key_algorithm` plus récent demande de mettre S3m à jour. Les
+invitations `S3MS1:` (X25519 seul) sont refusées : le propriétaire en prépare
+une nouvelle. Une invitation ne sert qu'une fois : un partage déjà ajouté n'en
+dépend plus.
 
 ## Côté Connecteur {: #connecteur }
 
@@ -154,6 +199,10 @@ les partages continuent sans interruption, rien à faire pour personne).
   partages, renouvelez-les » (accueil et page Partages) ; « Renouveler les partages » tire un
   nouveau secret par partage, retire l'ancien et prépare les nouvelles
   invitations et liens à transmettre.
+
+Un partage dont le [code du destinataire](#code-de-contact) manque n'est pas
+renouvelé : il reste en place, S3m dit quel code demander et le renouvellement
+reste proposé.
 
 ## Changement de Nœud du propriétaire {: #changement-noeud }
 

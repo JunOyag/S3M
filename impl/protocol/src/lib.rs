@@ -31,6 +31,7 @@ pub mod build_info;
 pub mod boot_names;
 pub mod boot_testnet;
 pub mod code_2fa;
+pub mod contact_card;
 pub mod dht;
 pub mod dispersal;
 pub mod emergency;

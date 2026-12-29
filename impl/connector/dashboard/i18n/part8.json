@@ -92,7 +92,7 @@
 ["label.inactive_node_reachability_being_checked", "inactive (joignabilité du Nœud en cours de vérification)", "inactive (Node reachability being checked)", "비활성(노드 연결 가능 여부 확인 중)"],
 ["label.inactive_node_reachable", "inactive (Nœud joignable)", "inactive (Node reachable)", "비활성(노드 연결 가능)"],
 ["label.visible_only_to_you_empty_for_none", "Visible par vous seul ; vide pour aucun", "Visible only to you; empty for none", "나만 볼 수 있음. 비우면 없음"],
-["label.s3m_identifier_64_characters_check_the_fingerprint", "Identifiant S3m (64 caractères) ; vérifiez l'empreinte avec la personne", "S3m identifier (64 characters); check the fingerprint with the person", "S3m 식별자(64자). 상대와 지문을 확인하세요"],
+["label.s3m_identifier_64_characters_check_the_fingerprint", "Collez ici son code de contact S3MC1:… pour pouvoir l'inviter ; vérifiez l'empreinte avec la personne", "Paste their S3MC1:… contact code here to be able to invite them; check the fingerprint with the person", "초대하려면 상대의 S3MC1:… 연락처 코드를 여기에 붙여 넣으세요. 상대와 지문을 확인하세요"],
 ["label.the_person_adds_it_in_s3m_contacts", "La personne l'ajoute dans S3m, page Contacts, « Ajouter un contact ».", "The person adds it in S3m, Contacts page, “Add a contact”.", "상대는 S3m의 연락처 페이지에서 “연락처 추가”로 추가합니다."],
 ["label.delegation_expected", "délégation attendue", "delegation expected", "위임이 필요합니다"],
 ["label.restart_the_node_it_is_unavailable_for", "Redémarrer le Nœud ? Il est indisponible quelques secondes ; l'état est enregistré avant l'arrêt. Le tableau de bord se recharge ensuite.", "Restart the Node? It is unavailable for a few seconds; the state is saved before stopping. The dashboard reloads afterwards.", "노드를 재시작하시겠습니까? 몇 초 동안 사용할 수 없으며 중지 전에 상태가 저장됩니다. 이후 대시보드가 다시 불러와집니다."],

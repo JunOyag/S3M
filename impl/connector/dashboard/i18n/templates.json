@@ -263,7 +263,7 @@
 ["msg.pinning_refused_by_windows", "épinglage refusé par Windows : {e}", "pinning refused by Windows: {e}", "Windows가 고정을 거부함: {e}"],
 ["msg.unregistration_refused_by_windows", "désinscription refusée par Windows : {e}", "unregistration refused by Windows: {e}", "Windows가 등록 해제를 거부함: {e}"],
 ["msg.the_nickname_is_already_taken", "le pseudo « {pseudo} » est déjà pris", "the nickname “{pseudo}” is already taken", "닉네임 “{pseudo}”은(는) 이미 사용 중입니다"],
-["msg.neither_a_contact_s_nickname_nor_a", "« {s} » : ni pseudo d'un contact, ni identifiant de 64 caractères", "“{s}”: neither a contact's nickname nor a 64-character identifier", "“{s}”: 연락처 닉네임도 64자 식별자도 아닙니다"],
+["msg.neither_a_contact_s_nickname_nor_a", "« {s} » : ni pseudo d'un contact, ni code de contact", "“{s}”: neither a contact's nickname nor a contact code", "“{s}”: 연락처 닉네임도 연락처 코드도 아닙니다"],
 ["msg.text", "« {} »", "“{0}”", "“{0}”"],
 ["msg.mounted", "{} monté", "{0} mounted", "{0} 마운트됨"],
 ["msg.message_s_marked_read", "{n} message(s) marqué(s) lu(s)", "{n} message(s) marked read", "메시지 {n}개를 읽음으로 표시"],
@@ -510,5 +510,6 @@
 ["oldkeys.many", "Conservées : nécessaires tant que {n} éléments ne sont pas rechiffrés.", "Kept: needed until {n} items are re-encrypted.", "보관 중: 항목 {n}개가 다시 암호화될 때까지 필요합니다."],
 ["oldkeys.removed", "Supprimées le {date} : plus aucun élément n'en dépend.", "Deleted on {date}: nothing depends on them any more.", "{date}에 삭제됨: 더 이상 의존하는 항목이 없습니다."],
 ["integrity.one_file", "Fichier endommagé : {file}. Votre Nœud et ses partenaires ne peuvent plus le reconstituer ; remplacez-le depuis un autre appareil ou une version passée.", "Damaged file: {file}. Your Node and its partners can no longer rebuild it; replace it from another device or a past version.", "손상된 파일: {file}. 노드와 파트너가 더 이상 복원할 수 없습니다. 다른 기기나 이전 버전에서 교체하세요."],
-["integrity.files", "Fichiers endommagés : {n}, dont {file}. Votre Nœud et ses partenaires ne peuvent plus les reconstituer ; remplacez-les depuis un autre appareil ou une version passée.", "Damaged files: {n}, including {file}. Your Node and its partners can no longer rebuild them; replace them from another device or a past version.", "손상된 파일: {n}개, {file} 포함. 노드와 파트너가 더 이상 복원할 수 없습니다. 다른 기기나 이전 버전에서 교체하세요."]
+["integrity.files", "Fichiers endommagés : {n}, dont {file}. Votre Nœud et ses partenaires ne peuvent plus les reconstituer ; remplacez-les depuis un autre appareil ou une version passée.", "Damaged files: {n}, including {file}. Your Node and its partners can no longer rebuild them; replace them from another device or a past version.", "손상된 파일: {n}개, {file} 포함. 노드와 파트너가 더 이상 복원할 수 없습니다. 다른 기기나 이전 버전에서 교체하세요."],
+["card.ask", "il manque le code de contact de « {who} » : demandez-le-lui (page Contacts de son S3m, « Copier mon code de contact »), puis ajoutez-le dans votre page Contacts", "the contact code of “{who}” is missing: ask them for it (Contacts page of their S3m, “Copy my contact code”), then add it in your Contacts page", "“{who}”의 연락처 코드가 없습니다. 상대에게 요청한 뒤(상대 S3m의 연락처 페이지, “내 연락처 코드 복사”) 내 연락처 페이지에서 추가하세요"]
 ]

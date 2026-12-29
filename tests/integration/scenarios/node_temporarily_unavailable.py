@@ -18,6 +18,10 @@ def run(w, case):
 
     @case("IND-01", "Nœud gelé, cache vidé : lecture reconstruite chez les partenaires", needs=["IND-00"])
     def _():
+        # Le Connecteur garde une copie locale des blocs tant qu'il ne sait pas
+        # qu'ils sont dispersés : sans cette attente, /a.bin serait lu sur place.
+        poll("Connecteur informé de la dispersion (copies locales rendues)",
+             lambda: w.c1.status()["blocs pas encore dispersés"]["blocs pas encore protégés par le réseau"] == 0, 400, 5)
         w.c1.drop_cache()
         w.host.pause()
         poll("Connecteur : Nœud vu injoignable", lambda: w.c1.reachable() is False, 180)

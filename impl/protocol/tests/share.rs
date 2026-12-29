@@ -47,6 +47,7 @@ fn pointer_is_readable_with_the_token_and_bound_to_the_owner_key() {
         grant: (vec![1], vec![2]),
         revoked: false,
         owner_successions: vec![],
+        owner_card: vec![7; 1281],
     };
     let env = share_entry_envelope(&signing_seed(&OWNER, &token.secret), &token, &p, 1, NOW, &[1; 12]).unwrap();
     assert_eq!(open_share_entry(&env, &token, NOW).unwrap(), (1, p.clone()));
@@ -89,14 +90,25 @@ fn links_and_invites_carry_the_token() {
     let link = token.link();
     assert!(link.starts_with("s3m://partage#"));
     assert_eq!(ShareToken::parse(&link, &BOB, &pk(&BOB)).unwrap(), token);
-    let inv = token.invite(&pk(&BOB), &[5; 32], &[6; 12]).unwrap();
-    assert!(inv.starts_with("S3MS1:"));
+    let kem = s3m_core::hybrid::user_kem_public(&BOB).unwrap();
+    let random = InviteRandom { ephemeral: [5; 32], coins: [4; 32], nonce: [6; 12] };
+    let inv = token.invite(&pk(&BOB), &kem, &random).unwrap();
+    assert!(inv.starts_with("S3MS2:"));
     assert_eq!(ShareToken::parse(&inv, &BOB, &pk(&BOB)).unwrap(), token);
     assert!(
         ShareToken::parse(&inv, &OWNER, &pk(&OWNER)).is_err(),
         "pas pour lui"
     );
     assert!(ShareToken::parse("bonjour", &BOB, &pk(&BOB)).is_err());
+    // Recopiée avec des retours à la ligne, en minuscules.
+    let folded: String = inv.to_lowercase().chars().enumerate().flat_map(|(i, c)| [Some(c), (i % 76 == 75).then_some('\n')]).flatten().collect();
+    assert_eq!(ShareToken::parse(&folded, &BOB, &pk(&BOB)).unwrap(), token);
+    // Ancien format, puis algorithme plus récent (premier octet : 3).
+    assert!(ShareToken::parse(&inv.replace("S3MS2:", "S3MS1:"), &BOB, &pk(&BOB)).unwrap_err().contains("ancienne version"));
+    let mut b = s3m_core::identity_derivation::base32_decode(&inv[6..]).unwrap();
+    b[0] = 3;
+    let newer = format!("S3MS2:{}", s3m_core::identity_derivation::base32_encode(&b));
+    assert!(ShareToken::parse(&newer, &BOB, &pk(&BOB)).unwrap_err().contains("mettez S3m à jour"));
 }
 
 #[test]

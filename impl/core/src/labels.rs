@@ -46,8 +46,8 @@ pub const CHILD_WRAP: &str = "child-wrap";
 pub const SHARE_CONTENT: &str = "share-content";
 /// graine de `sig_priv_share` — protocols.partage.
 pub const SHARE_SIGNING: &str = "share-signing";
-/// Clé d'une invitation de partage — protocols.partage.
-pub const SHARE_INVITE: &str = "share-invite";
+/// Clé hybride d'une invitation de partage — protocols.partage.
+pub const SHARE_INVITE: &str = "share-invite-hybrid";
 /// Clé d'une enveloppe de rotation — securite.incidents-compromissions.
 pub const ROTATION_ENVELOPE: &str = "rotation-envelope-mixed";
 /// Secret de l'ancienne phrase mêlé à cette clé — même page.
@@ -63,7 +63,7 @@ pub const ADMIN_TOTP: &str = "admin-totp";
 /// `K_node_config` — deploiement.configuration-noeud.
 pub const NODE_CONFIG: &str = "node-config";
 
-/// Graine ML-KEM-768 d'un Nœud — agilite.k-attach-kem.
+/// Graine ML-KEM-768 d'une identité (Nœud, Utilisateur) — agilite.k-attach-kem.
 pub const KEM_KEYGEN: &str = "mlkem768-keygen";
 /// Aléa d'encapsulation du Connecteur — agilite.k-attach-kem.
 pub const KEM_ENCAPS: &str = "mlkem768-encaps";
@@ -104,8 +104,9 @@ pub const ALL_KDF_LABELS: [&str; 27] = [
 ];
 
 /// Étiquettes retirées en V3 — jamais réutilisables (test `tests/labels.rs`).
-pub const RETIRED_LABELS: [&str; 5] = [
+pub const RETIRED_LABELS: [&str; 6] = [
     "attach",
+    "share-invite",
     "rotation-envelope",
     "s3m/block/v1",
     "s3m/synthetic-nonce/v1",

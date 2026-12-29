@@ -31,6 +31,26 @@ l'identité) : la page Contacts et les partages
 hors ligne ; les changements sont publiés dès que l'annuaire est
 joignable.
 
+## Clés des contacts {: #cles }
+
+Ajout du 2026-12-29. Inviter un contact demande sa clé ML-KEM, reçue dans son
+[code de contact](../04-protocols/partage.md#code-de-contact). Un code fait
+1 281 octets : 200 ne tiennent pas dans l'entrée User (64 Kio). Ils sont gardés
+sur l'appareil (`cles-contacts.json`) et copiés dans l'espace de l'Utilisateur,
+chiffré, sous `/.s3m/cles-contacts.json`
+([dossier masqué](../05-securite/incidents-compromissions.md#trousseau)).
+
+- **Fusion par ajout** : chaque appareil ajoute les codes qui lui manquent,
+  puis réécrit la copie s'il en apporte. Chaque code est vérifié à la lecture.
+- **Écriture sans conflit** : seulement quand l'espace local est celui du Nœud,
+  sans modification en attente.
+- **Contact supprimé** : son code est oublié sur tous les appareils.
+- **Rotation d'identité** : la copie est réécrite sous la nouvelle clé
+  maîtresse et ne retient donc pas les anciennes.
+- **Code inconnu** : le contact est affiché « à demander pour l'inviter à un
+  partage ». Coller son code dans « Ajouter un contact » complète sa fiche.
+- L'export contient les codes ; 1 000 codes au plus sont gardés.
+
 ## Fusion entre appareils {: #fusion }
 
 L'entrée User est unique et la plus récente l'emporte

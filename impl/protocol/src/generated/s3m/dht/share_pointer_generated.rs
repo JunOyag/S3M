@@ -40,6 +40,7 @@ impl<'a> SharePointer<'a> {
   pub const VT_GRANT: flatbuffers::VOffsetT = 24;
   pub const VT_REVOKED: flatbuffers::VOffsetT = 26;
   pub const VT_OWNER_SUCCESSIONS: flatbuffers::VOffsetT = 28;
+  pub const VT_OWNER_CARD: flatbuffers::VOffsetT = 30;
 
   #[inline]
   pub unsafe fn init_from_table(table: flatbuffers::Table<'a>) -> Self {
@@ -53,6 +54,7 @@ impl<'a> SharePointer<'a> {
     let mut builder = SharePointerBuilder::new(_fbb);
     builder.add_modified_at(args.modified_at);
     builder.add_size_bytes(args.size_bytes);
+    if let Some(x) = args.owner_card { builder.add_owner_card(x); }
     if let Some(x) = args.owner_successions { builder.add_owner_successions(x); }
     if let Some(x) = args.grant { builder.add_grant(x); }
     if let Some(x) = args.owner_label { builder.add_owner_label(x); }
@@ -159,6 +161,13 @@ impl<'a> SharePointer<'a> {
     // which contains a valid value in this slot
     unsafe { self._tab.get::<flatbuffers::ForwardsUOffset<flatbuffers::Vector<'a, flatbuffers::ForwardsUOffset<OwnerSuccession>>>>(SharePointer::VT_OWNER_SUCCESSIONS, None)}
   }
+  #[inline]
+  pub fn owner_card(&self) -> Option<flatbuffers::Vector<'a, u8>> {
+    // Safety:
+    // Created from valid Table for this object
+    // which contains a valid value in this slot
+    unsafe { self._tab.get::<flatbuffers::ForwardsUOffset<flatbuffers::Vector<'a, u8>>>(SharePointer::VT_OWNER_CARD, None)}
+  }
 }
 
 impl flatbuffers::Verifiable for SharePointer<'_> {
@@ -181,6 +190,7 @@ impl flatbuffers::Verifiable for SharePointer<'_> {
      .visit_field::<flatbuffers::ForwardsUOffset<flatbuffers::Vector<'_, u8>>>("grant", Self::VT_GRANT, false)?
      .visit_field::<bool>("revoked", Self::VT_REVOKED, false)?
      .visit_field::<flatbuffers::ForwardsUOffset<flatbuffers::Vector<'_, flatbuffers::ForwardsUOffset<OwnerSuccession>>>>("owner_successions", Self::VT_OWNER_SUCCESSIONS, false)?
+     .visit_field::<flatbuffers::ForwardsUOffset<flatbuffers::Vector<'_, u8>>>("owner_card", Self::VT_OWNER_CARD, false)?
      .finish();
     Ok(())
   }
@@ -199,6 +209,7 @@ pub struct SharePointerArgs<'a> {
     pub grant: Option<flatbuffers::WIPOffset<flatbuffers::Vector<'a, u8>>>,
     pub revoked: bool,
     pub owner_successions: Option<flatbuffers::WIPOffset<flatbuffers::Vector<'a, flatbuffers::ForwardsUOffset<OwnerSuccession<'a>>>>>,
+    pub owner_card: Option<flatbuffers::WIPOffset<flatbuffers::Vector<'a, u8>>>,
 }
 impl<'a> Default for SharePointerArgs<'a> {
   #[inline]
@@ -217,6 +228,7 @@ impl<'a> Default for SharePointerArgs<'a> {
       grant: None,
       revoked: false,
       owner_successions: None,
+      owner_card: None,
     }
   }
 }
@@ -279,6 +291,10 @@ impl<'a: 'b, 'b> SharePointerBuilder<'a, 'b> {
     self.fbb_.push_slot_always::<flatbuffers::WIPOffset<_>>(SharePointer::VT_OWNER_SUCCESSIONS, owner_successions);
   }
   #[inline]
+  pub fn add_owner_card(&mut self, owner_card: flatbuffers::WIPOffset<flatbuffers::Vector<'b , u8>>) {
+    self.fbb_.push_slot_always::<flatbuffers::WIPOffset<_>>(SharePointer::VT_OWNER_CARD, owner_card);
+  }
+  #[inline]
   pub fn new(_fbb: &'b mut flatbuffers::FlatBufferBuilder<'a>) -> SharePointerBuilder<'a, 'b> {
     let start = _fbb.start_table();
     SharePointerBuilder {
@@ -309,6 +325,7 @@ impl core::fmt::Debug for SharePointer<'_> {
       ds.field("grant", &self.grant());
       ds.field("revoked", &self.revoked());
       ds.field("owner_successions", &self.owner_successions());
+      ds.field("owner_card", &self.owner_card());
       ds.finish()
   }
 }

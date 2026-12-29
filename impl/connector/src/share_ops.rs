@@ -13,7 +13,7 @@ use crate::shares::{
 };
 use s3m_protocol::exchange::{Body, Credential, Refusal, Request, Response};
 use s3m_protocol::share::{
-    open_share_entry, share_entry_envelope, sign_grant, ShareGrant, SharePointer, ShareToken,
+    open_share_entry, share_entry_envelope, sign_grant, InviteRandom, ShareGrant, SharePointer, ShareToken,
 };
 
 fn random<const N: usize>() -> [u8; N] {
@@ -153,6 +153,7 @@ pub async fn tick(sh: &Arc<Shared>) {
             grant,
             revoked: g.revoked,
             owner_successions: g.successions.iter().filter_map(|s| hex::decode(s).ok()).collect(),
+            owner_card: s3m_protocol::contact_card::own_card(&sh.priv_user).unwrap_or_default(),
         };
         // Au-dessus de la version en place : qui détient l'ancienne phrase a pu
         // en poser une plus récente, et l'annuaire ignore sans le dire une
@@ -203,6 +204,7 @@ pub async fn tick(sh: &Arc<Shared>) {
                                 // Expéditeur passé à une nouvelle identité : le contact suit.
                                 let old = if r.owner.is_empty() { r.pointer.as_ref().and_then(CachedPointer::owner).unwrap_or_default() } else { r.owner.clone() };
                                 follow_contact(sh, &old, &hex::encode(owner), now);
+                                crate::contact_keys::learn_from_share(sh, &owner, &p.owner_card);
                                 r.pointer = Some(c);
                                 (r.owner, r.node) = (hex::encode(owner), hex::encode(node));
                                 r.warning = None;
@@ -392,6 +394,23 @@ pub fn parse_days(x: &Value) -> Option<u64> {
     Some((n * secs / 86_400.0).ceil() as u64)
 }
 
+/// Destinataire dont la clé n'est pas connue : aucun repli vers un
+/// chiffrement sans ML-KEM (`protocols.partage#code-de-contact`).
+fn missing_code(sh: &Shared, user: &[u8; 32]) -> String {
+    let who = sh.contacts.lock().unwrap().display(&hex::encode(user));
+    format!("il manque le code de contact de « {who} » : demandez-le-lui (page Contacts de son S3m, « Copier mon code de contact »), puis ajoutez-le dans votre page Contacts")
+}
+
+/// Destinataire saisi : code de contact (retenu), pseudo ou identifiant.
+fn recipient_of(sh: &Shared, input: &str) -> Result<Option<[u8; 32]>, String> {
+    let (id, code) = crate::contact_keys::read_input(input)?;
+    let r = sh.contacts.lock().unwrap().resolve(&id)?;
+    if let Some(code) = code {
+        crate::contact_keys::learn(sh, &code)?;
+    }
+    Ok(r)
+}
+
 /// Nouveau partage (secret neuf) et texte à transmettre.
 fn new_share(
     sh: &Shared,
@@ -403,9 +422,13 @@ fn new_share(
 ) -> Result<(GivenShare, String), String> {
     let token = ShareToken::new(&sh.priv_user, random());
     let shared_text = match &recipient {
-        Some(r) => token
-            .invite(r, &random(), &random())
-            .map_err(|e| e.to_string())?,
+        Some(r) => {
+            // Verrou rendu avant de lire les contacts.
+            let known = sh.contact_keys.lock().unwrap().kem_of(r)?;
+            let kem = known.ok_or_else(|| missing_code(sh, r))?;
+            let random = InviteRandom { ephemeral: random(), coins: random(), nonce: random() };
+            token.invite(r, &kem, &random).map_err(|e| e.to_string())?
+        }
         None => token.link(),
     };
     let g = GivenShare {
@@ -426,9 +449,12 @@ fn new_share(
 pub const RENEWAL: &str = "renouveler les partages";
 
 /// Nouveau secret pour chaque partage actif : l'ancien est retiré, les
-/// nouvelles invitations et les nouveaux liens sont à transmettre.
+/// nouvelles invitations et les nouveaux liens sont à transmettre. Un partage
+/// dont le code du destinataire manque reste en place, et le renouvellement
+/// reste proposé.
 fn renew(sh: &Arc<Shared>, now: u64) -> Result<Value, String> {
     let contacts = sh.contacts.lock().unwrap().clone();
+    let mut left: Vec<String> = Vec::new();
     let (store, texts) = {
         let mut s = sh.shares.lock().unwrap();
         if !s.owned_by(&sh.pub_user) {
@@ -436,24 +462,41 @@ fn renew(sh: &Arc<Shared>, now: u64) -> Result<Value, String> {
         }
         let mut texts = Vec::new();
         let mut new = Vec::new();
+        let mut done = Vec::new();
         for g in s.given.iter().filter(|g| !g.revoked && (g.expires_at == 0 || now < g.expires_at)) {
             let recipient: Option<[u8; 32]> = g.recipient.as_deref().and_then(|r| hex::decode(r).ok()?.try_into().ok());
-            let (mut n, text) = new_share(sh, g.path.clone(), g.is_dir, recipient, 0, now)?;
+            let made = new_share(sh, g.path.clone(), g.is_dir, recipient, 0, now);
+            let (mut n, text) = match made {
+                Ok(x) => x,
+                Err(e) => {
+                    left.push(e);
+                    continue;
+                }
+            };
+            done.push(g.id.clone());
             n.expires_at = g.expires_at;
             let who = g.recipient.as_ref().map(|r| format!(" → {}", contacts.display(r))).unwrap_or_default();
             texts.push(format!("{}{who}\n{text}", g.path));
             new.push(n);
         }
-        s.given.iter_mut().for_each(|g| g.revoked = true);
+        if new.is_empty() && !left.is_empty() {
+            return Err(left.swap_remove(0));
+        }
+        s.given.iter_mut().filter(|g| done.contains(&g.id)).for_each(|g| g.revoked = true);
         s.given.extend(new);
-        s.offer_renewal = false;
+        s.offer_renewal = !left.is_empty();
         (s.clone(), texts)
     };
     save(sh, &store);
     spawn_tick(sh);
-    Ok(json!({ "ok": true, "message": "Partages renouvelés : les anciens sont retirés", "révéler": {
+    left.sort();
+    left.dedup();
+    let message = if left.is_empty() { "Partages renouvelés : les anciens sont retirés" } else { "Une partie des partages n'est pas renouvelée : des codes de contact manquent" };
+    let mut notes = vec!["Transmettez à chaque destinataire son nouveau lien ou sa nouvelle invitation : les anciens ne donnent plus accès. La page Partages les réaffiche.".to_string()];
+    notes.extend(left);
+    Ok(json!({ "ok": true, "message": message, "révéler": {
         "titre": "Nouvelles invitations et nouveaux liens",
-        "texte": ["Transmettez à chaque destinataire son nouveau lien ou sa nouvelle invitation : les anciens ne donnent plus accès. La page Partages les réaffiche."],
+        "texte": notes,
         "à copier": texts.join("\n\n"), "fermer": "Fermer" } }))
 }
 
@@ -567,7 +610,7 @@ pub fn status(sh: &Shared, v: &mut Value) {
     v["partages reçus"] = json!({ "_contenu": received, "_formulaires": [{ "nom": "add_received", "libellé": "Ajouter un partage reçu",
         "panneau": { "titre": "Ajouter un partage reçu", "formulaires": [{ "nom": "add_received", "libellé": "Ajouter",
             "champs": ["lien ou invitation"], "types": { "lien ou invitation": "texte" },
-            "aide": { "lien ou invitation": "Lien s3m://partage#… ou invitation S3MS1:… reçus du propriétaire" } }] } }] });
+            "aide": { "lien ou invitation": "Lien s3m://partage#… ou invitation S3MS2:… reçus du propriétaire" } }] } }] });
 }
 
 fn reveal(title: &str, text: &str, recipient: bool) -> Value {
@@ -621,13 +664,8 @@ pub fn action(sh: &Arc<Shared>, name: &str, v: &Value) -> Option<Result<Value, S
                 .shared_element(&path)
                 .map_err(|e| e.to_string())?
                 .ok_or("élément introuvable, ou pas encore synchronisé avec votre Nœud")?;
-            // Pseudo d'un contact ou identifiant.
-            let recipient = sh
-                .contacts
-                .lock()
-                .unwrap()
-                .resolve(&text("destinataire"))
-                .map_err(|e| format!("destinataire : {e}"))?;
+            // Pseudo d'un contact, code de contact ou identifiant.
+            let recipient = recipient_of(sh, &text("destinataire")).map_err(|e| format!("destinataire : {e}"))?;
             let (g, shared_text) = new_share(sh, path, e.is_dir, recipient, days_of(v), now)?;
             let store = {
                 let mut s = sh.shares.lock().unwrap();

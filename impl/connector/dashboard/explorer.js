@@ -1136,7 +1136,7 @@ async function share(path) {
   const v = await dialog(
     T("explorer.share_one", { name: base(path) }),
     [
-      ["Destinataire (pseudo d'un contact ou identifiant S3m ; vide : lien public)", "", "pseudo ou identifiant", contacts],
+      ["Destinataire (pseudo d'un contact ou code de contact ; vide : lien public)", "", "pseudo ou code de contact", contacts],
       ["Expiration (jours, vide : jamais)", "", "0"],
     ],
     "Partager",
