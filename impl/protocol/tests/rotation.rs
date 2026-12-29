@@ -26,28 +26,29 @@ fn only_the_device_opens_its_envelope() {
     let e = sealed_by(&OLD);
     assert!(e.well_formed());
     let user = |_: &[u8; 32]| Some(NEW_USER);
-    assert!(open(&DEVICE, PEER, &pk(&OLD), &s3m_protocol::dht::signer_id(&OLD), &e, user).unwrap() == id());
-    assert!(open(&DEVICE, PEER, &pk(&OLD), &[0; 32], &e, user).is_err(), "autre clé hybride");
-    assert!(open(&[9; 32], PEER, &pk(&OLD), &s3m_protocol::dht::signer_id(&OLD), &e, user).is_err(), "autre appareil");
-    assert!(open(&DEVICE, b"autre", &pk(&OLD), &s3m_protocol::dht::signer_id(&OLD), &e, user).is_err(), "autre PeerId");
-    assert!(open(&DEVICE, PEER, &pk(&OLD), &s3m_protocol::dht::signer_id(&OLD), &e, |_| Some([0; 32])).is_err(), "autre identité que celle signée");
+    assert!(open(&DEVICE, PEER, &OLD, &e, user).unwrap() == id());
+    assert!(open(&DEVICE, PEER, &[9; 32], &e, user).is_err(), "autre ancienne phrase");
+    assert!(open(&[9; 32], PEER, &OLD, &e, user).is_err(), "autre appareil");
+    assert!(open(&DEVICE, b"autre", &OLD, &e, user).is_err(), "autre PeerId");
+    assert!(open(&DEVICE, PEER, &OLD, &e, |_| Some([0; 32])).is_err(), "autre identité que celle signée");
 }
 
-/// Un Nœud connaît la clé publique de l'appareil et l'ancien identifiant :
-/// il peut chiffrer une enveloppe, pas la signer.
+/// Un Nœud connaît la clé publique de l'appareil et l'ancien identifiant,
+/// pas l'ancienne phrase : il ne peut ni chiffrer ni signer une enveloppe.
+/// Même avec la bonne clé de chiffrement, une autre signature est refusée.
 #[test]
 fn an_envelope_forged_by_the_node_is_refused() {
     use s3m_core::rotation::{ephemeral_public, seal_rotation};
     let user = |_: &[u8; 32]| Some(NEW_USER);
     let node = [0x15; 32];
-    // Signature d'une autre clé, dans un chiffré par ailleurs valable.
     let content = [&[4u8; 32][..], &[5; 16], &[6; 16], &s3m_protocol::dht::sign(&node, "s3m/sig/rotation-envelope/v1", b"x")].concat();
-    let forged = RotationEnvelope {
+    let forged = |by: &[u8; 32]| RotationEnvelope {
         device_peer_id: PEER.to_vec(),
         ephemeral_pub: ephemeral_public(&[7; 32]).to_vec(),
-        ciphertext: seal_rotation(&pk(&DEVICE), PEER, &pk(&OLD), &[7; 32], &[8; 12], &content).unwrap(),
+        ciphertext: seal_rotation(&pk(&DEVICE), PEER, by, &[7; 32], &[8; 12], &content).unwrap(),
     };
-    assert!(forged.well_formed());
-    assert!(open(&DEVICE, PEER, &pk(&OLD), &s3m_protocol::dht::signer_id(&OLD), &forged, user).is_err());
-    assert!(open(&DEVICE, PEER, &pk(&OLD), &s3m_protocol::dht::signer_id(&OLD), &sealed_by(&node), user).is_err());
+    assert!(forged(&OLD).well_formed());
+    assert!(open(&DEVICE, PEER, &OLD, &forged(&OLD), user).is_err(), "signature du Nœud");
+    assert!(open(&DEVICE, PEER, &OLD, &forged(&node), user).is_err(), "chiffrée sans l'ancienne phrase");
+    assert!(open(&DEVICE, PEER, &OLD, &sealed_by(&node), user).is_err());
 }

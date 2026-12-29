@@ -1113,6 +1113,24 @@ le 2FA et le délai de 72 h). Précision de lecture : « signalé par une
 alerte » se lit à la lettre, tout appareil annoncé par un message
 « nouvel appareil » est décoché d'office, même s'il porte un nom.
 
+## securite.incidents-compromissions — Enveloppe de rotation exposée à un ordinateur quantique
+
+**Constat** (2026-12-29) : l'enveloppe était chiffrée par X25519 seul, et le
+Nœud la garde. Une copie ouverte plus tard donnerait la nouvelle phrase, donc
+les fichiers ; `agilite.k-attach-kem#limites` disait le contraire.
+
+**Question** : ML-KEM par appareil, ou un moyen plus simple ?
+
+**Impact si non résolu** : perte de confidentialité différée pour qui a changé
+d'identité.
+
+**Résolution** (validée par l'utilisateur, 2026-12-29) : secret de l'ancienne
+phrase mêlé à X25519, sans nouveau champ ni changement du Nœud. Écarté : une
+clé ML-KEM par appareil, car 32 clés de 1 184 octets ne tiennent pas dans
+l'entrée User avec 200 contacts (64 Kio), et qui détient l'ancienne phrase
+pourrait publier de fausses clés. Une enveloppe écrite par la 0.1.0-beta.8 est
+ignorée : la nouvelle phrase est alors demandée.
+
 ## securite.incidents-compromissions — Aucun geste pour annoncer un Nœud de remplacement
 
 **Constat** (2026-12-28) : la page dit que l'opérateur « signe et publie »

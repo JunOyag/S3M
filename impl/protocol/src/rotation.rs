@@ -6,7 +6,7 @@
 use s3m_core::rotation::{ephemeral_public, open_rotation, seal_rotation};
 use s3m_core::CoreError;
 
-use crate::dht::{sign, verify_identity};
+use crate::dht::{sign, signer_id, verify_identity};
 use crate::exchange::Id;
 
 /// Étiquette de signature du contenu d'une enveloppe.
@@ -78,24 +78,23 @@ pub fn seal(
     Ok(RotationEnvelope {
         device_peer_id: device.peer_id.to_vec(),
         ephemeral_pub: eph.to_vec(),
-        ciphertext: seal_rotation(device.public, device.peer_id, &old, ephemeral, nonce, &content)?,
+        ciphertext: seal_rotation(device.public, device.peer_id, old_priv, ephemeral, nonce, &content)?,
     })
 }
 
-/// Ouvre l'enveloppe avec la clé locale de l'appareil et vérifie que
-/// l'ancienne identité `old_user` l'a signée avec sa clé hybride `old_signer` ; `user_of` : identifiant de la
-/// phrase dont l'entropie est donnée.
+/// Ouvre l'enveloppe avec la clé locale de l'appareil et l'ancienne identité
+/// `old_priv`, et vérifie que celle-ci l'a signée ; `user_of` : identifiant de
+/// la phrase dont l'entropie est donnée.
 pub fn open(
     device_priv: &[u8; 32],
     peer_id: &[u8],
-    old_user: &Id,
-    old_signer: &Id,
+    old_priv: &[u8; 32],
     env: &RotationEnvelope,
     user_of: impl Fn(&[u8; 32]) -> Option<Id>,
 ) -> Result<NewIdentity, CoreError> {
     let bad = || CoreError::AeadFailure;
     let eph: Id = env.ephemeral_pub.as_slice().try_into().map_err(|_| bad())?;
-    let c = open_rotation(device_priv, peer_id, old_user, &eph, &env.ciphertext)?;
+    let c = open_rotation(device_priv, peer_id, old_priv, &eph, &env.ciphertext)?;
     if c.len() != CONTENT_LEN {
         return Err(bad());
     }
@@ -105,8 +104,9 @@ pub fn open(
         from_device: c[48..64].try_into().map_err(|_| bad())?,
     };
     let new = user_of(&n.entropy).ok_or_else(bad)?;
-    match verify_identity(old_user, SIG_LABEL_ROTATION_ENVELOPE, &signed(old_user, &new, &eph, &n, peer_id), &c[64..]) {
-        Ok(s) if s == *old_signer => Ok(n),
+    let old = ed25519_dalek::SigningKey::from_bytes(old_priv).verifying_key().to_bytes();
+    match verify_identity(&old, SIG_LABEL_ROTATION_ENVELOPE, &signed(&old, &new, &eph, &n, peer_id), &c[64..]) {
+        Ok(s) if s == signer_id(old_priv) => Ok(n),
         _ => Err(bad()),
     }
 }

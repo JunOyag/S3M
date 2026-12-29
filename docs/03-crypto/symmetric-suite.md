@@ -155,7 +155,8 @@ L'unicité fait l'objet d'un test unitaire du noyau (`impl/core`,
 | `"share-content"` | `K_share_content` | secret du partage `S` | — | — | [`protocols.partage`](../04-protocols/partage.md#cles) |
 | `"share-signing"` | graine de `sig_priv_share` | `priv_user` | — | `share_id` | [`protocols.partage`](../04-protocols/partage.md#cles) |
 | `"share-invite"` | clé de l'invitation d'un Utilisateur S3m | secret partagé X25519 (éphémère × destinataire) | — | clé publique éphémère | [`protocols.partage`](../04-protocols/partage.md#destinataire) |
-| `"rotation-envelope"` | clé de l'enveloppe de rotation remise à un autre appareil | secret partagé X25519 (éphémère × appareil) | — | clé publique éphémère | [`securite.incidents-compromissions`](../05-securite/incidents-compromissions.md#autres-appareils) |
+| `"rotation-envelope-secret"` | secret mêlé à la clé de l'enveloppe de rotation | `priv_user` de l'ancienne identité | — | clé publique éphémère | [`securite.incidents-compromissions`](../05-securite/incidents-compromissions.md#autres-appareils) |
+| `"rotation-envelope-mixed"` | clé de l'enveloppe de rotation remise à un autre appareil | secret partagé X25519 (éphémère × appareil) ‖ secret ci-dessus | — | clé publique éphémère | [`securite.incidents-compromissions`](../05-securite/incidents-compromissions.md#autres-appareils) |
 | `"master-key-wrap"` | `K_wrap` | `master_key[version_courante]` | — | `u16(version_wrappée)`, `u16(version_courante)` | cette page |
 | `"node-snapshot"` | `K_node_snapshot` (blocs du snapshot du NodeManifest) | `priv_node` | sel du snapshot (16 o) | `u32(index_du_bloc)` | [`deploiement.disaster-recovery`](../07-deploiement/disaster-recovery.md#snapshot) |
 | `"node-config"` | `K_node_config` (secrets locaux et configuration publiée du Nœud) | `priv_node` | — | — | [`deploiement.configuration-noeud`](../07-deploiement/configuration-noeud.md#cle) |
@@ -163,7 +164,8 @@ L'unicité fait l'objet d'un test unitaire du noyau (`impl/core`,
 | `"connector-auth"` | preuve d'authentification Connecteur → Nœud | `K_attach` | — | `PeerId` du Connecteur, `PeerId` du Nœud | [`protocols.echange-blocs`](../04-protocols/echange-blocs.md) |
 
 - `K_attach` porte l'étiquette `"attach-hybrid"`. `"attach"`, sa version
-  X25519 seule, est retirée depuis le 2026-12-28 et jamais réutilisable.
+  X25519 seule, est retirée depuis le 2026-12-28 et jamais réutilisable. Il en
+  va de même de `"rotation-envelope"`, X25519 seule, depuis le 2026-12-29.
 - `"master-key-wrap"` est aussi un contexte d'AAD : les deux registres sont
   distincts (l'un qualifie une dérivation, l'autre un chiffré), la
   coïncidence est sans effet.

@@ -49,7 +49,9 @@ pub const SHARE_SIGNING: &str = "share-signing";
 /// Clé d'une invitation de partage — protocols.partage.
 pub const SHARE_INVITE: &str = "share-invite";
 /// Clé d'une enveloppe de rotation — securite.incidents-compromissions.
-pub const ROTATION_ENVELOPE: &str = "rotation-envelope";
+pub const ROTATION_ENVELOPE: &str = "rotation-envelope-mixed";
+/// Secret de l'ancienne phrase mêlé à cette clé — même page.
+pub const ROTATION_SECRET: &str = "rotation-envelope-secret";
 /// `K_wrap` — crypto.symmetric-suite.
 pub const MASTER_KEY_WRAP: &str = "master-key-wrap";
 /// Preuve d'authentification Connecteur → Nœud — protocols.echange-blocs.
@@ -70,8 +72,8 @@ pub const ATTACH_HYBRID: &str = "attach-hybrid";
 /// Graine ML-DSA-65 associée à une graine Ed25519 — agilite.signature-mldsa.
 pub const MLDSA_KEYGEN: &str = "mldsa65-keygen";
 
-/// Les 26 étiquettes KDF du registre — source du test d'unicité.
-pub const ALL_KDF_LABELS: [&str; 26] = [
+/// Les 27 étiquettes KDF du registre — source du test d'unicité.
+pub const ALL_KDF_LABELS: [&str; 27] = [
     KEM_KEYGEN,
     KEM_ENCAPS,
     ATTACH_HYBRID,
@@ -82,6 +84,7 @@ pub const ALL_KDF_LABELS: [&str; 26] = [
     SHARE_SIGNING,
     SHARE_INVITE,
     ROTATION_ENVELOPE,
+    ROTATION_SECRET,
     DISPERSAL_SIGNING,
     DISPERSAL_CONTENT,
     DISPERSAL_BLOCK,
@@ -101,8 +104,9 @@ pub const ALL_KDF_LABELS: [&str; 26] = [
 ];
 
 /// Étiquettes retirées en V3 — jamais réutilisables (test `tests/labels.rs`).
-pub const RETIRED_LABELS: [&str; 4] = [
+pub const RETIRED_LABELS: [&str; 5] = [
     "attach",
+    "rotation-envelope",
     "s3m/block/v1",
     "s3m/synthetic-nonce/v1",
     "s3m/master-key-wrap/v1",

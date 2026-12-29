@@ -75,11 +75,16 @@ anciens Nœuds dont l'entrée DHT a expiré.
 
 ## Ce qui reste classique {: #limites }
 
-Deux échanges emploient encore X25519 seul : l'invitation d'un Utilisateur à
-un partage et l'enveloppe de rotation remise à un autre appareil. Le
-chiffrement de transport (Noise, QUIC) dépend de `libp2p`. Un trafic
-enregistré aujourd'hui y reste exposé à un futur ordinateur quantique ; les
-fichiers, chiffrés avec des clés symétriques, ne le sont pas par ce biais.
+- **L'invitation d'un Utilisateur à un partage** emploie encore X25519 seul.
+  Qui en garde une copie pourra, avec un futur ordinateur quantique, lire ce
+  qui est partagé tant que le partage n'est pas retiré.
+- **Le chiffrement de transport** (Noise, QUIC) dépend de `libp2p`. Un trafic
+  enregistré aujourd'hui y reste exposé : métadonnées, pas contenu des
+  fichiers, déjà chiffré avec des clés symétriques.
+
+L'enveloppe de rotation remise à un autre appareil ne l'est plus depuis le
+2026-12-29 : un secret de l'ancienne phrase s'ajoute à X25519
+([`securite.incidents-compromissions`](../05-securite/incidents-compromissions.md#cle-enveloppe)).
 
 <!-- GENERATED:BACKLINKS:START (ne pas éditer, voir gen_docs.py) -->
 
