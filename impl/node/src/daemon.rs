@@ -113,6 +113,14 @@ pub struct Config {
     /// Port public de l'échange de blocs (défaut : port d'écoute).
     #[serde(default)]
     pub public_port: Option<u16>,
+    /// Adresse IPv6 publique déclarée, publiée sans vérification. Absente :
+    /// adresses de la machine, publiées une fois vérifiées par un autre Nœud
+    /// (`network.traversee-nat#ipv6`).
+    #[serde(default)]
+    pub public_ip6: Option<String>,
+    /// Écoute IPv6 en plus de l'IPv4, même port.
+    #[serde(default = "default_true")]
+    pub ipv6: bool,
     /// Partenariats automatiques (découverte, score, recrutement, retrait).
     #[serde(default)]
     pub partnering: PartneringConfig,
@@ -285,19 +293,57 @@ pub fn announced_direct(c: &Config, nat: &NatState) -> Option<(String, u16)> {
     announced_addr(c).or_else(|| nat.published_tcp())
 }
 
-/// Adresses externes déclarées par `public_ip` (TCP et QUIC, même port).
+/// Adresses externes déclarées par `public_ip` et `public_ip6` (TCP et QUIC,
+/// même port).
 pub fn declared_external(c: &Config) -> Vec<Multiaddr> {
-    let Some((ip, port)) = c.public_ip.as_ref().and_then(|_| announced_addr(c)) else {
-        return Vec::new();
-    };
-    let proto = if ip.contains(':') { "ip6" } else { "ip4" };
-    [
-        format!("/{proto}/{ip}/tcp/{port}"),
-        format!("/{proto}/{ip}/udp/{port}/quic-v1"),
-    ]
-    .iter()
-    .filter_map(|a| a.parse().ok())
-    .collect()
+    announced_addr(c)
+        .into_iter()
+        .chain(announced_addr6(c))
+        .flat_map(|(ip, port)| {
+            let proto = if ip.contains(':') { "ip6" } else { "ip4" };
+            [
+                format!("/{proto}/{ip}/tcp/{port}"),
+                format!("/{proto}/{ip}/udp/{port}/quic-v1"),
+            ]
+        })
+        .filter_map(|a| a.parse().ok())
+        .collect()
+}
+
+/// Adresse IPv6 paramétrée (`public_ip6`), avec le port d'écoute : aucune
+/// traduction de port en IPv6.
+pub fn announced_addr6(c: &Config) -> Option<(String, u16)> {
+    let ip: std::net::Ipv6Addr = c.public_ip6.as_deref()?.trim().parse().ok()?;
+    let port = listen_port(c);
+    (port != 0 && c.ipv6 && crate::net::is_public_ip(&ip.into())).then(|| (ip.to_string(), port))
+}
+
+/// IP des adresses directes publiées, sans doublon.
+pub fn published_ips(direct: Option<&(String, u16)>, addrs: &[String]) -> Vec<std::net::IpAddr> {
+    let mut out: Vec<std::net::IpAddr> = Vec::new();
+    let of_addrs = addrs.iter().filter_map(|a| crate::partnering::ip_of(a));
+    for ip in direct.map(|(ip, _)| ip.clone()).into_iter().chain(of_addrs) {
+        if let Ok(ip) = ip.parse() {
+            if !out.contains(&ip) {
+                out.push(ip);
+            }
+        }
+    }
+    out
+}
+
+/// Port TCP de la première adresse d'écoute (0 : choisi au hasard).
+fn listen_port(c: &Config) -> u16 {
+    c.listen_addrs()
+        .first()
+        .and_then(|l| l.parse::<Multiaddr>().ok())
+        .and_then(|m| {
+            m.iter().find_map(|p| match p {
+                libp2p::multiaddr::Protocol::Tcp(v) => Some(v),
+                _ => None,
+            })
+        })
+        .unwrap_or(0)
 }
 
 /// Adresse publique paramétrée : `public_ip` (adresse publique seulement)
@@ -310,18 +356,7 @@ pub fn announced_addr(c: &Config) -> Option<(String, u16)> {
     {
         return None;
     }
-    let listen_port = c
-        .listen_addrs()
-        .first()
-        .and_then(|l| l.parse::<Multiaddr>().ok())
-        .and_then(|m| {
-            m.iter().find_map(|p| match p {
-                libp2p::multiaddr::Protocol::Tcp(v) => Some(v),
-                _ => None,
-            })
-        })
-        .unwrap_or(0);
-    let port = c.public_port.unwrap_or(listen_port);
+    let port = c.public_port.unwrap_or_else(|| listen_port(c));
     (port != 0).then_some((ip, port))
 }
 
@@ -1458,7 +1493,9 @@ pub fn admin_addr_to_type(listen: &[Multiaddr], lan: Option<std::net::IpAddr>) -
         .collect();
     all.iter()
         .find(|a| Some(a.ip()) == lan)
-        .or_else(|| all.iter().find(|a| !a.ip().is_loopback()))
+        // IPv4 d'abord : plus courte à recopier.
+        .or_else(|| all.iter().find(|a| a.is_ipv4() && !a.ip().is_loopback()))
+        .or_else(|| all.iter().find(|a| s3m_protocol::network::is_public_ip(&a.ip())))
         .or(all.first())
         .map(|a| a.to_string())
 }
@@ -2322,6 +2359,7 @@ fn nat_status(sh: &Shared) -> Value {
     json!({
         "joignabilité": n.status,
         "box (UPnP)": n.upnp,
+        "IPv6": n.ipv6,
         "adresse publique de la box": n.public_ip,
         "adresses externes confirmées": n.external,
         "adresses via relais": n.relayed,
@@ -4495,8 +4533,7 @@ pub async fn start_with(
             .map_err(|e| DaemonError::Config(format!("{s} : {e}")))
     };
     // Pile réseau unique (DHT, échange de blocs, traversée de NAT).
-    let listen = config
-        .listen_addrs()
+    let listen = s3m_protocol::network::dual_listen(&config.listen_addrs(), config.ipv6)
         .iter()
         .map(|s| parse(s))
         .collect::<Result<Vec<_>, _>>()?;
@@ -4704,6 +4741,7 @@ pub async fn start_with(
         match crate::admin::serve(
             key,
             &config.admin_listen,
+            config.ipv6,
             false,
             crate::admin::Mode::Node {
                 secret,
@@ -4759,7 +4797,7 @@ pub async fn start_with(
                 }
             };
             sh.node_entry.lock().unwrap().proof_ready = true;
-            let mut provided_ip: Option<std::net::IpAddr> = None;
+            let mut provided: std::collections::BTreeSet<String> = Default::default();
             loop {
                 // Sauvegarde pas encore reprise : rien n'est publié (elle
                 // serait écrasée).
@@ -4773,21 +4811,21 @@ pub async fn start_with(
                     (announced_direct(&sh.config, &n), n.announced())
                 };
                 // Index par adresse IP publique : déclaration de fournisseur
-                // pour l'adresse directe publiée (`network.decouverte-noeuds`).
+                // pour chaque adresse directe publiée, IPv4 ou réseau IPv6
+                // (`network.decouverte-noeuds`).
                 {
-                    let ip = direct
-                        .as_ref()
-                        .and_then(|(ip, _)| ip.parse::<std::net::IpAddr>().ok());
-                    if ip != provided_ip {
-                        let n = s3m_protocol::network::current();
-                        if let Some(old) = &provided_ip {
-                            let _ = dht.unprovide(s3m_protocol::network::ip_key(n, old)).await;
-                        }
-                        if let Some(new) = &ip {
-                            let _ = dht.provide(s3m_protocol::network::ip_key(n, new)).await;
-                        }
-                        provided_ip = ip;
+                    let n = s3m_protocol::network::current();
+                    let keys: std::collections::BTreeSet<String> = published_ips(direct.as_ref(), &addrs)
+                        .iter()
+                        .map(|ip| hex::encode(s3m_protocol::network::ip_key(n, ip)))
+                        .collect();
+                    for old in provided.difference(&keys) {
+                        let _ = dht.unprovide(hex::decode(old).unwrap_or_default()).await;
                     }
+                    for new in keys.difference(&provided) {
+                        let _ = dht.provide(hex::decode(new).unwrap_or_default()).await;
+                    }
+                    provided = keys;
                 }
                 // Sans adresse publiable, l'entrée est publiée quand même
                 // (pointeur de snapshot, clé d'annonce), sans adresse

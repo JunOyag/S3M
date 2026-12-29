@@ -152,5 +152,15 @@
 ["update.required", "Mise à jour de S3m nécessaire", "S3m update required", "S3m 업데이트 필요"],
 ["update.required_error", "mise à jour de S3m nécessaire", "S3m update required", "S3m 업데이트 필요"],
 ["update.required_kept", "Mise à jour de S3m nécessaire : modifications conservées localement", "S3m update required: changes kept locally", "S3m 업데이트 필요: 변경 사항은 로컬에 보관됨"],
-["update.required_help", "Votre Nœud n'accepte plus cette version de S3m, trop ancienne. Installez la nouvelle version : votre phrase, vos fichiers et vos réglages sont conservés, et les modifications en attente seront envoyées ensuite.", "Your Node no longer accepts this version of S3m, which is too old. Install the new version: your phrase, files and settings are kept, and pending changes will be sent afterwards.", "노드가 너무 오래된 이 S3m 버전을 더 이상 허용하지 않습니다. 새 버전을 설치하세요. 복구 문구, 파일, 설정은 유지되며 대기 중인 변경 사항은 이후에 전송됩니다."]
+["update.required_help", "Votre Nœud n'accepte plus cette version de S3m, trop ancienne. Installez la nouvelle version : votre phrase, vos fichiers et vos réglages sont conservés, et les modifications en attente seront envoyées ensuite.", "Your Node no longer accepts this version of S3m, which is too old. Install the new version: your phrase, files and settings are kept, and pending changes will be sent afterwards.", "노드가 너무 오래된 이 S3m 버전을 더 이상 허용하지 않습니다. 새 버전을 설치하세요. 복구 문구, 파일, 설정은 유지되며 대기 중인 변경 사항은 이후에 전송됩니다."],
+["key.ipv6", "IPv6", "IPv6", "IPv6"],
+["net6.none", "aucune adresse IPv6 publique", "no public IPv6 address", "공인 IPv6 주소 없음"],
+["net6.reachable", "joignable en IPv6", "reachable over IPv6", "IPv6로 연결 가능"],
+["net6.unreachable", "non joignable en IPv6 (pare-feu de la box ?)", "not reachable over IPv6 (router firewall?)", "IPv6로 연결 불가(공유기 방화벽?)"],
+["net6.pending", "adresse IPv6 en attente de vérification par un autre Nœud", "IPv6 address waiting to be checked by another Node", "다른 노드의 IPv6 주소 확인 대기 중"],
+["net6.set", "adresse IPv6 paramétrée", "IPv6 address set by hand", "IPv6 주소 직접 설정됨"],
+["net6.tip", "Accès direct à ce Nœud par son adresse IPv6.", "Direct access to this Node through its IPv6 address.", "IPv6 주소를 통한 이 노드 직접 연결."],
+["net6.listen_help", "Écoute aussi en IPv6, sur le même port. Sans effet sur une machine sans IPv6.", "Also listens over IPv6, on the same port. No effect on a machine without IPv6.", "같은 포트에서 IPv6로도 수신합니다. IPv6가 없는 기기에서는 효과가 없습니다."],
+["net6.public", "adresse IPv6 publique", "public IPv6 address", "공인 IPv6 주소"],
+["net6.public_help", "Vide : l'adresse de cette machine, publiée une fois qu'un autre Nœud a réussi à s'y connecter. Le port d'écoute doit être autorisé dans le pare-feu IPv6 de la box.", "Empty: this machine's address, published once another Node has managed to connect to it. The listen port must be allowed in the router's IPv6 firewall.", "비우면 이 기기의 주소를 사용하며, 다른 노드가 연결에 성공한 뒤 게시됩니다. 공유기의 IPv6 방화벽에서 수신 포트를 허용해야 합니다."]
 ]

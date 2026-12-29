@@ -21,7 +21,65 @@ La DHT ([`network.dht-directory`](dht-directory.md)) et l'échange de blocs
 ([`protocols.echange-blocs`](../04-protocols/echange-blocs.md)) partagent
 une seule pile libp2p (même identité `pub_node`, mêmes ports ; prologue
 Noise et protocoles propres au réseau, [`network.reseaux`](reseaux.md#couches)) : TCP et
-**QUIC** (UDP, même numéro de port), Noise, Yamux.
+**QUIC** (UDP, même numéro de port), Noise, Yamux. L'écoute est double :
+IPv4 et IPv6 ([ci-dessous](#ipv6)).
+
+## IPv6 {: #ipv6 }
+
+Ajout du 2026-12-28. Une machine qui dispose des deux familles d'adresses
+utilise les deux, sans réglage.
+
+**Écoute.** Une adresse d'écoute « toutes interfaces » en IPv4
+(`/ip4/0.0.0.0/tcp/<port>`) est doublée de son équivalent IPv6
+(`/ip6/::/tcp/<port>`, même port, TCP et QUIC). Une adresse choisie par
+l'opérateur est respectée telle quelle. Une machine sans IPv6 démarre
+normalement ; `ipv6: false` désactive l'écoute IPv6
+([`deploiement.configuration-noeud`](../07-deploiement/configuration-noeud.md)).
+
+**Adresse retenue.** Une adresse IPv6 est propre à la machine : aucune box ne
+la traduit. Le Nœud retient ses adresses publiques stables ; une adresse
+temporaire (extensions de confidentialité) ne sert qu'à défaut d'adresse
+stable. Une adresse périmée par le système n'est jamais retenue.
+
+**Vérification avant publication** {: #verification-ipv6 }. Une box filtre
+souvent les connexions IPv6 entrantes : avoir une adresse ne suffit pas à être
+joignable. Chaque adresse retenue (TCP, puis QUIC) n'est publiée qu'après
+qu'un autre Nœud s'y est réellement connecté :
+
+- le Nœud demande à un pair connecté qui a lui-même une adresse IPv6 publique
+  de se connecter à une de ses adresses : protocole
+  `/s3m/<réseau>/joignable/1`, requête `{ "addr": "<multiaddr>" }`, réponse
+  `{ "result": "ok" | "failed" | "refused" }` ;
+- le demandeur ne retient un `ok` que s'il a vu arriver la connexion IPv6 de
+  ce pair ;
+- le pair refuse toute adresse qui n'est pas IPv6 publique, directe, avec un
+  port d'au moins 1024 ; il ne juge l'adresse joignable que si la connexion prouve l'identité
+  du demandeur. Au plus un essai par minute et par demandeur, et 30 par minute
+  en tout ; un essai dure au plus 10 s ;
+- premier essai dès qu'un pair convient ; après un échec, nouvel essai au bout
+  de 10 minutes ; une adresse confirmée est revérifiée toutes les heures, et
+  retirée après **deux** échecs de suite. Un refus ou un pair muet ne prouve
+  rien et ne compte pas.
+
+L'opérateur peut aussi déclarer son adresse (`public_ip6`) : elle est publiée
+sans vérification, avec le port d'écoute (aucune traduction de port en IPv6),
+et remplace alors les adresses détectées.
+
+**Changement de préfixe.** L'adresse disparue de la machine est retirée
+aussitôt ; la nouvelle est vérifiée, puis l'entrée Node republiée.
+
+**Pare-feu de la box.** S3m n'ouvre pas le pare-feu IPv6 : la bibliothèque
+UPnP employée ne connaît que l'IPv4. L'opérateur autorise le port sur sa box ;
+sinon le Nœud reste joint par IPv4, perçage ou relais.
+
+**IPv4 seule et IPv6 seule.** Deux machines sans famille commune ne se
+joignent que par un relais qui a les deux. Un Nœud publie donc, pour chacun de
+ses relais, une adresse IPv4 et une adresse IPv6 quand le relais a les deux.
+Un Nœud joignable directement en IPv6 seulement garde des relais, pour ses
+pairs en IPv4. L'inverse n'est pas couvert : un Nœud public en IPv4 ne réserve
+pas de relais, donc une machine **sans aucun accès IPv4** ne peut pas ouvrir
+elle-même une connexion vers lui ; elle ne lui parle que s'il se connecte
+d'abord à elle.
 
 ## Quatre mécanismes, du moins au plus coûteux
 
@@ -63,7 +121,11 @@ multiaddrs joignables. Un Nœud **configuré** (identité fixée) y publie :
    l'adresse publique de la box avec le port ouvert par UPnP, si
    l'ouverture UPnP est active et a réussi. Chacune en TCP puis en QUIC
    (même port) ;
-2. **adresses via relais**, uniquement chez des relais d'adresse publique.
+2. **adresse IPv6 directe**, déclarée (`public_ip6`) ou
+   [vérifiée](#verification-ipv6), en TCP puis en QUIC ;
+3. **adresses via relais**, uniquement chez des relais d'adresse publique.
+
+`ip`/`port` portent l'IPv4 s'il y en a une, sinon l'IPv6.
 
 Si l'ouverture UPnP n'est pas active et qu'aucune adresse publique n'est
 paramétrée, aucune adresse directe n'est publiée. Les adresses observées par
@@ -83,8 +145,13 @@ reste confinée au réseau local : elle ne publie rien dans l'annuaire. Un
 Nœud qui publie une adresse directe s'y déclare aussi par son adresse IP
 publique ([`network.decouverte-noeuds`](decouverte-noeuds.md#meme-ip)).
 
+**Adresse IPv6 publique** : unicast globale (`2000::/3`), hors tunnels 6to4
+(`2002::/16`) et Teredo (`2001::/32`). Une IPv4 privée écrite en IPv6
+(`::ffff:192.168.1.1`) n'est donc jamais tenue pour publique.
+
 Les pairs, la recherche de partenaires, la restauration et le Connecteur
-essaient les adresses dans l'ordre publié.
+essaient les adresses dans l'ordre publié ; celles d'une famille dont la
+machine ne dispose pas passent en dernier.
 
 ## Connecteur
 
@@ -92,6 +159,13 @@ Le Connecteur n'accepte toujours aucune connexion entrante ; il sait joindre
 un Nœud par QUIC, par relais et par perçage. Si son Nœud ne répond plus à
 l'adresse configurée et qu'une DHT est configurée, il relit l'entrée Node et
 essaie les adresses publiées.
+
+## Catalogue de dispersion
+
+Le catalogue porte une seule adresse par partenaire (`ip`/`port`) : IPv4
+directe s'il en publie une, sinon IPv6, sinon vide. L'entrée Node du partenaire,
+relue dans l'annuaire, reste la source de ses adresses ; le catalogue ne sert
+qu'à défaut.
 
 ## Limites
 

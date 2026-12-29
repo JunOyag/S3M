@@ -36,6 +36,7 @@ pub mod partnering;
 pub mod pos;
 pub mod publish;
 pub mod quota_sync;
+pub mod reach6;
 pub mod recovery;
 pub mod root_log;
 pub mod space_guard;

@@ -196,6 +196,7 @@ pub async fn node_addrs(
         .into_iter()
         .collect();
     out.extend(addrs.iter().filter_map(|a| a.parse().ok()));
+    s3m_protocol::network::Families::of_this_machine().usable_first(&mut out);
     (direct, out)
 }
 
@@ -315,11 +316,18 @@ pub async fn release_blocks(
     Ok(freed)
 }
 
-/// Adresse d'un partenaire listé dans un manifeste (adresse notée, puis
-/// entrée DHT).
+/// Adresse d'un partenaire listé dans un manifeste : adresse notée, sinon
+/// entrée DHT — aussi quand cette machine n'a pas la famille de l'adresse
+/// notée (`network.traversee-nat#ipv6`).
 pub async fn partner_addr(dht: Option<&DhtClient>, p: &Partner) -> Option<Multiaddr> {
-    if let Some(a) = with_peer(&p.ip, p.port, &p.node_id).filter(|_| !p.ip.is_empty()) {
-        return Some(a);
+    let noted = with_peer(&p.ip, p.port, &p.node_id).filter(|_| !p.ip.is_empty());
+    let f = s3m_protocol::network::Families::of_this_machine();
+    let unusable = f.v4 != f.v6 && p.ip.contains(':') != f.v6 && !p.ip.starts_with("127.") && p.ip != "::1";
+    if noted.is_some() && !unusable {
+        return noted;
     }
-    node_addrs(dht?, &p.node_id).await.1.into_iter().next()
+    match dht {
+        Some(d) => node_addrs(d, &p.node_id).await.1.into_iter().next().or(noted),
+        None => noted,
+    }
 }

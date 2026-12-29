@@ -177,3 +177,80 @@ fn announced_addresses_put_direct_tcp_first_then_quic_then_relays() {
     assert!(none.announced().is_empty());
     assert_eq!(none.published_tcp(), None);
 }
+
+/// Nœud en essai local, avec ou sans IPv6.
+async fn dual(seed: u8, v6: bool, bootstrap: Vec<Multiaddr>) -> NodeNet {
+    let mut listen: Vec<Multiaddr> = vec!["/ip4/127.0.0.1/tcp/0".parse().unwrap()];
+    if v6 {
+        listen.push("/ip6/::1/tcp/0".parse().unwrap());
+    }
+    start(NetConfig {
+        network: s3m_protocol::network::Network::Mainnet,
+        node_seed: [seed; 32],
+        listen,
+        bootstrap,
+        vdf: Arc::new(|_, _| Ok(true)),
+        clock: Arc::new(|| NOW),
+        service: Arc::new(s3m_node::service_lock::ServiceLock::new(NodeService::new([seed; 32]))),
+        upnp: false,
+        relay_server: false,
+        relay_limits: RelayLimits::default(),
+        relays: vec![],
+        force_relay: false,
+        external: vec![],
+        records_file: None,
+        assume_listen_public: true,
+        mdns: false,
+    })
+    .await
+    .unwrap()
+}
+
+/// `network.traversee-nat#verification-ipv6`, face à de vrais Nœuds : reliés
+/// en IPv4, chacun publie son IPv6 une fois joint par l'autre, après son IPv4.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_ipv6_address_is_published_once_another_node_reached_it() {
+    if std::net::TcpListener::bind("[::1]:0").is_err() {
+        return; // machine sans IPv6
+    }
+    let a = dual(0x81, true, vec![]).await;
+    let boot = a.dht.listen_addr().await.unwrap();
+    assert!(boot.to_string().starts_with("/ip4/"), "{boot}");
+    let b = dual(0x82, true, vec![boot]).await;
+    for (name, n) in [("a", &a), ("b", &b)] {
+        let ok = |s: &NatState| s.ipv6 == "joignable en IPv6" && s.announced().iter().any(|x| x.starts_with("/ip6/::1/tcp/"));
+        assert!(wait(&n.nat, ok).await, "{name}");
+        let s = n.nat.lock().unwrap().clone();
+        assert!(s.announced()[0].starts_with("/ip4/127.0.0.1/tcp/"), "{:?}", s.announced());
+        assert_eq!(s.published_tcp().unwrap().0, "127.0.0.1");
+    }
+}
+
+/// Joignable en IPv6 seulement : garde des relais, quoi qu'en dise AutoNAT
+/// (`network.traversee-nat#ipv6`).
+#[test]
+fn a_node_reachable_only_over_ipv6_still_needs_relays() {
+    let state = |a: &[&str]| {
+        let mut n = NatState::default();
+        a.iter().for_each(|x| n.add_published(x.to_string()));
+        n
+    };
+    let (v4, v6) = ("/ip4/203.0.113.9/tcp/4001/p2p/12D3KooWR7WEoLMhreDWAf4KSnZuY2BYYYNeSH69Xpb4vLBAHH8d", "/ip6/2001:db8::1/tcp/4001/p2p/12D3KooWR7WEoLMhreDWAf4KSnZuY2BYYYNeSH69Xpb4vLBAHH8d");
+    assert!(state(&[v6]).only_ipv6());
+    assert!(!state(&[v4, v6]).only_ipv6() && !state(&[v4]).only_ipv6() && !state(&[]).only_ipv6());
+}
+
+/// Aucun pair en IPv6 : l'adresse n'est pas publiée, l'IPv4 l'est.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_unverified_ipv6_address_is_not_published() {
+    if std::net::TcpListener::bind("[::1]:0").is_err() {
+        return; // machine sans IPv6
+    }
+    let a = dual(0x83, false, vec![]).await;
+    let b = dual(0x84, true, vec![a.dht.listen_addr().await.unwrap()]).await;
+    assert!(wait(&b.nat, |s| s.ipv6.contains("en attente")).await);
+    tokio::time::sleep(Duration::from_secs(6)).await;
+    let s = b.nat.lock().unwrap().clone();
+    assert!(!s.announced().is_empty() && s.announced().iter().all(|x| x.starts_with("/ip4/")), "{:?}", s.announced());
+    assert_eq!(a.nat.lock().unwrap().ipv6, "désactivé");
+}

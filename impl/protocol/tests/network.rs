@@ -105,6 +105,53 @@ fn the_public_ip_index_key_is_bound_to_the_network_and_the_address() {
     let v6: std::net::IpAddr = "2001:0db8:0000::0001".parse().unwrap();
     assert_eq!(
         ip_key(Network::Mainnet, &v6),
-        Sha256::digest(b"s3m/mainnet/ip-publique/v12001:db8::1").to_vec()
+        Sha256::digest(b"s3m/mainnet/ip-publique/v12001:db8::/64").to_vec()
     );
+    // Deux machines d'une même box : même clé ; autre réseau : autre clé.
+    let key = |s: &str| ip_key(Network::Mainnet, &s.parse().unwrap());
+    assert_eq!(key("2001:db8:1:2:aaaa::1"), key("2001:db8:1:2:bbbb::2"));
+    assert_ne!(key("2001:db8:1:2::1"), key("2001:db8:1:3::1"));
+}
+
+/// Adresses publiques (`network.traversee-nat#annonce`).
+#[test]
+fn only_global_unicast_ipv6_is_public() {
+    let public = |s: &str| is_public_ip(&s.parse().unwrap());
+    for a in ["2a01:e0a:1::1", "2001:db8::1", "2600::1", "203.0.113.9", "100.128.0.1"] {
+        assert!(public(a), "{a}");
+    }
+    for a in [
+        "::", "::1", "fe80::1", "fc00::1", "fd12::1", "ff02::1",
+        // IPv4 privée écrite en IPv6, NAT64, 6to4, Teredo.
+        "::ffff:192.168.1.1", "::ffff:203.0.113.9", "64:ff9b::a00:1", "2002:a00:1::1", "2001:0:1::1",
+        "192.168.1.1", "100.64.0.1",
+    ] {
+        assert!(!public(a), "{a}");
+    }
+}
+
+/// Écoute double (`network.traversee-nat#ipv6`).
+#[test]
+fn listening_everywhere_is_doubled_in_ipv6_and_a_chosen_address_is_kept() {
+    let l = |a: &[&str], v6| dual_listen(&a.iter().map(|s| s.to_string()).collect::<Vec<_>>(), v6);
+    assert_eq!(l(&["/ip4/0.0.0.0/tcp/4001"], true), ["/ip4/0.0.0.0/tcp/4001", "/ip6/::/tcp/4001"]);
+    assert_eq!(l(&["/ip4/0.0.0.0/tcp/4001"], false), ["/ip4/0.0.0.0/tcp/4001"]);
+    assert_eq!(l(&["/ip4/192.168.1.5/tcp/4001"], true), ["/ip4/192.168.1.5/tcp/4001"]);
+    assert_eq!(l(&["/ip4/0.0.0.0/tcp/1", "/ip6/::/tcp/1"], true).len(), 2, "déjà doublée");
+}
+
+/// Une famille absente de la machine passe en dernier, l'ordre publié étant
+/// gardé par ailleurs (`network.traversee-nat#annonce`).
+#[test]
+fn addresses_of_a_missing_family_are_tried_last() {
+    let all = ["/ip4/203.0.113.9/tcp/1", "/ip4/203.0.113.9/udp/1/quic-v1", "/ip6/2001:db8::1/tcp/1", "/ip6/::1/tcp/1", "/ip4/127.0.0.1/tcp/1"];
+    let order = |v4, v6| {
+        let mut a = all.to_vec();
+        Families { v4, v6 }.usable_first(&mut a);
+        a
+    };
+    assert_eq!(order(true, true), all);
+    assert_eq!(order(false, false), all, "machine hors ligne : ordre publié");
+    assert_eq!(order(false, true), [all[2], all[3], all[4], all[0], all[1]]);
+    assert_eq!(order(true, false), [all[0], all[1], all[3], all[4], all[2]]);
 }

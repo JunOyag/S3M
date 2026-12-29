@@ -1827,6 +1827,19 @@ entries:
     status: done
     owner: claude-code
     tests:
+      - nat::a_node_reachable_only_over_ipv6_still_needs_relays
+      - network::only_global_unicast_ipv6_is_public
+      - network::listening_everywhere_is_doubled_in_ipv6_and_a_chosen_address_is_kept
+      - network::addresses_of_a_missing_family_are_tried_last
+      - reach6::a_stable_address_is_preferred_and_an_expired_one_is_never_kept
+      - reach6::an_address_is_published_once_reached_and_withdrawn_after_two_failures
+      - reach6::a_refusal_or_a_silent_peer_proves_nothing
+      - reach6::an_address_gone_from_the_machine_is_withdrawn
+      - reach6::the_helper_only_tries_public_ipv6_addresses_and_not_too_often
+      - reach6::a_relay_is_announced_in_both_families
+      - nat::an_ipv6_address_is_published_once_another_node_reached_it
+      - nat::an_unverified_ipv6_address_is_not_published
+      - daemon::a_configured_ipv6_address_is_published_next_to_the_ipv4_one
       - nat::one_swarm_carries_dht_blocks_and_relayed_reachability
       - relay::a_relay_is_found_without_configuration
       - relay::circuits_cut_by_relay_limits_are_reopened
@@ -1841,6 +1854,7 @@ entries:
       - upnp::list_the_box_port_mappings
       - upnp::shared_ipv4_tries_the_same_rank_in_each_quarter
     notes: >-
+      IPv6 (2026-12-28, SPEC_GAPS « Joignabilité IPv6 : protocole propre à S3m ») : écoute double, vérification par un autre Nœud (node/src/reach6.rs), relais annoncés dans les deux familles, ordre d'essai selon les familles de la machine. Scénario Docker `ipv6` 5/5 le 2026-12-29 (un défaut trouvé et corrigé : relais gardés sans attendre AutoNAT, NatState::only_ipv6). Aucun essai sur une vraie box.
       2026-11-30 : publication restreinte — adresse/port publics paramétrés,
       sinon box ouverte par UPnP, sinon aucune adresse directe ; relais
       d'adresse publique seulement ; jamais d'adresse de réseau local, ni

@@ -26,7 +26,8 @@ section « 2FA du nœud » affiche à la demande le QR code 2FA et, une fois le
 **Ports du Nœud** : `listen` (par défaut `/ip4/0.0.0.0/tcp/4001`) porte toute
 la pile réseau — DHT, échange de blocs, traversée de NAT — en TCP, et QUIC
 sur le même numéro en UDP ; `admin_listen` (4003, TCP) porte le canal
-d'administration. Les anciens réglages `dht_listen` / `blocks_listen`
+d'administration. Les deux sont doublés en IPv6
+([`network.traversee-nat`](../01-network-dht/traversee-nat.md#ipv6)). Les anciens réglages `dht_listen` / `blocks_listen`
 restent lus s'ils figurent dans la configuration.
 
 Volumes et quotas ([`node.NodeConfig`](../02-schemas/node/NodeConfig.md)),

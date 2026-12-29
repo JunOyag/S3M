@@ -318,6 +318,7 @@ const LABELS = {
   "traversée de NAT": ["Accès depuis Internet", "Comment les autres Nœuds joignent celui-ci malgré la box."],
   "joignabilité": ["Joignabilité", "Public : joignable directement ; derrière un NAT : via la box ou un relais."],
   "box (UPnP)": ["Box (UPnP)", "Ouverture automatique du port sur la box."],
+  "IPv6": ["IPv6", "Accès direct à ce Nœud par son adresse IPv6."],
   "adresse publique de la box": ["Adresse publique de la box", "Adresse Internet de votre box ; sert aussi à placer sur la carte les appareils du réseau local."],
   "adresses externes confirmées": ["Adresses directes", "Adresses Internet où ce Nœud est joignable directement."],
   "adresses via relais": ["Adresses via relais", "Adresses passant par un autre Nœud, quand l'accès direct est impossible."],

@@ -4958,7 +4958,8 @@ fn adopt_attach_salt(sh: &Shared, salt: &[u8]) -> Result<(), String> {
     Ok(())
 }
 
-/// Multiaddrs du Nœud publiées dans son entrée DHT, directe d'abord.
+/// Multiaddrs du Nœud publiées dans son entrée DHT, directe d'abord ; celles
+/// d'une famille d'adresses absente de cette machine en dernier.
 pub fn node_candidates(pub_node: &[u8; 32], envelope: &[u8]) -> Vec<Multiaddr> {
     let Some((addrs, direct)) = s3m_protocol::entries::node_entry_addrs(envelope) else {
         return Vec::new();
@@ -4974,6 +4975,7 @@ pub fn node_candidates(pub_node: &[u8; 32], envelope: &[u8]) -> Vec<Multiaddr> {
         }
     }
     out.extend(addrs.iter().filter_map(|a| a.parse().ok()));
+    s3m_protocol::network::Families::of_this_machine().usable_first(&mut out);
     out
 }
 
