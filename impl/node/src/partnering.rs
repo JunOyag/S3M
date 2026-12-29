@@ -7,7 +7,7 @@
 //! des partenaires durablement sous le seuil, fin du partenariat une fois
 //! leurs fragments replacés et purgés.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashSet};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
@@ -21,7 +21,7 @@ use crate::schedule::{self, Job, Wait, Why};
 use crate::dht_directory::DhtNode;
 use crate::dispersal_engine::DispersalState;
 use crate::exchange::{
-    entry_multiaddrs, node_id_of, subnet, BlockServer, NodeService, PartnerState, MAX_FAILURES,
+    entry_multiaddrs, node_id_of, subnets_of, BlockServer, NodeService, PartnerState, MAX_FAILURES,
 };
 
 /// Paramètres des partenariats automatiques.
@@ -224,6 +224,29 @@ pub struct Net<'a> {
     pub own_entry: Option<Vec<u8>>,
 }
 
+/// Toutes les adresses connues d'un pair.
+fn all_addrs(p: &Peer) -> Vec<String> {
+    std::iter::once(&p.addr).chain(&p.alt_addrs).filter(|a| !a.is_empty()).cloned().collect()
+}
+
+/// Adresse inscrite au catalogue de dispersion : TCP directe, IPv4 d'abord
+/// (`network.traversee-nat#ipv6`).
+pub fn catalog_addr(addrs: &[String]) -> Option<(String, u16)> {
+    let mut direct: Vec<(std::net::IpAddr, u16)> = addrs
+        .iter()
+        .filter_map(|a| {
+            let ip = ip_of(a)?.parse().ok()?;
+            let port = a.parse::<Multiaddr>().ok()?.iter().find_map(|p| match p {
+                Protocol::Tcp(v) => Some(v),
+                _ => None,
+            })?;
+            Some((ip, port))
+        })
+        .collect();
+    direct.sort_by_key(|(ip, _)| ip.is_ipv6());
+    direct.first().map(|(ip, port)| (ip.to_string(), *port))
+}
+
 /// Met en tête une adresse TCP du même réseau local (même /24 qu'une
 /// adresse locale de `own`) : deux Nœuds derrière la même box se joignent
 /// sans passer par elle (`network.traversee-nat`).
@@ -307,8 +330,10 @@ pub async fn run_partnering(
         .as_deref()
         .map(|e| entry_multiaddrs(&me, e))
         .unwrap_or_default();
+    let families = s3m_protocol::network::Families::of_this_machine();
     let inbound = std::mem::take(&mut service.lock().unwrap().new_partners);
     for (n, mut addrs) in inbound {
+        families.usable_first(&mut addrs);
         lan_first(&mut addrs, &own);
         if !addrs.is_empty() {
             let a = addrs.remove(0);
@@ -364,6 +389,7 @@ pub async fn run_partnering(
                 continue;
             };
             let mut addrs = entry_multiaddrs(&n, &env);
+            families.usable_first(&mut addrs);
             lan_first(&mut addrs, &own);
             if addrs.is_empty() {
                 continue;
@@ -544,21 +570,22 @@ pub async fn run_partnering(
     // Sous-réseaux des partenaires actifs (diversité des adresses).
     {
         let mut s = service.lock().unwrap();
-        let nets: HashMap<Id, String> = st
+        let current: Vec<(Id, Vec<String>)> = st
             .peers
             .iter()
             .filter(|(_, p)| p.status == "partenaire" || p.status == "retrait")
-            .filter_map(|(n, p)| Some((id(n)?, subnet(&p.ip)?)))
+            .filter_map(|(n, p)| Some((id(n)?, all_addrs(p))))
             .collect();
-        s.subnets = nets;
+        s.subnets = current.iter().map(|(n, a)| (*n, subnets_of(a))).collect();
+        s.catalog_addrs = current.iter().filter_map(|(n, a)| Some((*n, catalog_addr(a)?))).collect();
     }
-    let crowded = |st: &PartneringState, ip: &str| {
+    let crowded = |st: &PartneringState, cand: &Peer| {
         pol.subnet_limit > 0
-            && subnet(ip).is_some_and(|n| {
+            && subnets_of(&all_addrs(cand)).iter().any(|n| {
                 st.peers
                     .values()
                     .filter(|p| p.status == "partenaire" || p.status == "retrait")
-                    .filter(|p| subnet(&p.ip).as_deref() == Some(n.as_str()))
+                    .filter(|p| subnets_of(&all_addrs(p)).contains(n))
                     .count()
                     >= pol.subnet_limit
             })
@@ -573,7 +600,7 @@ pub async fn run_partnering(
                     p.status == "candidat"
                         && p.accepting
                         && now >= p.proposed_at + 3_600
-                        && !crowded(&snapshot, &p.ip)
+                        && !crowded(&snapshot, p)
                 })
                 .map(|(n, p)| {
                     let (ok, fail) = pos_counts(state, n);
@@ -583,7 +610,7 @@ pub async fn run_partnering(
                 .collect();
             cands.sort_by(|a, b| b.0.total_cmp(&a.0));
             for (_, n) in cands.into_iter().take(target - active) {
-                if crowded(&st, &st.peers[&n].ip) {
+                if crowded(&st, &st.peers[&n]) {
                     continue;
                 }
                 let p = st.peers.get_mut(&n).unwrap();

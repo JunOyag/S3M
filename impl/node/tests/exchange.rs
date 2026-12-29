@@ -389,6 +389,34 @@ fn subnets_are_slash_24_and_slash_48() {
     assert_eq!(subnet("pas une ip"), None);
 }
 
+/// Un partenaire à deux familles compte dans ses deux sous-réseaux
+/// (`protocols.partenariat-automatique`) ; relais non comptés.
+#[test]
+fn a_dual_stack_node_counts_in_both_its_subnets() {
+    let a = [
+        "/ip4/203.0.113.5/tcp/4001",
+        "/ip4/203.0.113.5/udp/4001/quic-v1",
+        "/ip6/2001:db8:1:2::5/tcp/4001",
+        "/ip4/198.51.100.1/tcp/4001/p2p/12D3KooWHHzSeKaY8xuZVzkLbKFfvNgPPeKhFBGrMbNzbm5akpqu/p2p-circuit",
+    ]
+    .map(String::from);
+    assert_eq!(subnets_of(&a), ["203.0.113", "2001:db8:1"]);
+}
+
+/// Catalogue de dispersion (`network.traversee-nat#ipv6`) : une adresse,
+/// l'IPv4 si elle existe, sinon l'IPv6 ; jamais un relais.
+#[test]
+fn the_dispersal_catalog_takes_the_ipv4_address_or_else_the_ipv6_one() {
+    use s3m_node::partnering::catalog_addr;
+    let v6 = "/ip6/2001:db8::5/tcp/4006".to_string();
+    let v4 = "/ip4/203.0.113.5/tcp/4004".to_string();
+    let quic = "/ip4/203.0.113.5/udp/4004/quic-v1".to_string();
+    let relay = "/ip4/198.51.100.1/tcp/1/p2p/12D3KooWHHzSeKaY8xuZVzkLbKFfvNgPPeKhFBGrMbNzbm5akpqu/p2p-circuit".to_string();
+    assert_eq!(catalog_addr(&[v6.clone(), quic.clone(), v4]), Some(("203.0.113.5".into(), 4004)));
+    assert_eq!(catalog_addr(&[quic, relay.clone(), v6]), Some(("2001:db8::5".into(), 4006)));
+    assert_eq!(catalog_addr(&[relay]), None);
+}
+
 fn partner_hosting_node_fragment() -> (NodeService, Id) {
     let mut p = NodeService::new(PARTNER);
     p.partners.insert(

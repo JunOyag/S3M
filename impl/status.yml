@@ -1706,6 +1706,8 @@ entries:
     status: done
     owner: claude-code
     tests:
+      - exchange::a_dual_stack_node_counts_in_both_its_subnets
+      - exchange::the_dispersal_catalog_takes_the_ipv4_address_or_else_the_ipv6_one
       - partnering::a_user_added_by_the_operator_attaches_at_first_contact_without_proof
       - inactivity::zero_means_eternal_and_the_minimum_is_180_days
       - inactivity::auto_attached_users_follow_the_policy_and_manual_ones_are_eternal
@@ -1721,6 +1723,7 @@ entries:
       - exchange::quota_negotiation_takes_the_smaller_promise_never_below_own_usage
       - exchange::subnets_are_slash_24_and_slash_48
     notes: >-
+      2026-12-28 : un partenaire à deux familles compte dans son /24 et dans son /48 ; catalogue de dispersion : une adresse, IPv4 si elle existe, sinon IPv6.
       Livré le 2026-11-20. protocol : messages Probe, ProposePartnership,
       Attach (exchange.rs). node : découverte DHT (entrée Node valide exigée),
       Probe, score fiabilité/disponibilité/vitesse, recrutement, exclusion de

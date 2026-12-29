@@ -238,6 +238,17 @@ pub fn subnet(ip: &str) -> Option<String> {
     }
 }
 
+/// Sous-réseaux des adresses directes d'un Nœud, IPv4 et IPv6, sans doublon.
+pub fn subnets_of(addrs: &[String]) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for n in addrs.iter().filter_map(|a| subnet(&crate::partnering::ip_of(a)?)) {
+        if !out.contains(&n) {
+            out.push(n);
+        }
+    }
+    out
+}
+
 /// Vérificateur VDF synchrone (vrai si la preuve est valide).
 pub type VdfCheck =
     std::sync::Arc<dyn Fn(&[u8; 33], &s3m_core::vdf::VdfProof) -> bool + Send + Sync>;
@@ -386,7 +397,10 @@ pub struct NodeService {
     /// Partages retirés par leur propriétaire (`protocols.partage`).
     pub revoked_shares: std::collections::HashSet<Id>,
     /// Sous-réseau de chaque partenaire (diversité des adresses).
-    pub subnets: HashMap<Id, String>,
+    pub subnets: HashMap<Id, Vec<String>>,
+    /// Adresse TCP directe de chaque partenaire inscrite au catalogue de
+    /// dispersion : IPv4 s'il en a une, sinon IPv6.
+    pub catalog_addrs: HashMap<Id, (String, u16)>,
     /// Partenaires qui refusent un vrai fragment à quota atteint : du
     /// remplissage y sera libéré.
     pub need_room: std::collections::HashSet<Id>,
@@ -521,6 +535,7 @@ impl NodeService {
             capacity_bytes: 0,
             revoked_shares: Default::default(),
             subnets: HashMap::new(),
+            catalog_addrs: HashMap::new(),
             need_room: Default::default(),
             cycle_stripes: 0,
             maintenance: false,
@@ -2082,16 +2097,10 @@ impl NodeService {
             return 0;
         }
         // Diversité des adresses (`protocols.partenariat-automatique#negociation`).
-        let net = addrs
-            .first()
-            .and_then(|a| crate::partnering::ip_of(a))
-            .and_then(|ip| subnet(&ip));
-        if pol.subnet_limit > 0 {
-            if let Some(n) = &net {
-                if self.subnets.values().filter(|s| *s == n).count() >= pol.subnet_limit {
-                    return 0;
-                }
-            }
+        let nets = subnets_of(&addrs);
+        let full = |n: &String| self.subnets.values().filter(|s| s.contains(n)).count() >= pol.subnet_limit;
+        if pol.subnet_limit > 0 && nets.iter().any(full) {
+            return 0;
         }
         let mut st = PartnerState {
             last_seen: now,
@@ -2105,9 +2114,7 @@ impl NodeService {
         }
         let q = st.quota;
         self.partners.insert(p, st);
-        if let Some(n) = net {
-            self.subnets.insert(p, n);
-        }
+        self.subnets.insert(p, nets);
         self.new_partners.push((p, addrs));
         q
     }
