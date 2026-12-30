@@ -1153,6 +1153,7 @@ pages:
       - integrity::persistent_mismatch_is_repaired_from_parity_and_reported
       - integrity::unrecoverable_block_is_marked_corrupted
       - repairs::an_altered_block_is_queued_for_the_node_and_a_lost_one_names_its_file
+      - explorer::explorer_creates_uploads_reads_moves_and_deletes
 
   - id: protocols.write-queue
     kind: narrative

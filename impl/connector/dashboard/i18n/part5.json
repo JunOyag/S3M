@@ -52,6 +52,7 @@
 ["label.no_access_chosen", "Aucun accès choisi : écran « Synchronisation ».", "No access chosen: “Sync” screen.", "접근 방식 미선택: “동기화” 화면."],
 ["label.vdf_once_help", "Calcul fait une seule fois par identité, sur cet appareil (1 à 2 min) : il empêche de créer des identités en masse.", "Computed once per identity, on this device (1 to 2 min): it prevents mass creation of identities.", "신원마다 이 기기에서 한 번만 계산합니다(1~2분). 신원 대량 생성을 막습니다."],
 ["label.files_encrypted_dispersed", "Chaque fichier est chiffré sur cet appareil, gardé par votre Nœud puis dispersé chez ses partenaires dans les minutes qui suivent.", "Each file is encrypted on this device, kept by your Node, then dispersed to its partners within minutes.", "각 파일은 이 기기에서 암호화되어 노드에 보관된 뒤 몇 분 안에 파트너에게 분산됩니다."],
+["label.node_offline_searching_partners", "Nœud hors ligne, recherche des partenaires…", "Node offline, looking for partners…", "노드 오프라인, 파트너를 찾는 중…"],
 ["label.offline_local_storage", "Hors réseau, stockage local", "Off network, local storage", "네트워크 없음, 로컬 저장"],
 ["label.contact_identifier_help", "Code de contact S3MC1:… de la personne (page « Contacts » de son S3m, « Copier mon code de contact ») ; vérifiez ensemble l'empreinte", "The person's S3MC1:… contact code (“Contacts” page of their S3m, “Copy my contact code”); check the fingerprint together", "상대의 S3MC1:… 연락처 코드(상대 S3m의 “연락처” 페이지, “내 연락처 코드 복사”). 지문을 함께 확인하세요"],
 ["label.identity_created", "Identité créée", "Identity created", "신원 생성됨"],

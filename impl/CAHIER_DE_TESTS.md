@@ -398,7 +398,9 @@ Défauts trouvés, tous du banc et non du produit :
   Connecteur ait sondé les partenaires, et `/a.bin` était refusé. Témoin
   remplacé par `/a.bin`. Comportement du produit, aussi sur `main` : juste
   après la perte du Nœud, un fichier absent de l'appareil est refusé
-  jusqu'au premier sondage des partenaires (quelques secondes).
+  jusqu'au premier sondage des partenaires (quelques secondes). Corrigé le
+  2026-12-30 : la première lecture doit réussir, et IND-01 le vérifie sans
+  nouvel essai (3 exécutions sur 3).
 
 Non résolus :
 

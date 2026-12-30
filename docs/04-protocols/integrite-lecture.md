@@ -55,6 +55,14 @@ d'ensemble du Connecteur affiche alors « Nœud hors ligne, Partenaires en
 ligne : x % » (partenaires du catalogue qui répondent), ou « Hors réseau,
 stockage local » si aucun ne répond ou si l'annuaire est injoignable.
 
+**Début de panne** (ajout du 2026-12-30). Tant que les partenaires n'ont pas
+été sondés depuis la perte du Nœud, leur état est inconnu, pas « absents » :
+une lecture est tentée chez eux au lieu d'être refusée (20 secondes au plus
+par bloc), et la vue d'ensemble affiche « Nœud hors ligne, recherche des
+partenaires… ». Après un échec, les lectures suivantes sont refusées sans
+attente pendant une minute, ou jusqu'au premier sondage qui trouve un
+partenaire en ligne. Les partenaires sont sondés plusieurs à la fois.
+
 <!-- GENERATED:BACKLINKS:START (ne pas éditer, voir gen_docs.py) -->
 
 ## Référencé par

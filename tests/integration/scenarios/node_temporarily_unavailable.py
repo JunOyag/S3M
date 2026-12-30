@@ -1,7 +1,7 @@
 """Nœud gelé quelques minutes : lectures de secours, écritures en attente, reprise."""
 import os
 
-from harness import ApiError, check, dispersed, log, poll, read_back, settle, synced
+from harness import check, dispersed, poll, read_back, settle, synced
 
 SPEC_REF = "protocols.lecture, file-ecriture ; §6 (ligne 1)"
 EXPECTED = ("Les fichiers dispersés restent lisibles chez les partenaires ; les écritures attendent "
@@ -25,15 +25,9 @@ def run(w, case):
         w.c1.drop_cache()
         w.host.pause()
         poll("Connecteur : Nœud vu injoignable", lambda: w.c1.reachable() is False, 180)
-        # Témoin de rapidité : le premier refus éventuel est noté, puis on attend
-        # que le Connecteur ait sondé les partenaires. Témoin : /a.bin, jamais
-        # entièrement sur l'appareil (les derniers blocs de /b.txt peuvent y
-        # être encore, en copie locale non dispersée).
-        try:
-            w.c1.get("/a.bin")
-        except ApiError as e:
-            log(f"      ! premier essai refusé alors que les partenaires répondent : {str(e)[:120]}")
-        poll("lecture possible par les partenaires", lambda: w.c1.get("/a.bin") == files["/a.bin"], 180, 5)
+        # Dès la panne vue, avant même le sondage des partenaires : aucun refus
+        # (`protocols.integrite-lecture#noeud-hors-ligne`).
+        check(w.c1.get("/a.bin") == files["/a.bin"], "première lecture réussie, sans refus")
         read_back(w.c1, files, "Nœud gelé")
         n = w.c1.status()["nœud rattaché"].get("lectures de secours (blocs reconstruits)")
         check(n, f"lectures de secours comptées : {n}")

@@ -53,6 +53,19 @@ référence du commit qui met à jour docs/ en conséquence)*
 
 ---
 
+## `protocols.integrite-lecture` — Lecture refusée au tout début d'une panne du Nœud
+
+**Constat** (2026-12-30) : à la perte du Nœud, l'état des partenaires n'était
+pas encore connu et valait « aucun en ligne ». Un fichier absent de l'appareil
+était refusé jusqu'au premier sondage, fait partenaire par partenaire. La page
+ne disait rien de cet intervalle.
+**Question** : refuser, attendre le sondage, ou tenter la lecture ?
+**Impact si non résolu** : message faux (« partenaires injoignables ») au
+moment où la lecture de secours est la plus utile.
+**Résolution** (2026-12-30, orchestrateur) : tenter la lecture ; état inconnu
+distinct d'« aucun » ; partenaires sondés plusieurs à la fois
+(`docs/04-protocols/integrite-lecture.md#noeud-hors-ligne`).
+
 ## `agilite.*` — Post-quantique : format, clés et bibliothèque
 
 **Constat** (2026-12-28) : la Phase 7, reportée le 2026-11-19, est ouverte à

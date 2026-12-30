@@ -199,6 +199,10 @@ async fn explorer_creates_uploads_reads_moves_and_deletes() {
     for h in unsent.list(1000) {
         unsent.remove(&h);
     }
+    // Début de panne, partenaires pas encore sondés : rien n'est refusé d'office.
+    assert!(!s3m_connector::explorer::remote_unreadable(&sh));
+    // Sondés, aucun ne répond.
+    sh.health.lock().unwrap().partners_checked = true;
     let l = act("explorer_list", json!({ "chemin": "/" })).unwrap();
     let e = l["entrées"].as_array().unwrap().iter().find(|e| e["nom"] == "loin.txt").unwrap().clone();
     assert_eq!(e["indisponible"], true, "{l}");
@@ -232,5 +236,30 @@ async fn explorer_creates_uploads_reads_moves_and_deletes() {
     sync(&sh).await;
     let after = used(&service);
     assert!(after < before, "quota rendu : {after} < {before}");
+
+    // Nœud vraiment perdu, partenaires pas encore sondés : la lecture de
+    // secours est tentée ; sans partenaire, elle échoue avec l'explication,
+    // puis les lectures suivantes sont refusées aussitôt.
+    act("explorer_write", json!({ "chemin": "/perdu.txt", "offset": 0, "données": "0a0b", "fin": true })).unwrap();
+    sync(&sh).await;
+    while sh.sync_running.load(std::sync::atomic::Ordering::SeqCst) {
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    for h in unsent.list(1000) {
+        unsent.remove(&h);
+    }
+    s3m_connector::daemon::drive_free(&sh, &json!({ "élément": "/perdu.txt" })).unwrap();
+    drop(node);
+    {
+        let mut h = sh.health.lock().unwrap();
+        (h.reachable, h.partners_checked, h.partners_online) = (Some(false), false, None);
+    }
+    assert!(!sh.rescue.is_down());
+    let err = act("explorer_read", json!({ "chemin": "/perdu.txt", "offset": 0 })).unwrap_err();
+    assert!(err.contains("injoignables"), "{err}");
+    assert!(sh.rescue.is_down(), "lecture de secours tentée");
+    let t = std::time::Instant::now();
+    act("explorer_read", json!({ "chemin": "/perdu.txt", "offset": 0 })).unwrap_err();
+    assert!(t.elapsed() < std::time::Duration::from_secs(1));
     s3m_connector::daemon::stop(sh.clone()).await;
 }

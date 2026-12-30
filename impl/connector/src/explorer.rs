@@ -78,13 +78,15 @@ pub const OFFLINE_TEXT: &str = "Votre Nœud et ses partenaires sont injoignables
 /// Contenu distant illisible : Nœud injoignable et lecture de secours
 /// impossible (aucun partenaire en ligne, ou échec récent). Avec des
 /// partenaires en ligne, les fichiers sont reconstruits depuis la parité.
+/// Partenaires pas encore sondés (début de panne) : la lecture est tentée
+/// (`protocols.integrite-lecture#noeud-hors-ligne`).
 pub fn remote_unreadable(sh: &Shared) -> bool {
     let h = sh.health.lock().unwrap().clone();
     if !crate::daemon::node_down(sh) {
         return false;
     }
-    let partners = h.partners_online.is_some_and(|(online, _)| online > 0);
-    !partners || sh.rescue.is_down()
+    let none_online = h.partners_checked && !h.partners_online.is_some_and(|(online, _)| online > 0);
+    none_online || sh.rescue.is_down()
 }
 
 /// Élément récemment envoyé ou téléchargé.
@@ -560,7 +562,8 @@ pub fn action(sh: &Arc<Shared>, name: &str, v: &Value) -> Option<Result<Value, S
             let version = text(v, "version");
             // Nœud injoignable et contenu absent : refus immédiat (pas
             // d'attente bloc après bloc).
-            if offset == 0 && version.is_empty() && remote_unreadable(sh) && !drive.lock().unwrap().is_local(&p) {
+            let offline = || version.is_empty() && remote_unreadable(sh) && !drive.lock().unwrap().is_local(&p);
+            if offset == 0 && offline() {
                 return Err(OFFLINE_TEXT.into());
             }
             let data = if version.is_empty() {
@@ -568,8 +571,9 @@ pub fn action(sh: &Arc<Shared>, name: &str, v: &Value) -> Option<Result<Value, S
             } else {
                 let root = version_root(sh, &version)?;
                 drive.lock().unwrap().read_at(&root, &p, offset, CHUNK)
-            }
-            .map_err(|e| e.to_string())?;
+            };
+            // Lecture de secours tentée en vain : même explication.
+            let data = data.map_err(|e| if offline() { OFFLINE_TEXT.into() } else { e.to_string() })?;
             if offset == 0 && version.is_empty() {
                 // `affichage` : montré dans la page, rien n'est enregistré.
                 let shown = v.get("affichage").and_then(|x| x.as_bool()).unwrap_or(false);
