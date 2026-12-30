@@ -731,6 +731,9 @@ pub struct Health {
     /// Nœud hors ligne : partenaires en ligne `(en ligne, total)` ; `None`
     /// si l'annuaire est injoignable (hors réseau).
     pub partners_online: Option<(usize, usize)>,
+    /// Partenaires sondés depuis le début de la panne du Nœud : sans cela,
+    /// `partners_online` à `None` veut dire « pas encore connu ».
+    pub partners_checked: bool,
     /// Partenaires du Nœud hébergeant les stripes de l'Utilisateur
     /// (catalogue de dispersion) ; erreur de lecture sinon.
     pub dispersal_partners: Option<Result<usize, String>>,
@@ -1564,6 +1567,7 @@ fn offline_message(h: &Health) -> Value {
             "Nœud hors ligne, Partenaires en ligne : {} %",
             up * 100 / n
         )),
+        None if !h.partners_checked => json!("Nœud hors ligne, recherche des partenaires…"),
         _ => json!("Hors réseau, stockage local"),
     }
 }
@@ -5262,6 +5266,7 @@ pub async fn watch_once(sh: &Shared) {
             h.last_contact = Some(now);
             h.inactivity_detected_at = None;
             h.last_error = None;
+            h.partners_checked = false;
         } else {
             // Pas encore authentifiée : ce n'est pas une panne du Nœud.
             if awaiting_proof(sh, &h) {
@@ -5296,6 +5301,12 @@ pub async fn watch_once(sh: &Shared) {
     };
     {
         let mut h = sh.health.lock().unwrap();
+        // Premier sondage de la panne : un échec de lecture survenu avant
+        // lui ne suspend plus la lecture de secours.
+        if !ok && !h.partners_checked && partners.is_some_and(|(up, _)| up > 0) {
+            *sh.rescue.down.lock().unwrap() = None;
+        }
+        h.partners_checked = !ok;
         h.partners_online = partners;
         if dispersal.is_some() {
             h.dispersal_partners = dispersal;

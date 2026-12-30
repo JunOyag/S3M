@@ -293,10 +293,11 @@ impl Rescue {
     pub async fn partners_online(&self, sh: &Shared) -> Result<(usize, usize), String> {
         self.index(sh, false).await?;
         let partners = self.partners.lock().unwrap().clone();
-        let mut up = 0;
-        for p in &partners {
+        // Plusieurs à la fois : des partenaires absents ne retardent pas la
+        // réponse, attendue au début d'une panne du Nœud.
+        let probes: Vec<_> = partners.iter().map(|p| async move {
             let Some(addr) = self.addr(sh, p).await else {
-                continue;
+                return false;
             };
             let req = s3m_protocol::exchange::Request {
                 credential: None,
@@ -307,12 +308,17 @@ impl Rescue {
                 sh.session.client().request(addr, req),
             )
             .await;
-            if matches!(r, Ok(Ok(_))) {
-                up += 1;
-            } else {
+            let up = matches!(r, Ok(Ok(_)));
+            if !up {
                 self.addrs.lock().unwrap().remove(&p.node_id);
             }
-        }
+            up
+        }).collect();
+        let up = futures::stream::iter(probes)
+            .buffer_unordered(PARALLEL_FETCH)
+            .filter(|up| futures::future::ready(*up))
+            .count()
+            .await;
         Ok((up, partners.len()))
     }
 
