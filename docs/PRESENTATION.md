@@ -923,7 +923,7 @@ Le chemin S3 `photos/2026/plage.jpg` est le fichier `/S3/photos/2026/plage.jpg` 
 
 ![Création d'un bucket vers un dossier, en lecture seule](assets/connecteur-s3-relier.png)
 
-Renommé ou déplacé dans S3M, le dossier garde son bucket. Renommé depuis le lecteur, il faut le relier à nouveau. Retirer le bucket coupe l'accès sans toucher aux fichiers.
+Renommé ou déplacé dans S3M, le dossier garde son bucket. Renommé depuis le lecteur, il devient « introuvable » : retirez le bucket, puis recréez-le. Retirer le bucket coupe l'accès sans toucher aux fichiers.
 
 ---
 
@@ -931,7 +931,9 @@ Renommé ou déplacé dans S3M, le dossier garde son bucket. Renommé depuis le 
 
 ![Buckets, clés autorisées et droits](assets/connecteur-s3-droits.png)
 
-« Droits », sur un bucket ou sur une clé : aucun accès, lecture seule, ou lecture et écriture. L'écriture permet aussi de supprimer. Un dossier relié n'est ouvert qu'aux clés que vous choisissez ; donnez une clé à chaque logiciel, avec le strict nécessaire.
+« Droits », sur un bucket ou sur une clé : aucun accès, lecture seule, ou lecture et écriture. L'écriture permet aussi de supprimer. Un dossier relié n'est ouvert qu'aux clés que vous choisissez ; donnez une clé à chaque logiciel, avec le strict nécessaire. Vos clés d'avant gardent leur accès à `/S3`, sans plus.
+
+Clés, droits et dossiers reliés restent **sur cet ordinateur** : sur un autre appareil, recréez-les.
 
 ---
 

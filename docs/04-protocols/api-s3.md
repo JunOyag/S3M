@@ -73,7 +73,7 @@ Dix clés au plus.
 Ajout du 2026-12-30, à la demande de l'utilisateur. Un bucket peut aussi
 désigner un dossier placé ailleurs que dans `/S3`. Le menu d'un dossier, dans
 « Mes fichiers », le crée et le retire. C'est une étiquette sur le dossier :
-rien n'est copié ni déplacé. Le lien est gardé sur cet appareil seulement.
+rien n'est copié ni déplacé.
 
 - **Un dossier précis** : jamais la racine de l'espace, ni `.shared`, ni un
   dossier déjà dans `/S3`. Le nom suit les règles S3 et doit être libre. Si un
@@ -83,7 +83,8 @@ rien n'est copié ni déplacé. Le lien est gardé sur cet appareil seulement.
 - **Dossier renommé ou déplacé dans S3m** : le bucket le suit. Par une autre
   voie (lecteur, dossier synchronisé, autre appareil) : « dossier
   introuvable », et le bucket n'est plus servi. Un autre dossier mis à la même
-  place n'est pas servi non plus.
+  place n'est pas servi non plus. Pour rétablir l'accès : retirer le bucket,
+  le recréer sur le dossier, puis redonner les droits.
 - **Dossier supprimé dans S3m** : le bucket est retiré.
 - **Bucket retiré** : l'accès cesse aussitôt, le dossier et ses fichiers
   restent. Un logiciel S3 ne peut pas supprimer un bucket relié.
@@ -103,6 +104,11 @@ clé ou depuis un bucket, avec effet immédiat.
 - Créer un bucket demande l'écriture sur les « buckets de /S3 ».
 - Copier un objet demande la lecture à la source et l'écriture à la
   destination.
+- **Propres à cet appareil** : les clés, les droits et les liens ne sont ni
+  publiés ni synchronisés. Sur un autre appareil du même compte, ils sont à
+  recréer ; les fichiers, eux, y sont.
+- Une clé créée avant l'ajout des droits garde la lecture et l'écriture dans
+  `/S3`, et n'ouvre aucun dossier relié.
 - Un bucket relié retiré emporte ses droits : le même nom repris plus tard
   repart sans aucun.
 
