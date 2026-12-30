@@ -52,6 +52,8 @@ pub mod rescue;
 pub mod rotation;
 pub mod mount_errors;
 pub mod setup;
+pub mod s3_api;
+pub mod s3_store;
 pub mod share_ops;
 pub mod shares;
 pub mod unsent;

@@ -22,7 +22,7 @@ Une alternative décentralisée à AWS S3, pour ceux qui ont déjà un NAS, un V
 
 - **Vous** chiffrez, **votre Nœud** garde une copie, **12 inconnus** gardent de quoi la reconstruire.
 - Le prix : pour 1 Go protégé, vous hébergez environ 3 Go pour les autres.
-- Pas d'API S3 ici : un lecteur réseau, un dossier synchronisé ou une page web.
+- L'accès : un lecteur réseau, un dossier synchronisé, une page web, ou une API S3 locale pour vos logiciels de sauvegarde.
 
 ---
 
@@ -872,6 +872,22 @@ L'historique est votre réponse au rançongiciel : « Restaurer tout l'espace à
 | Nettoyer les blocs inutilisés | action | Rend le quota des blocs que plus rien n'utilise. Rien de récupérable n'est perdu. |
 
 **Cas d'usage** : vous renommez 5 000 photos ? Le blocage est normal, acceptez-le. Vous n'avez rien fait ? Refusez, débranchez le poste, restaurez une version.
+
+---
+
+### B.3 bis API S3 : restic, rclone…
+
+![Page API S3 : adresse locale, clés d'accès](assets/connecteur-expert-api-s3.png)
+
+Désactivée par défaut, et joignable par cet ordinateur seulement. Créez une clé par logiciel et copiez ses réglages : le secret ne s'affiche qu'une fois. Chaque dossier de `/S3` est un bucket ; le reste de vos fichiers n'est pas visible.
+
+```bash
+export AWS_ACCESS_KEY_ID=… AWS_SECRET_ACCESS_KEY=…
+restic -r s3:http://localhost:8780/sauvegarde init
+restic -r s3:http://localhost:8780/sauvegarde backup ~/Documents
+```
+
+« Terminé » veut dire enregistré sur cet ordinateur : laissez S3M finir l'envoi avant de l'éteindre.
 
 ---
 

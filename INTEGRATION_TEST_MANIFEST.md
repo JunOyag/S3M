@@ -36,6 +36,7 @@ le banc pendant une campagne.
   `internal`, sans accès à Internet ni à un Nœud d'amorçage public.
 - `docker-compose.ipv6.yml` : second réseau isolé, en IPv6 seule, ajouté pour
   le scénario `ipv6` (Docker Engine 27.3 et Compose 2.33 au moins).
+- `Dockerfile.e2e` : ajoute rclone et restic, clients réels du scénario `api_s3`.
 - `harness.py` : pilotage par l'API locale (jeton du tableau de bord), pannes
   (arrêt, gel, débranchement, corruption ou effacement sur disque), lecture
   des blocs sur disque avec hash recalculé.

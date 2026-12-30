@@ -1,0 +1,988 @@
+//! API compatible S3 — id `protocols.api-s3`.
+//! Réf. spec : docs/04-protocols/api-s3.md. Serveur HTTP sur la boucle
+//! locale, clés d'accès, opérations S3 traduites vers [`crate::s3_store`].
+//! Protocole, XML et signatures : bibliothèque `s3s`.
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, RwLock, Weak};
+use std::time::Duration;
+
+use futures::StreamExt;
+use s3s::auth::{S3Auth, SecretKey};
+use s3s::checksum::ChecksumHasher;
+use s3s::crypto::Checksum as _;
+use s3s::dto::*;
+use s3s::service::S3ServiceBuilder;
+use s3s::{s3_error, S3Error, S3ErrorCode, S3Request, S3Response, S3Result, S3};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use tokio::io::AsyncWriteExt;
+
+use crate::daemon::Shared;
+use crate::s3_store::{md5_hex, Attrs, Condition, Object as Stored, Query, Store, StoreError};
+
+pub const DEFAULT_PORT: u16 = 8780;
+/// Clés d'accès au plus.
+pub const MAX_KEYS: usize = 10;
+/// Attente au plus quand la file d'écriture est pleine.
+const FULL_WAIT: Duration = Duration::from_secs(45);
+/// Morceau lu dans l'espace à la fois.
+const CHUNK: usize = 1 << 20;
+const PAGE: i32 = 1000;
+const FILE: &str = "api-s3.json";
+/// Section du tableau de bord.
+pub const SECTION: &str = "api s3";
+pub const ACTIONS: [&str; 4] = ["s3_enable", "s3_disable", "s3_add_key", "s3_remove_key"];
+
+// ---------------------------------------------------------------- réglages
+
+#[derive(Clone, Serialize, Deserialize)]
+pub struct AccessKey {
+    pub nom: String,
+    pub id: String,
+    pub secret: String,
+    pub le: u64,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+pub struct Settings {
+    #[serde(default)]
+    pub active: bool,
+    #[serde(default = "default_port")]
+    pub port: u16,
+    #[serde(default)]
+    pub cles: Vec<AccessKey>,
+}
+
+fn default_port() -> u16 {
+    DEFAULT_PORT
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Settings { active: false, port: DEFAULT_PORT, cles: vec![] }
+    }
+}
+
+impl Settings {
+    fn load(dir: &Path) -> Self {
+        std::fs::read(dir.join(FILE)).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+    }
+
+    fn save(&self, dir: &Path) -> Result<(), String> {
+        s3m_protocol::vault::write_private(&dir.join(FILE), &serde_json::to_vec_pretty(self).expect("sérialisable"))
+            .map_err(|e| e.to_string())
+    }
+}
+
+/// `n` caractères tirés au hasard parmi 32 (5 bits chacun).
+fn random_text(n: usize) -> Result<String, String> {
+    const SET: &[u8; 32] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+    let mut b = vec![0u8; n];
+    getrandom::getrandom(&mut b).map_err(|e| e.to_string())?;
+    Ok(b.into_iter().map(|x| SET[usize::from(x & 31)] as char).collect())
+}
+
+/// État de l'API d'une identité.
+#[derive(Default)]
+pub struct S3Api {
+    settings: Arc<RwLock<Settings>>,
+    running: Mutex<Option<Running>>,
+    error: Mutex<Option<String>>,
+}
+
+/// Serveur en marche ; lâché, il s'arrête et ferme ses connexions.
+pub struct Running {
+    pub port: u16,
+    tasks: Vec<tokio::task::JoinHandle<()>>,
+}
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        self.tasks.iter().for_each(|t| t.abort());
+    }
+}
+
+impl S3Api {
+    pub fn load(dir: &Path) -> Self {
+        S3Api { settings: Arc::new(RwLock::new(Settings::load(dir))), ..Default::default() }
+    }
+}
+
+// ------------------------------------------------------------ signatures
+
+struct Auth(Arc<RwLock<Settings>>);
+
+#[async_trait::async_trait]
+impl S3Auth for Auth {
+    async fn get_secret_key(&self, access_key: &str) -> S3Result<SecretKey> {
+        let s = self.0.read().unwrap();
+        s.cles
+            .iter()
+            .find(|k| k.id == access_key)
+            .map(|k| SecretKey::from(k.secret.as_str()))
+            .ok_or_else(|| s3_error!(InvalidAccessKeyId, "unknown or revoked access key"))
+    }
+}
+
+// ------------------------------------------------------------- opérations
+
+fn fail(e: StoreError) -> S3Error {
+    let code = match &e {
+        StoreError::NoBucket => S3ErrorCode::NoSuchBucket,
+        StoreError::NoKey => S3ErrorCode::NoSuchKey,
+        StoreError::NoUpload => S3ErrorCode::NoSuchUpload,
+        StoreError::BucketExists => S3ErrorCode::BucketAlreadyOwnedByYou,
+        StoreError::BucketNotEmpty => S3ErrorCode::BucketNotEmpty,
+        StoreError::BadKey(_) => S3ErrorCode::InvalidArgument,
+        StoreError::Precondition => S3ErrorCode::PreconditionFailed,
+        StoreError::BadPart => S3ErrorCode::InvalidPart,
+        StoreError::PartOrder => S3ErrorCode::InvalidPartOrder,
+        StoreError::PartTooSmall => S3ErrorCode::EntityTooSmall,
+        StoreError::Unavailable(_) => S3ErrorCode::ServiceUnavailable,
+        StoreError::Io(_) => S3ErrorCode::InternalError,
+    };
+    S3Error::with_message(code, e.to_string())
+}
+
+fn stamp(t: u64) -> Timestamp {
+    Timestamp::from(std::time::UNIX_EPOCH + Duration::from_secs(t.min(253_402_300_799)))
+}
+
+fn etag(s: &str) -> ETag {
+    ETag::Strong(s.to_string())
+}
+
+/// Clé, préfixe… sous la forme demandée (`encoding-type=url`).
+fn enc(url: bool, s: String) -> String {
+    if !url {
+        return s;
+    }
+    s.bytes().fold(String::new(), |mut o, b| {
+        if b.is_ascii_alphanumeric() || b"-_.~/*".contains(&b) {
+            o.push(b as char);
+        } else {
+            o += &format!("%{b:02X}");
+        }
+        o
+    })
+}
+
+fn matches(c: &ETagCondition, now: &str) -> bool {
+    match c {
+        ETagCondition::Any => true,
+        ETagCondition::ETag(e) => e.value() == now,
+    }
+}
+
+/// `If-Match` / `If-None-Match` d'une écriture.
+fn conditions(m: Option<&IfMatch>, n: Option<&IfNoneMatch>) -> S3Result<Vec<Condition>> {
+    let mut c = Vec::new();
+    match m {
+        Some(ETagCondition::Any) => c.push(Condition::Present),
+        Some(ETagCondition::ETag(e)) => c.push(Condition::Etag(e.value().into())),
+        None => {}
+    }
+    match n {
+        Some(ETagCondition::Any) => c.push(Condition::Absent),
+        Some(_) => return Err(s3_error!(NotImplemented, "If-None-Match only accepts * for writes")),
+        None => {}
+    }
+    Ok(c)
+}
+
+/// Conditions d'une lecture (RFC 9110, §13.2.2).
+fn read_conditions(
+    o: &Stored,
+    m: Option<&IfMatch>,
+    n: Option<&IfNoneMatch>,
+    since: Option<&Timestamp>,
+    until: Option<&Timestamp>,
+) -> S3Result<()> {
+    let at = stamp(o.modified);
+    let failed = match m {
+        Some(c) => !matches(c, &o.attrs.etag),
+        None => until.is_some_and(|t| at > *t),
+    };
+    if failed {
+        return Err(s3_error!(PreconditionFailed));
+    }
+    let same = match n {
+        Some(c) => matches(c, &o.attrs.etag),
+        None => since.is_some_and(|t| at <= *t),
+    };
+    if same { Err(s3_error!(NotModified)) } else { Ok(()) }
+}
+
+macro_rules! headers {
+    ($i:expr) => {{
+        let mut h = BTreeMap::new();
+        let mut put = |k: &str, v: Option<String>| {
+            if let Some(v) = v {
+                h.insert(k.to_string(), v);
+            }
+        };
+        put("content-type", $i.content_type.as_ref().map(ToString::to_string));
+        put("cache-control", $i.cache_control.as_ref().map(ToString::to_string));
+        put("content-disposition", $i.content_disposition.as_ref().map(ToString::to_string));
+        put("content-encoding", $i.content_encoding.as_ref().map(ToString::to_string));
+        put("content-language", $i.content_language.as_ref().map(ToString::to_string));
+        Attrs {
+            etag: String::new(),
+            headers: h,
+            meta: $i.metadata.iter().flatten().map(|(k, v)| (k.to_lowercase(), v.clone())).collect(),
+        }
+    }};
+}
+
+/// Attributs trop volumineux refusés (S3 : 2 Kio de métadonnées).
+fn check_attrs(a: &Attrs) -> S3Result<()> {
+    let size: usize = a.meta.iter().chain(&a.headers).map(|(k, v)| k.len() + v.len()).sum();
+    if size > 8 << 10 { Err(s3_error!(MetadataTooLarge)) } else { Ok(()) }
+}
+
+struct Received {
+    path: PathBuf,
+    size: u64,
+    md5: String,
+}
+
+impl Drop for Received {
+    fn drop(&mut self) {
+        // Placé ou assemblé : déjà déplacé.
+        let _ = std::fs::remove_file(&self.path);
+    }
+}
+
+const SUM: &str = "x-amz-checksum-";
+
+/// Sommes de contrôle demandées par les en-têtes, y compris celles
+/// annoncées en fin de corps.
+fn asked_sums(h: &http::HeaderMap) -> Vec<String> {
+    let trailers = h.get_all("x-amz-trailer").iter().filter_map(|v| v.to_str().ok()).flat_map(|v| v.split(','));
+    let mut l: Vec<String> = h
+        .keys()
+        .map(|k| k.as_str())
+        .chain(trailers)
+        .filter_map(|k| k.trim().to_ascii_lowercase().strip_prefix(SUM).map(str::to_string))
+        .filter(|a| a != "algorithm" && a != "type" && a != "mode")
+        .collect();
+    l.sort();
+    l.dedup();
+    l
+}
+
+fn hasher(sums: &[String]) -> S3Result<ChecksumHasher> {
+    let mut h = ChecksumHasher::default();
+    for s in sums {
+        match s.as_str() {
+            "crc32" => h.crc32 = Some(s3s::crypto::Crc32::new()),
+            "crc32c" => h.crc32c = Some(s3s::crypto::Crc32c::new()),
+            "crc64nvme" => h.crc64nvme = Some(s3s::crypto::Crc64Nvme::new()),
+            "sha1" => h.sha1 = Some(s3s::crypto::Sha1::new()),
+            "sha256" => h.sha256 = Some(s3s::crypto::Sha256::new()),
+            "sha512" => h.sha512 = Some(s3s::crypto::Sha512::new()),
+            "md5" => h.md5 = Some(s3s::crypto::Md5::new()),
+            "xxhash64" => h.xxhash64 = Some(s3s::crypto::XxHash64::new()),
+            "xxhash3" => h.xxhash3 = Some(s3s::crypto::XxHash3::new()),
+            "xxhash128" => h.xxhash128 = Some(s3s::crypto::XxHash128::new()),
+            // Jamais accepté sans vérification.
+            _ => return Err(s3_error!(NotImplemented, "unknown checksum algorithm")),
+        }
+    }
+    Ok(h)
+}
+
+fn sum_of(c: &Checksum, name: &str) -> Option<String> {
+    match name {
+        "crc32" => c.checksum_crc32.clone(),
+        "crc32c" => c.checksum_crc32c.clone(),
+        "crc64nvme" => c.checksum_crc64nvme.clone(),
+        "sha1" => c.checksum_sha1.clone(),
+        "sha256" => c.checksum_sha256.clone(),
+        "sha512" => c.checksum_sha512.clone(),
+        "md5" => c.checksum_md5.clone(),
+        "xxhash64" => c.checksum_xxhash64.clone(),
+        "xxhash3" => c.checksum_xxhash3.clone(),
+        "xxhash128" => c.checksum_xxhash128.clone(),
+        _ => None,
+    }
+}
+
+/// Façade S3 de l'espace.
+#[derive(Clone)]
+pub struct Facade {
+    store: Arc<Store>,
+    /// Budget de la file d'écriture (octets).
+    budget: u64,
+    full_wait: Duration,
+}
+
+impl Facade {
+    pub fn new(store: Arc<Store>, budget: u64, full_wait: Duration) -> Self {
+        Facade { store, budget, full_wait }
+    }
+
+    async fn run<T: Send + 'static>(&self, f: impl FnOnce(&Store) -> Result<T, StoreError> + Send + 'static) -> S3Result<T> {
+        let s = self.store.clone();
+        tokio::task::spawn_blocking(move || f(&s)).await.map_err(S3Error::internal_error)?.map_err(fail)
+    }
+
+    /// File d'écriture pleine : attend, puis « réessayez plus tard ».
+    async fn room(&self, size: u64) -> S3Result<()> {
+        let end = tokio::time::Instant::now() + self.full_wait;
+        loop {
+            let pending = self.run(|s| Ok(s.pending())).await?;
+            if pending == 0 || pending.saturating_add(size) <= self.budget {
+                return Ok(());
+            }
+            if tokio::time::Instant::now() >= end {
+                return Err(s3_error!(SlowDown, "write queue full, upload to the Node in progress: retry later"));
+            }
+            tokio::time::sleep(Duration::from_secs(1).min(self.full_wait)).await;
+        }
+    }
+
+    /// Reçoit un corps dans un fichier d'attente et vérifie ses sommes.
+    async fn receive<T>(&self, req: &mut S3Request<T>, body: Option<StreamingBlob>, length: Option<i64>) -> S3Result<Received> {
+        self.room(length.and_then(|n| u64::try_from(n).ok()).unwrap_or(0)).await?;
+        let mut r = Received { path: self.store.staging().map_err(fail)?, size: 0, md5: String::new() };
+        let sums = asked_sums(&req.headers);
+        let (mut h, mut md5) = (hasher(&sums)?, s3s::crypto::Md5::new());
+        let mut f = tokio::fs::File::create(&r.path).await.map_err(S3Error::internal_error)?;
+        if let Some(mut b) = body {
+            while let Some(x) = b.next().await {
+                let x = x.map_err(|e| S3Error::with_source(S3ErrorCode::IncompleteBody, e))?;
+                h.update(&x);
+                md5.update(&x);
+                r.size += x.len() as u64;
+                f.write_all(&x).await.map_err(S3Error::internal_error)?;
+            }
+        }
+        f.flush().await.map_err(S3Error::internal_error)?;
+        f.sync_all().await.map_err(S3Error::internal_error)?;
+        if length.is_some_and(|n| u64::try_from(n).ok() != Some(r.size)) {
+            return Err(s3_error!(IncompleteBody));
+        }
+        r.md5 = hex::encode(md5.finalize());
+        let trailers = req.trailing_headers.take().and_then(|t| t.take()).unwrap_or_default();
+        let got = h.finalize();
+        for s in &sums {
+            let name = format!("{SUM}{s}");
+            let want = trailers.get(&name).or_else(|| req.headers.get(&name)).and_then(|v| v.to_str().ok());
+            if want.is_none() || want != sum_of(&got, s).as_deref() {
+                return Err(s3_error!(BadDigest, "checksum does not match the received content"));
+            }
+        }
+        if let Some(v) = req.headers.get("content-md5") {
+            let want = v.to_str().ok().and_then(b64_to_hex).ok_or_else(|| s3_error!(InvalidDigest))?;
+            if want != r.md5 {
+                return Err(s3_error!(BadDigest, "Content-MD5 does not match the received content"));
+            }
+        }
+        Ok(r)
+    }
+
+    async fn page(&self, bucket: String, q: Query) -> S3Result<crate::s3_store::Page> {
+        self.run(move |s| s.list(&bucket, &q)).await
+    }
+}
+
+fn b64_to_hex(s: &str) -> Option<String> {
+    const SET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let (mut acc, mut bits, mut out) = (0u32, 0, Vec::new());
+    for c in s.trim_end_matches('=').bytes() {
+        acc = (acc << 6) | u32::try_from(SET.iter().position(|x| *x == c)?).ok()?;
+        bits += 6;
+        if bits >= 8 {
+            bits -= 8;
+            out.push((acc >> bits) as u8);
+            acc &= (1 << bits) - 1;
+        }
+    }
+    (out.len() == 16).then(|| hex::encode(out))
+}
+
+fn listed(o: Stored, url: bool) -> s3s::dto::Object {
+    s3s::dto::Object {
+        e_tag: Some(etag(&o.attrs.etag)),
+        key: Some(enc(url, o.key)),
+        last_modified: Some(stamp(o.modified)),
+        size: Some(o.size as i64),
+        storage_class: Some(ObjectStorageClass::from_static(ObjectStorageClass::STANDARD)),
+        ..Default::default()
+    }
+}
+
+fn max_keys(m: Option<i32>) -> S3Result<i32> {
+    match m.unwrap_or(PAGE) {
+        n if n < 0 => Err(s3_error!(InvalidArgument, "negative max-keys")),
+        n => Ok(n.min(PAGE)),
+    }
+}
+
+fn mime(a: &Attrs, k: &str) -> Option<String> {
+    a.headers.get(k).cloned()
+}
+
+macro_rules! described {
+    ($t:ident, $o:expr, $len:expr) => {{
+        let a = &$o.attrs;
+        $t {
+            accept_ranges: Some("bytes".into()),
+            content_length: Some($len as i64),
+            content_type: Some(mime(a, "content-type").and_then(|t| t.parse().ok()).unwrap_or_else(|| "binary/octet-stream".parse().expect("type valide"))),
+            cache_control: mime(a, "cache-control").and_then(|v| v.parse().ok()),
+            content_disposition: mime(a, "content-disposition").and_then(|v| v.parse().ok()),
+            content_encoding: mime(a, "content-encoding").and_then(|v| v.parse().ok()),
+            content_language: mime(a, "content-language").and_then(|v| v.parse().ok()),
+            e_tag: Some(etag(&a.etag)),
+            last_modified: Some(stamp($o.modified)),
+            metadata: (!a.meta.is_empty()).then(|| a.meta.clone().into_iter().collect()),
+            ..Default::default()
+        }
+    }};
+}
+
+type Out<T> = S3Result<S3Response<T>>;
+
+fn done<T>(t: T) -> Out<T> {
+    Ok(S3Response::new(t))
+}
+
+#[async_trait::async_trait]
+impl S3 for Facade {
+    async fn list_buckets(&self, _: S3Request<ListBucketsInput>) -> Out<ListBucketsOutput> {
+        let l = self.run(Store::buckets).await?;
+        done(ListBucketsOutput {
+            buckets: Some(l.into_iter().map(|(n, t)| Bucket { name: Some(n), creation_date: Some(stamp(t)), ..Default::default() }).collect()),
+            ..Default::default()
+        })
+    }
+
+    async fn create_bucket(&self, req: S3Request<CreateBucketInput>) -> Out<CreateBucketOutput> {
+        let b = req.input.bucket;
+        let location = Some(format!("/{b}"));
+        self.run(move |s| s.create_bucket(&b)).await?;
+        done(CreateBucketOutput { location, ..Default::default() })
+    }
+
+    async fn head_bucket(&self, req: S3Request<HeadBucketInput>) -> Out<HeadBucketOutput> {
+        self.run(move |s| s.bucket_exists(&req.input.bucket)).await?;
+        done(HeadBucketOutput::default())
+    }
+
+    async fn delete_bucket(&self, req: S3Request<DeleteBucketInput>) -> Out<DeleteBucketOutput> {
+        self.run(move |s| s.delete_bucket(&req.input.bucket)).await?;
+        done(DeleteBucketOutput::default())
+    }
+
+    async fn get_bucket_location(&self, req: S3Request<GetBucketLocationInput>) -> Out<GetBucketLocationOutput> {
+        self.run(move |s| s.bucket_exists(&req.input.bucket)).await?;
+        done(GetBucketLocationOutput::default())
+    }
+
+    async fn head_object(&self, req: S3Request<HeadObjectInput>) -> Out<HeadObjectOutput> {
+        let i = req.input;
+        let (b, k) = (i.bucket, i.key);
+        let o = self.run(move |s| s.head(&b, &k)).await?;
+        read_conditions(&o, i.if_match.as_ref(), i.if_none_match.as_ref(), i.if_modified_since.as_ref(), i.if_unmodified_since.as_ref())?;
+        done(described!(HeadObjectOutput, o, o.size))
+    }
+
+    async fn get_object(&self, req: S3Request<GetObjectInput>) -> Out<GetObjectOutput> {
+        let i = req.input;
+        let (b, k) = (i.bucket.clone(), i.key);
+        let o = self.run(move |s| s.head(&b, &k)).await?;
+        read_conditions(&o, i.if_match.as_ref(), i.if_none_match.as_ref(), i.if_modified_since.as_ref(), i.if_unmodified_since.as_ref())?;
+        let range = match i.range {
+            Some(r) => Some(r.check(o.size).map_err(|_| s3_error!(InvalidRange))?),
+            None => None,
+        };
+        let (start, end) = range.as_ref().map_or((0, o.size), |r| (r.start, r.end));
+        let mut out = described!(GetObjectOutput, o, end - start);
+        out.content_range = range.map(|r| format!("bytes {}-{}/{}", r.start, r.end - 1, o.size));
+        // Premier morceau lu avant de répondre : un échec donne un vrai code
+        // d'erreur, pas une réponse coupée.
+        let read = move |f: Facade, o: Stored, b: String, at: u64| async move {
+            let n = (end - at).min(CHUNK as u64) as usize;
+            f.run(move |s| s.read(&b, &o, at, n)).await
+        };
+        if start < end {
+            let first = read(self.clone(), o.clone(), i.bucket.clone(), start).await?;
+            let (tx, mut rx) = tokio::sync::mpsc::channel::<Result<bytes::Bytes, std::io::Error>>(2);
+            let f = self.clone();
+            tokio::spawn(async move {
+                let mut at = start + first.len() as u64;
+                if tx.send(Ok(first.into())).await.is_err() {
+                    return;
+                }
+                while at < end {
+                    let r = read(f.clone(), o.clone(), i.bucket.clone(), at).await;
+                    at += r.as_ref().map_or(0, |b| b.len() as u64);
+                    let failed = r.is_err();
+                    // Client parti, ou lecture impossible : fin.
+                    if tx.send(r.map(Into::into).map_err(std::io::Error::other)).await.is_err() || failed {
+                        return;
+                    }
+                }
+            });
+            out.body = Some(StreamingBlob::wrap(futures::stream::poll_fn(move |cx| rx.poll_recv(cx))));
+        } else {
+            out.body = Some(StreamingBlob::from_bytes(bytes::Bytes::new()));
+        }
+        done(out)
+    }
+
+    async fn put_object(&self, mut req: S3Request<PutObjectInput>) -> Out<PutObjectOutput> {
+        let body = req.input.body.take();
+        let cond = conditions(req.input.if_match.as_ref(), req.input.if_none_match.as_ref())?;
+        let mut attrs = headers!(req.input);
+        check_attrs(&attrs)?;
+        let (b, k, n) = (req.input.bucket.clone(), req.input.key.clone(), req.input.content_length);
+        let bucket = b.clone();
+        self.run(move |s| s.bucket_exists(&bucket)).await?;
+        let r = self.receive(&mut req, body, n).await?;
+        attrs.etag.clone_from(&r.md5);
+        let o = self.run(move |s| s.place(&b, &k, &r.path, attrs, &cond)).await?;
+        done(PutObjectOutput { e_tag: Some(etag(&o.attrs.etag)), ..Default::default() })
+    }
+
+    async fn copy_object(&self, req: S3Request<CopyObjectInput>) -> Out<CopyObjectOutput> {
+        let i = req.input;
+        let CopySource::Bucket { bucket: sb, key: sk, version_id: None } = &i.copy_source else {
+            return Err(s3_error!(NotImplemented));
+        };
+        let (sb, sk) = (sb.to_string(), sk.to_string());
+        let replace = i.metadata_directive.as_ref().is_some_and(|d| d.as_str() == MetadataDirective::REPLACE);
+        let (b, k) = (sb.clone(), sk.clone());
+        let src = self.run(move |s| s.head(&b, &k)).await?;
+        let failed = i.copy_source_if_match.as_ref().is_some_and(|c| !matches(c, &src.attrs.etag))
+            || i.copy_source_if_none_match.as_ref().is_some_and(|c| matches(c, &src.attrs.etag))
+            || i.copy_source_if_modified_since.as_ref().is_some_and(|t| stamp(src.modified) <= *t)
+            || i.copy_source_if_unmodified_since.as_ref().is_some_and(|t| stamp(src.modified) > *t);
+        if failed {
+            return Err(s3_error!(PreconditionFailed));
+        }
+        let mut attrs = if replace { headers!(i) } else { src.attrs.clone() };
+        check_attrs(&attrs)?;
+        let cond = conditions(i.if_match.as_ref(), i.if_none_match.as_ref())?;
+        let (b, k) = (i.bucket, i.key);
+        let o = if (&sb, &sk) == (&b, &k) {
+            if !replace {
+                return Err(s3_error!(InvalidRequest, "object copied onto itself without any change"));
+            }
+            self.run(move |s| s.set_attrs(&b, &k, attrs)).await?
+        } else {
+            self.room(src.size).await?;
+            let mut r = Received { path: self.store.staging().map_err(fail)?, size: 0, md5: String::new() };
+            self.run(move |s| {
+                use std::io::Write;
+                let mut f = std::fs::File::create(&r.path)?;
+                let mut h = s3s::crypto::Md5::new();
+                while r.size < src.size {
+                    let x = s.read(&sb, &src, r.size, (src.size - r.size).min(CHUNK as u64) as usize)?;
+                    h.update(&x);
+                    f.write_all(&x)?;
+                    r.size += x.len() as u64;
+                }
+                f.sync_all()?;
+                drop(f);
+                attrs.etag = hex::encode(h.finalize());
+                s.place(&b, &k, &r.path, attrs, &cond)
+            })
+            .await?
+        };
+        done(CopyObjectOutput {
+            copy_object_result: Some(CopyObjectResult { e_tag: Some(etag(&o.attrs.etag)), last_modified: Some(stamp(o.modified)), ..Default::default() }),
+            ..Default::default()
+        })
+    }
+
+    async fn delete_object(&self, req: S3Request<DeleteObjectInput>) -> Out<DeleteObjectOutput> {
+        if req.input.if_match.is_some() {
+            return Err(s3_error!(NotImplemented));
+        }
+        self.run(move |s| s.delete(&req.input.bucket, &req.input.key)).await?;
+        done(DeleteObjectOutput::default())
+    }
+
+    async fn delete_objects(&self, req: S3Request<DeleteObjectsInput>) -> Out<DeleteObjectsOutput> {
+        let (b, d) = (req.input.bucket, req.input.delete);
+        if d.objects.len() > 1000 {
+            return Err(s3_error!(MalformedXML));
+        }
+        let quiet = d.quiet.unwrap_or(false);
+        let (deleted, errors) = self
+            .run(move |s| {
+                s.bucket_exists(&b)?;
+                let (mut ok, mut ko) = (Vec::new(), Vec::new());
+                for o in d.objects {
+                    match s.delete(&b, &o.key) {
+                        Ok(()) => ok.push(DeletedObject { key: Some(o.key), ..Default::default() }),
+                        Err(e) => {
+                            let e = fail(e);
+                            ko.push(Error {
+                                key: Some(o.key),
+                                code: Some(e.code().as_str().to_string()),
+                                message: e.message().map(str::to_string),
+                                ..Default::default()
+                            });
+                        }
+                    }
+                }
+                Ok((ok, ko))
+            })
+            .await?;
+        done(DeleteObjectsOutput {
+            deleted: (!quiet).then_some(deleted),
+            errors: (!errors.is_empty()).then_some(errors),
+            ..Default::default()
+        })
+    }
+
+    async fn list_objects(&self, req: S3Request<ListObjectsInput>) -> Out<ListObjectsOutput> {
+        let i = req.input;
+        let max = max_keys(i.max_keys)?;
+        let url = i.encoding_type.as_ref().is_some_and(|e| e.as_str() == EncodingType::URL);
+        let q = Query {
+            prefix: i.prefix.clone().unwrap_or_default(),
+            delimiter: i.delimiter.clone(),
+            after: i.marker.clone().unwrap_or_default(),
+            max: max as usize,
+        };
+        let p = self.page(i.bucket.clone(), q).await?;
+        done(ListObjectsOutput {
+            name: Some(i.bucket),
+            prefix: Some(enc(url, i.prefix.unwrap_or_default())),
+            marker: Some(enc(url, i.marker.unwrap_or_default())),
+            max_keys: Some(max),
+            is_truncated: Some(p.next.is_some()),
+            next_marker: p.next.map(|n| enc(url, n)),
+            delimiter: i.delimiter.map(|d| enc(url, d)),
+            encoding_type: i.encoding_type,
+            contents: Some(p.objects.into_iter().map(|o| listed(o, url)).collect()),
+            common_prefixes: Some(p.prefixes.into_iter().map(|x| CommonPrefix { prefix: Some(enc(url, x)) }).collect()),
+            ..Default::default()
+        })
+    }
+
+    async fn list_objects_v2(&self, req: S3Request<ListObjectsV2Input>) -> Out<ListObjectsV2Output> {
+        let i = req.input;
+        let max = max_keys(i.max_keys)?;
+        let url = i.encoding_type.as_ref().is_some_and(|e| e.as_str() == EncodingType::URL);
+        let after = match &i.continuation_token {
+            Some(t) => hex::decode(t)
+                .ok()
+                .and_then(|b| String::from_utf8(b).ok())
+                .ok_or_else(|| s3_error!(InvalidArgument, "invalid continuation-token"))?,
+            None => i.start_after.clone().unwrap_or_default(),
+        };
+        let q = Query { prefix: i.prefix.clone().unwrap_or_default(), delimiter: i.delimiter.clone(), after, max: max as usize };
+        let p = self.page(i.bucket.clone(), q).await?;
+        done(ListObjectsV2Output {
+            name: Some(i.bucket),
+            prefix: Some(enc(url, i.prefix.unwrap_or_default())),
+            max_keys: Some(max),
+            key_count: Some((p.objects.len() + p.prefixes.len()) as i32),
+            continuation_token: i.continuation_token,
+            is_truncated: Some(p.next.is_some()),
+            next_continuation_token: p.next.map(hex::encode),
+            start_after: i.start_after.map(|s| enc(url, s)),
+            delimiter: i.delimiter.map(|d| enc(url, d)),
+            encoding_type: i.encoding_type,
+            contents: Some(p.objects.into_iter().map(|o| listed(o, url)).collect()),
+            common_prefixes: Some(p.prefixes.into_iter().map(|x| CommonPrefix { prefix: Some(enc(url, x)) }).collect()),
+            ..Default::default()
+        })
+    }
+
+    async fn create_multipart_upload(&self, req: S3Request<CreateMultipartUploadInput>) -> Out<CreateMultipartUploadOutput> {
+        let i = req.input;
+        let attrs = headers!(i);
+        check_attrs(&attrs)?;
+        let (b, k) = (i.bucket.clone(), i.key.clone());
+        let id = self.run(move |s| s.start_upload(&b, &k, attrs)).await?;
+        done(CreateMultipartUploadOutput { bucket: Some(i.bucket), key: Some(i.key), upload_id: Some(id), ..Default::default() })
+    }
+
+    async fn upload_part(&self, mut req: S3Request<UploadPartInput>) -> Out<UploadPartOutput> {
+        let body = req.input.body.take();
+        let i = &req.input;
+        let n = u32::try_from(i.part_number).ok().filter(|n| (1..=10_000).contains(n)).ok_or_else(|| s3_error!(InvalidArgument, "invalid part number"))?;
+        let (b, k, id, len) = (i.bucket.clone(), i.key.clone(), i.upload_id.clone(), i.content_length);
+        let (b2, k2, id2) = (b.clone(), k.clone(), id.clone());
+        self.run(move |s| s.upload(&b2, &k2, &id2).map(|_| ())).await?;
+        let r = self.receive(&mut req, body, len).await?;
+        let md5 = r.md5.clone();
+        self.run(move |s| s.put_part(&b, &k, &id, n, &r.path, &r.md5)).await?;
+        done(UploadPartOutput { e_tag: Some(etag(&md5)), ..Default::default() })
+    }
+
+    async fn list_parts(&self, req: S3Request<ListPartsInput>) -> Out<ListPartsOutput> {
+        let i = req.input;
+        let (b, k, id) = (i.bucket.clone(), i.key.clone(), i.upload_id.clone());
+        let after = i.part_number_marker.as_ref().and_then(|m| m.to_string().parse::<u32>().ok()).unwrap_or(0);
+        let max = max_keys(i.max_parts)? as usize;
+        let mut l = self.run(move |s| s.parts(&b, &k, &id)).await?;
+        l.retain(|p| p.number > after);
+        let more = l.len() > max;
+        l.truncate(max);
+        done(ListPartsOutput {
+            bucket: Some(i.bucket),
+            key: Some(i.key),
+            upload_id: Some(i.upload_id),
+            is_truncated: Some(more),
+            max_parts: Some(max as i32),
+            next_part_number_marker: l.last().filter(|_| more).and_then(|p| p.number.to_string().parse().ok()),
+            parts: Some(
+                l.into_iter()
+                    .map(|p| Part { e_tag: Some(etag(&p.etag)), part_number: Some(p.number as i32), size: Some(p.size as i64), ..Default::default() })
+                    .collect(),
+            ),
+            ..Default::default()
+        })
+    }
+
+    async fn list_multipart_uploads(&self, req: S3Request<ListMultipartUploadsInput>) -> Out<ListMultipartUploadsOutput> {
+        let i = req.input;
+        let (b, prefix) = (i.bucket.clone(), i.prefix.clone().unwrap_or_default());
+        let l = self.run(move |s| s.uploads(&b)).await?;
+        done(ListMultipartUploadsOutput {
+            bucket: Some(i.bucket),
+            prefix: i.prefix,
+            is_truncated: Some(false),
+            uploads: Some(
+                l.into_iter()
+                    .filter(|(_, u)| u.key.starts_with(&prefix))
+                    .map(|(id, u)| MultipartUpload { key: Some(u.key), upload_id: Some(id), initiated: Some(stamp(u.created)), ..Default::default() })
+                    .collect(),
+            ),
+            ..Default::default()
+        })
+    }
+
+    async fn complete_multipart_upload(&self, req: S3Request<CompleteMultipartUploadInput>) -> Out<CompleteMultipartUploadOutput> {
+        let i = req.input;
+        let cond = conditions(i.if_match.as_ref(), i.if_none_match.as_ref())?;
+        let wanted = i
+            .multipart_upload
+            .and_then(|m| m.parts)
+            .unwrap_or_default()
+            .into_iter()
+            .map(|p| Some((u32::try_from(p.part_number?).ok()?, p.e_tag?.into_value())))
+            .collect::<Option<Vec<_>>>()
+            .ok_or_else(|| s3_error!(MalformedXML))?;
+        let (b, k, id) = (i.bucket.clone(), i.key.clone(), i.upload_id);
+        let o = self.run(move |s| s.finish_upload(&b, &k, &id, &wanted, &cond)).await?;
+        done(CompleteMultipartUploadOutput {
+            location: Some(format!("/{}/{}", i.bucket, i.key)),
+            bucket: Some(i.bucket),
+            key: Some(i.key),
+            e_tag: Some(etag(&o.attrs.etag)),
+            ..Default::default()
+        })
+    }
+
+    async fn abort_multipart_upload(&self, req: S3Request<AbortMultipartUploadInput>) -> Out<AbortMultipartUploadOutput> {
+        let i = req.input;
+        self.run(move |s| s.abort_upload(&i.bucket, &i.key, &i.upload_id)).await?;
+        done(AbortMultipartUploadOutput::default())
+    }
+}
+
+// ---------------------------------------------------------------- serveur
+
+/// Sert l'API sur la boucle locale (`port` 0 : au choix du système).
+pub fn serve(port: u16, facade: Facade, settings: Arc<RwLock<Settings>>) -> std::io::Result<Running> {
+    let listeners = s3m_protocol::local_api::bind_loopback(port)?;
+    let port = listeners[0].local_addr()?.port();
+    let mut b = S3ServiceBuilder::new(facade);
+    b.set_auth(Auth(settings));
+    let service = b.build();
+    let mut tasks = Vec::new();
+    for l in listeners {
+        l.set_nonblocking(true)?;
+        let l = tokio::net::TcpListener::from_std(l)?;
+        let service = service.clone();
+        tasks.push(tokio::spawn(async move {
+            // Lâché avec la tâche : ferme les connexions ouvertes.
+            let mut open = tokio::task::JoinSet::new();
+            loop {
+                tokio::select! {
+                    c = l.accept() => match c {
+                        Ok((s, _)) => {
+                            let service = service.clone();
+                            open.spawn(async move {
+                                let io = hyper_util::rt::TokioIo::new(s);
+                                let b = hyper_util::server::conn::auto::Builder::new(hyper_util::rt::TokioExecutor::new()).http1_only();
+                                let _ = b.serve_connection(io, service).await;
+                            });
+                        }
+                        Err(_) => tokio::time::sleep(Duration::from_millis(200)).await,
+                    },
+                    Some(_) = open.join_next() => {}
+                }
+            }
+        }));
+    }
+    Ok(Running { port, tasks })
+}
+
+/// Démarre l'API si elle est activée ; l'erreur est gardée pour l'affichage.
+pub fn start(sh: &Arc<Shared>) {
+    let set = sh.s3.settings.read().unwrap().clone();
+    *sh.s3.running.lock().unwrap() = None;
+    *sh.s3.error.lock().unwrap() = None;
+    if !set.active {
+        return;
+    }
+    let mut r = open(sh, set.port);
+    // Port encore tenu par le serveur précédent, en cours d'arrêt.
+    for _ in 0..10 {
+        if r.is_ok() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+        r = open(sh, set.port);
+    }
+    match r {
+        Ok(r) => *sh.s3.running.lock().unwrap() = Some(r),
+        Err(e) => *sh.s3.error.lock().unwrap() = Some(e),
+    }
+}
+
+fn open(sh: &Arc<Shared>, port: u16) -> Result<Running, String> {
+    let drive = sh.drive.clone().ok_or("choisissez d'abord l'accès à vos fichiers, page Synchronisation")?;
+    // Référence faible : l'API ne retient pas une identité arrêtée.
+    let weak: Weak<Shared> = Arc::downgrade(sh);
+    let noted = Box::new(move |p: &str, size: u64| {
+        if let Some(sh) = weak.upgrade() {
+            sh.scheduler.lock().unwrap().on_write(p, size, (sh.clock)());
+        }
+    });
+    let store = Store::open(drive, sh.config.data_dir.join("api-s3"), noted, sh.clock.clone()).map_err(|e| e.to_string())?;
+    let f = Facade::new(Arc::new(store), sh.config.q_max_bytes, FULL_WAIT);
+    serve(port, f, sh.s3.settings.clone()).map_err(|e| match e.kind() {
+        std::io::ErrorKind::AddrInUse | std::io::ErrorKind::PermissionDenied => format!("le port {port} est déjà pris : choisissez-en un autre"),
+        _ => e.to_string(),
+    })
+}
+
+/// Arrête l'API (identité arrêtée).
+pub fn stop(sh: &Shared) {
+    *sh.s3.running.lock().unwrap() = None;
+}
+
+// ----------------------------------------------------------- tableau de bord
+
+pub fn status(sh: &Shared, v: &mut Value) {
+    let set = sh.s3.settings.read().unwrap().clone();
+    let running = sh.s3.running.lock().unwrap().as_ref().map(|r| r.port);
+    let error = sh.s3.error.lock().unwrap().clone();
+    let port_form = |label: &str| {
+        json!({ "nom": "s3_enable", "libellé": label, "champs": ["port"], "types": { "port": "number" },
+                "valeurs": { "port": set.port },
+                "aide": { "port": "Port de cet ordinateur, joignable par lui seul" } })
+    };
+    let mut forms = vec![];
+    if set.active {
+        if set.cles.len() < MAX_KEYS {
+            forms.push(json!({ "nom": "s3_add_key", "libellé": "Créer une clé d'accès",
+                "panneau": { "titre": "Créer une clé d'accès", "formulaires": [{ "nom": "s3_add_key", "libellé": "Créer",
+                    "texte": "Une clé par logiciel : vous pourrez la révoquer sans toucher aux autres. Son secret ne s'affiche qu'une fois.",
+                    "champs": ["nom de la clé"],
+                    "aide": { "nom de la clé": "Exemple : restic sur ce PC" } }] } }));
+        }
+        forms.push(port_form("Changer de port"));
+        forms.push(json!({ "nom": "s3_disable", "libellé": "Désactiver", "style": "secondary", "champs": [],
+            "confirmer": "Désactiver l'API S3 ? Les fichiers et les clés restent ; les logiciels n'y ont plus accès." }));
+    } else {
+        forms.push(port_form("Activer l'API S3"));
+    }
+    v[SECTION] = json!({
+        "_contenu": {
+            "état": match (set.active, running, &error) {
+                (false, ..) => json!("désactivée"),
+                (_, Some(_), _) => json!("active"),
+                (_, _, Some(e)) => json!(format!("arrêtée : {e}")),
+                _ => json!("démarrage…"),
+            },
+            "adresse (endpoint)": running.map(|p| format!("http://localhost:{p}")),
+            "région": running.map(|_| "us-east-1"),
+            "dossier présenté": crate::s3_store::ROOT,
+        },
+        "_note": "Pour les logiciels de sauvegarde (restic, rclone, Duplicati…) de cet ordinateur. Chaque dossier de /S3 est un « bucket ». Une clé d'accès n'ouvre que ce dossier.",
+        "_formulaires": forms,
+    });
+    v["clés d'accès s3"] = json!(set.cles.iter().map(|k| json!({
+        "nom": k.nom, "identifiant de clé": k.id, "créée le": k.le,
+        "_actions": [{ "nom": "s3_remove_key", "libellé": "Révoquer", "style": "danger", "champs": [], "fixes": { "clé": k.id },
+                       "confirmer": "Révoquer cette clé ? Le logiciel qui l'utilise ne pourra plus accéder à vos fichiers." }],
+    })).collect::<Vec<_>>());
+}
+
+pub fn action(sh: &Arc<Shared>, name: &str, v: &Value) -> Result<Value, String> {
+    let dir = &sh.config.data_dir;
+    let text = |k: &str| v.get(k).and_then(Value::as_str).unwrap_or("").trim().to_string();
+    // Réglages enregistrés avant d'être appliqués.
+    let change = |f: &dyn Fn(&mut Settings)| -> Result<(), String> {
+        let mut s = sh.s3.settings.write().unwrap();
+        let mut n = s.clone();
+        f(&mut n);
+        n.save(dir)?;
+        *s = n;
+        Ok(())
+    };
+    match name {
+        "s3_enable" => {
+            let port = v
+                .get("port")
+                .and_then(|p| p.as_u64().or_else(|| p.as_str().and_then(|s| s.trim().parse().ok())))
+                .and_then(|p| u16::try_from(p).ok())
+                .filter(|p| *p >= 1024)
+                .ok_or("port : nombre entre 1024 et 65535")?;
+            change(&|s| (s.active, s.port) = (true, port))?;
+            start(sh);
+            match sh.s3.error.lock().unwrap().clone() {
+                Some(e) => Err(format!("API S3 : {e}")),
+                None => Ok(json!({ "ok": true, "message": format!("API S3 active sur http://localhost:{port}") })),
+            }
+        }
+        "s3_disable" => {
+            change(&|s| s.active = false)?;
+            start(sh);
+            Ok(json!({ "ok": true, "message": "API S3 désactivée" }))
+        }
+        "s3_add_key" => {
+            let nom: String = text("nom de la clé").chars().take(60).collect();
+            if nom.is_empty() {
+                return Err("donnez un nom à cette clé".into());
+            }
+            if sh.s3.settings.read().unwrap().cles.len() >= MAX_KEYS {
+                return Err(format!("{MAX_KEYS} clés au plus : révoquez-en une"));
+            }
+            let k = AccessKey { nom, id: format!("S3M{}", random_text(17)?), secret: random_text(40)?, le: (sh.clock)() };
+            change(&|s| s.cles.push(k.clone()))?;
+            let port = sh.s3.settings.read().unwrap().port;
+            Ok(json!({ "ok": true, "message": "Clé d'accès créée", "révéler": {
+                "titre": "Clé d'accès S3",
+                "texte": ["Copiez ces réglages dans votre logiciel : le secret ne sera plus affiché."],
+                "à copier": format!("endpoint = http://localhost:{port}\nregion = us-east-1\naccess_key_id = {}\nsecret_access_key = {}", k.id, k.secret) } }))
+        }
+        "s3_remove_key" => {
+            let id = text("clé");
+            change(&|s| s.cles.retain(|k| k.id != id))?;
+            Ok(json!({ "ok": true, "message": "Clé révoquée" }))
+        }
+        _ => Err(format!("action inconnue : {name}")),
+    }
+}
+
+/// ETag d'un objet envoyé en plusieurs parties, pour les essais.
+#[doc(hidden)]
+pub fn multipart_etag(parts: &[&[u8]]) -> String {
+    let sums: Vec<u8> = parts.iter().flat_map(|p| hex::decode(md5_hex(p)).expect("hex")).collect();
+    format!("{}-{}", md5_hex(&sums), parts.len())
+}

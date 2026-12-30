@@ -918,6 +918,8 @@ pub struct Shared {
     pub contacts: Mutex<crate::contacts::Contacts>,
     /// Clés des contacts (`cles-contacts.json`).
     pub contact_keys: Mutex<crate::contact_keys::ContactKeys>,
+    /// API compatible S3 (`protocols.api-s3`).
+    pub s3: crate::s3_api::S3Api,
     /// Un seul tour de partages à la fois : deux prendraient le même `seq`.
     pub share_turn: tokio::sync::Mutex<()>,
     /// Blocs réparés et fichiers illisibles (`repairs`).
@@ -1201,6 +1203,7 @@ fn full_status(sh: &Shared) -> Value {
     }
     v["santé"] = health_status(sh);
     contacts_status(sh, &mut v);
+    crate::s3_api::status(sh, &mut v);
     if sh.drive.is_some() {
         v["historique des versions"] = history_status(sh);
         if let Some(a) = v.get_mut("actions").and_then(|a| a.as_array_mut()) {
@@ -1320,6 +1323,8 @@ fn full_status(sh: &Shared) -> Value {
         { "id": "partages", "titre": "Partages", "groupe": "Fichiers",
           "sections": [crate::share_ops::RENEWAL, "partages donnés", "partages reçus"], "actions": [] },
         { "id": "contacts", "titre": "Contacts", "groupe": "Fichiers", "sections": ["contacts", "mon identifiant"],
+          "actions": [] },
+        { "id": "api-s3", "titre": "API S3", "groupe": "Fichiers", "sections": [crate::s3_api::SECTION, "clés d'accès s3"],
           "actions": [] },
         { "id": "noeud", "titre": "Mon Nœud", "groupe": "Mon Nœud",
           "sections": ["remplacement de mon nœud annoncé", "nœud rattaché", "audit de la dispersion", "clé d'annonce du nœud", "espace", "rattachement automatique", "nœuds à configurer sur le réseau local", "nœuds proposés"], "actions": ["admin_node"] },
@@ -5639,6 +5644,7 @@ pub async fn start(
         shares: crate::share_ops::load(&config.data_dir),
         contacts: Mutex::new(crate::contacts::Contacts::load(&config.data_dir).for_identity(&pub_user)),
         contact_keys: Mutex::new(crate::contact_keys::ContactKeys::load(&config.data_dir)),
+        s3: crate::s3_api::S3Api::load(&config.data_dir),
         share_turn: Default::default(),
         integrity: Default::default(),
         old_items: Default::default(),
@@ -5714,6 +5720,7 @@ pub async fn start(
                 "set_access" => set_access(&sh, &v),
                 "add_contact" | "edit_contact" | "delete_contact" | "copy_my_id"
                 | "export_contacts" | "import_contacts" => contact_action(&sh, name, &v),
+                n if crate::s3_api::ACTIONS.contains(&n) => crate::s3_api::action(&sh, name, &v),
                 "free_space" => free_space_action(&sh, &v),
                 "set_always_free" => set_always_free(&sh, &v),
                 "set_free_dispersed_only" => set_free_dispersed_only(&sh, &v),
@@ -5793,6 +5800,7 @@ pub async fn start(
     )
     .await?;
     *shared.opener.lock().unwrap() = Some(server.opener());
+    crate::s3_api::start(&shared);
     shared
         .stoppers
         .lock()
@@ -5980,6 +5988,7 @@ pub fn prepare_unmount(sh: &Shared) -> (usize, usize, String) {
 pub async fn shutdown(sh: Arc<Shared>) {
     use std::sync::atomic::Ordering::SeqCst;
     let paused = sh.paused.swap(true, SeqCst);
+    crate::s3_api::stop(&sh);
     let stoppers: Vec<_> = sh.stoppers.lock().unwrap().drain(..).collect();
     let _ = tokio::task::spawn_blocking(move || {
         for s in stoppers {
@@ -5999,6 +6008,7 @@ pub async fn shutdown(sh: Arc<Shared>) {
 
 pub async fn stop(sh: Arc<Shared>) {
     use std::sync::atomic::Ordering::SeqCst;
+    crate::s3_api::stop(&sh);
     sh.paused.store(true, SeqCst);
     for t in sh.tasks.lock().unwrap().drain(..) {
         t.abort();

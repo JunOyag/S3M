@@ -14,8 +14,8 @@ RUN cd connector && cargo build --release --locked --features vdf --bin s3m-conn
 FROM s3m-node:e2e
 USER root
 # curl : appels à l'API locale (localhost du conteneur, comme un navigateur).
-# iproute2 : routes du scénario ipv6. libfaketime : saut d'horloge. python3 : lecture de la base et sonde TCP.
-RUN apt-get update -qq && apt-get install -y -qq --no-install-recommends curl faketime iproute2 procps python3 >/dev/null \
+# rclone, restic : clients de l'API S3. iproute2 : routes du scénario ipv6. libfaketime : saut d'horloge. python3 : lecture de la base et sonde TCP.
+RUN apt-get update -qq && apt-get install -y -qq --no-install-recommends curl faketime iproute2 procps python3 rclone restic >/dev/null \
     && rm -rf /var/lib/apt/lists/*
 COPY --from=build /src/connector/target/release/s3m-connector /usr/local/bin/s3m-connector
 ENTRYPOINT []

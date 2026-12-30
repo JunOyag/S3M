@@ -290,6 +290,8 @@ const LABELS = {
   "réglages essentiels": ["Réglages essentiels", "Les réglages utiles au quotidien ; tous les autres sont en mode expert."],
   "alertes matérielles": ["Alertes matérielles", "Erreurs de disque constatées sur les volumes, avec la conduite à tenir."],
   "maintenance": ["Maintenance", "Reconstruction automatique après la perte de fichiers de stockage."],
+  "api s3": ["API S3", "Accès aux fichiers de /S3 pour les logiciels de sauvegarde de cet ordinateur."],
+  "clés d'accès s3": ["Clés d'accès S3", "Une clé par logiciel, révocable à tout moment."],
   "mise en route": ["Mise en route", "Étapes avant de pouvoir utiliser pleinement une nouvelle identité."],
   "restauration au démarrage": ["Restauration au démarrage", ""],
 
@@ -799,9 +801,10 @@ function datesIn(s) {
     isUnixTime(Number(t)) ? pre + localTime(Number(t)) : m);
 }
 
-// Texte du moteur : première lettre en majuscule (sauf identifiants hexadécimaux).
+// Texte du moteur : première lettre en majuscule (sauf identifiants
+// hexadécimaux, adresses web et régions S3, à recopier tels quels).
 function cap(s) {
-  if (/^[0-9a-f]{8,}/.test(s) || !/^[a-zàâçéèêëîïôûùüÿœ]/.test(s)) return s;
+  if (/^([0-9a-f]{8,}|https?:|[a-z]{2}-[a-z]+-\d)/.test(s) || !/^[a-zàâçéèêëîïôûùüÿœ]/.test(s)) return s;
   return s.charAt(0).toUpperCase() + s.slice(1);
 }
 

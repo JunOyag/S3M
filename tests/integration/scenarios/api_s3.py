@@ -1,0 +1,85 @@
+"""API compatible S3 : vraies sauvegardes de rclone et de restic."""
+import re
+
+from harness import check, dispersed, poll, settle, synced
+
+SPEC_REF = "protocols.api-s3"
+EXPECTED = ("rclone et restic sauvegardent dans /S3 par l'API locale, relisent à l'identique, y compris Nœud gelé "
+            "et cache vidé ; sans clé valable, ou depuis une autre machine, rien n'est accessible.")
+# Volumes modestes : un partenaire récent n'accepte que peu de données.
+PORT = 8780
+
+
+def run(w, case):
+    st = {}
+
+    def sh(script, ok=0):
+        """Commande dans le conteneur du Connecteur, avec la clé d'accès."""
+        env = (f"export HOME=/tmp RCLONE_CONFIG_S_TYPE=s3 RCLONE_CONFIG_S_PROVIDER=Other RCLONE_CONFIG_S_REGION=us-east-1 "
+               f"RCLONE_CONFIG_S_ENDPOINT=http://localhost:{PORT} RCLONE_CONFIG_S_ACCESS_KEY_ID={st['id']} "
+               f"RCLONE_CONFIG_S_SECRET_ACCESS_KEY={st['secret']} AWS_ACCESS_KEY_ID={st['id']} AWS_SECRET_ACCESS_KEY={st['secret']} "
+               f"RESTIC_PASSWORD=essai RESTIC_REPOSITORY=s3:http://localhost:{PORT}/restic; ")
+        r = w.c1.ex("sh", "-c", env + script + " 2>&1", ok=None, timeout=600)
+        out = r.stdout.decode(errors="replace")
+        check((r.returncode == 0) == (ok == 0), f"{script[:90]} → code {r.returncode}" + ("" if (r.returncode == 0) == (ok == 0) else f" : {out[-600:]}"))
+        return out
+
+    @case("S3-00", "API désactivée par défaut, activée, clé créée, inaccessible d'une autre machine")
+    def _():
+        settle(w, w.c1, "alice", {"/prive.txt": b"hors de /S3"})
+        curl = ["curl", "-s", "-o", "/dev/null", "-w", "%{http_code}", "-m", "5"]
+        code = lambda box, host: box.ex(*curl, f"http://{host}:{PORT}/", ok=None).stdout.decode()
+        check(code(w.c1, "localhost") == "000", "désactivée : personne n'écoute")
+        w.c1.act("s3_enable", port=PORT)
+        check(code(w.c1, "localhost") == "403", "requête anonyme refusée")
+        check(code(w.host, w.c1.ip) == "000", "injoignable depuis une autre machine")
+        t = w.c1.act("s3_add_key", _={"nom de la clé": "essai"})["révéler"]["à copier"]
+        st["id"], st["secret"] = re.search(r"access_key_id = (\S+)", t)[1], re.search(r"secret_access_key = (\S+)", t)[1]
+        check(st["secret"] not in str(w.c1.status()), "secret absent de l'état affiché")
+
+    @case("S3-01", "rclone : copie de 300 fichiers et d'un gros fichier en plusieurs parties, vérifiée", needs=["S3-00"])
+    def _():
+        sh("mkdir -p /tmp/src/sous && cd /tmp/src && for i in $(seq 1 300); do head -c $((i*37)) /dev/urandom > \"sous/fichier é $i.bin\"; done; "
+           "head -c 12000000 /dev/urandom > gros.bin")
+        sh("rclone mkdir s:photos && rclone copy /tmp/src s:photos --s3-upload-cutoff 8M --s3-chunk-size 5M --transfers 8")
+        out = sh("rclone check /tmp/src s:photos --download")
+        check("0 differences" in out, "contenus identiques")
+        out = sh("rclone copy /tmp/src s:photos -v --stats-one-line")
+        check("Copied" not in out, "seconde copie : rien à renvoyer (dates gardées)")
+        check(len(w.c1.ls("/S3/photos/sous")) == 300, "fichiers visibles dans l'espace")
+        out = sh("rclone lsf s:")
+        check("prive" not in out and "photos/" in out, "le reste de l'espace n'est pas présenté")
+
+    @case("S3-02", "restic : dépôt, deux sauvegardes, contrôle, restauration", needs=["S3-00"])
+    def _():
+        sh("mkdir -p /tmp/r && head -c 6000000 /dev/urandom > /tmp/r/a.bin && echo un > /tmp/r/b.txt")
+        sh("restic init && restic backup /tmp/r")
+        sh("echo deux >> /tmp/r/b.txt && restic backup /tmp/r")
+        sh("restic check --read-data")
+        sh("rm -rf /tmp/out && restic restore latest --target /tmp/out && diff -r /tmp/r /tmp/out/tmp/r")
+
+    @case("S3-03", "Nœud gelé, cache vidé : restauration depuis les partenaires, sauvegarde gardée en attente", needs=["S3-02"])
+    def _():
+        synced(w.c1, 600)
+        poll("dispersion terminée", lambda: dispersed(w.host), 420, 5)
+        poll("Connecteur informé de la dispersion",
+             lambda: w.c1.status()["blocs pas encore dispersés"]["blocs pas encore protégés par le réseau"] == 0, 400, 5)
+        w.c1.drop_cache()
+        w.host.pause()
+        poll("Connecteur : Nœud vu injoignable", lambda: w.c1.reachable() is False, 180)
+        sh("rm -rf /tmp/out /tmp/.cache/restic && restic restore latest --no-lock --target /tmp/out && diff -r /tmp/r /tmp/out/tmp/r")
+        sh("echo trois >> /tmp/r/b.txt && restic backup /tmp/r")
+        w.host.unpause()
+        w.c1.ready(300)
+        synced(w.c1, 600)
+        w.c1.drop_cache()
+        sh("restic check --read-data")
+
+    @case("S3-04", "Nettoyage restic, puis clé révoquée : plus aucun accès", needs=["S3-03"])
+    def _():
+        sh("restic forget --keep-last 1 --prune && restic check")
+        sh("rclone purge s:photos")
+        check("photos" not in w.c1.ls("/S3"), "bucket supprimé de l'espace")
+        w.c1.act("s3_remove_key", _={"clé": st["id"]})
+        sh("rclone lsf s: --retries 1 --low-level-retries 1", ok=1)
+        w.c1.act("s3_disable")

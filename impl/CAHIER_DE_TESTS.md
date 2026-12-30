@@ -115,6 +115,7 @@ et faire apparaître les améliorations importantes ou critiques à cadrer.
 | CON-05 | P1 | Arrêt brutal du PC pendant un envoi | File d'écriture rejouée, aucun fichier tronqué côté Nœud | ✅ `write_queue` · E2E ✅ IND-03 (Connecteur tué) · 🟡 réel |
 | CON-06 | P1 | Nœud recréé vide (sans restauration) | Message « fichiers introuvables chez votre Nœud », racine non transmise | ✅ `files_missing` |
 | CON-07 | P1 | Disque du PC plein, dossier synchronisé déplacé ou supprimé | Erreur claire, aucune propagation de suppression non voulue | ❌ |
+| CON-09 | P0 | Sauvegarde par l'API S3 locale avec restic et rclone, puis panne du Nœud | Contenus identiques, restauration depuis les partenaires, écritures gardées en attente, accès refusé sans clé valable | ✅ `s3_api::*` · E2E ✅ S3-00 à S3-04 |
 | CON-08 | P2 | Libération d'espace puis réouverture hors ligne d'un fichier libéré | Message clair ; lecture de secours si possible | 🟡 |
 
 ## 6. Accès concurrents
@@ -505,6 +506,17 @@ fichiers étaient lus sur l'appareil. Le banc attend maintenant ce signal :
 
 ROT-01 et ABS-03, intermittents en décembre, n'ont pas été reproduits. Leur
 cause reste non établie.
+
+### Refus de lecture en début de panne, et API S3 (2026-12-30)
+
+| Exécution | Périmètre | Résultat |
+|---|---|---|
+| `20261230-111854`, `-113116`, `-113417`, `-113821` | lecture dès le début d'une panne (`61e43ab`) : `node_temporarily_unavailable` (3 fois), `node_unreachable_emergency_write`, `partner_offline_timeout`, `corrupted_block_detected`, `chaos`, `node_lost_no_compromise` | 8 exécutions sur 8, 35 cas sur 35 |
+| `20261230-121949` | `api_s3`, 72 Mo de données | **échec** de S3-03 : « en attente de place », les partenaires neufs du banc n'acceptaient pas ce volume. S3-00 à S3-02 réussis |
+| `20261230-124135` | `api_s3`, volumes réduits (20 Mo) | 5 cas sur 5 |
+
+La campagne complète n'a pas été rejouée avec l'API S3. Duplicati n'a pas été
+essayé.
 
 ## 10. Parcours débutant (mode simple)
 

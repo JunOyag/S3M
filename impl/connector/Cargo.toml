@@ -25,7 +25,11 @@ serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 qrcode = { version = "0.14", default-features = false, features = ["svg"] }
 thiserror = "1"
-tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "net", "signal"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "net", "signal", "fs", "io-util"] }
+s3s = "0.17"
+hyper-util = { version = "0.1.23", features = ["server-auto", "tokio"] }
+bytes = "1"
+http = "1"
 
 # Lecteur monté Linux : protocole FUSE en Rust, sans libfuse.
 [target.'cfg(target_os = "linux")'.dependencies]
@@ -50,8 +54,10 @@ winfsp = { version = "=0.13.2", optional = true, default-features = false, featu
 embed-resource = "=3.0.12"
 
 [dev-dependencies]
+hmac = "0.12"
 s3m-node = { path = "../node" }
 s3m-protocol = { path = "../protocol", features = ["soft-authenticator", "memory-vault"] }
+sha2 = "0.10"
 
 [features]
 default = []

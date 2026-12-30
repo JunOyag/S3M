@@ -53,6 +53,17 @@ référence du commit qui met à jour docs/ en conséquence)*
 
 ---
 
+## `protocols.api-s3` — Exception à « aucun service réseau pour l'accès aux fichiers »
+
+**Constat** (2026-12-30) : l'utilisateur demande une API compatible S3 pour
+les logiciels de sauvegarde. `protocols.acces-applicatif` interdit tout
+service réseau d'accès aux fichiers (WebDAV retiré en V3).
+**Question** : refuser, ou admettre une exception, et avec quelles limites ?
+**Impact si non résolu** : fonction impossible, ou règle contournée en silence.
+**Résolution** (2026-12-30, validée par l'utilisateur) : exception écrite dans
+les deux pages. Désactivée par défaut, boucle locale seulement, requêtes
+signées, accès limité au dossier `/S3` (`docs/04-protocols/api-s3.md`).
+
 ## `protocols.integrite-lecture` — Lecture refusée au tout début d'une panne du Nœud
 
 **Constat** (2026-12-30) : à la perte du Nœud, l'état des partenaires n'était

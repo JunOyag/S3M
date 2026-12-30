@@ -49,7 +49,8 @@ l'**essaim**.
   chiffrés avant l'envoi ; ce sont les métadonnées d'un trafic enregistré aujourd'hui qui restent exposées
   ([détail](docs/08-agilite-crypto/k-attach-kem.md#limites)).
 - **C'est vous l'administrateur** : NAT, disques, alertes, mises à jour.
-- **Pas d'API compatible S3**. Le lecteur existe sous Windows et Linux, le dossier synchronisé sous
+- **API compatible S3 locale seulement** : elle sert les logiciels de votre ordinateur, pas un serveur ni une
+  application distante ([ce qu'elle accepte](docs/04-protocols/api-s3.md)). Le lecteur existe sous Windows et Linux, le dossier synchronisé sous
   Windows seulement ; ailleurs, l'accès se fait par la page web locale.
 
 Le détail est dans [Threat model et limites](docs/PRESENTATION.md#annexe-f).
@@ -60,6 +61,9 @@ Le détail est dans [Threat model et limites](docs/PRESENTATION.md#annexe-f).
 > les identités et les données des versions précédentes. Copiez d'abord vos fichiers hors de S3M, puis
 > réinstallez à neuf vos Nœuds **et** vos Connecteurs.
 
+- **API compatible S3** (après la beta.9, à compiler depuis `main`) : restic, rclone et d'autres logiciels de
+  sauvegarde peuvent [écrire dans S3M](docs/04-protocols/api-s3.md) depuis votre ordinateur. À activer dans le
+  Connecteur, en mode expert, page « API S3 ».
 - **IPv6** : [connexions directes en IPv6](docs/01-network-dht/traversee-nat.md#ipv6) entre Nœuds et depuis le
   Connecteur. L'adresse n'est publiée qu'après la connexion réussie d'un autre Nœud. Essayé sous Docker, pas
   encore derrière une vraie box.
