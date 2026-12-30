@@ -545,6 +545,12 @@ function rows() {
     name.appendChild(label);
     if (e["favori"]) name.appendChild(el("span", "★", "fav"));
     if (e["gardé"]) name.appendChild(el("span", "sur cet appareil", "tag"));
+    (e["buckets s3"] || []).forEach((b) => {
+      const t = el("span", "bucket " + b, "tag");
+      t.translate = false;
+      t.title = "Dossier présenté par l'API S3 sous ce nom de bucket";
+      name.appendChild(t);
+    });
     if (e["indisponible"]) {
       const t = el("span", "indisponible hors ligne", "tag");
       t.title = "Votre Nœud et ses partenaires sont injoignables, et ce fichier n'est pas sur cet appareil : il sera lisible à leur retour.";
@@ -712,6 +718,11 @@ function menuItems(e) {
     ];
     if (e["dossier"]) org.push({ label: "Couleur de dossier…", fn: () => pickColor(e) });
     items.push({ label: "Organiser", sub: org });
+    if (e["dossier"] && path !== "/S3" && !path.startsWith("/S3/")) {
+      const s3 = (e["buckets s3"] || []).map((b) => ({ label: T("explorer.s3_remove", { name: b }), fn: () => s3Unlink(b) }));
+      s3.unshift({ label: "Créer un bucket vers ce dossier…", fn: () => s3Link(e) });
+      items.push({ label: "API S3", sub: s3 });
+    }
     if (e["ancienne clé"]) btn("Rechiffrer avec la nouvelle clé", () => run(T("explorer.reencrypting", { name: e["nom"] }), () => call("explorer_reencrypt", { chemin: path })));
     btn(e["gardé"] ? "Ne plus garder hors connexion" : "Rendre disponible hors connexion", () => keep([path], !e["gardé"]));
     if (!e["gardé"]) btn("Libérer l'espace", () => freeSpace([path]));
@@ -1130,6 +1141,71 @@ async function pickColor(e) {
     } catch (_) {}
   }
   run("Couleur du dossier", () => call("explorer_color", { chemin: e.path, couleur: c }));
+}
+
+// Bucket S3 posé sur un dossier (`protocols.api-s3#buckets-relies`).
+async function s3Link(e) {
+  let info;
+  try {
+    info = await call("s3_link_info", { chemin: e.path });
+  } catch (x) {
+    return uiAlert("API S3", x.message);
+  }
+  const field = (f, label, node) => {
+    const l = el("label", label);
+    l.appendChild(node);
+    f.appendChild(l);
+    return node;
+  };
+  const select = (list) => {
+    const s = el("select");
+    list.forEach(([v, t]) => {
+      const o = el("option", t);
+      o.value = v;
+      s.appendChild(o);
+    });
+    return s;
+  };
+  let bucket, key, right, done;
+  const ok = await modal(
+    T("explorer.s3_title", { name: e["nom"] }),
+    (f) => {
+      f.appendChild(el("p", "Les logiciels S3 verront ce dossier comme un bucket. Il reste à sa place : rien n'est copié ni déplacé."));
+      bucket = field(f, "Nom du bucket", el("input"));
+      bucket.value = info["proposé"] || "";
+      bucket.placeholder = "3 à 63 caractères : minuscules sans accent, chiffres, tirets et points. Exemple : sauvegarde";
+      key = field(f, "Clé autorisée", select([...info["clés"], ["", "Aucune pour l'instant"]]));
+      right = field(f, "Droit de cette clé", select([["lecture", "Lecture seule"], ["ecriture", "Lecture et écriture"]]));
+      const warn = el("p", "Avec l'écriture, un logiciel S3 peut modifier et supprimer les fichiers de ce dossier.");
+      const sync = () => {
+        right.disabled = !key.value;
+        warn.hidden = right.disabled || right.value !== "ecriture";
+      };
+      key.addEventListener("change", sync);
+      right.addEventListener("change", sync);
+      f.appendChild(warn);
+      sync();
+    },
+    [{ label: "Annuler", value: null }, { label: "Créer", value: true }],
+    async () => {
+      done = await call("s3_link", { chemin: e.path, "nom du bucket": bucket.value.trim(), "clé": key.value, droit: right.value });
+      return null;
+    },
+  );
+  if (!ok) return;
+  await load(cwd);
+  status(done.message || "");
+}
+
+async function s3Unlink(bucket) {
+  if (!(await uiConfirm("Retirer ce bucket ?", "Les logiciels n'y auront plus accès ; le dossier et ses fichiers restent en place.", "Retirer"))) return;
+  try {
+    const r = await call("s3_unlink", { bucket });
+    await load(cwd);
+    status(r.message || "");
+  } catch (x) {
+    uiAlert("API S3", x.message);
+  }
 }
 
 async function share(path) {

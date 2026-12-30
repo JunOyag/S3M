@@ -168,6 +168,46 @@ async fn explorer_creates_uploads_reads_moves_and_deletes() {
     // Ailleurs qu'à la racine, le nom est libre.
     act("explorer_mkdir", json!({ "chemin": "/Photos/.shared" })).unwrap();
     act("explorer_delete", json!({ "chemin": "/Photos/.shared" })).unwrap();
+    // Bucket S3 posé sur un dossier (`protocols.api-s3#buckets-relies`).
+    let s3 = |name: &str, v: Value| s3m_connector::s3_api::action(&sh, name, &v);
+    let link = |path: &str, bucket: &str, key: &str| s3("s3_link", json!({ "chemin": path, "nom du bucket": bucket, "clé": key, "droit": "lecture" }));
+    let tagged = |parent: &str, n: &str| {
+        let l = act("explorer_list", json!({ "chemin": parent })).unwrap();
+        l["entrées"].as_array().unwrap().iter().find(|e| e["nom"] == n).unwrap()["buckets s3"].clone()
+    };
+    s3("s3_add_key", json!({ "nom de la clé": "essai", "buckets de /S3": "aucun" })).unwrap();
+    act("explorer_mkdir", json!({ "chemin": "/Été" })).unwrap();
+    act("explorer_mkdir", json!({ "chemin": "/Été/2026" })).unwrap();
+    let info = s3("s3_link_info", json!({ "chemin": "/Été/2026" })).unwrap();
+    assert_eq!(info["proposé"], "2026");
+    let key = info["clés"][0][0].as_str().unwrap().to_string();
+    for (p, b) in [("/", "tout"), ("/.shared", "partage"), ("/S3", "racine"), ("/S3/x", "interne"), ("/absent", "absent"), ("/Photos/2026/a.bin", "fichier"), ("/Été", "Nom Refusé")] {
+        assert!(link(p, b, "").is_err(), "{p} → {b}");
+    }
+    assert!(link("/Été/2026", "ete", "INCONNUE").is_err());
+    assert_eq!(tagged("/Été", "2026"), json!([]), "un refus n'enregistre rien");
+    link("/Été/2026", "ete", &key).unwrap();
+    assert!(link("/Photos", "ete", "").is_err(), "nom déjà pris");
+    assert_eq!(tagged("/Été", "2026"), json!(["ete"]));
+    let rights = || {
+        let s = sh.s3.settings.read().unwrap();
+        (s.right(&s.cles[0], "ete"), s.right(&s.cles[0], "autre"))
+    };
+    use s3m_connector::s3_api::Right;
+    assert_eq!(rights(), (Right::Lecture, Right::Aucun));
+    s3("s3_key_rights", json!({ "clé": key, "buckets de /S3": "lecture", "bucket « ete »": "ecriture" })).unwrap();
+    assert_eq!(rights(), (Right::Ecriture, Right::Lecture));
+    // Dossier parent renommé dans S3m : le bucket suit. Supprimé : retiré.
+    act("explorer_move", json!({ "de": "/Été", "vers": "/Hiver" })).unwrap();
+    assert_eq!(tagged("/Hiver", "2026"), json!(["ete"]));
+    act("explorer_delete", json!({ "chemin": "/Hiver" })).unwrap();
+    assert!(sh.s3.settings.read().unwrap().liens.is_empty());
+    // Même nom repris : les anciens droits ne reviennent pas.
+    link("/Photos", "ete", "").unwrap();
+    assert_eq!(rights().0, Right::Aucun);
+    s3("s3_unlink", json!({ "bucket": "ete" })).unwrap();
+    assert!(names("/").contains(&"Photos".to_string()), "retirer un bucket ne touche pas au dossier");
+
     // Suppression d'un dossier non vide, contenu compris.
     // Synchronisation : blocs envoyés et comptés chez le Nœud.
     let sync = |sh: &Arc<Shared>| {
