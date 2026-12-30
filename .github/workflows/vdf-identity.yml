@@ -11,6 +11,8 @@ name: network.vdf-identity
 
 on:
   push:
+    # Pas sur les tags : le même commit est déjà testé sur sa branche.
+    branches: ['**']
     paths:
       - 'impl/core/**'
       - '.github/workflows/vdf-identity.yml'
