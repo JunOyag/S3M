@@ -891,6 +891,32 @@ restic -r s3:http://localhost:8780/sauvegarde backup ~/Documents
 
 ---
 
+### B.3 bis API S3 : créer un bucket
+
+Un bucket est un dossier placé dans `/S3`. **Créez-en un avant d'envoyer des fichiers** : à la racine, S3 n'accepte que des buckets.
+
+| Depuis | Créer le bucket `photos` |
+|---|---|
+| S3M | « Mes fichiers », dossier `S3` (à créer s'il manque), « Nouveau dossier » : `photos` |
+| Cyberduck | à la racine, sans « Path » : Fichier → Nouveau dossier |
+| rclone | `rclone mkdir s3m:photos` |
+
+![Dans S3M, le bucket photos est le dossier S3/photos](assets/connecteur-s3-bucket.png)
+
+Nom : 3 à 63 caractères, minuscules sans accent, chiffres, tirets et points. Un dossier `Mes_Photos` reste invisible pour les logiciels S3.
+
+---
+
+### B.3 bis API S3 : où vont les fichiers
+
+`rclone copy ~/Photos/2026 s3m:photos/2026` envoie les photos dans le bucket. Elles apparaissent dans S3M, sous `S3/photos/2026` :
+
+![Les fichiers envoyés par S3, dans S3/photos/2026](assets/connecteur-s3-fichiers.png)
+
+Le chemin S3 `photos/2026/plage.jpg` est le fichier `/S3/photos/2026/plage.jpg` de votre espace. Ce sont des fichiers ordinaires : ouvrez-les, partagez-les ou restaurez une version. Dans l'autre sens, un fichier déposé dans ce dossier est visible par le logiciel S3.
+
+---
+
 ### B.3 bis API S3 : depuis une autre machine
 
 *Après la 0.1.0-beta.10.* Allumez « Connexions d'autres machines », puis :
