@@ -40,7 +40,7 @@ l'**essaim**.
 
 ## Limites à connaître
 
-- **Projet jeune** (version 0.1.0-beta.9) : gardez une autre copie de vos données.
+- **Projet jeune** (version 0.1.0-beta.10) : gardez une autre copie de vos données.
 - **Démarrage lent** : il faut 12 partenaires, et leur confiance se gagne en semaines.
 - **Aucune récupération** si vous perdez la phrase et tous vos appareils.
 - **Métadonnées visibles** : votre Nœud voit volumes, horaires et adresse IP ; l'adresse des Nœuds est
@@ -57,11 +57,11 @@ Le détail est dans [Threat model et limites](docs/PRESENTATION.md#annexe-f).
 
 ## Nouveautés
 
-> **Vous venez de la 0.1.0-beta.7 ?** Le post-quantique a changé les formats, sans conversion : la beta.9 refuse
+> **Vous venez de la 0.1.0-beta.7 ?** Le post-quantique a changé les formats, sans conversion : la beta.10 refuse
 > les identités et les données des versions précédentes. Copiez d'abord vos fichiers hors de S3M, puis
 > réinstallez à neuf vos Nœuds **et** vos Connecteurs.
 
-- **API compatible S3** (après la beta.9, à compiler depuis `main`) : restic, rclone et d'autres logiciels de
+- **API compatible S3** : restic, rclone et d'autres logiciels de
   sauvegarde peuvent [écrire dans S3M](docs/04-protocols/api-s3.md) depuis votre ordinateur. À activer dans le
   Connecteur, en mode expert, page « API S3 ».
 - **IPv6** : [connexions directes en IPv6](docs/01-network-dht/traversee-nat.md#ipv6) entre Nœuds et depuis le
