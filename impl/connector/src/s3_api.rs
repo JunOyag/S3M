@@ -1,6 +1,8 @@
 //! API compatible S3 — id `protocols.api-s3`.
 //! Réf. spec : docs/04-protocols/api-s3.md. Serveur HTTP sur la boucle
-//! locale, clés d'accès, opérations S3 traduites vers [`crate::s3_store`].
+//! locale, HTTPS pour les autres machines si l'utilisateur l'autorise
+//! ([`crate::s3_tls`]), clés d'accès, opérations S3 traduites vers
+//! [`crate::s3_store`].
 //! Protocole, XML et signatures : bibliothèque `s3s`.
 
 use std::collections::BTreeMap;
@@ -21,6 +23,7 @@ use tokio::io::AsyncWriteExt;
 
 use crate::daemon::Shared;
 use crate::s3_store::{md5_hex, Attrs, Condition, Object as Stored, Query, Store, StoreError};
+use crate::s3_tls::{self, Accepted, Authority};
 
 pub const DEFAULT_PORT: u16 = 8780;
 /// Clés d'accès au plus.
@@ -30,10 +33,16 @@ const FULL_WAIT: Duration = Duration::from_secs(45);
 /// Morceau lu dans l'espace à la fois.
 const CHUNK: usize = 1 << 20;
 const PAGE: i32 = 1000;
+/// Connexions ouvertes à la fois, accès distant autorisé.
+const MAX_REMOTE: usize = 256;
+/// Accès distant : attente au plus d'une requête sur une connexion ouverte.
+const IDLE: Duration = Duration::from_secs(60);
+/// Champ de l'interrupteur d'accès distant.
+const REMOTE: &str = "connexions d'autres machines";
 const FILE: &str = "api-s3.json";
 /// Section du tableau de bord.
 pub const SECTION: &str = "api s3";
-pub const ACTIONS: [&str; 4] = ["s3_enable", "s3_disable", "s3_add_key", "s3_remove_key"];
+pub const ACTIONS: [&str; 6] = ["s3_enable", "s3_disable", "s3_remote", "s3_certificate", "s3_add_key", "s3_remove_key"];
 
 // ---------------------------------------------------------------- réglages
 
@@ -51,6 +60,9 @@ pub struct Settings {
     pub active: bool,
     #[serde(default = "default_port")]
     pub port: u16,
+    /// Autres machines admises, en HTTPS.
+    #[serde(default)]
+    pub distant: bool,
     #[serde(default)]
     pub cles: Vec<AccessKey>,
 }
@@ -61,7 +73,7 @@ fn default_port() -> u16 {
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { active: false, port: DEFAULT_PORT, cles: vec![] }
+        Settings { active: false, port: DEFAULT_PORT, distant: false, cles: vec![] }
     }
 }
 
@@ -794,9 +806,24 @@ impl S3 for Facade {
 
 // ---------------------------------------------------------------- serveur
 
-/// Sert l'API sur la boucle locale (`port` 0 : au choix du système).
-pub fn serve(port: u16, facade: Facade, settings: Arc<RwLock<Settings>>) -> std::io::Result<Running> {
-    let listeners = s3m_protocol::local_api::bind_loopback(port)?;
+type Service = s3s::service::S3Service;
+
+async fn answer<S>(s: S, service: Service, remote: bool)
+where
+    S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
+{
+    let mut b = hyper_util::server::conn::auto::Builder::new(hyper_util::rt::TokioExecutor::new()).http1_only();
+    if remote {
+        b.http1().timer(hyper_util::rt::TokioTimer::new()).header_read_timeout(IDLE);
+    }
+    let _ = b.serve_connection(hyper_util::rt::TokioIo::new(s), service).await;
+}
+
+/// Sert l'API (`port` 0 : au choix du système) sur la boucle locale, ou sur
+/// toutes les adresses de la machine si une autorité est donnée.
+pub fn serve(port: u16, facade: Facade, settings: Arc<RwLock<Settings>>, remote: Option<Arc<Authority>>) -> std::io::Result<Running> {
+    let listeners = if remote.is_some() { s3_tls::bind_all(port)? } else { s3m_protocol::local_api::bind_loopback(port)? };
+    let slots = Arc::new(tokio::sync::Semaphore::new(MAX_REMOTE));
     let port = listeners[0].local_addr()?.port();
     let mut b = S3ServiceBuilder::new(facade);
     b.set_auth(Auth(settings));
@@ -805,19 +832,28 @@ pub fn serve(port: u16, facade: Facade, settings: Arc<RwLock<Settings>>) -> std:
     for l in listeners {
         l.set_nonblocking(true)?;
         let l = tokio::net::TcpListener::from_std(l)?;
-        let service = service.clone();
+        let (service, remote, slots) = (service.clone(), remote.clone(), slots.clone());
         tasks.push(tokio::spawn(async move {
             // Lâché avec la tâche : ferme les connexions ouvertes.
             let mut open = tokio::task::JoinSet::new();
             loop {
                 tokio::select! {
                     c = l.accept() => match c {
-                        Ok((s, _)) => {
+                        Ok((s, peer)) => {
                             let service = service.clone();
+                            let Some(authority) = remote.clone() else {
+                                open.spawn(answer(s, service, false));
+                                continue;
+                            };
+                            // Trop de connexions : fermée aussitôt.
+                            let Ok(slot) = slots.clone().try_acquire_owned() else { continue };
                             open.spawn(async move {
-                                let io = hyper_util::rt::TokioIo::new(s);
-                                let b = hyper_util::server::conn::auto::Builder::new(hyper_util::rt::TokioExecutor::new()).http1_only();
-                                let _ = b.serve_connection(io, service).await;
+                                let _slot = slot;
+                                match s3_tls::receive(&authority, s, peer).await {
+                                    Some(Accepted::Plain(s)) => answer(s, service, true).await,
+                                    Some(Accepted::Tls(s)) => answer(*s, service, true).await,
+                                    None => {}
+                                }
                             });
                         }
                         Err(_) => tokio::time::sleep(Duration::from_millis(200)).await,
@@ -838,14 +874,14 @@ pub fn start(sh: &Arc<Shared>) {
     if !set.active {
         return;
     }
-    let mut r = open(sh, set.port);
+    let mut r = open(sh, &set);
     // Port encore tenu par le serveur précédent, en cours d'arrêt.
     for _ in 0..10 {
         if r.is_ok() {
             break;
         }
         std::thread::sleep(Duration::from_millis(100));
-        r = open(sh, set.port);
+        r = open(sh, &set);
     }
     match r {
         Ok(r) => *sh.s3.running.lock().unwrap() = Some(r),
@@ -853,7 +889,7 @@ pub fn start(sh: &Arc<Shared>) {
     }
 }
 
-fn open(sh: &Arc<Shared>, port: u16) -> Result<Running, String> {
+fn open(sh: &Arc<Shared>, set: &Settings) -> Result<Running, String> {
     let drive = sh.drive.clone().ok_or("choisissez d'abord l'accès à vos fichiers, page Synchronisation")?;
     // Référence faible : l'API ne retient pas une identité arrêtée.
     let weak: Weak<Shared> = Arc::downgrade(sh);
@@ -863,11 +899,19 @@ fn open(sh: &Arc<Shared>, port: u16) -> Result<Running, String> {
         }
     });
     let store = Store::open(drive, sh.config.data_dir.join("api-s3"), noted, sh.clock.clone()).map_err(|e| e.to_string())?;
+    let remote = set.distant.then(|| Authority::open(&sh.config.data_dir)).transpose()?.map(Arc::new);
+    let port = set.port;
     let f = Facade::new(Arc::new(store), sh.config.q_max_bytes, FULL_WAIT);
-    serve(port, f, sh.s3.settings.clone()).map_err(|e| match e.kind() {
+    serve(port, f, sh.s3.settings.clone(), remote).map_err(|e| match e.kind() {
         std::io::ErrorKind::AddrInUse | std::io::ErrorKind::PermissionDenied => format!("le port {port} est déjà pris : choisissez-en un autre"),
         _ => e.to_string(),
     })
+}
+
+/// Adresse à donner aux autres machines.
+fn remote_address(port: u16) -> String {
+    let host = crate::discovery::lan_ipv4().map_or_else(|| "<IP>".into(), |ip| ip.to_string());
+    format!("https://{host}:{port}")
 }
 
 /// Arrête l'API (identité arrêtée).
@@ -884,7 +928,7 @@ pub fn status(sh: &Shared, v: &mut Value) {
     let port_form = |label: &str| {
         json!({ "nom": "s3_enable", "libellé": label, "champs": ["port"], "types": { "port": "number" },
                 "valeurs": { "port": set.port },
-                "aide": { "port": "Port de cet ordinateur, joignable par lui seul" } })
+                "aide": { "port": "Port de cet ordinateur" } })
     };
     let mut forms = vec![];
     if set.active {
@@ -894,6 +938,14 @@ pub fn status(sh: &Shared, v: &mut Value) {
                     "texte": "Une clé par logiciel : vous pourrez la révoquer sans toucher aux autres. Son secret ne s'affiche qu'une fois.",
                     "champs": ["nom de la clé"],
                     "aide": { "nom de la clé": "Exemple : restic sur ce PC" } }] } }));
+        }
+        // Confirmation à l'ouverture seulement.
+        forms.push(json!({ "nom": "s3_remote", "libellé": "Enregistrer", "interrupteur": true,
+            "champs": [REMOTE], "types": { REMOTE: "bool" }, "valeurs": { REMOTE: set.distant },
+            "confirmer": (!set.distant).then_some("Autoriser les autres machines à joindre l'API S3 ? Toute machine qui peut atteindre cet ordinateur pourra s'y présenter ; seule une clé d'accès ouvre vos fichiers de /S3. Les échanges sont chiffrés (HTTPS)."),
+            "aide": { REMOTE: "Éteint : seul cet ordinateur accède à l'API. Allumé : les autres machines aussi, en HTTPS, avec une clé d'accès et le certificat de cet appareil." } }));
+        if set.distant {
+            forms.push(json!({ "nom": "s3_certificate", "libellé": "Afficher le certificat", "style": "secondary", "champs": [] }));
         }
         forms.push(port_form("Changer de port"));
         forms.push(json!({ "nom": "s3_disable", "libellé": "Désactiver", "style": "secondary", "champs": [],
@@ -910,10 +962,11 @@ pub fn status(sh: &Shared, v: &mut Value) {
                 _ => json!("démarrage…"),
             },
             "adresse (endpoint)": running.map(|p| format!("http://localhost:{p}")),
+            "adresse pour les autres machines": running.filter(|_| set.distant).map(remote_address),
             "région": running.map(|_| "us-east-1"),
             "dossier présenté": crate::s3_store::ROOT,
         },
-        "_note": "Pour les logiciels de sauvegarde (restic, rclone, Duplicati…) de cet ordinateur. Chaque dossier de /S3 est un « bucket ». Une clé d'accès n'ouvre que ce dossier.",
+        "_note": "Pour les logiciels de sauvegarde (restic, rclone, Duplicati…). Chaque dossier de /S3 est un « bucket ». Une clé d'accès n'ouvre que ce dossier.",
         "_formulaires": forms,
     });
     v["clés d'accès s3"] = json!(set.cles.iter().map(|k| json!({
@@ -951,10 +1004,28 @@ pub fn action(sh: &Arc<Shared>, name: &str, v: &Value) -> Result<Value, String> 
             }
         }
         "s3_disable" => {
-            change(&|s| s.active = false)?;
+            // Réactivée plus tard, l'API ne se rouvre pas d'elle-même au réseau.
+            change(&|s| (s.active, s.distant) = (false, false))?;
             start(sh);
             Ok(json!({ "ok": true, "message": "API S3 désactivée" }))
         }
+        "s3_remote" => {
+            let on = v.get(REMOTE).and_then(Value::as_bool).ok_or("indiquez si les autres machines sont admises")?;
+            if !sh.s3.settings.read().unwrap().active {
+                return Err("activez d'abord l'API S3".into());
+            }
+            change(&|s| s.distant = on)?;
+            start(sh);
+            if let Some(e) = sh.s3.error.lock().unwrap().clone() {
+                return Err(format!("API S3 : {e}"));
+            }
+            Ok(json!({ "ok": true, "message": if on { "API S3 ouverte aux autres machines, en HTTPS" } else { "API S3 réservée à cet ordinateur" } }))
+        }
+        "s3_certificate" => Ok(json!({ "ok": true, "message": "Certificat affiché", "révéler": {
+            "titre": "Certificat de l'API S3",
+            "texte": ["Enregistrez ce texte dans un fichier s3m.pem sur l'autre machine, puis indiquez-le à votre logiciel : restic --cacert s3m.pem, rclone --ca-cert s3m.pem.",
+                      "Il n'est pas secret, mais transmettez-le par un moyen sûr : il prouve à l'autre machine qu'elle parle bien à cet ordinateur."],
+            "à copier": Authority::open(dir)?.pem() } })),
         "s3_add_key" => {
             let nom: String = text("nom de la clé").chars().take(60).collect();
             if nom.is_empty() {
@@ -965,11 +1036,12 @@ pub fn action(sh: &Arc<Shared>, name: &str, v: &Value) -> Result<Value, String> 
             }
             let k = AccessKey { nom, id: format!("S3M{}", random_text(17)?), secret: random_text(40)?, le: (sh.clock)() };
             change(&|s| s.cles.push(k.clone()))?;
-            let port = sh.s3.settings.read().unwrap().port;
+            let (port, distant) = { let s = sh.s3.settings.read().unwrap(); (s.port, s.distant) };
+            let address = if distant { remote_address(port) } else { format!("http://localhost:{port}") };
             Ok(json!({ "ok": true, "message": "Clé d'accès créée", "révéler": {
                 "titre": "Clé d'accès S3",
                 "texte": ["Copiez ces réglages dans votre logiciel : le secret ne sera plus affiché."],
-                "à copier": format!("endpoint = http://localhost:{port}\nregion = us-east-1\naccess_key_id = {}\nsecret_access_key = {}", k.id, k.secret) } }))
+                "à copier": format!("endpoint = {address}\nregion = us-east-1\naccess_key_id = {}\nsecret_access_key = {}", k.id, k.secret) } }))
         }
         "s3_remove_key" => {
             let id = text("clé");

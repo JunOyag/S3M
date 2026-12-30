@@ -514,6 +514,7 @@
 ["card.ask", "il manque le code de contact de « {who} » : demandez-le-lui (page Contacts de son S3m, « Copier mon code de contact »), puis ajoutez-le dans votre page Contacts", "the contact code of “{who}” is missing: ask them for it (Contacts page of their S3m, “Copy my contact code”), then add it in your Contacts page", "“{who}”의 연락처 코드가 없습니다. 상대에게 요청한 뒤(상대 S3m의 연락처 페이지, “내 연락처 코드 복사”) 내 연락처 페이지에서 추가하세요"],
 ["s3.stopped", "arrêtée : {e}", "stopped: {e}", "중지됨: {e}"],
 ["s3.active_on", "API S3 active sur http://localhost:{port}", "S3 API running at http://localhost:{port}", "S3 API가 http://localhost:{port}에서 실행 중입니다"],
+["s3.cert_error", "certificat de l'API S3 : {e}", "S3 API certificate: {e}", "S3 API 인증서: {e}"],
 ["s3.error", "API S3 : {e}", "S3 API: {e}", "S3 API: {e}"],
 ["s3.port_taken", "le port {port} est déjà pris : choisissez-en un autre", "port {port} is already in use: choose another one", "포트 {port}은(는) 이미 사용 중입니다. 다른 포트를 선택하세요"],
 ["s3.too_many", "{n} clés au plus : révoquez-en une", "{n} keys at most: revoke one", "키는 최대 {n}개입니다. 하나를 취소하세요"]

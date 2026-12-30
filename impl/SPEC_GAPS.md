@@ -53,6 +53,20 @@ référence du commit qui met à jour docs/ en conséquence)*
 
 ---
 
+## `protocols.api-s3` — Accès distant à l'API S3
+
+**Constat** (2026-12-30) : l'utilisateur demande un interrupteur pour joindre
+l'API S3 depuis une autre machine. La page disait : « Aucun réglage n'ouvre
+l'API au réseau local. »
+**Question** : quelle protection, sachant qu'une requête S3 signée circule en
+clair sur HTTP ?
+**Impact si non résolu** : fichiers lisibles sur le réseau, ou règle contournée
+en silence.
+**Résolution** (2026-12-30 ; accès distant décidé par l'utilisateur, moyens
+choisis par l'orchestrateur) : interrupteur éteint par défaut ; HTTPS
+obligatoire hors de cet ordinateur, TLS 1.3, autorité de certification propre à
+l'appareil (`docs/04-protocols/api-s3.md#acces-distant`).
+
 ## `protocols.api-s3` — Exception à « aucun service réseau pour l'accès aux fichiers »
 
 **Constat** (2026-12-30) : l'utilisateur demande une API compatible S3 pour
