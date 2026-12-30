@@ -424,9 +424,8 @@ async fn a_new_identity_explains_its_setup_steps() {
         let p = st[k].as_array().unwrap().iter().filter(|p| p["groupe"] == g);
         p.map(|p| p["id"].as_str().unwrap().to_string()).collect()
     };
-    for k in ["pages simples", "pages"] {
-        assert_eq!(tabs(k, "Fichiers"), ["explorateur", "fichiers", "partages", "contacts"]);
-    }
+    assert_eq!(tabs("pages simples", "Fichiers"), ["explorateur", "fichiers", "partages", "contacts"]);
+    assert_eq!(tabs("pages", "Fichiers"), ["explorateur", "fichiers", "partages", "contacts", "api-s3"]);
     assert_eq!(tabs("pages simples", "Mon Nœud"), ["noeud", "messages", "changer-noeud"]);
     assert_eq!(tabs("pages", "Mon Nœud"), ["noeud", "messages", "changer-noeud", "urgence", "flux"]);
     // Mode simple : quatre écrans au moins, chaque action citée existe.

@@ -17,7 +17,7 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs::OpenOptions;
 use std::io::{Read, Seek, SeekFrom, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
@@ -2124,6 +2124,36 @@ impl Drive {
             }
         };
         self.journal.changes.insert(p, change);
+        self.changed()
+    }
+
+    /// Donne au fichier `src` de l'appareil la place de `path`, d'un coup :
+    /// création ou remplacement, sans état intermédiaire visible. `src` est
+    /// déplacé. Le droit d'exécution et la date de création d'un fichier
+    /// remplacé sont gardés.
+    pub fn place_file(&mut self, path: &str, src: &Path, modified: Option<u64>) -> Result<(), DriveError> {
+        let p = norm(path);
+        reserved(&p)?;
+        match self.stat(parent(&p))? {
+            Some(m) if m.is_dir => {}
+            Some(_) => return Err(DriveError::NotADirectory),
+            None => return Err(DriveError::NotFound),
+        }
+        let now = (self.clock)();
+        let (created_at, exec) = match self.stat(&p)? {
+            Some(m) if m.is_dir => return Err(DriveError::IsADirectory),
+            Some(m) => (m.created_at, self.executable(&p)?),
+            None => (now, false),
+        };
+        let cache = self.new_file_name();
+        let to = self.workspace.join("files").join(&cache);
+        // Autre volume : copie, puis suppression de l'original.
+        if std::fs::rename(src, &to).is_err() {
+            std::fs::copy(src, &to)?;
+            let _ = std::fs::remove_file(src);
+        }
+        self.drop_change(&p);
+        self.journal.changes.insert(p, Change::File { cache, created_at, modified_at: modified.unwrap_or(now), exec });
         self.changed()
     }
 

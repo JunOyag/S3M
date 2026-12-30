@@ -142,6 +142,7 @@ phases:
       - { id: protocols.canal-noeud,                component: node+connector, depends_on: [protocols.echange-blocs, network.dht-directory, securite.incidents-compromissions, protocols.migration-noeud] }
       - { id: protocols.historique-versions,       component: protocol+node+connector, depends_on: [protocols.echange-blocs, crypto.k-self, protocols.write-queue] }
       - { id: network.ShareEntry,                   component: protocol }
+      - { id: protocols.api-s3,                     component: connector, depends_on: [protocols.acces-applicatif, protocols.write-queue, protocols.ecriture-differee, protocols.integrite-lecture, deploiement.packaging] }
       - { id: protocols.partage,                    component: core+protocol+node+connector, depends_on: [crypto.k-block, network.ShareEntry, network.dht-directory, protocols.echange-blocs, protocols.acces-applicatif] }
       - { id: protocols.gestion-volumes,            component: node, depends_on: [protocols.stockage-physique, protocols.echange-blocs, securite.integrite-autoreparation, deploiement.packaging] }
       - { id: deploiement.appairage-admin,          component: node+connector, depends_on: [deploiement.packaging, network.bootstrap, crypto.identity-derivation, crypto.symmetric-suite] }

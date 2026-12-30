@@ -1948,6 +1948,19 @@ entries:
     tests:
       - share::pointer_is_readable_with_the_token_and_bound_to_the_owner_key
     notes: "Entrée DHT Share (protocol/src/share.rs, dht.rs : liaison clé ↔ sig_pub_share)."
+  protocols.api-s3:
+    kind: narrative
+    status: done
+    owner: claude-code
+    tests:
+      - s3_api::an_object_is_an_ordinary_file_of_the_space
+      - s3_api::impossible_keys_are_refused_and_nothing_else_is_reachable
+      - s3_api::listing_follows_key_order_page_after_page
+      - s3_api::attributes_survive_a_restart_and_conditions_hold
+      - s3_api::an_upload_in_parts_appears_only_once_complete
+      - s3_api::only_signed_requests_are_served_and_revocation_is_immediate
+      - s3_api::a_full_write_queue_asks_to_retry_later
+    notes: "connector/src/s3_store.rs (clé ↔ fichier, listage, parties), s3_api.rs (service s3s, clés, écran). Clients réels rclone et restic : scénario api_s3."
   protocols.partage:
     kind: narrative
     status: done
