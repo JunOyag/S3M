@@ -1538,6 +1538,11 @@ function render(value, key) {
           else td.textContent = text;
           // Journal : toujours en anglais, jamais traduit.
           if (c === "événement" || c === "source") td.translate = false;
+          // Nom exigé tel quel par les logiciels S3 : ni majuscule, ni traduction.
+          if (c === "bucket") {
+            td.translate = false;
+            td.textContent = String(v);
+          }
           r.appendChild(td);
         });
         if (withActions) r.appendChild(rowActions(o["_actions"]));

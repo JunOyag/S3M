@@ -64,7 +64,8 @@ Le détail est dans [Threat model et limites](docs/PRESENTATION.md#annexe-f).
 - **API compatible S3** : restic, rclone et d'autres logiciels de
   sauvegarde peuvent [écrire dans S3M](docs/04-protocols/api-s3.md) depuis votre ordinateur. À activer dans le
   Connecteur, en mode expert, page « API S3 ». Après la beta.10, un interrupteur l'ouvre aussi à
-  [d'autres machines](docs/04-protocols/api-s3.md#acces-distant), en HTTPS.
+  [d'autres machines](docs/04-protocols/api-s3.md#acces-distant), en HTTPS, et
+  un bucket peut désigner [n'importe quel dossier](docs/04-protocols/api-s3.md#buckets-relies), avec des droits par clé.
 - **IPv6** : [connexions directes en IPv6](docs/01-network-dht/traversee-nat.md#ipv6) entre Nœuds et depuis le
   Connecteur. L'adresse n'est publiée qu'après la connexion réussie d'un autre Nœud. Essayé sous Docker, pas
   encore derrière une vraie box.

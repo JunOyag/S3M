@@ -53,6 +53,19 @@ référence du commit qui met à jour docs/ en conséquence)*
 
 ---
 
+## `protocols.api-s3` — Buckets hors de `/S3`, droits par clé et par bucket
+
+**Constat** (2026-12-30) : l'utilisateur demande qu'un bucket puisse désigner un
+dossier quelconque, avec des droits par clé et par bucket. La page disait :
+« Une clé donne accès à tout le dossier `/S3`, et à rien d'autre. »
+**Question** : comment ouvrir un dossier hors de `/S3` sans exposer le reste ?
+**Impact si non résolu** : fonction impossible, ou clés existantes étendues en
+silence à d'autres dossiers.
+**Résolution** (2026-12-30 ; validée par l'utilisateur) : lecture seule
+proposée d'abord, aucune clé admise d'office, jamais l'espace entier, retrait
+sans effet sur les fichiers (`docs/04-protocols/api-s3.md#buckets-relies`,
+`#droits`). Les clés existantes gardent leur accès à `/S3`, et rien de plus.
+
 ## `protocols.api-s3` — Accès distant à l'API S3
 
 **Constat** (2026-12-30) : l'utilisateur demande un interrupteur pour joindre

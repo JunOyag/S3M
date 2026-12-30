@@ -28,7 +28,7 @@ fn norm(p: &str) -> String {
     format!("/{}", parts.join("/"))
 }
 
-fn writable(p: &str) -> Result<(), String> {
+pub(crate) fn writable(p: &str) -> Result<(), String> {
     if p == "/" {
         return Err("la racine ne peut pas être modifiée".into());
     }
@@ -507,6 +507,7 @@ pub fn action(sh: &Arc<Shared>, name: &str, v: &Value) -> Option<Result<Value, S
                             "favori": favs.contains(&full),
                             "partages": shared.iter().filter(|s| **s == full).count(),
                             "couleur": tints.get(&full),
+                            "buckets s3": crate::s3_api::buckets_of(sh, &full),
                             "lecture seule": writable(&full).is_err() })
                 }).collect::<Vec<_>>(),
             }))
@@ -615,6 +616,7 @@ pub fn action(sh: &Arc<Shared>, name: &str, v: &Value) -> Option<Result<Value, S
                 }
                 let _ = save_colors(sh, &tints);
             }
+            crate::s3_api::moved(sh, &from, Some(&to))?;
             changed(sh, &to, 0);
             Ok(json!({ "ok": true, "message": format!("{from} → {to}") }))
         }
@@ -622,6 +624,7 @@ pub fn action(sh: &Arc<Shared>, name: &str, v: &Value) -> Option<Result<Value, S
             let p = norm(&text(v, "chemin"));
             writable(&p)?;
             drive.lock().unwrap().remove_tree(&p).map_err(|e| e.to_string())?;
+            crate::s3_api::moved(sh, &p, None)?;
             changed(sh, &p, 0);
             Ok(json!({ "ok": true, "message": format!("{p} supprimé") }))
         }

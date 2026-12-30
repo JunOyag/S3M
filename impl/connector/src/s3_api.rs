@@ -22,7 +22,7 @@ use serde_json::{json, Value};
 use tokio::io::AsyncWriteExt;
 
 use crate::daemon::Shared;
-use crate::s3_store::{md5_hex, Attrs, Condition, Object as Stored, Query, Store, StoreError};
+use crate::s3_store::{bucket_name, md5_hex, Attrs, Condition, Folder, FolderState, Link, Object as Stored, Query, Store, StoreError};
 use crate::s3_tls::{self, Accepted, Authority};
 
 pub const DEFAULT_PORT: u16 = 8780;
@@ -44,12 +44,46 @@ const FILE: &str = "api-s3.json";
 pub const SECTION: &str = "api s3";
 pub const BUCKETS: &str = "buckets s3";
 const BUCKET_RULES: &str = "3 à 63 caractères : minuscules sans accent, chiffres, tirets et points. Exemple : sauvegarde";
-pub const ACTIONS: [&str; 7] = ["s3_add_bucket", "s3_enable", "s3_disable", "s3_remote", "s3_certificate", "s3_add_key", "s3_remove_key"];
+pub const ACTIONS: [&str; 12] = ["s3_link_info", "s3_link", "s3_unlink", "s3_key_rights", "s3_bucket_rights", "s3_add_bucket", "s3_enable", "s3_disable", "s3_remote", "s3_certificate", "s3_add_key", "s3_remove_key"];
 
 // ---------------------------------------------------------------- réglages
 
+/// Droit d'une clé sur un bucket.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Right {
+    Aucun,
+    Lecture,
+    Ecriture,
+}
+
+impl Right {
+    fn parse(s: &str) -> Result<Self, String> {
+        serde_json::from_value(json!(s)).map_err(|_| "droit inconnu : aucun, lecture ou ecriture".into())
+    }
+
+    /// Droit de `who`, en une phrase ; aucun droit : rien à dire.
+    fn of(self, who: &str) -> Option<String> {
+        match self {
+            Right::Aucun => None,
+            Right::Lecture => Some(format!("{who} : lecture seule")),
+            Right::Ecriture => Some(format!("{who} : lecture et écriture")),
+        }
+    }
+}
+
+fn full() -> Right {
+    Right::Ecriture
+}
+
 #[derive(Clone, Serialize, Deserialize)]
 pub struct AccessKey {
+    /// Droit sur les buckets de `/S3` qui n'ont pas de droit propre.
+    #[serde(default = "full")]
+    pub defaut: Right,
+    /// Droits propres à un bucket. Un bucket relié n'en a pas d'autre.
+    #[serde(default)]
+    pub droits: BTreeMap<String, Right>,
     pub nom: String,
     pub id: String,
     pub secret: String,
@@ -67,6 +101,9 @@ pub struct Settings {
     pub distant: bool,
     #[serde(default)]
     pub cles: Vec<AccessKey>,
+    /// Buckets posés sur un dossier hors de `/S3`.
+    #[serde(default)]
+    pub liens: Vec<Link>,
 }
 
 fn default_port() -> u16 {
@@ -75,11 +112,31 @@ fn default_port() -> u16 {
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { active: false, port: DEFAULT_PORT, distant: false, cles: vec![] }
+        Settings { active: false, port: DEFAULT_PORT, distant: false, cles: vec![], liens: vec![] }
     }
 }
 
 impl Settings {
+    fn linked(&self, bucket: &str) -> bool {
+        self.liens.iter().any(|l| l.bucket == bucket)
+    }
+
+    pub fn right(&self, key: &AccessKey, bucket: &str) -> Right {
+        let rest = if self.linked(bucket) { Right::Aucun } else { key.defaut };
+        key.droits.get(bucket).copied().unwrap_or(rest)
+    }
+
+    /// Droit de la clé `id` ; inconnue : aucun.
+    fn right_of(&self, id: &str, bucket: &str) -> Right {
+        self.cles.iter().find(|k| k.id == id).map_or(Right::Aucun, |k| self.right(k, bucket))
+    }
+
+    /// Oublie un bucket retiré : un autre du même nom repart sans droit.
+    fn forget(&mut self, bucket: &str) {
+        self.liens.retain(|l| l.bucket != bucket);
+        self.cles.iter_mut().for_each(|k| _ = k.droits.remove(bucket));
+    }
+
     fn load(dir: &Path) -> Self {
         std::fs::read(dir.join(FILE)).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
     }
@@ -101,7 +158,7 @@ fn random_text(n: usize) -> Result<String, String> {
 /// État de l'API d'une identité.
 #[derive(Default)]
 pub struct S3Api {
-    settings: Arc<RwLock<Settings>>,
+    pub settings: Arc<RwLock<Settings>>,
     running: Mutex<Option<Running>>,
     error: Mutex<Option<String>>,
 }
@@ -117,7 +174,7 @@ pub struct Running {
 /// Nœud, jamais l'affichage.
 struct Folders {
     store: Arc<Store>,
-    seen: Mutex<Vec<(String, bool)>>,
+    seen: Mutex<Vec<Folder>>,
     next: Mutex<std::time::Instant>,
 }
 
@@ -128,7 +185,7 @@ impl Folders {
         }
     }
 
-    fn get(self: &Arc<Self>) -> Vec<(String, bool)> {
+    fn get(self: &Arc<Self>) -> Vec<Folder> {
         // Relecture en cours : pas de seconde.
         if let Ok(mut next) = self.next.try_lock() {
             if *next <= std::time::Instant::now() {
@@ -172,6 +229,34 @@ impl S3Auth for Auth {
     }
 }
 
+struct Access(Arc<RwLock<Settings>>);
+
+/// Opérations permises par le droit de lecture ; toute autre écrit.
+const READS: [&str; 7] = ["GetObject", "HeadObject", "ListObjects", "ListObjectsV2", "ListObjectVersions", "HeadBucket", "GetBucketLocation"];
+
+fn denied() -> S3Error {
+    s3_error!(AccessDenied, "this access key does not have this right on the bucket: see the S3 API page of S3m")
+}
+
+#[async_trait::async_trait]
+impl s3s::access::S3Access for Access {
+    async fn check(&self, cx: &mut s3s::access::S3AccessContext<'_>) -> S3Result<()> {
+        let Some(id) = cx.credentials().map(|c| c.access_key.as_str()) else {
+            return Err(s3_error!(AccessDenied, "signed requests only"));
+        };
+        let s = self.0.read().unwrap();
+        let op = cx.s3_op().name();
+        let ok = match cx.s3_path().get_bucket_name() {
+            // Liste filtrée ensuite selon les droits.
+            None => op == "ListBuckets",
+            // Un nouveau bucket suit la règle des buckets de `/S3`.
+            Some(_) if op == "CreateBucket" => s.cles.iter().any(|k| k.id == id && k.defaut == Right::Ecriture),
+            Some(b) => s.right_of(id, b) >= if READS.contains(&op) { Right::Lecture } else { Right::Ecriture },
+        };
+        if ok { Ok(()) } else { Err(denied()) }
+    }
+}
+
 // ------------------------------------------------------------- opérations
 
 fn fail(e: StoreError) -> S3Error {
@@ -180,6 +265,7 @@ fn fail(e: StoreError) -> S3Error {
         StoreError::NoKey => S3ErrorCode::NoSuchKey,
         StoreError::NoUpload => S3ErrorCode::NoSuchUpload,
         StoreError::BucketExists => S3ErrorCode::BucketAlreadyOwnedByYou,
+        StoreError::Linked => S3ErrorCode::AccessDenied,
         StoreError::BucketNotEmpty => S3ErrorCode::BucketNotEmpty,
         StoreError::BadKey(_) => S3ErrorCode::InvalidArgument,
         StoreError::Precondition => S3ErrorCode::PreconditionFailed,
@@ -363,11 +449,16 @@ pub struct Facade {
     /// Budget de la file d'écriture (octets).
     budget: u64,
     full_wait: Duration,
+    settings: Arc<RwLock<Settings>>,
 }
 
 impl Facade {
     pub fn new(store: Arc<Store>, budget: u64, full_wait: Duration) -> Self {
-        Facade { store, budget, full_wait }
+        Facade { store, budget, full_wait, settings: Arc::default() }
+    }
+
+    fn right<T>(&self, req: &S3Request<T>, bucket: &str) -> Right {
+        req.credentials.as_ref().map_or(Right::Aucun, |c| self.settings.read().unwrap().right_of(&c.access_key, bucket))
     }
 
     async fn run<T: Send + 'static>(&self, f: impl FnOnce(&Store) -> Result<T, StoreError> + Send + 'static) -> S3Result<T> {
@@ -499,8 +590,9 @@ fn done<T>(t: T) -> Out<T> {
 
 #[async_trait::async_trait]
 impl S3 for Facade {
-    async fn list_buckets(&self, _: S3Request<ListBucketsInput>) -> Out<ListBucketsOutput> {
-        let l = self.run(Store::buckets).await?;
+    async fn list_buckets(&self, req: S3Request<ListBucketsInput>) -> Out<ListBucketsOutput> {
+        let mut l = self.run(Store::buckets).await?;
+        l.retain(|(b, _)| self.right(&req, b) >= Right::Lecture);
         done(ListBucketsOutput {
             buckets: Some(l.into_iter().map(|(n, t)| Bucket { name: Some(n), creation_date: Some(stamp(t)), ..Default::default() }).collect()),
             ..Default::default()
@@ -596,6 +688,12 @@ impl S3 for Facade {
     }
 
     async fn copy_object(&self, req: S3Request<CopyObjectInput>) -> Out<CopyObjectOutput> {
+        // La destination est vérifiée par `Access` ; la source, ici.
+        if let CopySource::Bucket { bucket, .. } = &req.input.copy_source {
+            if self.right(&req, bucket) < Right::Lecture {
+                return Err(denied());
+            }
+        }
         let i = req.input;
         let CopySource::Bucket { bucket: sb, key: sk, version_id: None } = &i.copy_source else {
             return Err(s3_error!(NotImplemented));
@@ -883,12 +981,15 @@ where
 
 /// Sert l'API (`port` 0 : au choix du système) sur la boucle locale, ou sur
 /// toutes les adresses de la machine si une autorité est donnée.
-pub fn serve(port: u16, facade: Facade, settings: Arc<RwLock<Settings>>, remote: Option<Arc<Authority>>) -> std::io::Result<Running> {
+pub fn serve(port: u16, mut facade: Facade, settings: Arc<RwLock<Settings>>, remote: Option<Arc<Authority>>) -> std::io::Result<Running> {
     let listeners = if remote.is_some() { s3_tls::bind_all(port)? } else { s3m_protocol::local_api::bind_loopback(port)? };
     let slots = Arc::new(tokio::sync::Semaphore::new(MAX_REMOTE));
     let port = listeners[0].local_addr()?.port();
+    facade.settings = settings.clone();
+    facade.store.set_links(settings.read().unwrap().liens.clone());
     let folders = Arc::new(Folders { store: facade.store.clone(), seen: Mutex::default(), next: Mutex::new(std::time::Instant::now()) });
     let mut b = S3ServiceBuilder::new(facade);
+    b.set_access(Access(settings.clone()));
     b.set_auth(Auth(settings));
     let service = b.build();
     let mut tasks = Vec::new();
@@ -984,6 +1085,126 @@ pub fn stop(sh: &Shared) {
 
 // ----------------------------------------------------------- tableau de bord
 
+const DEFAULT_RIGHT: &str = "buckets de /S3";
+const DEFAULT_HELP: &str = "Vaut pour les buckets de /S3, présents et à venir. Un bucket relié à un autre dossier n'est ouvert qu'aux clés choisies pour lui.";
+
+fn choices() -> Vec<[&'static str; 2]> {
+    vec![["ecriture", "Lecture et écriture"], ["lecture", "Lecture seule"], ["aucun", "Aucun accès"]]
+}
+
+/// Champ d'un bucket ou d'une clé dans les panneaux de droits. Deux clés
+/// peuvent porter le même nom : la fin de l'identifiant les distingue.
+fn bucket_field(b: &str) -> String {
+    format!("bucket « {b} »")
+}
+
+fn key_field(k: &AccessKey) -> String {
+    format!("clé « {} » (…{})", k.nom, &k.id[k.id.len().saturating_sub(4)..])
+}
+
+/// Panneau de droits : un choix par champ `(nom, droit propre, bucket relié)`.
+fn rights_form(action: &str, title: &str, fixed: Value, first: Option<Right>, fields: Vec<(String, Option<Right>, bool)>) -> Value {
+    let mut names = vec![];
+    let (mut types, mut options, mut values) = (json!({}), json!({}), json!({}));
+    if let Some(r) = first {
+        names.push(DEFAULT_RIGHT.to_string());
+        (types[DEFAULT_RIGHT], options[DEFAULT_RIGHT], values[DEFAULT_RIGHT]) = (json!("choix"), json!(choices()), json!(r));
+    }
+    for (n, r, linked) in fields {
+        let mut o = choices();
+        if !linked {
+            o.insert(0, ["defaut", "Comme les autres buckets de /S3"]);
+        }
+        let rest = if linked { json!("aucun") } else { json!("defaut") };
+        (types[&n], options[&n], values[&n]) = (json!("choix"), json!(o), r.map_or(rest, |r| json!(r)));
+        names.push(n);
+    }
+    json!({ "nom": action, "libellé": "Droits", "style": "secondary", "panneau": { "titre": title, "formulaires": [{
+        "nom": action, "libellé": "Enregistrer", "fixes": fixed, "champs": names, "types": types, "options": options, "valeurs": values,
+        "aide": { DEFAULT_RIGHT: DEFAULT_HELP } }] } })
+}
+
+fn key_rights_form(set: &Settings, k: &AccessKey, folders: &[Folder]) -> Value {
+    let fields = folders
+        .iter()
+        .filter(|f| f.linked || f.state == FolderState::Usable)
+        .map(|f| (bucket_field(&f.name), k.droits.get(&f.name).copied(), set.linked(&f.name)))
+        .collect();
+    rights_form("s3_key_rights", &format!("Droits de la clé « {} »", k.nom), json!({ "clé": k.id }), Some(k.defaut), fields)
+}
+
+fn bucket_rights_form(set: &Settings, b: &str) -> Value {
+    let fields = set.cles.iter().map(|k| (key_field(k), k.droits.get(b).copied(), set.linked(b))).collect();
+    rights_form("s3_bucket_rights", &format!("Droits sur le bucket « {b} »"), json!({ "bucket": b }), None, fields)
+}
+
+/// Règle le droit propre d'une clé sur un bucket (`defaut` : aucun propre).
+fn put_right(k: &mut AccessKey, bucket: &str, value: &str) -> Result<(), String> {
+    if value == "defaut" {
+        k.droits.remove(bucket);
+    } else {
+        k.droits.insert(bucket.into(), Right::parse(value)?);
+    }
+    Ok(())
+}
+
+/// Buckets posés sur ce dossier, pour l'explorateur.
+pub fn buckets_of(sh: &Shared, path: &str) -> Vec<String> {
+    sh.s3.settings.read().unwrap().liens.iter().filter(|l| l.dossier == path).map(|l| l.bucket.clone()).collect()
+}
+
+fn store_settings(sh: &Shared, f: impl FnOnce(&mut Settings) -> Result<(), String>) -> Result<(), String> {
+    let mut s = sh.s3.settings.write().unwrap();
+    let mut n = s.clone();
+    f(&mut n)?;
+    n.save(&sh.config.data_dir)?;
+    if let Some(r) = sh.s3.running.lock().unwrap().as_ref() {
+        r.folders.store.set_links(n.liens.clone());
+        // Relus à part : le disque peut attendre le Nœud.
+        let f = r.folders.clone();
+        std::thread::spawn(move || f.refresh());
+    }
+    *s = n;
+    Ok(())
+}
+
+/// Élément déplacé dans S3m : ses buckets le suivent. `to` vide : supprimé,
+/// ses buckets sont retirés.
+pub fn moved(sh: &Shared, from: &str, to: Option<&str>) -> Result<(), String> {
+    let under = |p: &str| p == from || p.starts_with(&format!("{from}/"));
+    if !sh.s3.settings.read().unwrap().liens.iter().any(|l| under(&l.dossier)) {
+        return Ok(());
+    }
+    store_settings(sh, |s| {
+        match to {
+            Some(to) => s.liens.iter_mut().filter(|l| under(&l.dossier)).for_each(|l| l.dossier = format!("{to}{}", &l.dossier[from.len()..])),
+            None => {
+                let gone: Vec<String> = s.liens.iter().filter(|l| under(&l.dossier)).map(|l| l.bucket.clone()).collect();
+                gone.iter().for_each(|b| s.forget(b));
+            }
+        }
+        Ok(())
+    })
+}
+
+/// Nom de bucket proposé d'après celui du dossier.
+fn suggested(folder: &str) -> String {
+    let flat = |c: char| match c.to_ascii_lowercase() {
+        c if c.is_ascii_alphanumeric() => c,
+        'à' | 'â' | 'ä' | 'á' | 'À' | 'Â' => 'a',
+        'é' | 'è' | 'ê' | 'ë' | 'É' | 'È' | 'Ê' => 'e',
+        'î' | 'ï' | 'í' | 'Î' => 'i',
+        'ô' | 'ö' | 'ó' | 'Ô' => 'o',
+        'ù' | 'û' | 'ü' | 'ú' | 'Û' => 'u',
+        'ç' | 'Ç' => 'c',
+        _ => '-',
+    };
+    let s: String = folder.chars().map(flat).collect();
+    let s = s.split('-').filter(|x| !x.is_empty()).collect::<Vec<_>>().join("-");
+    let s = s[..s.len().min(63)].trim_end_matches('-').to_string();
+    if bucket_name(&s) { s } else { String::new() }
+}
+
 pub fn status(sh: &Shared, v: &mut Value) {
     let set = sh.s3.settings.read().unwrap().clone();
     let running = sh.s3.running.lock().unwrap().as_ref().map(|r| r.port);
@@ -993,7 +1214,15 @@ pub fn status(sh: &Shared, v: &mut Value) {
                 "valeurs": { "port": set.port },
                 "aide": { "port": "Port de cet ordinateur" } })
     };
-    let folders = sh.s3.running.lock().unwrap().as_ref().map(|r| r.folders.clone()).map(|f| f.get()).unwrap_or_default();
+    let folders = sh.s3.running.lock().unwrap().as_ref().map(|r| r.folders.get()).unwrap_or_default();
+    // Liens d'après les réglages, même API éteinte ou relecture en cours.
+    let mut folders: Vec<Folder> = folders.into_iter().filter(|f| !f.linked || set.liens.iter().any(|l| l.bucket == f.name && l.dossier == f.path)).collect();
+    for l in &set.liens {
+        if !folders.iter().any(|f| f.linked && f.name == l.bucket) {
+            folders.push(Folder { name: l.bucket.clone(), path: l.dossier.clone(), linked: true, state: FolderState::Usable });
+        }
+    }
+    folders.sort_by(|a, b| a.name.cmp(&b.name));
     let mut forms = vec![];
     if set.active {
         forms.push(json!({ "nom": "s3_add_bucket", "libellé": "Créer un bucket",
@@ -1005,8 +1234,9 @@ pub fn status(sh: &Shared, v: &mut Value) {
             forms.push(json!({ "nom": "s3_add_key", "libellé": "Créer une clé d'accès",
                 "panneau": { "titre": "Créer une clé d'accès", "formulaires": [{ "nom": "s3_add_key", "libellé": "Créer",
                     "texte": "Une clé par logiciel : vous pourrez la révoquer sans toucher aux autres. Son secret ne s'affiche qu'une fois.",
-                    "champs": ["nom de la clé"],
-                    "aide": { "nom de la clé": "Exemple : restic sur ce PC" } }] } }));
+                    "champs": ["nom de la clé", DEFAULT_RIGHT], "types": { DEFAULT_RIGHT: "choix" }, "options": { DEFAULT_RIGHT: choices() },
+                    "valeurs": { DEFAULT_RIGHT: "ecriture" },
+                    "aide": { "nom de la clé": "Exemple : restic sur ce PC", DEFAULT_RIGHT: DEFAULT_HELP } }] } }));
         }
         // Confirmation à l'ouverture seulement.
         forms.push(json!({ "nom": "s3_remote", "libellé": "Enregistrer", "interrupteur": true,
@@ -1035,16 +1265,38 @@ pub fn status(sh: &Shared, v: &mut Value) {
             "région": running.map(|_| "us-east-1"),
             "dossier présenté": crate::s3_store::ROOT,
         },
-        "_note": "Pour les logiciels de sauvegarde (restic, rclone, Duplicati…). Chaque dossier de /S3 est un « bucket » : créez-en un avant d'envoyer des fichiers. Une clé d'accès n'ouvre que ce dossier.",
+        "_note": "Pour les logiciels de sauvegarde (restic, rclone, Duplicati…). Chaque dossier de /S3 est un « bucket » : créez-en un avant d'envoyer des fichiers. Pour ouvrir un autre dossier : « Mes fichiers », menu ⋯ du dossier, « API S3 ». Une clé d'accès n'ouvre que les buckets permis par ses droits.",
         "_formulaires": forms,
     });
-    v[BUCKETS] = json!(folders.iter().map(|(n, ok)| json!({
-        "nom": n, "dossier": format!("{}/{n}", crate::s3_store::ROOT),
-        "état": if *ok { "utilisable" } else { "ignoré : ce nom de dossier n'est pas admis par S3, renommez-le" },
-    })).collect::<Vec<_>>());
+    v[BUCKETS] = json!(folders.iter().map(|f| {
+        let bucket = f.state == FolderState::Usable || f.linked;
+        let mut actions = vec![];
+        if bucket && !set.cles.is_empty() {
+            actions.push(bucket_rights_form(&set, &f.name));
+        }
+        if f.linked {
+            actions.push(json!({ "nom": "s3_unlink", "libellé": "Retirer", "style": "secondary", "champs": [], "fixes": { "bucket": f.name },
+                "confirmer": "Retirer ce bucket ? Les logiciels n'y auront plus accès ; le dossier et ses fichiers restent en place." }));
+        }
+        let keys: Vec<String> = set.cles.iter().filter(|_| bucket).filter_map(|k| set.right(k, &f.name).of(&k.nom)).collect();
+        json!({
+            "bucket": f.name, "dossier": f.path,
+            "état": match f.state {
+                FolderState::Usable => "utilisable",
+                FolderState::BadName => "ignoré : ce nom de dossier n'est pas admis par S3, renommez-le",
+                FolderState::Hidden => "ignoré : un bucket relié à un autre dossier porte déjà ce nom",
+                FolderState::Missing => "dossier introuvable : renommé, déplacé ou supprimé",
+            },
+            "clés autorisées": keys,
+            "_actions": actions,
+        })
+    }).collect::<Vec<_>>());
     v["clés d'accès s3"] = json!(set.cles.iter().map(|k| json!({
         "nom": k.nom, "identifiant de clé": k.id, "créée le": k.le,
-        "_actions": [{ "nom": "s3_remove_key", "libellé": "Révoquer", "style": "danger", "champs": [], "fixes": { "clé": k.id },
+        "droits": k.defaut.of("/S3").into_iter()
+            .chain(k.droits.iter().map(|(b, r)| r.of(&bucket_field(b)).unwrap_or_else(|| format!("{} : aucun accès", bucket_field(b)))))
+            .collect::<Vec<_>>(),
+        "_actions": [key_rights_form(&set, k, &folders), { "nom": "s3_remove_key", "libellé": "Révoquer", "style": "danger", "champs": [], "fixes": { "clé": k.id },
                        "confirmer": "Révoquer cette clé ? Le logiciel qui l'utilise ne pourra plus accéder à vos fichiers." }],
     })).collect::<Vec<_>>());
 }
@@ -1101,7 +1353,7 @@ pub fn action(sh: &Arc<Shared>, name: &str, v: &Value) -> Result<Value, String> 
             "à copier": Authority::open(dir)?.pem() } })),
         "s3_add_bucket" => {
             let name = text("nom du bucket");
-            if !crate::s3_store::bucket_name(&name) {
+            if !bucket_name(&name) {
                 return Err("nom de bucket refusé : 3 à 63 caractères, minuscules sans accent, chiffres, tirets et points".into());
             }
             let folders = sh.s3.running.lock().unwrap().as_ref().map(|r| r.folders.clone()).ok_or("activez d'abord l'API S3")?;
@@ -1112,7 +1364,99 @@ pub fn action(sh: &Arc<Shared>, name: &str, v: &Value) -> Result<Value, String> 
             folders.refresh();
             Ok(json!({ "ok": true, "message": format!("Bucket créé : {name}") }))
         }
+        "s3_link_info" => {
+            let path = text("chemin");
+            let s = sh.s3.settings.read().unwrap();
+            Ok(json!({ "ok": true, "proposé": suggested(path.rsplit('/').next().unwrap_or("")), "active": s.active,
+                "clés": s.cles.iter().map(|k| json!([k.id, key_field(k)])).collect::<Vec<_>>() }))
+        }
+        "s3_link" => {
+            let (bucket, path) = (text("nom du bucket"), text("chemin"));
+            let path = format!("/{}", path.split('/').filter(|x| !x.is_empty()).collect::<Vec<_>>().join("/"));
+            if !bucket_name(&bucket) {
+                return Err("nom de bucket refusé : 3 à 63 caractères, minuscules sans accent, chiffres, tirets et points".into());
+            }
+            crate::explorer::writable(&path)?;
+            let root = crate::s3_store::ROOT;
+            if path == root || path.starts_with(&format!("{root}/")) {
+                return Err("ce dossier est déjà dans /S3 : ses dossiers directs sont des buckets".into());
+            }
+            let right = Right::parse(&text("droit"))?;
+            let cree = {
+                let mut d = sh.drive.as_ref().ok_or("choisissez d'abord l'accès à vos fichiers, page Synchronisation")?.lock().unwrap();
+                if d.stat(&format!("{root}/{bucket}")).map_err(|e| e.to_string())?.is_some() {
+                    return Err("ce bucket existe déjà".into());
+                }
+                let m = d.stat(&path).map_err(|e| e.to_string())?.filter(|m| m.is_dir).ok_or("choisissez un dossier")?;
+                m.created_at
+            };
+            let key = text("clé");
+            store_settings(sh, |s| {
+                if s.linked(&bucket) {
+                    return Err("ce bucket existe déjà".into());
+                }
+                s.forget(&bucket);
+                s.liens.push(Link { bucket: bucket.clone(), dossier: path.clone(), cree });
+                if !key.is_empty() {
+                    let k = s.cles.iter_mut().find(|k| k.id == key).ok_or("clé inconnue")?;
+                    k.droits.insert(bucket.clone(), right);
+                }
+                Ok(())
+            })?;
+            let active = sh.s3.settings.read().unwrap().active;
+            Ok(json!({ "ok": true, "message": if !active {
+                format!("Bucket créé : {bucket}. Activez l'API S3 pour l'utiliser (mode expert, page API S3)")
+            } else if key.is_empty() {
+                format!("Bucket créé : {bucket}. Aucune clé n'y a encore accès : réglez ses droits page API S3")
+            } else {
+                format!("Bucket créé : {bucket}")
+            } }))
+        }
+        "s3_unlink" => {
+            let bucket = text("bucket");
+            if !sh.s3.settings.read().unwrap().linked(&bucket) {
+                return Err("bucket inconnu".into());
+            }
+            store_settings(sh, |s| {
+                s.forget(&bucket);
+                Ok(())
+            })?;
+            Ok(json!({ "ok": true, "message": "Bucket retiré : le dossier et ses fichiers restent en place" }))
+        }
+        "s3_key_rights" => {
+            let id = text("clé");
+            let fields = v.as_object().ok_or("demande invalide")?;
+            store_settings(sh, |s| {
+                let k = s.cles.iter_mut().find(|k| k.id == id).ok_or("clé inconnue")?;
+                if let Some(d) = v.get(DEFAULT_RIGHT).and_then(Value::as_str) {
+                    k.defaut = Right::parse(d)?;
+                }
+                for (n, r) in fields {
+                    if let (Some(b), Some(r)) = (n.strip_prefix("bucket « ").and_then(|n| n.strip_suffix(" »")), r.as_str()) {
+                        put_right(k, b, r)?;
+                    }
+                }
+                Ok(())
+            })?;
+            Ok(json!({ "ok": true, "message": "Droits enregistrés" }))
+        }
+        "s3_bucket_rights" => {
+            let bucket = text("bucket");
+            store_settings(sh, |s| {
+                for k in &mut s.cles {
+                    if let Some(r) = v.get(key_field(k)).and_then(Value::as_str) {
+                        put_right(k, &bucket, r)?;
+                    }
+                }
+                Ok(())
+            })?;
+            Ok(json!({ "ok": true, "message": "Droits enregistrés" }))
+        }
         "s3_add_key" => {
+            let defaut = match text(DEFAULT_RIGHT).as_str() {
+                "" => Right::Ecriture,
+                r => Right::parse(r)?,
+            };
             let nom: String = text("nom de la clé").chars().take(60).collect();
             if nom.is_empty() {
                 return Err("donnez un nom à cette clé".into());
@@ -1120,7 +1464,7 @@ pub fn action(sh: &Arc<Shared>, name: &str, v: &Value) -> Result<Value, String> 
             if sh.s3.settings.read().unwrap().cles.len() >= MAX_KEYS {
                 return Err(format!("{MAX_KEYS} clés au plus : révoquez-en une"));
             }
-            let k = AccessKey { nom, id: format!("S3M{}", random_text(17)?), secret: random_text(40)?, le: (sh.clock)() };
+            let k = AccessKey { defaut, droits: BTreeMap::new(), nom, id: format!("S3M{}", random_text(17)?), secret: random_text(40)?, le: (sh.clock)() };
             change(&|s| s.cles.push(k.clone()))?;
             let (port, distant) = { let s = sh.s3.settings.read().unwrap(); (s.port, s.distant) };
             let address = if distant { remote_address(port) } else { format!("http://localhost:{port}") };

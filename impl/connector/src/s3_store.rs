@@ -32,6 +32,8 @@ pub enum StoreError {
     NoUpload,
     #[error("this bucket already exists")]
     BucketExists,
+    #[error("this bucket points to a folder of S3m: remove it from the S3 API page")]
+    Linked,
     #[error("the bucket is not empty")]
     BucketNotEmpty,
     #[error("key refused: {0}")]
@@ -317,7 +319,35 @@ pub struct Part {
 /// Modification à signaler à la synchronisation : `(chemin, taille)`.
 pub type Noted = Box<dyn Fn(&str, u64) + Send + Sync>;
 
+/// Bucket posé sur un dossier de l'espace, où qu'il soit.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Link {
+    pub bucket: String,
+    pub dossier: String,
+    /// Création du dossier : un autre dossier mis à sa place n'est pas servi.
+    pub cree: u64,
+}
+
+/// Bucket, ou dossier de `/S3` qui ne peut pas en être un.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Folder {
+    pub name: String,
+    pub path: String,
+    pub linked: bool,
+    pub state: FolderState,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum FolderState {
+    Usable,
+    BadName,
+    /// Dossier de `/S3` du même nom qu'un bucket relié, qui l'emporte.
+    Hidden,
+    Missing,
+}
+
 pub struct Store {
+    links: std::sync::RwLock<Vec<Link>>,
     drive: Arc<Mutex<Drive>>,
     dir: PathBuf,
     log: Mutex<AttrLog>,
@@ -336,12 +366,11 @@ fn segment(s: &str) -> R<()> {
     }
 }
 
-/// Chemin d'une clé dans l'espace ; `true` si elle désigne un dossier.
-fn path_of(bucket: &str, key: &str) -> R<(String, bool)> {
-    segment(bucket)?;
+/// Chemin d'une clé sous le dossier `base` ; `true` si elle désigne un dossier.
+fn path_of(base: &str, key: &str) -> R<(String, bool)> {
     let (k, dir) = key.strip_suffix('/').map_or((key, false), |k| (k, true));
     k.split('/').try_for_each(segment)?;
-    Ok((format!("{ROOT}/{bucket}/{k}"), dir))
+    Ok((format!("{base}/{k}"), dir))
 }
 
 /// Nom de bucket présenté (règles S3).
@@ -358,9 +387,9 @@ fn is_dir(d: &mut Drive, p: &str) -> R<bool> {
     Ok(d.stat(p)?.is_some_and(|m| m.is_dir))
 }
 
-fn need_bucket(d: &mut Drive, bucket: &str) -> R<()> {
-    segment(bucket)?;
-    if is_dir(d, &format!("{ROOT}/{bucket}"))? { Ok(()) } else { Err(StoreError::NoBucket) }
+/// Le dossier relié est-il toujours celui choisi par l'utilisateur ?
+fn alive(d: &mut Drive, l: &Link) -> R<bool> {
+    Ok(d.stat(&l.dossier)?.is_some_and(|m| m.is_dir && m.created_at == l.cree))
 }
 
 /// Crée les dossiers manquants jusqu'à `p` compris.
@@ -378,8 +407,7 @@ fn make_dirs(d: &mut Drive, p: &str) -> R<()> {
 }
 
 /// Retire les dossiers vides au-dessus de `p`, sans toucher au bucket.
-fn prune(d: &mut Drive, bucket: &str, p: &str) -> R<()> {
-    let top = format!("{ROOT}/{bucket}");
+fn prune(d: &mut Drive, top: &str, p: &str) -> R<()> {
     let mut at = p;
     while let Some((up, _)) = at.rsplit_once('/') {
         if up.len() <= top.len() || !d.list(up)?.is_empty() {
@@ -416,7 +444,7 @@ impl Store {
         let _ = std::fs::remove_dir_all(&recv);
         s3m_protocol::vault::private_dir(&recv)?;
         let log = Mutex::new(AttrLog::load(dir.join(LOG)));
-        let s = Store { drive, dir, log, noted, clock };
+        let s = Store { links: Default::default(), drive, dir, log, noted, clock };
         s.expire();
         Ok(s)
     }
@@ -431,29 +459,64 @@ impl Store {
         self.drive.lock().unwrap().pending_bytes()
     }
 
-    pub fn buckets(&self) -> R<Vec<(String, u64)>> {
-        let mut d = self.drive.lock().unwrap();
-        if !is_dir(&mut d, ROOT)? {
-            return Ok(vec![]);
-        }
-        let mut l: Vec<_> = d.list(ROOT)?.into_iter().filter(|(n, m)| m.is_dir && bucket_name(n)).map(|(n, m)| (n, m.created_at)).collect();
-        l.sort();
-        Ok(l)
+    pub fn set_links(&self, l: Vec<Link>) {
+        *self.links.write().unwrap() = l;
     }
 
-    /// Dossiers de `/S3`, et s'ils sont présentés comme buckets.
-    pub fn folders(&self) -> R<Vec<(String, bool)>> {
+    fn link(&self, bucket: &str) -> Option<Link> {
+        self.links.read().unwrap().iter().find(|l| l.bucket == bucket).cloned()
+    }
+
+    /// Dossier d'un bucket existant.
+    fn base(&self, d: &mut Drive, bucket: &str) -> R<String> {
+        segment(bucket)?;
+        let (p, ok) = match self.link(bucket) {
+            Some(l) => (l.dossier.clone(), alive(d, &l)?),
+            None => {
+                let p = format!("{ROOT}/{bucket}");
+                let ok = is_dir(d, &p)?;
+                (p, ok)
+            }
+        };
+        if ok { Ok(p) } else { Err(StoreError::NoBucket) }
+    }
+
+    pub fn buckets(&self) -> R<Vec<(String, u64)>> {
+        let l = self.folders()?;
         let mut d = self.drive.lock().unwrap();
-        if !is_dir(&mut d, ROOT)? {
-            return Ok(vec![]);
+        l.into_iter()
+            .filter(|f| f.state == FolderState::Usable)
+            .map(|f| Ok((f.name, d.stat(&f.path)?.map_or(0, |m| m.created_at))))
+            .collect()
+    }
+
+    /// Buckets, reliés ou non, et dossiers de `/S3` ignorés.
+    pub fn folders(&self) -> R<Vec<Folder>> {
+        let links = self.links.read().unwrap().clone();
+        let mut d = self.drive.lock().unwrap();
+        let mut out = Vec::new();
+        for l in &links {
+            let state = if alive(&mut d, l)? { FolderState::Usable } else { FolderState::Missing };
+            out.push(Folder { name: l.bucket.clone(), path: l.dossier.clone(), linked: true, state });
         }
-        let mut l: Vec<_> = d.list(ROOT)?.into_iter().filter(|(_, m)| m.is_dir).map(|(n, _)| (bucket_name(&n), n)).map(|(ok, n)| (n, ok)).collect();
-        l.sort();
-        Ok(l)
+        if is_dir(&mut d, ROOT)? {
+            for (n, _) in d.list(ROOT)?.into_iter().filter(|(_, m)| m.is_dir) {
+                let state = if !bucket_name(&n) {
+                    FolderState::BadName
+                } else if links.iter().any(|l| l.bucket == n) {
+                    FolderState::Hidden
+                } else {
+                    FolderState::Usable
+                };
+                out.push(Folder { path: format!("{ROOT}/{n}"), name: n, linked: false, state });
+            }
+        }
+        out.sort_by(|a, b| (&a.name, !a.linked).cmp(&(&b.name, !b.linked)));
+        Ok(out)
     }
 
     pub fn bucket_exists(&self, bucket: &str) -> R<()> {
-        need_bucket(&mut self.drive.lock().unwrap(), bucket)
+        self.base(&mut self.drive.lock().unwrap(), bucket).map(|_| ())
     }
 
     pub fn create_bucket(&self, bucket: &str) -> R<()> {
@@ -462,7 +525,7 @@ impl Store {
         }
         let p = format!("{ROOT}/{bucket}");
         let mut d = self.drive.lock().unwrap();
-        if d.stat(&p)?.is_some() {
+        if self.link(bucket).is_some() || d.stat(&p)?.is_some() {
             return Err(StoreError::BucketExists);
         }
         make_dirs(&mut d, &p)?;
@@ -472,9 +535,11 @@ impl Store {
     }
 
     pub fn delete_bucket(&self, bucket: &str) -> R<()> {
-        let p = format!("{ROOT}/{bucket}");
+        if self.link(bucket).is_some() {
+            return Err(StoreError::Linked);
+        }
         let mut d = self.drive.lock().unwrap();
-        need_bucket(&mut d, bucket)?;
+        let p = self.base(&mut d, bucket)?;
         if !d.list(&p)?.is_empty() {
             return Err(StoreError::BucketNotEmpty);
         }
@@ -485,8 +550,7 @@ impl Store {
     }
 
     fn find(&self, d: &mut Drive, bucket: &str, key: &str) -> R<(String, Object)> {
-        need_bucket(d, bucket)?;
-        let (p, dir) = path_of(bucket, key)?;
+        let (p, dir) = path_of(&self.base(d, bucket)?, key)?;
         let m = match d.stat(&p) {
             Ok(Some(m)) if m.is_dir == dir => m,
             Ok(_) | Err(DriveError::NotADirectory) => return Err(StoreError::NoKey),
@@ -519,8 +583,7 @@ impl Store {
     /// Donne au fichier reçu `src` la place de l'objet, d'un coup.
     pub fn place(&self, bucket: &str, key: &str, src: &Path, attrs: Attrs, cond: &[Condition]) -> R<Object> {
         let mut d = self.drive.lock().unwrap();
-        need_bucket(&mut d, bucket)?;
-        let (p, dir) = path_of(bucket, key)?;
+        let (p, dir) = path_of(&self.base(&mut d, bucket)?, key)?;
         let old = match self.find(&mut d, bucket, key) {
             Ok((_, o)) => Some(o),
             Err(StoreError::NoKey) => None,
@@ -574,7 +637,8 @@ impl Store {
             return Ok(());
         }
         d.remove(&p)?;
-        prune(&mut d, bucket, &p)?;
+        let top = self.base(&mut d, bucket)?;
+        prune(&mut d, &top, &p)?;
         self.log.lock().unwrap().forget(&p)?;
         drop(d);
         (self.noted)(&p, 0);
@@ -583,12 +647,12 @@ impl Store {
 
     pub fn list(&self, bucket: &str, q: &Query) -> R<Page> {
         let mut d = self.drive.lock().unwrap();
-        need_bucket(&mut d, bucket)?;
+        let base = self.base(&mut d, bucket)?;
         if q.max == 0 {
             return Ok(Page::default());
         }
         let log = self.log.lock().unwrap();
-        let mut w = Walk { d: &mut d, log: &log, bucket: format!("{ROOT}/{bucket}"), q, page: Page::default(), last: String::new() };
+        let mut w = Walk { d: &mut d, log: &log, bucket: base, q, page: Page::default(), last: String::new() };
         w.dir("", None)?;
         Ok(w.page)
     }

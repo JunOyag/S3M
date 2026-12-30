@@ -11,7 +11,7 @@ use std::time::Duration;
 use hmac::{Hmac, Mac};
 use s3m_connector::drive::*;
 use s3m_connector::fs::BlockHash;
-use s3m_connector::s3_api::{multipart_etag, serve, AccessKey, Facade, Settings};
+use s3m_connector::s3_api::{multipart_etag, serve, AccessKey, Facade, Right, Settings};
 use s3m_connector::s3_store::*;
 use s3m_connector::s3_tls::Authority;
 use sha2::{Digest, Sha256};
@@ -342,8 +342,8 @@ fn text(r: &Reply) -> String {
 #[tokio::test(flavor = "multi_thread")]
 async fn only_signed_requests_are_served_and_revocation_is_immediate() {
     let b = bench("http");
-    let key = |id: &str| AccessKey { nom: id.into(), id: id.into(), secret: format!("secret-{id}"), le: 0 };
-    let set = Arc::new(RwLock::new(Settings { active: true, port: 0, distant: false, cles: vec![key("CLE1"), key("CLE2")] }));
+    let key = |id: &str| AccessKey { defaut: Right::Ecriture, droits: Default::default(), nom: id.into(), id: id.into(), secret: format!("secret-{id}"), le: 0 };
+    let set = Arc::new(RwLock::new(Settings { active: true, port: 0, distant: false, cles: vec![key("CLE1"), key("CLE2")], liens: vec![] }));
     let run = serve(0, Facade::new(b.store.clone(), 1 << 30, Duration::ZERO), set.clone(), None).unwrap();
     let c = |id: &str, secret: &str| Client { at: LOCAL, tls: None, port: run.port, id: id.into(), secret: secret.into() };
     let ok = c("CLE1", "secret-CLE1");
@@ -385,7 +385,8 @@ async fn only_signed_requests_are_served_and_revocation_is_immediate() {
     }
     assert_eq!(ok.send("PUT", "/nouveau", "", &[], b"").await.0, 200);
     b.drive.lock().unwrap().create("/S3/Mes_Photos", true).unwrap();
-    assert_eq!(b.store.folders().unwrap(), [("Mes_Photos".into(), false), ("nouveau".into(), true), ("sauve".into(), true)]);
+    let seen: Vec<_> = b.store.folders().unwrap().into_iter().map(|f| (f.name, f.state)).collect();
+    assert_eq!(seen, [("Mes_Photos".into(), FolderState::BadName), ("nouveau".into(), FolderState::Usable), ("sauve".into(), FolderState::Usable)]);
 
     // Copie, conditions, suppression de plusieurs objets.
     let r = ok.send("PUT", "/sauve/copie", "", &[("x-amz-copy-source", "/sauve/crc")], b"").await;
@@ -428,8 +429,8 @@ async fn only_signed_requests_are_served_and_revocation_is_immediate() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_full_write_queue_asks_to_retry_later() {
     let b = bench("pleine");
-    let k = AccessKey { nom: "k".into(), id: "K".into(), secret: "s".into(), le: 0 };
-    let set = Arc::new(RwLock::new(Settings { active: true, port: 0, distant: false, cles: vec![k] }));
+    let k = AccessKey { defaut: Right::Ecriture, droits: Default::default(), nom: "k".into(), id: "K".into(), secret: "s".into(), le: 0 };
+    let set = Arc::new(RwLock::new(Settings { active: true, port: 0, distant: false, cles: vec![k], liens: vec![] }));
     let run = serve(0, Facade::new(b.store.clone(), 100, Duration::ZERO), set, None).unwrap();
     let c = Client { at: LOCAL, tls: None, port: run.port, id: "K".into(), secret: "s".into() };
     // Plus gros que le budget, mais rien n'attend : accepté.
@@ -454,8 +455,8 @@ fn trusting(a: &Authority) -> Arc<rustls::ClientConfig> {
 #[tokio::test(flavor = "multi_thread")]
 async fn other_machines_need_https_the_right_certificate_and_a_key() {
     let b = bench("distant");
-    let k = AccessKey { nom: "k".into(), id: "K".into(), secret: "s".into(), le: 0 };
-    let set = Arc::new(RwLock::new(Settings { active: true, port: 0, distant: true, cles: vec![k] }));
+    let k = AccessKey { defaut: Right::Ecriture, droits: Default::default(), nom: "k".into(), id: "K".into(), secret: "s".into(), le: 0 };
+    let set = Arc::new(RwLock::new(Settings { active: true, port: 0, distant: true, cles: vec![k], liens: vec![] }));
     let authority = Authority::open(&b.dir).unwrap();
     let pem = authority.pem().to_string();
     // Adresse de cette machine hors boucle locale : vue comme une autre.
@@ -508,4 +509,95 @@ async fn other_machines_need_https_the_right_certificate_and_a_key() {
     // Une machine muette ne bloque personne.
     let _mute = tokio::net::TcpStream::connect((lan, run.port)).await.unwrap();
     assert_eq!(far.send("GET", "/sauve/loin", "", &[], b"").await.0, 200);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_bucket_may_point_to_a_folder_and_each_key_has_its_rights() {
+    let b = bench("liens");
+    {
+        let mut d = b.drive.lock().unwrap();
+        for p in ["/Docs", "/Docs/Photos Été", "/Docs/Photos Été/2026"] {
+            d.create(p, true).unwrap();
+        }
+        for p in ["/Docs/Photos Été/2026/plage.jpg", "/Docs/secret.txt"] {
+            d.create(p, false).unwrap();
+            d.write(p, 0, b"contenu").unwrap();
+        }
+    }
+    let cree = b.drive.lock().unwrap().stat("/Docs/Photos Été").unwrap().unwrap().created_at;
+    let key = |id: &str, defaut, r: &[(&str, Right)]| AccessKey {
+        defaut,
+        droits: r.iter().map(|(b, r)| (b.to_string(), *r)).collect(),
+        nom: id.into(),
+        id: id.into(),
+        secret: "s".into(),
+        le: 0,
+    };
+    let cles = vec![
+        key("TOUT", Right::Ecriture, &[]),
+        key("LIT", Right::Aucun, &[("photos-ete", Right::Lecture)]),
+        key("ECRIT", Right::Lecture, &[("photos-ete", Right::Ecriture)]),
+    ];
+    let liens = vec![Link { bucket: "photos-ete".into(), dossier: "/Docs/Photos Été".into(), cree }];
+    let set = Arc::new(RwLock::new(Settings { active: true, port: 0, distant: false, cles, liens }));
+    let run = serve(0, Facade::new(b.store.clone(), 1 << 30, Duration::ZERO), set.clone(), None).unwrap();
+    let c = |id: &str| Client { at: LOCAL, tls: None, port: run.port, id: id.into(), secret: "s".into() };
+    let (all, reads, writes) = (c("TOUT"), c("LIT"), c("ECRIT"));
+    assert_eq!(all.send("PUT", "/sauve/x", "", &[], b"x").await.0, 200);
+
+    // Chaque clé ne voit que ses buckets ; un bucket relié n'est jamais
+    // ouvert par le droit général.
+    let seen = |r: Reply| ["photos-ete", "sauve"].map(|n| text(&r).contains(&format!("<Name>{n}<")));
+    assert_eq!(seen(all.send("GET", "/", "", &[], b"").await), [false, true]);
+    assert_eq!(seen(reads.send("GET", "/", "", &[], b"").await), [true, false]);
+    assert_eq!(seen(writes.send("GET", "/", "", &[], b"").await), [true, true]);
+    assert_eq!(all.send("GET", "/photos-ete/2026/plage.jpg", "", &[], b"").await.0, 403);
+
+    // Lecture seule : tout ce qui écrit est refusé.
+    assert_eq!(reads.send("GET", "/photos-ete/2026/plage.jpg", "", &[], b"").await.2, b"contenu");
+    assert_eq!(reads.send("GET", "/photos-ete", "list-type=2", &[], b"").await.0, 200);
+    let del = b"<Delete><Object><Key>2026/plage.jpg</Key></Object></Delete>";
+    for (m, p, q, body) in [
+        ("PUT", "/photos-ete/n", "", &b"n"[..]),
+        ("DELETE", "/photos-ete/2026/plage.jpg", "", b""),
+        ("POST", "/photos-ete", "delete=", del),
+        ("POST", "/photos-ete/n", "uploads=", b""),
+        ("DELETE", "/photos-ete", "", b""),
+        ("PUT", "/autre", "", b""),
+        ("GET", "/sauve/x", "", b""),
+    ] {
+        assert_eq!(reads.send(m, p, q, &[], body).await.0, 403, "{m} {p}?{q}");
+    }
+    // Copier demande de pouvoir lire la source.
+    assert_eq!(all.send("PUT", "/sauve/vol", "", &[("x-amz-copy-source", "/photos-ete/2026/plage.jpg")], b"").await.0, 403);
+    assert_eq!(writes.send("PUT", "/photos-ete/copie", "", &[("x-amz-copy-source", "/sauve/x")], b"").await.0, 200);
+    assert_eq!(writes.send("PUT", "/sauve/y", "", &[], b"y").await.0, 403);
+
+    // Écrit au bon endroit ; ni le dossier ni ses voisins ne sont atteints.
+    assert_eq!(writes.send("PUT", "/photos-ete/a/b.txt", "", &[], b"ab").await.0, 200);
+    assert!(b.drive.lock().unwrap().stat("/Docs/Photos Été/a/b.txt").unwrap().is_some());
+    assert!(writes.send("GET", "/photos-ete/../secret.txt", "", &[], b"").await.0 >= 400);
+    for k in ["a/b.txt", "copie", "2026/plage.jpg"] {
+        assert_eq!(writes.send("DELETE", &format!("/photos-ete/{k}"), "", &[], b"").await.0, 204);
+    }
+    assert_eq!(writes.send("DELETE", "/photos-ete", "", &[], b"").await.0, 403);
+    assert!(b.drive.lock().unwrap().stat("/Docs/Photos Été").unwrap().is_some_and(|m| m.is_dir));
+
+    // Droit changé : effet immédiat.
+    set.write().unwrap().cles[1].droits.insert("photos-ete".into(), Right::Ecriture);
+    assert_eq!(reads.send("PUT", "/photos-ete/n", "", &[], b"n").await.0, 200);
+
+    // Dossier renommé hors de S3m, puis un autre à sa place : jamais servi.
+    b.drive.lock().unwrap().rename("/Docs/Photos Été", "/Docs/Rangé", false).unwrap();
+    assert_eq!(writes.send("GET", "/photos-ete/n", "", &[], b"").await.0, 404);
+    b.store.set_links(vec![Link { bucket: "photos-ete".into(), dossier: "/Docs/Rangé".into(), cree: cree + 1 }]);
+    assert_eq!(writes.send("GET", "/photos-ete/n", "", &[], b"").await.0, 404);
+    b.store.set_links(vec![Link { bucket: "photos-ete".into(), dossier: "/Docs/Rangé".into(), cree }]);
+    assert_eq!(writes.send("GET", "/photos-ete/n", "", &[], b"").await.2, b"n");
+}
+
+#[test]
+fn a_key_from_before_the_rights_keeps_its_access() {
+    let s: Settings = serde_json::from_str(r#"{"active":true,"port":8780,"cles":[{"nom":"n","id":"K","secret":"s","le":1}]}"#).unwrap();
+    assert_eq!(s.right(&s.cles[0], "sauve"), Right::Ecriture);
 }

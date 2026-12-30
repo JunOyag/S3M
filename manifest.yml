@@ -1227,6 +1227,8 @@ pages:
       - s3_api::only_signed_requests_are_served_and_revocation_is_immediate
       - s3_api::a_full_write_queue_asks_to_retry_later
       - s3_api::other_machines_need_https_the_right_certificate_and_a_key
+      - s3_api::a_bucket_may_point_to_a_folder_and_each_key_has_its_rights
+      - s3_api::a_key_from_before_the_rights_keeps_its_access
 
   - id: protocols.partage
     kind: narrative

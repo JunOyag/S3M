@@ -110,6 +110,28 @@ def run(w, case):
         there("rclone lsf s: --retries 1 --low-level-retries 1 --contimeout 5s", ok=False)
         sh("rclone purge s:distant && rclone purge s:loin")
 
+    @case("S3-06", "Bucket posé sur un dossier : lecture seule, puis écriture, dossier renommé, bucket retiré", needs=["S3-01"])
+    def _():
+        rights = lambda r: w.c1.act("s3_key_rights", _={"clé": st["id"], "bucket « docs »": r})
+        once = "--retries 1 --low-level-retries 1"
+        w.c1.act("explorer_mkdir", chemin="/Projets")
+        w.c1.act("explorer_mkdir", chemin="/Projets/Docs")
+        w.c1.act("s3_link", _={"chemin": "/Projets/Docs", "nom du bucket": "docs", "clé": "", "droit": "lecture"})
+        check("docs/" not in sh("rclone lsf s:"), "sans droit : bucket absent de la liste")
+        sh(f"rclone lsf s:docs {once}", ok=1)
+        rights("lecture")
+        check("docs/" in sh("rclone lsf s:"), "lecture : bucket listé")
+        sh(f"rclone copy /tmp/r s:docs {once}", ok=1)
+        check(not w.c1.ls("/Projets/Docs"), "lecture seule : rien d'écrit")
+        rights("ecriture")
+        sh("rclone copy /tmp/r s:docs && rclone check /tmp/r s:docs --download")
+        check(len(w.c1.ls("/Projets/Docs")) == 2, "fichiers écrits dans le dossier choisi")
+        w.c1.act("explorer_move", de="/Projets", vers="/Archives")
+        sh("rclone check /tmp/r s:docs --download")
+        w.c1.act("s3_unlink", bucket="docs")
+        sh(f"rclone lsf s:docs {once}", ok=1)
+        check(len(w.c1.ls("/Archives/Docs")) == 2, "bucket retiré : fichiers en place")
+
     @case("S3-04", "Nettoyage restic, puis clé révoquée : plus aucun accès", needs=["S3-03"])
     def _():
         sh("restic forget --keep-last 1 --prune && restic check")
