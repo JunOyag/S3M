@@ -441,6 +441,17 @@ impl Store {
         Ok(l)
     }
 
+    /// Dossiers de `/S3`, et s'ils sont présentés comme buckets.
+    pub fn folders(&self) -> R<Vec<(String, bool)>> {
+        let mut d = self.drive.lock().unwrap();
+        if !is_dir(&mut d, ROOT)? {
+            return Ok(vec![]);
+        }
+        let mut l: Vec<_> = d.list(ROOT)?.into_iter().filter(|(_, m)| m.is_dir).map(|(n, _)| (bucket_name(&n), n)).map(|(ok, n)| (n, ok)).collect();
+        l.sort();
+        Ok(l)
+    }
+
     pub fn bucket_exists(&self, bucket: &str) -> R<()> {
         need_bucket(&mut self.drive.lock().unwrap(), bucket)
     }

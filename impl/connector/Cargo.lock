@@ -4625,6 +4625,7 @@ dependencies = [
  "hex",
  "hmac 0.12.1",
  "http 1.5.0",
+ "hyper 1.12.0",
  "hyper-util",
  "igd-next",
  "ksni",

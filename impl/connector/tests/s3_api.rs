@@ -378,6 +378,15 @@ async fn only_signed_requests_are_served_and_revocation_is_immediate() {
     assert!(b.store.head("sauve", "faux").is_err());
     assert_eq!(std::fs::read_dir(b.dir.join("api-s3/recus")).unwrap().count(), 0, "aucun reste");
 
+    // Fichier déposé à la racine : l'erreur dit quoi faire, rien n'est créé.
+    for (path, code, hint) in [("/plage.jpg", "InvalidRequest", "create a bucket first"), ("/Plage.jpg", "InvalidBucketName", "lowercase")] {
+        let r = ok.send("PUT", path, "", &[], b"\xff\xd8 image").await;
+        assert!(r.0 == 400 && text(&r).contains(&format!("<Code>{code}<")) && text(&r).contains(hint), "{}", text(&r));
+    }
+    assert_eq!(ok.send("PUT", "/nouveau", "", &[], b"").await.0, 200);
+    b.drive.lock().unwrap().create("/S3/Mes_Photos", true).unwrap();
+    assert_eq!(b.store.folders().unwrap(), [("Mes_Photos".into(), false), ("nouveau".into(), true), ("sauve".into(), true)]);
+
     // Copie, conditions, suppression de plusieurs objets.
     let r = ok.send("PUT", "/sauve/copie", "", &[("x-amz-copy-source", "/sauve/crc")], b"").await;
     assert_eq!(r.0, 200, "{}", text(&r));

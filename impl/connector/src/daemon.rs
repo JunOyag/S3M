@@ -1324,7 +1324,7 @@ fn full_status(sh: &Shared) -> Value {
           "sections": [crate::share_ops::RENEWAL, "partages donnés", "partages reçus"], "actions": [] },
         { "id": "contacts", "titre": "Contacts", "groupe": "Fichiers", "sections": ["contacts", "mon identifiant"],
           "actions": [] },
-        { "id": "api-s3", "titre": "API S3", "groupe": "Fichiers", "sections": [crate::s3_api::SECTION, "clés d'accès s3"],
+        { "id": "api-s3", "titre": "API S3", "groupe": "Fichiers", "sections": [crate::s3_api::SECTION, crate::s3_api::BUCKETS, "clés d'accès s3"],
           "actions": [] },
         { "id": "noeud", "titre": "Mon Nœud", "groupe": "Mon Nœud",
           "sections": ["remplacement de mon nœud annoncé", "nœud rattaché", "audit de la dispersion", "clé d'annonce du nœud", "espace", "rattachement automatique", "nœuds à configurer sur le réseau local", "nœuds proposés"], "actions": ["admin_node"] },

@@ -291,6 +291,7 @@ const LABELS = {
   "alertes matérielles": ["Alertes matérielles", "Erreurs de disque constatées sur les volumes, avec la conduite à tenir."],
   "maintenance": ["Maintenance", "Reconstruction automatique après la perte de fichiers de stockage."],
   "api s3": ["API S3", "Accès aux fichiers de /S3 pour les logiciels de sauvegarde."],
+  "buckets s3": ["Buckets S3", "Les dossiers de /S3, vus par les logiciels comme des buckets."],
   "clés d'accès s3": ["Clés d'accès S3", "Une clé par logiciel, révocable à tout moment."],
   "mise en route": ["Mise en route", "Étapes avant de pouvoir utiliser pleinement une nouvelle identité."],
   "restauration au démarrage": ["Restauration au démarrage", ""],

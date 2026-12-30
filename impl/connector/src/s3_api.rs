@@ -42,7 +42,9 @@ const REMOTE: &str = "connexions d'autres machines";
 const FILE: &str = "api-s3.json";
 /// Section du tableau de bord.
 pub const SECTION: &str = "api s3";
-pub const ACTIONS: [&str; 6] = ["s3_enable", "s3_disable", "s3_remote", "s3_certificate", "s3_add_key", "s3_remove_key"];
+pub const BUCKETS: &str = "buckets s3";
+const BUCKET_RULES: &str = "3 à 63 caractères : minuscules sans accent, chiffres, tirets et points. Exemple : sauvegarde";
+pub const ACTIONS: [&str; 7] = ["s3_add_bucket", "s3_enable", "s3_disable", "s3_remote", "s3_certificate", "s3_add_key", "s3_remove_key"];
 
 // ---------------------------------------------------------------- réglages
 
@@ -107,7 +109,39 @@ pub struct S3Api {
 /// Serveur en marche ; lâché, il s'arrête et ferme ses connexions.
 pub struct Running {
     pub port: u16,
+    folders: Arc<Folders>,
     tasks: Vec<tokio::task::JoinHandle<()>>,
+}
+
+/// Dossiers de `/S3` affichés, relus à part : la lecture peut attendre le
+/// Nœud, jamais l'affichage.
+struct Folders {
+    store: Arc<Store>,
+    seen: Mutex<Vec<(String, bool)>>,
+    next: Mutex<std::time::Instant>,
+}
+
+impl Folders {
+    fn refresh(&self) {
+        if let Ok(l) = self.store.folders() {
+            *self.seen.lock().unwrap() = l;
+        }
+    }
+
+    fn get(self: &Arc<Self>) -> Vec<(String, bool)> {
+        // Relecture en cours : pas de seconde.
+        if let Ok(mut next) = self.next.try_lock() {
+            if *next <= std::time::Instant::now() {
+                *next = std::time::Instant::now() + Duration::from_secs(5);
+                let me = self.clone();
+                std::thread::spawn(move || {
+                    let _one = me.next.lock();
+                    me.refresh();
+                });
+            }
+        }
+        self.seen.lock().unwrap().clone()
+    }
 }
 
 impl Drop for Running {
@@ -808,6 +842,33 @@ impl S3 for Facade {
 
 type Service = s3s::service::S3Service;
 
+/// Fichier déposé à la racine : pour S3, la création d'un bucket au corps
+/// illisible. L'erreur est remplacée par une explication.
+async fn explained(service: Service, req: s3s::HttpRequest) -> Result<s3s::HttpResponse, s3s::HttpError> {
+    let name = req.uri().path().trim_matches('/').to_string();
+    let creation = req.method() == http::Method::PUT
+        && !name.is_empty()
+        && !name.contains('/')
+        && req.uri().query().is_none_or(|q| q.starts_with("x-id="));
+    let mut r = service.call(req).await?;
+    if !creation || r.status() != http::StatusCode::BAD_REQUEST {
+        return Ok(r);
+    }
+    let Ok(was) = r.body_mut().store_all_limited(64 << 10).await else { return Ok(r) };
+    let was = String::from_utf8_lossy(&was);
+    let (code, text) = if was.contains("<Code>InvalidBucketName<") {
+        ("InvalidBucketName", "Invalid bucket name: use 3 to 63 lowercase letters, digits, hyphens and dots. To upload a file, open a bucket first: files cannot be stored at the root.")
+    } else if was.contains("<Code>MalformedXML<") {
+        ("InvalidRequest", "Files cannot be stored at the root: create a bucket first, then upload into it. In S3m, a bucket is a folder of /S3.")
+    } else {
+        return Ok(r);
+    };
+    let xml = format!("<?xml version=\"1.0\" encoding=\"UTF-8\"?><Error><Code>{code}</Code><Message>{text}</Message></Error>");
+    r.headers_mut().remove(http::header::CONTENT_LENGTH);
+    *r.body_mut() = s3s::Body::from(xml);
+    Ok(r)
+}
+
 async fn answer<S>(s: S, service: Service, remote: bool)
 where
     S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
@@ -816,6 +877,7 @@ where
     if remote {
         b.http1().timer(hyper_util::rt::TokioTimer::new()).header_read_timeout(IDLE);
     }
+    let service = hyper::service::service_fn(move |r: http::Request<hyper::body::Incoming>| explained(service.clone(), r.map(s3s::Body::from)));
     let _ = b.serve_connection(hyper_util::rt::TokioIo::new(s), service).await;
 }
 
@@ -825,6 +887,7 @@ pub fn serve(port: u16, facade: Facade, settings: Arc<RwLock<Settings>>, remote:
     let listeners = if remote.is_some() { s3_tls::bind_all(port)? } else { s3m_protocol::local_api::bind_loopback(port)? };
     let slots = Arc::new(tokio::sync::Semaphore::new(MAX_REMOTE));
     let port = listeners[0].local_addr()?.port();
+    let folders = Arc::new(Folders { store: facade.store.clone(), seen: Mutex::default(), next: Mutex::new(std::time::Instant::now()) });
     let mut b = S3ServiceBuilder::new(facade);
     b.set_auth(Auth(settings));
     let service = b.build();
@@ -863,7 +926,7 @@ pub fn serve(port: u16, facade: Facade, settings: Arc<RwLock<Settings>>, remote:
             }
         }));
     }
-    Ok(Running { port, tasks })
+    Ok(Running { port, folders, tasks })
 }
 
 /// Démarre l'API si elle est activée ; l'erreur est gardée pour l'affichage.
@@ -930,8 +993,14 @@ pub fn status(sh: &Shared, v: &mut Value) {
                 "valeurs": { "port": set.port },
                 "aide": { "port": "Port de cet ordinateur" } })
     };
+    let folders = sh.s3.running.lock().unwrap().as_ref().map(|r| r.folders.clone()).map(|f| f.get()).unwrap_or_default();
     let mut forms = vec![];
     if set.active {
+        forms.push(json!({ "nom": "s3_add_bucket", "libellé": "Créer un bucket",
+            "panneau": { "titre": "Créer un bucket", "formulaires": [{ "nom": "s3_add_bucket", "libellé": "Créer",
+                "texte": "Un bucket est un dossier de /S3. Les logiciels y déposent leurs fichiers ; à la racine, S3 n'accepte que des buckets.",
+                "champs": ["nom du bucket"],
+                "aide": { "nom du bucket": BUCKET_RULES } }] } }));
         if set.cles.len() < MAX_KEYS {
             forms.push(json!({ "nom": "s3_add_key", "libellé": "Créer une clé d'accès",
                 "panneau": { "titre": "Créer une clé d'accès", "formulaires": [{ "nom": "s3_add_key", "libellé": "Créer",
@@ -966,9 +1035,13 @@ pub fn status(sh: &Shared, v: &mut Value) {
             "région": running.map(|_| "us-east-1"),
             "dossier présenté": crate::s3_store::ROOT,
         },
-        "_note": "Pour les logiciels de sauvegarde (restic, rclone, Duplicati…). Chaque dossier de /S3 est un « bucket ». Une clé d'accès n'ouvre que ce dossier.",
+        "_note": "Pour les logiciels de sauvegarde (restic, rclone, Duplicati…). Chaque dossier de /S3 est un « bucket » : créez-en un avant d'envoyer des fichiers. Une clé d'accès n'ouvre que ce dossier.",
         "_formulaires": forms,
     });
+    v[BUCKETS] = json!(folders.iter().map(|(n, ok)| json!({
+        "nom": n, "dossier": format!("{}/{n}", crate::s3_store::ROOT),
+        "état": if *ok { "utilisable" } else { "ignoré : ce nom de dossier n'est pas admis par S3, renommez-le" },
+    })).collect::<Vec<_>>());
     v["clés d'accès s3"] = json!(set.cles.iter().map(|k| json!({
         "nom": k.nom, "identifiant de clé": k.id, "créée le": k.le,
         "_actions": [{ "nom": "s3_remove_key", "libellé": "Révoquer", "style": "danger", "champs": [], "fixes": { "clé": k.id },
@@ -1026,6 +1099,19 @@ pub fn action(sh: &Arc<Shared>, name: &str, v: &Value) -> Result<Value, String> 
             "texte": ["Enregistrez ce texte dans un fichier s3m.pem sur l'autre machine, puis indiquez-le à votre logiciel : restic --cacert s3m.pem, rclone --ca-cert s3m.pem.",
                       "Il n'est pas secret, mais transmettez-le par un moyen sûr : il prouve à l'autre machine qu'elle parle bien à cet ordinateur."],
             "à copier": Authority::open(dir)?.pem() } })),
+        "s3_add_bucket" => {
+            let name = text("nom du bucket");
+            if !crate::s3_store::bucket_name(&name) {
+                return Err("nom de bucket refusé : 3 à 63 caractères, minuscules sans accent, chiffres, tirets et points".into());
+            }
+            let folders = sh.s3.running.lock().unwrap().as_ref().map(|r| r.folders.clone()).ok_or("activez d'abord l'API S3")?;
+            folders.store.create_bucket(&name).map_err(|e| match e {
+                StoreError::BucketExists => "ce bucket existe déjà".to_string(),
+                e => e.to_string(),
+            })?;
+            folders.refresh();
+            Ok(json!({ "ok": true, "message": format!("Bucket créé : {name}") }))
+        }
         "s3_add_key" => {
             let nom: String = text("nom de la clé").chars().take(60).collect();
             if nom.is_empty() {
