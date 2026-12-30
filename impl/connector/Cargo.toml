@@ -30,6 +30,11 @@ s3s = "0.17"
 hyper-util = { version = "0.1.23", features = ["server-auto", "tokio"] }
 bytes = "1"
 http = "1"
+# HTTPS de l'API S3 pour les autres machines ; mêmes versions que libp2p.
+tokio-rustls = { version = "0.26", default-features = false, features = ["aws_lc_rs"] }
+rustls = { version = "0.23", default-features = false, features = ["std", "aws_lc_rs", "prefer-post-quantum"] }
+rcgen = "0.11"
+socket2 = "0.6"
 
 # Lecteur monté Linux : protocole FUSE en Rust, sans libfuse.
 [target.'cfg(target_os = "linux")'.dependencies]

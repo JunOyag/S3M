@@ -2,6 +2,7 @@
 //! écriture d'un coup, listage, envoi en parties, requêtes signées.
 
 use std::collections::{BTreeMap, HashMap};
+use std::net::IpAddr;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
@@ -12,8 +13,10 @@ use s3m_connector::drive::*;
 use s3m_connector::fs::BlockHash;
 use s3m_connector::s3_api::{multipart_etag, serve, AccessKey, Facade, Settings};
 use s3m_connector::s3_store::*;
+use s3m_connector::s3_tls::Authority;
 use sha2::{Digest, Sha256};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio_rustls::rustls;
 
 #[derive(Default)]
 struct MemNode {
@@ -271,11 +274,18 @@ fn stamp() -> (String, String) {
     (day, full)
 }
 
+#[derive(Clone)]
 struct Client {
+    /// Adresse jointe, et réglages TLS avec le nom vérifié (HTTPS).
+    at: IpAddr,
+    tls: Option<(Arc<rustls::ClientConfig>, String)>,
     port: u16,
     id: String,
     secret: String,
 }
+
+trait Stream: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send {}
+impl<T: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send> Stream for T {}
 
 type Reply = (u16, HashMap<String, String>, Vec<u8>);
 
@@ -304,7 +314,15 @@ impl Client {
         let q = if query.is_empty() { String::new() } else { format!("?{query}") };
         let mut r = format!("{method} {path}{q} HTTP/1.1\r\nconnection: close\r\ncontent-length: {}\r\n", body.len());
         h.iter().for_each(|(k, v)| r += &format!("{k}: {v}\r\n"));
-        let mut s = tokio::net::TcpStream::connect(("127.0.0.1", self.port)).await.unwrap();
+        let s = tokio::net::TcpStream::connect((self.at, self.port)).await.unwrap();
+        let mut s: Box<dyn Stream> = match &self.tls {
+            None => Box::new(s),
+            Some((c, name)) => {
+                let s = tokio_rustls::TlsConnector::from(c.clone()).connect(name.clone().try_into().unwrap(), s).await.expect("TLS");
+                assert_eq!(s.get_ref().1.negotiated_key_exchange_group().unwrap().name(), rustls::NamedGroup::X25519MLKEM768, "échange de clés hybride");
+                Box::new(s)
+            }
+        };
         s.write_all(format!("{r}\r\n").as_bytes()).await.unwrap();
         let _ = s.write_all(body).await;
         let mut out = Vec::new();
@@ -325,9 +343,9 @@ fn text(r: &Reply) -> String {
 async fn only_signed_requests_are_served_and_revocation_is_immediate() {
     let b = bench("http");
     let key = |id: &str| AccessKey { nom: id.into(), id: id.into(), secret: format!("secret-{id}"), le: 0 };
-    let set = Arc::new(RwLock::new(Settings { active: true, port: 0, cles: vec![key("CLE1"), key("CLE2")] }));
-    let run = serve(0, Facade::new(b.store.clone(), 1 << 30, Duration::ZERO), set.clone()).unwrap();
-    let c = |id: &str, secret: &str| Client { port: run.port, id: id.into(), secret: secret.into() };
+    let set = Arc::new(RwLock::new(Settings { active: true, port: 0, distant: false, cles: vec![key("CLE1"), key("CLE2")] }));
+    let run = serve(0, Facade::new(b.store.clone(), 1 << 30, Duration::ZERO), set.clone(), None).unwrap();
+    let c = |id: &str, secret: &str| Client { at: LOCAL, tls: None, port: run.port, id: id.into(), secret: secret.into() };
     let ok = c("CLE1", "secret-CLE1");
 
     // Anonyme, mauvais secret, clé inconnue : refus, rien d'écrit.
@@ -402,9 +420,9 @@ async fn only_signed_requests_are_served_and_revocation_is_immediate() {
 async fn a_full_write_queue_asks_to_retry_later() {
     let b = bench("pleine");
     let k = AccessKey { nom: "k".into(), id: "K".into(), secret: "s".into(), le: 0 };
-    let set = Arc::new(RwLock::new(Settings { active: true, port: 0, cles: vec![k] }));
-    let run = serve(0, Facade::new(b.store.clone(), 100, Duration::ZERO), set).unwrap();
-    let c = Client { port: run.port, id: "K".into(), secret: "s".into() };
+    let set = Arc::new(RwLock::new(Settings { active: true, port: 0, distant: false, cles: vec![k] }));
+    let run = serve(0, Facade::new(b.store.clone(), 100, Duration::ZERO), set, None).unwrap();
+    let c = Client { at: LOCAL, tls: None, port: run.port, id: "K".into(), secret: "s".into() };
     // Plus gros que le budget, mais rien n'attend : accepté.
     b.drive.lock().unwrap().sync().unwrap();
     assert_eq!(c.send("PUT", "/sauve/gros", "", &[], &[7; 300]).await.0, 200);
@@ -412,4 +430,73 @@ async fn a_full_write_queue_asks_to_retry_later() {
     assert!(r.0 == 503 && text(&r).contains("SlowDown"), "{}", text(&r));
     b.drive.lock().unwrap().sync().unwrap();
     assert_eq!(c.send("PUT", "/sauve/autre", "", &[], b"x").await.0, 200);
+}
+
+const LOCAL: IpAddr = IpAddr::V4(std::net::Ipv4Addr::LOCALHOST);
+
+fn trusting(a: &Authority) -> Arc<rustls::ClientConfig> {
+    use rustls::pki_types::pem::PemObject;
+    let mut roots = rustls::RootCertStore::empty();
+    roots.add(rustls::pki_types::CertificateDer::from_pem_slice(a.pem().as_bytes()).unwrap()).unwrap();
+    let c = rustls::ClientConfig::builder_with_provider(Arc::new(rustls::crypto::aws_lc_rs::default_provider()));
+    Arc::new(c.with_safe_default_protocol_versions().unwrap().with_root_certificates(roots).with_no_client_auth())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn other_machines_need_https_the_right_certificate_and_a_key() {
+    let b = bench("distant");
+    let k = AccessKey { nom: "k".into(), id: "K".into(), secret: "s".into(), le: 0 };
+    let set = Arc::new(RwLock::new(Settings { active: true, port: 0, distant: true, cles: vec![k] }));
+    let authority = Authority::open(&b.dir).unwrap();
+    let pem = authority.pem().to_string();
+    // Adresse de cette machine hors boucle locale : vue comme une autre.
+    let u = std::net::UdpSocket::bind("0.0.0.0:0").unwrap();
+    u.connect("192.0.2.1:9").expect("ce test demande une route réseau");
+    let lan = u.local_addr().unwrap().ip();
+    assert!(!lan.is_loopback());
+
+    // Fermé aux autres machines : personne n'écoute hors de la boucle locale.
+    let shut = serve(0, Facade::new(b.store.clone(), 1 << 30, Duration::ZERO), set.clone(), None).unwrap();
+    assert!(tokio::net::TcpStream::connect((lan, shut.port)).await.is_err());
+    drop(shut);
+
+    let run = serve(0, Facade::new(b.store.clone(), 1 << 30, Duration::ZERO), set.clone(), Some(Arc::new(authority))).unwrap();
+    // Relue du disque : la même autorité, les logiciels gardent leur certificat.
+    let again = Authority::open(&b.dir).unwrap();
+    assert_eq!(again.pem(), pem);
+    let tls = trusting(&again);
+    let far = Client { at: lan, tls: Some((tls.clone(), lan.to_string())), port: run.port, id: "K".into(), secret: "s".into() };
+
+    // HTTPS et clé : par l'adresse, ou par un nom.
+    assert_eq!(far.send("PUT", "/sauve/loin", "", &[], b"bonjour").await.0, 200);
+    let named = Client { tls: Some((tls.clone(), "maison.example".into())), ..far.clone() };
+    assert_eq!(named.send("GET", "/sauve/loin", "", &[], b"").await.2, b"bonjour");
+    // Sans clé valable : refus.
+    for secret in ["", "faux"] {
+        assert_eq!(Client { secret: secret.into(), ..far.clone() }.send("GET", "/sauve/loin", "", &[], b"").await.0, 403);
+    }
+    // Sans HTTPS : refus depuis une autre machine, même avec la clé.
+    let plain = Client { tls: None, ..far.clone() };
+    let r = plain.send("PUT", "/sauve/clair", "", &[], b"x").await;
+    assert!(r.0 == 400 && text(&r).contains("https://"), "{}", text(&r));
+    assert!(b.store.head("sauve", "clair").is_err());
+    // Cet ordinateur garde les deux.
+    assert_eq!(Client { at: LOCAL, ..plain.clone() }.send("GET", "/sauve/loin", "", &[], b"").await.0, 200);
+    let near = Client { at: LOCAL, tls: Some((tls, "localhost".into())), ..far.clone() };
+    assert_eq!(near.send("GET", "/sauve/loin", "", &[], b"").await.0, 200);
+    if let Ok(s) = std::net::TcpStream::connect(("::1", run.port)) {
+        drop(s);
+        assert_eq!(Client { at: "::1".parse().unwrap(), ..near }.send("GET", "/sauve/loin", "", &[], b"").await.0, 200);
+    }
+
+    // Autre autorité : le client refuse de parler à ce serveur.
+    let other = b.dir.join("autre");
+    std::fs::create_dir_all(&other).unwrap();
+    let s = tokio::net::TcpStream::connect((lan, run.port)).await.unwrap();
+    let wrong = tokio_rustls::TlsConnector::from(trusting(&Authority::open(&other).unwrap()));
+    assert!(wrong.connect(lan.to_string().try_into().unwrap(), s).await.is_err());
+
+    // Une machine muette ne bloque personne.
+    let _mute = tokio::net::TcpStream::connect((lan, run.port)).await.unwrap();
+    assert_eq!(far.send("GET", "/sauve/loin", "", &[], b"").await.0, 200);
 }

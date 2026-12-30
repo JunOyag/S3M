@@ -54,6 +54,7 @@ pub mod mount_errors;
 pub mod setup;
 pub mod s3_api;
 pub mod s3_store;
+pub mod s3_tls;
 pub mod share_ops;
 pub mod shares;
 pub mod unsent;

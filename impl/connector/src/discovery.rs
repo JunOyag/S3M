@@ -22,7 +22,7 @@ use crate::lan::{node_id_of, FoundNode, Origin};
 pub use s3m_protocol::network::is_public_ip;
 
 /// Adresse IPv4 locale de la route par défaut (aucun paquet envoyé).
-fn lan_ipv4() -> Option<std::net::Ipv4Addr> {
+pub(crate) fn lan_ipv4() -> Option<std::net::Ipv4Addr> {
     let s = std::net::UdpSocket::bind("0.0.0.0:0").ok()?;
     s.connect("192.0.2.1:9").ok()?;
     match s.local_addr().ok()?.ip() {

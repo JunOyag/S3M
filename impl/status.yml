@@ -1960,7 +1960,8 @@ entries:
       - s3_api::an_upload_in_parts_appears_only_once_complete
       - s3_api::only_signed_requests_are_served_and_revocation_is_immediate
       - s3_api::a_full_write_queue_asks_to_retry_later
-    notes: "connector/src/s3_store.rs (clé ↔ fichier, listage, parties), s3_api.rs (service s3s, clés, écran). Clients réels rclone et restic : scénario api_s3."
+      - s3_api::other_machines_need_https_the_right_certificate_and_a_key
+    notes: "connector/src/s3_store.rs (clé ↔ fichier, listage, parties), s3_api.rs (service s3s, clés, écran), s3_tls.rs (accès distant : autorité, HTTPS). Clients réels rclone et restic : scénario api_s3."
   protocols.partage:
     kind: narrative
     status: done

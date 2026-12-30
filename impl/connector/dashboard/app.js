@@ -290,7 +290,7 @@ const LABELS = {
   "réglages essentiels": ["Réglages essentiels", "Les réglages utiles au quotidien ; tous les autres sont en mode expert."],
   "alertes matérielles": ["Alertes matérielles", "Erreurs de disque constatées sur les volumes, avec la conduite à tenir."],
   "maintenance": ["Maintenance", "Reconstruction automatique après la perte de fichiers de stockage."],
-  "api s3": ["API S3", "Accès aux fichiers de /S3 pour les logiciels de sauvegarde de cet ordinateur."],
+  "api s3": ["API S3", "Accès aux fichiers de /S3 pour les logiciels de sauvegarde."],
   "clés d'accès s3": ["Clés d'accès S3", "Une clé par logiciel, révocable à tout moment."],
   "mise en route": ["Mise en route", "Étapes avant de pouvoir utiliser pleinement une nouvelle identité."],
   "restauration au démarrage": ["Restauration au démarrage", ""],
@@ -2005,6 +2005,19 @@ function actionForm(a, done) {
     submit();
   });
   if (kb) kb.addEventListener("click", () => submit(true));
+  // `interrupteur` : une case, envoyée dès qu'elle change ; refus ou
+  // annulation : elle revient à l'état réel.
+  if (a["interrupteur"]) {
+    const i = inputs[0];
+    b.hidden = true;
+    i.setAttribute("role", "switch");
+    i.addEventListener("change", async () => {
+      i.disabled = true;
+      const ok = await submit();
+      i.disabled = false;
+      if (!ok) i.checked = !i.checked;
+    });
+  }
   // Édition sur place (`editSection`) : champs, envoi, changement depuis
   // l'ouverture.
   const snapshot = () => JSON.stringify(inputs.map((i) => (i.type === "checkbox" ? i.checked : i.value)));

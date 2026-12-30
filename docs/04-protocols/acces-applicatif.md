@@ -20,8 +20,8 @@ derrière un **trait de système de fichiers commun** dans le moteur :
 Le moteur n'a qu'une implémentation de la logique de fichiers ; chaque
 système fournit son backend. **Aucun service réseau n'est exposé pour
 l'accès aux fichiers** (la V2 prévoyait WebDAV, retiré en V3), sauf
-l'[API compatible S3](api-s3.md), désactivée par défaut et limitée à la
-boucle locale (exception du 2026-12-30). Prérequis
+l'[API compatible S3](api-s3.md), désactivée par défaut, limitée à la
+boucle locale sauf choix de l'utilisateur (exception du 2026-12-30). Prérequis
 d'installation : WinFsp ou FUSE, sauf en [mode dossier](#mode-dossier)
 ([`deploiement.packaging`](../07-deploiement/packaging.md)).
 

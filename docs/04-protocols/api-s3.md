@@ -1,13 +1,13 @@
 ---
 id: protocols.api-s3
 kind: narrative
-title: "API compatible S3 (locale)"
+title: "API compatible S3"
 section: "§3.12.8"
 status: draft
 verified_by: []
 ---
 
-# API compatible S3 (locale)
+# API compatible S3
 
 Ajout du 2026-12-30. Le Connecteur peut présenter un dossier de l'espace aux
 logiciels qui savent écrire dans un stockage S3 (restic, rclone, Duplicati…).
@@ -21,15 +21,43 @@ voient aucune différence, et aucun format n'est modifié.
 
 - **Désactivée par défaut**, activée par l'utilisateur, par identité (mode
   expert, page « API S3 »).
-- **Boucle locale seulement** : `http://localhost:<port>` (8780 par défaut,
-  réglable), en `127.0.0.1` et `::1`. Aucun réglage n'ouvre l'API au réseau
-  local. C'est la seule exception à la règle « aucun service réseau pour
-  l'accès aux fichiers ».
+- **Boucle locale par défaut** : `http://localhost:<port>` (8780 par défaut,
+  réglable), en `127.0.0.1` et `::1`. Un interrupteur, éteint par défaut,
+  admet les autres machines ([accès distant](#acces-distant)). C'est la seule
+  exception à la règle « aucun service réseau pour l'accès aux fichiers ».
 - **Requêtes signées** (AWS Signature Version 4) : une requête anonyme, mal
   signée, ou signée par une clé révoquée est refusée. La signature protège
   aussi d'une page web malveillante ouverte dans un navigateur.
 - **Adresses de type chemin** : `http://localhost:<port>/<bucket>/<clé>`. La
   région est libre (`us-east-1` convient).
+
+## Accès distant {: #acces-distant }
+
+Ajout du 2026-12-30, à la demande de l'utilisateur. L'interrupteur
+« Connexions d'autres machines » fait écouter l'API sur toutes les adresses
+de l'ordinateur, IPv4 et IPv6, sur le même port. L'allumer demande une
+confirmation ; désactiver l'API l'éteint.
+
+- **HTTPS obligatoire** pour les autres machines : `https://<adresse>:<port>`.
+  Une requête HTTP venue d'ailleurs est refusée sans être lue. Cet ordinateur
+  garde `http://localhost`.
+- **TLS 1.3 seulement**, avec l'échange de clés hybride X25519 + ML-KEM-768
+  quand le logiciel le connaît. Un logiciel plus ancien se connecte sans la
+  protection post-quantique du transport.
+- **Certificat propre à l'appareil** : une autorité créée au premier usage,
+  dont la clé privée reste dans un fichier réservé au compte. L'utilisateur
+  donne son certificat public à l'autre machine (`restic --cacert`,
+  `rclone --ca-cert`). Il reste valable si l'adresse change : le certificat de
+  chaque connexion porte l'adresse jointe et le nom demandé.
+- **Mêmes clés d'accès**, même dossier `/S3`, rien d'autre. Le tableau de bord
+  reste réservé à cet ordinateur.
+- 256 connexions à la fois au plus ; une connexion qui n'aboutit pas en
+  10 secondes est fermée.
+
+**Hors du réseau local.** S3m n'ouvre aucun port sur la box ni dans le
+pare-feu. À travers une redirection de port, utiliser un nom de domaine : le
+certificat ne porte pas l'adresse publique de la box. Un VPN évite d'exposer
+l'API à Internet.
 
 ## Clés d'accès {: #cles }
 

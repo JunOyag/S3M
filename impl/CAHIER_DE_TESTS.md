@@ -116,6 +116,7 @@ et faire apparaître les améliorations importantes ou critiques à cadrer.
 | CON-06 | P1 | Nœud recréé vide (sans restauration) | Message « fichiers introuvables chez votre Nœud », racine non transmise | ✅ `files_missing` |
 | CON-07 | P1 | Disque du PC plein, dossier synchronisé déplacé ou supprimé | Erreur claire, aucune propagation de suppression non voulue | ❌ |
 | CON-09 | P0 | Sauvegarde par l'API S3 locale avec restic et rclone, puis panne du Nœud | Contenus identiques, restauration depuis les partenaires, écritures gardées en attente, accès refusé sans clé valable | ✅ `s3_api::*` · E2E ✅ S3-00 à S3-04 |
+| CON-10 | P0 | API S3 ouverte aux autres machines, puis refermée | HTTPS et clé exigés, certificat vérifié, sauvegarde restic et rclone depuis une autre machine, plus rien une fois refermée | ✅ `s3_api::other_machines_need_https_the_right_certificate_and_a_key` · E2E ✅ S3-05 (2026-12-30) |
 | CON-08 | P2 | Libération d'espace puis réouverture hors ligne d'un fichier libéré | Message clair ; lecture de secours si possible | 🟡 |
 
 ## 6. Accès concurrents
@@ -516,7 +517,15 @@ cause reste non établie.
 | `20261230-124135` | `api_s3`, volumes réduits (20 Mo) | 5 cas sur 5 |
 | `20261230-181459` | `3124392` (0.1.0-beta.10) : campagne complète, 17 scénarios | **17 scénarios sur 17, 103 cas sur 103** |
 
-Duplicati n'a pas été essayé.
+Accès distant à l'API S3 (même jour, après la beta.10) :
+
+| Exécution | Périmètre | Résultat |
+|---|---|---|
+| `20261230-212648` | `api_s3` avec S3-05, sauvegarde depuis une autre machine | 5 cas sur 6 ; **échec** de S3-05, défaut du banc : restic 0.14 ignore `RESTIC_CACERT` |
+| `20261230-213427` | le même, avec `restic --cacert` | 6 cas sur 6 |
+
+La campagne complète n'a pas été rejouée avec l'accès distant. Essai sur un seul
+hôte Docker : ni pare-feu, ni box, ni logiciel sous Windows. Duplicati n'a pas été essayé.
 
 ## 10. Parcours débutant (mode simple)
 

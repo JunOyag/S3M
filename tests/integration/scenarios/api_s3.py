@@ -5,7 +5,8 @@ from harness import check, dispersed, poll, settle, synced
 
 SPEC_REF = "protocols.api-s3"
 EXPECTED = ("rclone et restic sauvegardent dans /S3 par l'API locale, relisent à l'identique, y compris Nœud gelé "
-            "et cache vidé ; sans clé valable, ou depuis une autre machine, rien n'est accessible.")
+            "et cache vidé ; sans clé valable, rien n'est accessible ; depuis une autre machine, seulement une fois "
+            "l'accès distant allumé, en HTTPS et avec une clé.")
 # Volumes modestes : un partenaire récent n'accepte que peu de données.
 PORT = 8780
 
@@ -74,6 +75,40 @@ def run(w, case):
         synced(w.c1, 600)
         w.c1.drop_cache()
         sh("restic check --read-data")
+
+    @case("S3-05", "Accès distant : restic et rclone depuis une autre machine en HTTPS, puis refermé", needs=["S3-02"])
+    def _():
+        switch = lambda on: w.c1.act("s3_remote", _={"connexions d'autres machines": on})
+        far = f"{w.c1.ip}:{PORT}"
+        env = (f"export HOME=/tmp RCLONE_CONFIG_S_TYPE=s3 RCLONE_CONFIG_S_PROVIDER=Other RCLONE_CONFIG_S_REGION=us-east-1 "
+               f"RCLONE_CONFIG_S_ENDPOINT=https://{far} RCLONE_CONFIG_S_ACCESS_KEY_ID={st['id']} RCLONE_CA_CERT=/tmp/s3m.pem "
+               f"RCLONE_CONFIG_S_SECRET_ACCESS_KEY={st['secret']} AWS_ACCESS_KEY_ID={st['id']} AWS_SECRET_ACCESS_KEY={st['secret']} "
+               f"RESTIC_PASSWORD=essai RESTIC_REPOSITORY=s3:https://{far}/loin; ")
+
+        def there(script, ok=True):
+            r = w.host.ex("sh", "-c", env + "{ " + script + "\n} 2>&1", ok=None, timeout=300)
+            out = r.stdout.decode(errors="replace")
+            good = (r.returncode == 0) == ok
+            check(good, f"autre machine : {script[:80]} → code {r.returncode}" + ("" if good else f" : {out[-600:]}"))
+            return out
+
+        code = lambda url, *o: w.host.ex("curl", "-s", "-o", "/dev/null", "-w", "%{http_code}", "-m", "5", *o, url, ok=None).stdout.decode()
+        check(code(f"https://{far}/", "-k") == "000", "éteint : injoignable")
+        switch(True)
+        pem = w.c1.act("s3_certificate")["révéler"]["à copier"]
+        check("PRIVATE" not in pem, "certificat public seulement")
+        there(f"cat > /tmp/s3m.pem <<'FIN'\n{pem}\nFIN\n")
+        check(code(f"http://{far}/") == "400", "HTTP simple refusé")
+        check(code(f"https://{far}/") == "000", "sans le certificat : le client refuse")
+        check(code(f"https://{far}/", "--cacert", "/tmp/s3m.pem") == "403", "HTTPS sans clé : refusé")
+        there("rm -rf /tmp/d /tmp/o && mkdir -p /tmp/d && head -c 3000000 /dev/urandom > /tmp/d/a.bin")
+        there("R='restic --cacert /tmp/s3m.pem'; $R init && $R backup /tmp/d && $R check --read-data && $R restore latest --target /tmp/o && diff -r /tmp/d /tmp/o/tmp/d")
+        there("rclone mkdir s:distant && rclone copy /tmp/d s:distant && rclone check /tmp/d s:distant --download")
+        sh("rclone lsf s:distant")
+        switch(False)
+        check(code(f"https://{far}/", "-k") == "000", "refermé : injoignable")
+        there("rclone lsf s: --retries 1 --low-level-retries 1 --contimeout 5s", ok=False)
+        sh("rclone purge s:distant && rclone purge s:loin")
 
     @case("S3-04", "Nettoyage restic, puis clé révoquée : plus aucun accès", needs=["S3-03"])
     def _():

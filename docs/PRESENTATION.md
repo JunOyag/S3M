@@ -22,7 +22,7 @@ Une alternative décentralisée à AWS S3, pour ceux qui ont déjà un NAS, un V
 
 - **Vous** chiffrez, **votre Nœud** garde une copie, **12 inconnus** gardent de quoi la reconstruire.
 - Le prix : pour 1 Go protégé, vous hébergez environ 3 Go pour les autres.
-- L'accès : un lecteur réseau, un dossier synchronisé, une page web, ou une API S3 locale pour vos logiciels de sauvegarde.
+- L'accès : un lecteur réseau, un dossier synchronisé, une page web, ou une API S3 pour vos logiciels de sauvegarde.
 
 ---
 
@@ -877,9 +877,9 @@ L'historique est votre réponse au rançongiciel : « Restaurer tout l'espace à
 
 ### B.3 bis API S3 : restic, rclone…
 
-![Page API S3 : adresse locale, clés d'accès](assets/connecteur-expert-api-s3.png)
+![Page API S3 : interrupteur d'accès distant, adresses, clés d'accès](assets/connecteur-expert-api-s3.png)
 
-Désactivée par défaut, et joignable par cet ordinateur seulement. Créez une clé par logiciel et copiez ses réglages : le secret ne s'affiche qu'une fois. Chaque dossier de `/S3` est un bucket ; le reste de vos fichiers n'est pas visible.
+Désactivée par défaut, puis joignable par cet ordinateur seulement. Créez une clé par logiciel et copiez ses réglages : le secret ne s'affiche qu'une fois. Chaque dossier de `/S3` est un bucket ; le reste de vos fichiers n'est pas visible.
 
 ```bash
 export AWS_ACCESS_KEY_ID=… AWS_SECRET_ACCESS_KEY=…
@@ -888,6 +888,22 @@ restic -r s3:http://localhost:8780/sauvegarde backup ~/Documents
 ```
 
 « Terminé » veut dire enregistré sur cet ordinateur : laissez S3M finir l'envoi avant de l'éteindre.
+
+---
+
+### B.3 bis API S3 : depuis une autre machine
+
+*Après la 0.1.0-beta.10.* Allumez « Connexions d'autres machines », puis :
+
+1. « Afficher le certificat » : enregistrez-le dans `s3m.pem` sur l'autre machine.
+2. Créez une clé pour cette machine, et prenez l'« adresse pour les autres machines ».
+
+```bash
+restic --cacert s3m.pem -r s3:https://192.168.1.20:8780/sauvegarde backup ~/Documents
+rclone --ca-cert s3m.pem copy ~/Photos s3m:photos
+```
+
+Les échanges sont toujours chiffrés (HTTPS) : une connexion en HTTP simple est refusée. Le pare-feu de cet ordinateur doit laisser passer le port. Hors de chez vous, préférez un VPN à un port ouvert sur la box.
 
 ---
 

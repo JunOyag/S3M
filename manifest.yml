@@ -1215,7 +1215,7 @@ pages:
   - id: protocols.api-s3
     kind: narrative
     path: 04-protocols/api-s3.md
-    title: "API compatible S3 (locale)"
+    title: "API compatible S3"
     section: "§3.12.8"
     refs: [protocols.acces-applicatif, protocols.write-queue, protocols.ecriture-differee, protocols.integrite-lecture, protocols.historique-versions, fs.DirectoryEntry, node.PartnerAccount, deploiement.packaging]
     verified_by:
@@ -1226,6 +1226,7 @@ pages:
       - s3_api::an_upload_in_parts_appears_only_once_complete
       - s3_api::only_signed_requests_are_served_and_revocation_is_immediate
       - s3_api::a_full_write_queue_asks_to_retry_later
+      - s3_api::other_machines_need_https_the_right_certificate_and_a_key
 
   - id: protocols.partage
     kind: narrative
