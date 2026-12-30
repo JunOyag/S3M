@@ -514,9 +514,9 @@ cause reste non établie.
 | `20261230-111854`, `-113116`, `-113417`, `-113821` | lecture dès le début d'une panne (`61e43ab`) : `node_temporarily_unavailable` (3 fois), `node_unreachable_emergency_write`, `partner_offline_timeout`, `corrupted_block_detected`, `chaos`, `node_lost_no_compromise` | 8 exécutions sur 8, 35 cas sur 35 |
 | `20261230-121949` | `api_s3`, 72 Mo de données | **échec** de S3-03 : « en attente de place », les partenaires neufs du banc n'acceptaient pas ce volume. S3-00 à S3-02 réussis |
 | `20261230-124135` | `api_s3`, volumes réduits (20 Mo) | 5 cas sur 5 |
+| `20261230-181459` | `3124392` (0.1.0-beta.10) : campagne complète, 17 scénarios | **17 scénarios sur 17, 103 cas sur 103** |
 
-La campagne complète n'a pas été rejouée avec l'API S3. Duplicati n'a pas été
-essayé.
+Duplicati n'a pas été essayé.
 
 ## 10. Parcours débutant (mode simple)
 
