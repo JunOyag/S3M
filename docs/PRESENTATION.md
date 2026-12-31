@@ -92,7 +92,7 @@ Le **Connecteur** est un exécutable portable. Le **Nœud** tourne en permanence
 - **Pas de bouton « mot de passe oublié »** : phrase perdue et appareils perdus, données perdues.
 - **Pas d'anonymat** : les adresses des Nœuds sont publiques, votre Nœud voit votre IP.
 - **Pas de protection contre un PC infecté** : il lit ce que vous lisez.
-- **Pas une sauvegarde unique** : la version affichée est 0.1.0-beta.10. Gardez une copie ailleurs.
+- **Pas une sauvegarde unique** : la version affichée est 0.1.0-beta.11. Gardez une copie ailleurs.
 
 Le détail est en [annexe F](#annexe-f).
 
@@ -130,8 +130,8 @@ Le Nœud calcule cet équilibre et passe au rouge si vous promettez trop. Exempl
 Téléchargez l'image de votre processeur (`x64`, ou `arm64` pour un Raspberry Pi) et le fichier `compose` de la [dernière version](https://github.com/JunOyag/S3M/releases), dans un dossier du NAS :
 
 ```bash
-docker load -i S3m-0.1.0-beta.10-docker-x64.tar.gz
-mv S3m-0.1.0-beta.10-compose.yaml compose.yaml
+docker load -i S3m-0.1.0-beta.11-docker-x64.tar.gz
+mv S3m-0.1.0-beta.11-compose.yaml compose.yaml
 id                       # reportez uid et gid dans PUID et PGID
 mkdir donnees
 docker compose up -d
@@ -919,7 +919,7 @@ Le chemin S3 `photos/2026/plage.jpg` est le fichier `/S3/photos/2026/plage.jpg` 
 
 ### B.3 bis API S3 : ouvrir un autre dossier
 
-*Après la 0.1.0-beta.10.* Dans « Mes fichiers », menu ⋯ du dossier → **API S3** → « Créer un bucket vers ce dossier… ». Le dossier reste à sa place et porte le nom du bucket en étiquette.
+*Depuis la 0.1.0-beta.11.* Dans « Mes fichiers », menu ⋯ du dossier → **API S3** → « Créer un bucket vers ce dossier… ». Le dossier reste à sa place et porte le nom du bucket en étiquette.
 
 ![Création d'un bucket vers un dossier, en lecture seule](assets/connecteur-s3-relier.png)
 
@@ -939,7 +939,7 @@ Clés, droits et dossiers reliés restent **sur cet ordinateur** : sur un autre 
 
 ### B.3 bis API S3 : qui peut se connecter ?
 
-*Après la 0.1.0-beta.10.* Choisissez sur le schéma, puis « Appliquer » :
+*Depuis la 0.1.0-beta.11.* Choisissez sur le schéma, puis « Appliquer » :
 
 ![Schéma : ce PC, réseau local, box, Internet](assets/connecteur-s3-portee.png)
 

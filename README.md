@@ -40,7 +40,7 @@ l'**essaim**.
 
 ## Limites à connaître
 
-- **Projet jeune** (version 0.1.0-beta.10) : gardez une autre copie de vos données.
+- **Projet jeune** (version 0.1.0-beta.11) : gardez une autre copie de vos données.
 - **Démarrage lent** : il faut 12 partenaires, et leur confiance se gagne en semaines.
 - **Aucune récupération** si vous perdez la phrase et tous vos appareils.
 - **Métadonnées visibles** : votre Nœud voit volumes, horaires et adresse IP ; l'adresse des Nœuds est
@@ -57,13 +57,13 @@ Le détail est dans [Threat model et limites](docs/PRESENTATION.md#annexe-f).
 
 ## Nouveautés
 
-> **Vous venez de la 0.1.0-beta.7 ?** Le post-quantique a changé les formats, sans conversion : la beta.10 refuse
+> **Vous venez de la 0.1.0-beta.7 ?** Le post-quantique a changé les formats, sans conversion : la beta.11 refuse
 > les identités et les données des versions précédentes. Copiez d'abord vos fichiers hors de S3M, puis
 > réinstallez à neuf vos Nœuds **et** vos Connecteurs.
 
 - **API compatible S3** : restic, rclone et d'autres logiciels de
   sauvegarde peuvent [écrire dans S3M](docs/04-protocols/api-s3.md) depuis votre ordinateur. À activer dans le
-  Connecteur, en mode expert, page « API S3 ». Après la beta.10, elle s'ouvre aussi, au choix,
+  Connecteur, en mode expert, page « API S3 ». Depuis la beta.11, elle s'ouvre aussi, au choix,
   au [réseau local ou à Internet](docs/04-protocols/api-s3.md#portee), en HTTPS, et
   un bucket peut désigner [n'importe quel dossier](docs/04-protocols/api-s3.md#buckets-relies), avec des droits par clé.
 - **IPv6** : [connexions directes en IPv6](docs/01-network-dht/traversee-nat.md#ipv6) entre Nœuds et depuis le
