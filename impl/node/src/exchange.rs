@@ -1811,7 +1811,8 @@ impl NodeService {
                 hash,
             } => {
                 let depositor = id32(&emergency_pub)?;
-                if !self.limiter.allow(&depositor, now) {
+                // `emergency_pub` n'est pas prouvée ici : débit par demandeur.
+                if !self.limiter.allow(&requester_key(from), now) {
                     return Err(Refusal::RateLimited);
                 }
                 match self.store.get(Space::Emergency, &id32(&hash)?) {

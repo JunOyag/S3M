@@ -2621,20 +2621,46 @@ pub fn verify_receipt(partner: &Id, hash: &Id, depositor: &Id, signature: &[u8])
 
 // ------------------------------------------------------------------ débit
 
-/// Seau à jetons par `grant_pub` (64/s, rafale 256).
+/// Seau à jetons par clé (64/s, rafale 256) : `grant_pub`, `migration_id`, ou
+/// demandeur ([`requester_key`]) quand la requête ne prouve aucune clé.
 #[derive(Debug, Default)]
 pub struct RescueLimiter {
     buckets: HashMap<Id, (u64, u64)>,
+    pruned_at: u64,
+}
+
+/// Clé de débit d'un demandeur : le `PeerId` authentifié de sa connexion.
+pub fn requester_key(from: &[u8]) -> Id {
+    s3m_core::symmetric_suite::hash_sha256(from)
 }
 
 impl RescueLimiter {
+    /// Seaux gardés en mémoire.
+    pub fn tracked(&self) -> usize {
+        self.buckets.len()
+    }
+
+    /// Oublie, au plus une fois par seconde, les seaux de nouveau pleins :
+    /// ils équivalent à un seau absent.
+    fn prune(&mut self, now_s: u64) {
+        if now_s == self.pruned_at {
+            return;
+        }
+        self.pruned_at = now_s;
+        self.buckets.retain(|_, (tokens, last)| {
+            let refill = now_s.saturating_sub(*last).saturating_mul(RESCUE_RATE_PER_SECOND);
+            tokens.saturating_add(refill) < RESCUE_BURST
+        });
+    }
+
     /// Consomme un jeton pour `key` à l'instant `now_s` (secondes).
     pub fn allow(&mut self, key: &Id, now_s: u64) -> bool {
+        self.prune(now_s);
         let (tokens, last) = self.buckets.entry(*key).or_insert((RESCUE_BURST, now_s));
         let refill = now_s
             .saturating_sub(*last)
             .saturating_mul(RESCUE_RATE_PER_SECOND);
-        *tokens = (*tokens + refill).min(RESCUE_BURST);
+        *tokens = tokens.saturating_add(refill).min(RESCUE_BURST);
         *last = now_s.max(*last);
         if *tokens == 0 {
             return false;

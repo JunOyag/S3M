@@ -1215,6 +1215,8 @@ pages:
       - emergency::deposit_fetch_and_release_against_a_real_partner
       - drive::emergency_tree_is_built_offline_and_committed_unchanged_on_return
       - drive::a_later_change_supersedes_the_emergency_tree
+      - emergency::a_third_party_cannot_exhaust_the_reading_rate_of_a_depositor
+      - exchange::rescue_limiter_forgets_idle_buckets_and_keeps_exhausted_ones
 
   - id: protocols.api-s3
     kind: narrative

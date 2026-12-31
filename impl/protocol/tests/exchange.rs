@@ -472,3 +472,21 @@ fn usage_subject_without_node_id_is_malformed() {
     fb::finish_block_request_buffer(&mut b, root);
     assert_eq!(decode_request(b.finished_data()), Err(Refusal::Malformed));
 }
+
+/// Un seau de nouveau plein équivaut à un seau absent : il est oublié, la
+/// mémoire ne grandit pas avec le nombre de demandeurs.
+#[test]
+fn rescue_limiter_forgets_idle_buckets_and_keeps_exhausted_ones() {
+    let mut l = RescueLimiter::default();
+    for i in 0..5_000u32 {
+        let mut k = [0u8; 32];
+        k[..4].copy_from_slice(&i.to_be_bytes());
+        assert!(l.allow(&k, 10));
+    }
+    let busy = [0xEE; 32];
+    assert_eq!((0..300).filter(|_| l.allow(&busy, 10)).count(), 256);
+    assert_eq!((0..100).filter(|_| l.allow(&busy, 11)).count(), 64, "seau épuisé gardé");
+    assert_eq!(l.tracked(), 1, "seaux inactifs oubliés");
+    assert!(l.allow(&[1; 32], 100));
+    assert_eq!(l.tracked(), 1);
+}

@@ -288,3 +288,20 @@ fn return_runs_at_first_tick_unless_restoring_then_every_five_minutes() {
     assert!(!return_due(2, false) && !return_due(9, false));
     assert!(return_due(10, true) && return_due(20, false));
 }
+
+/// `protocols.espace-secours#depot` : le débit de relecture est compté par
+/// demandeur ; un tiers ne peut pas épuiser celui du déposant.
+#[test]
+fn a_third_party_cannot_exhaust_the_reading_rate_of_a_depositor() {
+    let mut s = partner(1000);
+    let keys = s3m_protocol::emergency::emergency_keys(&[9; 32]).unwrap();
+    let r = s.handle(b"c", None, b"p", put(&[3; 32], &keys.sig_pub, b"c", vec![1; 60]), NOW);
+    let Response::Stored(h) = r else { panic!("{r:?}") };
+    let get = || Request {
+        credential: None,
+        body: Body::EmergencyGet { emergency_pub: keys.sig_pub.to_vec(), hash: h.clone() },
+    };
+    let last = (0..300).map(|_| s.handle(b"tiers", None, b"p", get(), NOW)).last();
+    assert_eq!(last, Some(Response::Failure(Refusal::RateLimited)));
+    assert_eq!(s.handle(b"titulaire", None, b"p", get(), NOW), Response::BlockData(vec![1; 60]));
+}
