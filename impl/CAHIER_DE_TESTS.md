@@ -564,6 +564,19 @@ L'échec de FIC-04 n'apparaît que si les trois bancs démarrent ensemble. Il ma
 4 fragments à un seul groupe, celui de l'instantané du Nœud. Cause probable, non
 démontrée : 8 partenaires seulement étaient prêts à ce moment sur l'hôte chargé.
 
+**Version 0.1.0-beta.11** (code de `eeae323`), trois bancs démarrés à 2 min 30
+d'intervalle :
+
+| Exécution | Périmètre | Résultat |
+|---|---|---|
+| `20261231-212642`, `-212912`, `-213732` | campagne complète, 17 scénarios | **17 scénarios sur 17, 105 cas sur 105** |
+| `20261231-213143` | mise à jour sur place : 16 Nœuds et un Connecteur de la 0.1.0-beta.10 publiée, programmes remplacés puis relancés (scénario temporaire, hors du banc) | 3 cas sur 3 : mêmes identités, même quota, fichiers relus à l'octet près, nouvelle écriture dispersée |
+
+**Reste ouvert, antérieur à cette version** (`protocols.acces-applicatif`, dossier
+synchronisé) : sur un PC très chargé, une suppression faite depuis Windows n'est
+parfois pas enregistrée en 15 s (tests `cloud_folder` : 3 passages en échec sur 40
+avec l'ancien code, 1 sur 24 avec le nouveau). Retard ou perte : non déterminé.
+
 ## 10. Parcours débutant (mode simple)
 
 À mener avec une personne qui découvre S3m, sans aide, en mode simple ;
