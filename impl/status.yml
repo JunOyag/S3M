@@ -709,6 +709,10 @@ entries:
       - dht_records::records_survive_a_restart_until_they_expire
       - dht_client::known_peers_reach_the_directory_when_the_bootstrap_node_is_down
       - dht_client::a_newer_entry_from_another_device_is_seen_by_the_first_publisher
+      - dht::entries_dated_in_the_future_are_refused_beyond_the_clock_tolerance
+      - dht::a_held_entry_dated_in_the_future_does_not_block_valid_ones
+      - dht::remaining_life_is_bounded_by_the_longest_entry_life
+      - dht_records::an_absurd_expiry_on_disk_is_bounded
     notes: >-
       Trois tâches livrées. protocol : impl/protocol/src/dht.rs (enveloppe
       signée sur L(libellé) || payload, file_identifier, tags, VDF injectée,

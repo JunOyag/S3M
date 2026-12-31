@@ -329,7 +329,7 @@ async fn run(
                         Err(e) => { let _ = reply.send(Err(e.into())); }
                         Ok(exp) => {
                             let mut record = Record::new(rkey, env);
-                            record.expires = Some(Instant::now() + Duration::from_secs(exp.saturating_sub(now)));
+                            record.expires = Some(Instant::now() + s3m_protocol::dht::remaining_life(exp, now));
                             match swarm.behaviour_mut().kad.put_record(record, Quorum::One) {
                                 Ok(id) => { puts.insert(id, reply); }
                                 Err(e) => { let _ = reply.send(Err(DhtClientError::Network(e.to_string()))); }
