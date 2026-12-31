@@ -260,6 +260,14 @@ pub fn read_file_elem(
     Ok(out)
 }
 
+/// Simple nom d'élément : ni vide, ni `.` ou `..`, ni séparateur de chemin.
+/// À vérifier sur tout nom écrit, ou venu d'une autre identité. Un répertoire
+/// de son propre espace n'est pas filtré à la lecture : les blocs d'une entrée
+/// écartée passeraient pour inutiles et seraient libérés.
+pub fn is_plain_name(name: &str) -> bool {
+    !matches!(name, "" | "." | "..") && !name.contains(['/', '\\', '\0'])
+}
+
 /// Entrée de répertoire (fichier ou sous-répertoire). L'égalité ignore
 /// `wrapped_key`, donnée dérivée recalculée à chaque écriture.
 #[derive(Debug, Clone, Default)]

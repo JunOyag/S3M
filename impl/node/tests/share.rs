@@ -147,3 +147,55 @@ fn share_grant_reads_only_the_owner_blocks_until_revoked() {
         Response::BlockData(block)
     );
 }
+
+/// `protocols.partage#retrait` : seul le propriétaire retire son partage.
+#[test]
+fn a_user_cannot_revoke_the_share_of_another_user() {
+    let mut s = NodeService::new(NODE);
+    for who in [&OWNER, &STRANGER] {
+        s.users.insert(
+            pk(who),
+            UserAccount { salt: attach::attachment(who, &NODE, &SALT), quota_bytes: 1 << 30, used_bytes: 0, root: [0; 32] },
+        );
+    }
+    let as_user = |who: &[u8; 32], body| Request {
+        credential: Some(Credential::User {
+            user_id: pk(who).to_vec(),
+            proof: connector_proof(&attach::k_attach(who, &NODE, &SALT), b"c", b"n").to_vec(),
+        }),
+        body,
+    };
+    let block = vec![0xCD; 65_536];
+    let Response::Stored(hash) = s.handle(b"c", None, b"n", as_user(&OWNER, Body::PutBlock { data: block.clone() }), NOW) else {
+        panic!("bloc attendu")
+    };
+    let g = ShareGrant { owner_user_id: pk(&OWNER), node_id: pk(&NODE), share_id: [1; 32], expires_at: 0 };
+    let revoke = |s: &mut NodeService, who| s.handle(b"c", None, b"n", as_user(who, Body::RevokeShare { share_id: vec![1; 32] }), NOW);
+    revoke(&mut s, &STRANGER);
+    assert_eq!(s.handle(b"x", None, b"n", share_req(&OWNER, &g, &hash), NOW), Response::BlockData(block));
+    // Le retrait survit à l'enregistrement de l'état.
+    revoke(&mut s, &OWNER);
+    let saved = s3m_node::daemon::SavedState::capture(&s, &Default::default());
+    let mut again = NodeService::new(NODE);
+    saved.restore(&mut again).unwrap();
+    assert_eq!(again.revoked_shares, s.revoked_shares);
+    assert_eq!(s.handle(b"x", None, b"n", share_req(&OWNER, &g, &hash), NOW), Response::Failure(Refusal::Unauthorized));
+}
+
+/// État enregistré avant le 2026-12-31 (partage retiré, sans propriétaire) :
+/// il reste retiré ; un changement d'identité garde les retraits.
+#[test]
+fn older_revocations_stay_and_follow_an_identity_rotation() {
+    let mut s = NodeService::new(NODE);
+    s.users.insert(
+        pk(&OWNER),
+        UserAccount { salt: attach::attachment(&OWNER, &NODE, &SALT), quota_bytes: 1 << 30, used_bytes: 0, root: [0; 32] },
+    );
+    let mut saved = s3m_node::daemon::SavedState::capture(&s, &Default::default());
+    saved.revoked_shares = vec!["01".repeat(32)];
+    let mut again = NodeService::new(NODE);
+    saved.restore(&mut again).unwrap();
+    assert!(again.revoked_shares[&pk(&OWNER)].contains(&[1; 32]));
+    again.rotate_user(pk(&OWNER), [9; 32], vec![1; 48], NOW);
+    assert!(again.revoked_shares[&[9; 32]].contains(&[1; 32]));
+}

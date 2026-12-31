@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex};
 use serde::{Deserialize, Serialize};
 
 use crate::drive::{DriveError, Meta, SharedTree};
-use crate::fs::{child_key, read_directory_elem, read_file_elem, BlockHash, Entry};
+use crate::fs::{child_key, is_plain_name, read_directory_elem, read_file_elem, BlockHash, Entry, FsError};
 use s3m_protocol::share::{follow_successions, signing_seed, SharePointer, ShareToken};
 
 /// Fichier des partages, dans le répertoire de données.
@@ -197,13 +197,33 @@ pub enum Sender {
     Suspect,
 }
 
+/// Entrées d'un répertoire partagé, écrites par son propriétaire : celles dont
+/// le nom désignerait un autre dossier sont écartées (`protocols.partage`).
+fn shared_entries(
+    first: &BlockHash,
+    k_elem: &[u8; 32],
+    get: &dyn Fn(&BlockHash) -> Option<Vec<u8>>,
+) -> Result<Vec<Entry>, FsError> {
+    let mut l = read_directory_elem(first, k_elem, get)?;
+    l.retain(|e| is_plain_name(&e.name));
+    Ok(l)
+}
+
 /// Nom proposé pour un partage reçu : `propriétaire — nom`.
 pub fn folder_name(p: &CachedPointer) -> String {
     let base = match p.owner_label.is_empty() {
         true => p.name.clone(),
         false => format!("{} — {}", p.owner_label, p.name),
     };
-    base.replace(['/', '\\', ':', '*', '?', '"', '<', '>', '|'], "_")
+    plain_or_blank(base.replace(['/', '\\', ':', '*', '?', '"', '<', '>', '|'], "_"))
+}
+
+fn plain_or_blank(name: String) -> String {
+    if is_plain_name(&name) {
+        name
+    } else {
+        "_".into()
+    }
 }
 
 impl ReceivedShare {
@@ -308,7 +328,7 @@ impl ShareStore {
             };
             let base = match r.folder.is_empty() {
                 true => folder_name(p),
-                false => r.folder.clone(),
+                false => plain_or_blank(r.folder.clone()),
             };
             let mut name = base.clone();
             let mut n = 2;
@@ -430,7 +450,7 @@ impl ReceivedTree {
             if cur.mime_type != crate::access::DIRECTORY_MIME {
                 return Ok(None);
             }
-            let entries = read_directory_elem(&cur.first_block_hash, &k, &get)?;
+            let entries = shared_entries(&cur.first_block_hash, &k, &get)?;
             let Some(e) = entries
                 .into_iter()
                 .find(|e| e.name.eq_ignore_ascii_case(part))
@@ -485,7 +505,7 @@ impl SharedTree for ReceivedTree {
             return Err(DriveError::NotADirectory);
         }
         let get = self.getter(&p);
-        Ok(read_directory_elem(&e.first_block_hash, &k, &get)?
+        Ok(shared_entries(&e.first_block_hash, &k, &get)?
             .iter()
             .map(|e| (e.name.clone(), Meta::of(e)))
             .collect())

@@ -509,7 +509,8 @@ pub struct SavedState {
     /// `(user_id, étiquette)` locales.
     #[serde(default)]
     pub user_labels: Vec<(String, String)>,
-    /// Partages retirés (`protocols.partage`).
+    /// Partages retirés (`protocols.partage#retrait`) : propriétaire puis
+    /// partage, accolés en hexadécimal ; partage seul avant le 2026-12-31.
     #[serde(default)]
     pub revoked_shares: Vec<String>,
     /// Blocs libérés par leur Utilisateur : `(utilisateur, hash, instant)`.
@@ -645,7 +646,9 @@ impl SavedState {
             channel: Some(s.channel.clone()),
             name: s.name.clone(),
             user_labels: sorted_pairs(&s.user_labels),
-            revoked_shares: sorted(s.revoked_shares.iter().map(|x| hx(x))),
+            revoked_shares: sorted(
+                s.revoked_shares.iter().flat_map(|(u, l)| l.iter().map(move |x| format!("{}{}", hx(u), hx(x)))),
+            ),
             migrations: s.migrations.clone(),
             salts: s.salts.clone(),
             released: {
@@ -781,7 +784,18 @@ impl SavedState {
                 .insert(unhex32(h)?, *t);
         }
         for x in &self.revoked_shares {
-            s.revoked_shares.insert(unhex32(x)?);
+            match x.split_at_checked(64).filter(|(_, share)| !share.is_empty()) {
+                Some((u, share)) => {
+                    s.revoked_shares.entry(unhex32(u)?).or_default().insert(unhex32(share)?);
+                }
+                // Propriétaire inconnu : reste retiré pour chaque Utilisateur.
+                None => {
+                    let id = unhex32(x)?;
+                    for u in s.users.keys() {
+                        s.revoked_shares.entry(*u).or_default().insert(id);
+                    }
+                }
+            }
         }
         for u in &self.auto_attached {
             s.auto_attached.insert(unhex32(u)?);

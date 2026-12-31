@@ -395,7 +395,7 @@ pub struct NodeService {
     /// Capacité des volumes actifs (octets ; 0 : inconnue, aucun plafond).
     pub capacity_bytes: u64,
     /// Partages retirés par leur propriétaire (`protocols.partage`).
-    pub revoked_shares: std::collections::HashSet<Id>,
+    pub revoked_shares: HashMap<Id, std::collections::HashSet<Id>>,
     /// Sous-réseau de chaque partenaire (diversité des adresses).
     pub subnets: HashMap<Id, Vec<String>>,
     /// Adresse TCP directe de chaque partenaire inscrite au catalogue de
@@ -467,6 +467,9 @@ fn mfa_scope(from: &[u8], user: &Id, op: MfaOperation, binding: [u8; 32]) -> cra
 fn id32(v: &[u8]) -> Result<Id, Refusal> {
     v.try_into().map_err(|_| Refusal::Malformed)
 }
+
+/// Partages retirés gardés par Utilisateur.
+const MAX_REVOKED_SHARES: usize = 10_000;
 
 impl NodeService {
     /// Service en mémoire (tests).
@@ -843,7 +846,7 @@ impl NodeService {
         if g.node_id != self.node_id()
             || self.signer_of(&g.owner_user_id) != Some(signer)
             || (g.expires_at != 0 && now >= g.expires_at)
-            || self.revoked_shares.contains(&g.share_id)
+            || self.revoked_shares.get(&g.owner_user_id).is_some_and(|r| r.contains(&g.share_id))
         {
             return Err(Refusal::Unauthorized);
         }
@@ -862,9 +865,9 @@ impl NodeService {
     /// Avis de migration du propriétaire d'un partage, au destinataire qui
     /// vérifie un changement de Nœud (`protocols.partage#changement-noeud`) :
     /// ce Nœud atteste ainsi que l'avis lui a été remis.
-    fn share_owner_notice(&mut self, grant: &[u8], signature: &[u8], now: u64) -> Result<Response, Refusal> {
+    fn share_owner_notice(&mut self, from: &[u8], grant: &[u8], signature: &[u8], now: u64) -> Result<Response, Refusal> {
         let (g, _) = s3m_protocol::share::verify_grant(grant, signature).map_err(|_| Refusal::Unauthorized)?;
-        if !self.limiter.allow(&g.share_id, now) {
+        if !self.limiter.allow(&requester_key(from), now) {
             return Err(Refusal::RateLimited);
         }
         let (owner, _) = self.current_identity(&g.owner_user_id);
@@ -974,7 +977,7 @@ impl NodeService {
             }
             Body::MigrationStatus => {
                 if let Some(Credential::Share { grant, signature }) = cred {
-                    return self.share_owner_notice(grant, signature, now);
+                    return self.share_owner_notice(from, grant, signature, now);
                 }
                 let u = self.user(cred, from, local)?;
                 let m = self.migrations.incoming.get(&hex::encode(u)).ok_or(Refusal::NotFound)?;
@@ -1077,8 +1080,14 @@ impl NodeService {
                 }
             }
             Body::RevokeShare { share_id } => {
-                self.user(cred, from, local)?;
-                self.revoked_shares.insert(id32(&share_id)?);
+                // Rangé sous son auteur : seuls ses propres partages sont retirés.
+                let u = self.user(cred, from, local)?;
+                let id = id32(&share_id)?;
+                let mine = self.revoked_shares.entry(u).or_default();
+                if mine.len() >= MAX_REVOKED_SHARES && !mine.contains(&id) {
+                    return Err(Refusal::QuotaExceeded);
+                }
+                mine.insert(id);
                 Ok(Response::Ack { freed: 0 })
             }
             Body::GetBlock { hash } => {
@@ -2299,6 +2308,7 @@ impl NodeService {
         mv(&mut self.twofa, &old, new);
         mv(&mut self.devices, &old, new);
         mv(&mut self.device_seen, &old, new);
+        mv(&mut self.revoked_shares, &old, new);
         if self.twofa_unknown.remove(&old) {
             self.twofa_unknown.insert(new);
         }

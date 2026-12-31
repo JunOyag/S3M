@@ -1262,6 +1262,10 @@ pages:
       - exchange::a_rotation_envelope_is_given_once_to_its_device_only
       - share_rotation::shares_survive_the_rotation_and_the_old_phrase_cannot_forge_them
       - share_rotation::a_new_node_is_followed_only_when_the_former_one_confirms_the_move
+      - share::a_user_cannot_revoke_the_share_of_another_user
+      - share::older_revocations_stay_and_follow_an_identity_rotation
+      - shares::names_that_are_not_plain_file_names_are_left_out_of_a_received_share
+      - shares::a_received_share_is_never_named_like_a_parent_folder
 
   - id: protocols.canal-noeud
     kind: narrative
