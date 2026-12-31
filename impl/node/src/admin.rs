@@ -487,10 +487,19 @@ impl Auth {
     }
 }
 
-#[derive(NetworkBehaviour)]
-struct AdminBehaviour {
-    rr: request_response::json::Behaviour<AdminRequest, AdminResponse>,
-    mdns: Toggle<mdns::tokio::Behaviour>,
+use behaviour::{AdminBehaviour, AdminBehaviourEvent};
+
+/// À part : `derive(NetworkBehaviour)` produit des branches inatteignables
+/// pour un comportement sans message vers ses connexions (mDNS).
+#[allow(unreachable_code)]
+mod behaviour {
+    use super::*;
+
+    #[derive(NetworkBehaviour)]
+    pub(super) struct AdminBehaviour {
+        pub(super) rr: request_response::json::Behaviour<AdminRequest, AdminResponse>,
+        pub(super) mdns: Toggle<mdns::tokio::Behaviour>,
+    }
 }
 
 /// Serveur en cours ; s'arrête par [`AdminServer::stop`] (ou à l'abandon).
@@ -571,6 +580,7 @@ pub async fn serve(
                             request_response::Message::Request {
                                 request, channel, ..
                             },
+                        ..
                     },
                 )) => {
                     let resp = match auth.handle(peer, request, Instant::now(), now_s(), &status, &action) {

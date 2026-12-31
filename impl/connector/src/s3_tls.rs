@@ -8,7 +8,7 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
-use rcgen::{BasicConstraints, Certificate, CertificateParams, DnType, IsCa, KeyPair, KeyUsagePurpose, SanType};
+use rcgen::{BasicConstraints, CertificateParams, DnType, IsCa, Issuer, KeyPair, KeyUsagePurpose, SanType};
 use serde::{Deserialize, Serialize};
 use tokio::io::AsyncWriteExt;
 use tokio::net::TcpStream;
@@ -63,20 +63,18 @@ pub fn nearby(here: IpAddr, peer: IpAddr) -> bool {
 /// Autorité de cet appareil : les logiciels distants ne font confiance qu'à
 /// elle, et les adresses de la machine peuvent changer.
 pub struct Authority {
-    cert: Certificate,
+    issuer: Issuer<'static, KeyPair>,
     pem: String,
 }
 
-fn authority_params(key: KeyPair) -> CertificateParams {
+fn authority_params() -> CertificateParams {
     let mut p = CertificateParams::default();
-    p.alg = &rcgen::PKCS_ECDSA_P256_SHA256;
     p.distinguished_name = rcgen::DistinguishedName::new();
     p.distinguished_name.push(DnType::CommonName, "S3m API S3");
     p.is_ca = IsCa::Ca(BasicConstraints::Constrained(0));
     p.key_usages = vec![KeyUsagePurpose::KeyCertSign, KeyUsagePurpose::CrlSign];
     p.not_before = rcgen::date_time_ymd(2020, 1, 1);
     p.not_after = rcgen::date_time_ymd(2120, 1, 1);
-    p.key_pair = Some(key);
     p
 }
 
@@ -89,16 +87,15 @@ impl Authority {
             Ok(b) => {
                 let s: Saved = serde_json::from_slice(&b).map_err(|e| text(&e))?;
                 let key = KeyPair::from_pem(&s.clé).map_err(|e| text(&e))?;
-                let cert = Certificate::from_params(authority_params(key)).map_err(|e| text(&e))?;
-                Ok(Authority { cert, pem: s.certificat })
+                Ok(Authority { issuer: Issuer::new(authority_params(), key), pem: s.certificat })
             }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                let key = KeyPair::generate(&rcgen::PKCS_ECDSA_P256_SHA256).map_err(|e| text(&e))?;
-                let cert = Certificate::from_params(authority_params(key)).map_err(|e| text(&e))?;
-                let pem = cert.serialize_pem().map_err(|e| text(&e))?.replace("\r\n", "\n");
-                let s = Saved { certificat: pem.clone(), clé: cert.serialize_private_key_pem() };
+                let key = KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256).map_err(|e| text(&e))?;
+                let params = authority_params();
+                let pem = params.self_signed(&key).map_err(|e| text(&e))?.pem().replace("\r\n", "\n");
+                let s = Saved { certificat: pem.clone(), clé: key.serialize_pem() };
                 s3m_protocol::vault::write_private(&path, &serde_json::to_vec_pretty(&s).expect("sérialisable")).map_err(|e| text(&e))?;
-                Ok(Authority { cert, pem })
+                Ok(Authority { issuer: Issuer::new(params, key), pem })
             }
             Err(e) => Err(text(&e)),
         }
@@ -113,20 +110,21 @@ impl Authority {
     /// client, à l'adresse de la machine qu'il a jointe, à l'adresse publique.
     fn config(&self, name: Option<&str>, ip: IpAddr, public: Option<&str>) -> Result<Arc<rustls::ServerConfig>, Error> {
         let mut p = CertificateParams::default();
-        p.alg = &rcgen::PKCS_ECDSA_P256_SHA256;
         p.distinguished_name = rcgen::DistinguishedName::new();
         p.distinguished_name.push(DnType::CommonName, "S3m");
         p.subject_alt_names = vec![SanType::IpAddress(ip)];
-        p.subject_alt_names.extend(name.map(|n| SanType::DnsName(n.to_string())));
+        if let Some(n) = name {
+            p.subject_alt_names.push(SanType::DnsName(n.try_into()?));
+        }
         // Un nom public est déjà celui demandé par le client.
         p.subject_alt_names.extend(public.and_then(|a| a.parse().ok()).filter(|a| *a != ip).map(SanType::IpAddress));
         p.extended_key_usages = vec![rcgen::ExtendedKeyUsagePurpose::ServerAuth];
         let now = rcgen::date_time_ymd(1970, 1, 1) + std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?;
         p.not_before = now - DAY;
         p.not_after = now + DAY * 30;
-        let leaf = Certificate::from_params(p)?;
-        let chain = vec![leaf.serialize_der_with_signer(&self.cert)?.into()];
-        let key = rustls::pki_types::PrivatePkcs8KeyDer::from(leaf.serialize_private_key_der()).into();
+        let leaf = KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256)?;
+        let chain = vec![p.signed_by(&leaf, &self.issuer)?.der().clone()];
+        let key = rustls::pki_types::PrivatePkcs8KeyDer::from(leaf.serialize_der()).into();
         let mut c = rustls::ServerConfig::builder_with_provider(Arc::new(rustls::crypto::aws_lc_rs::default_provider()))
             .with_protocol_versions(&[&rustls::version::TLS13])?
             .with_no_client_auth()

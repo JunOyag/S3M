@@ -102,7 +102,9 @@ RFC 5869, RFC 4231, RFC 6234).
 
 Versions relevées le 2026-12-16 dans les `Cargo.toml` (contrainte) et les
 `Cargo.lock` de `impl/core`, `impl/protocol`, `impl/node` et
-`impl/connector` (version résolue).
+`impl/connector` (version résolue). Relevé partiel le 2026-12-31 : `libp2p`,
+`rusqlite`, `lettre`, `rcgen`, `igd-next`, `maxminddb`, montés pour retirer les
+avis de sécurité connus. `cargo audit` : 0 vulnérabilité dans les quatre crates.
 
 | Besoin | Crate |
 |---|---|
@@ -112,11 +114,13 @@ Versions relevées le 2026-12-16 dans les `Cargo.toml` (contrainte) et les
 | Reed-Solomon | `reed-solomon-erasure` 6.0.0 |
 | Post-quantique ([`agilite.*`](../docs/08-agilite-crypto/tag-hybride.md)) | `aws-lc-rs` 1.20.0, `aws-lc-sys` 0.48.0 : compilateur C requis ; assembleur fourni sous Windows (`prebuilt-nasm`). Contrôle croisé des essais : `ml-kem` 0.3, `ml-dsa` 0.1 |
 | Sérialisation | `flatbuffers` = 23.5.26, types générés par `flatc` 23.5.26 (paquet Debian `flatbuffers-compiler`, `impl/protocol/gen.sh`) — les deux versions doivent rester identiques |
-| Réseau / DHT | `libp2p` 0.54.1 (Kademlia, requête/réponse, QUIC, relais, DCUtR, mDNS), Nœud et Connecteur ; `tokio` 1.54.1 |
-| Stockage local (Nœud) | `rusqlite` 0.32.1 (SQLite embarqué, WAL) |
-| Alertes du Nœud ([`deploiement.packaging`](../docs/07-deploiement/packaging.md#alertes)) | courriel `lettre` 0.11.24 (SMTP, rustls), webhook `ureq` 2.12.1 |
+| Réseau / DHT | `libp2p` 0.57.1 (Kademlia, requête/réponse, QUIC, relais, DCUtR, mDNS) et `igd-next` 0.18.0 (UPnP), Nœud et Connecteur ; `tokio` 1.54.1 |
+| Stockage local (Nœud) | `rusqlite` 0.44.0 (SQLite embarqué, WAL ; `fallible_uint` : entiers non signés vérifiés à la conversion) |
+| Alertes du Nœud ([`deploiement.packaging`](../docs/07-deploiement/packaging.md#alertes)) | courriel `lettre` 0.11.27 (SMTP, rustls), webhook `ureq` 2.12.1 |
 | Clés de sécurité ([`securite.mfa`](../docs/05-securite/mfa.md)) | signatures ES256, EdDSA et RS256 vérifiées par `ring` 0.17 ; lecture CBOR par `ciborium` 0.2 (feature `webauthn` de `impl/protocol`). Seuls les contrôles de champs sont écrits ici ; pas de `webauthn-rs`, qui exige OpenSSL |
 | Mesures de la machine ([`deploiement.monitoring`](../docs/07-deploiement/monitoring.md)) | `sysinfo` 0.40 : processeur, mémoire, disques (débits compris), réseau et capteurs, sans droit d'administrateur ; la température manque sous Windows |
+| Carte des Nœuds : position d'une adresse | `maxminddb` 0.35.0 (base DB-IP) |
+| Certificats de l'API S3 (Connecteur) | `rcgen` 0.14.12 (`aws-lc-rs`), `rustls` 0.23, `tokio-rustls` 0.26 |
 | Fichiers creux (Nœud) | `libc` (`fallocate`) |
 | Application de barre des tâches (Connecteur, feature `tray`) | `tray-icon` 0.26.1, `tao` 0.37.3, `winreg`, `tauri-winrt-notification` |
 | Version, date de build et icône dans les exécutables Windows (compilation) | `embed-resource` =3.0.12 |

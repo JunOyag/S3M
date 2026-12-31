@@ -35,11 +35,9 @@ pub(crate) fn lan_ipv4() -> Option<std::net::Ipv4Addr> {
 /// de port), si elle est publique.
 pub async fn box_public_ip() -> Option<IpAddr> {
     let lan = lan_ipv4()?;
-    let opts = igd_next::SearchOptions {
-        bind_addr: std::net::SocketAddr::new(IpAddr::V4(lan), 0),
-        timeout: Some(Duration::from_secs(3)),
-        ..Default::default()
-    };
+    let mut opts = igd_next::SearchOptions::default();
+    opts.bind_addr = std::net::SocketAddr::new(IpAddr::V4(lan), 0);
+    opts.timeout = Some(Duration::from_secs(3));
     let gw = igd_next::aio::tokio::search_gateway(opts).await.ok()?;
     let ip = tokio::time::timeout(Duration::from_secs(3), gw.get_external_ip())
         .await

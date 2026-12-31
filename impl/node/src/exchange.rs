@@ -2622,7 +2622,6 @@ async fn write_frame<T: futures::AsyncWrite + Unpin + Send>(
     io.close().await
 }
 
-#[async_trait::async_trait]
 impl request_response::Codec for FrameCodec {
     type Protocol = StreamProtocol;
     type Request = Frame;
