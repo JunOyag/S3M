@@ -174,7 +174,8 @@ Buckets : lister, créer, vérifier, supprimer, région. Objets : écrire, lire
 terminer, abandonner. Les conditions `If-Match` et `If-None-Match` sont
 appliquées. Toute autre opération est refusée (`NotImplemented`) : versions
 S3, droits par objet (ACL, politiques), verrouillage, étiquettes, chiffrement demandé par le
-client, copie d'une partie.
+client, copie d'une partie, envoi par formulaire de page web (refusé sans
+attendre son contenu).
 
 ## Écriture {: #ecriture }
 

@@ -522,6 +522,24 @@ async fn other_machines_need_https_the_right_certificate_and_a_key() {
     assert_eq!(far.send("GET", "/sauve/loin", "", &[], b"").await.0, 200);
 }
 
+/// S3m n'accepte pas les formulaires : refus sans attendre leur contenu, qui
+/// serait sinon gardé en mémoire avant tout contrôle de clé.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_form_is_refused_before_its_content() {
+    let b = bench("formulaire");
+    let set = Arc::new(RwLock::new(Settings { active: true, port: 0, portee: Scope::Ordinateur, adresse: None, cles: vec![], liens: vec![] }));
+    let run = serve(0, Facade::new(b.store.clone(), 1 << 30, Duration::ZERO), set, None).unwrap();
+    for kind in ["multipart/form-data; boundary=b", "Multipart/Form-Data; boundary=b"] {
+        let mut s = tokio::net::TcpStream::connect((LOCAL, run.port)).await.unwrap();
+        let part = "--b\r\nContent-Disposition: form-data; name=\"key\"\r\n\r\nx\r\n--b\r\nContent-Disposition: form-data; name=\"file\"; filename=\"x\"\r\n\r\ndebut";
+        let head = format!("POST /sauve HTTP/1.1\r\nhost: x\r\ncontent-type: {kind}\r\ntransfer-encoding: chunked\r\n\r\n{:x}\r\n{part}\r\n", part.len());
+        s.write_all(head.as_bytes()).await.unwrap();
+        let mut out = [0; 12];
+        tokio::time::timeout(Duration::from_secs(5), s.read_exact(&mut out)).await.expect("la suite du formulaire est attendue").unwrap();
+        assert_eq!(&out, b"HTTP/1.1 501");
+    }
+}
+
 /// Un logiciel qui envoie tout son fichier avant de lire la réponse doit
 /// recevoir le refus, pas une connexion coupée.
 #[tokio::test(flavor = "multi_thread")]

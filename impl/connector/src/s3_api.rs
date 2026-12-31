@@ -1000,9 +1000,24 @@ impl S3 for Facade {
 
 type Service = s3s::service::S3Service;
 
+fn failure(code: &str, text: &str) -> String {
+    format!("<?xml version=\"1.0\" encoding=\"UTF-8\"?><Error><Code>{code}</Code><Message>{text}</Message></Error>")
+}
+
+/// Envoi par formulaire de page web, que S3m n'accepte pas. Refusé ici : la
+/// bibliothèque en garderait le contenu en mémoire avant de contrôler la clé.
+fn is_form(req: &s3s::HttpRequest) -> bool {
+    req.headers().get_all(http::header::CONTENT_TYPE).iter().any(|v| v.as_bytes().to_ascii_lowercase().windows(19).any(|w| w == b"multipart/form-data"))
+}
+
 /// Fichier déposé à la racine : pour S3, la création d'un bucket au corps
 /// illisible. L'erreur est remplacée par une explication.
 async fn explained(service: Service, req: s3s::HttpRequest) -> Result<s3s::HttpResponse, s3s::HttpError> {
+    if req.method() == http::Method::POST && is_form(&req) {
+        let mut r = s3s::HttpResponse::new(s3s::Body::from(failure("NotImplemented", "Form uploads are not supported: use PUT.")));
+        *r.status_mut() = http::StatusCode::NOT_IMPLEMENTED;
+        return Ok(r);
+    }
     let name = req.uri().path().trim_matches('/').to_string();
     let creation = req.method() == http::Method::PUT
         && !name.is_empty()
@@ -1021,9 +1036,8 @@ async fn explained(service: Service, req: s3s::HttpRequest) -> Result<s3s::HttpR
     } else {
         return Ok(r);
     };
-    let xml = format!("<?xml version=\"1.0\" encoding=\"UTF-8\"?><Error><Code>{code}</Code><Message>{text}</Message></Error>");
     r.headers_mut().remove(http::header::CONTENT_LENGTH);
-    *r.body_mut() = s3s::Body::from(xml);
+    *r.body_mut() = s3s::Body::from(failure(code, text));
     Ok(r)
 }
 
