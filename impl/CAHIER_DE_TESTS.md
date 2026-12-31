@@ -538,7 +538,7 @@ hôte Docker : ni pare-feu, ni box, ni logiciel sous Windows. Duplicati n'a pas 
 
 ### Durcissement des entrées et bibliothèques à jour (2026-12-31)
 
-Branche `fix/durcissement-entrees` (non fusionnée), `libp2p` 0.57.1. Trois
+Branche `fix/durcissement-entrees`, `libp2p` 0.57.1. Trois
 copies du banc menées en parallèle sur un même hôte, chacune sur son réseau.
 
 | Exécution | Périmètre | Résultat |
