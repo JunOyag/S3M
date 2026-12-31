@@ -716,8 +716,12 @@ un import, chaque fichier est seulement noté ; une seule synchronisation
 part à la fin (pas une par fichier). Un fichier que le navigateur ne peut
 pas lire (souvent « en ligne uniquement » dans OneDrive ou Google Drive)
 est ignoré et l'import continue ; la fin de l'import les liste avec la
-marche à suivre (« Toujours conserver sur cet appareil »). Un fichier à
-moitié envoyé est retiré. L'import continue pendant la visite d'une autre
+marche à suivre (« Toujours conserver sur cet appareil »). Un fichier
+n'apparaît dans l'espace qu'une fois reçu **en entier**, d'un coup (révisé le
+2026-12-31) : ses morceaux attendent à part, une synchronisation qui passe
+pendant la copie n'envoie rien d'incomplet, et un fichier remplacé garde son
+contenu si la copie échoue. Copie abandonnée après 1 h sans nouveau morceau, ou
+à l'arrêt du Connecteur. L'import continue pendant la visite d'une autre
 page du dashboard (rappel « Import en cours » en tête, un clic pour
 revenir) ; fermer l'onglet demande confirmation.
 La synchronisation envoie d'abord le contenu des fichiers, un fichier à la

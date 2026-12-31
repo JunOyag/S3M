@@ -130,6 +130,42 @@ async fn explorer_creates_uploads_reads_moves_and_deletes() {
     )
     .unwrap();
     assert_eq!(r["données"], "0303", "remplacé, pas complété");
+
+    // Copie en cours (`#explorateur`) : une synchronisation qui passe entre
+    // deux morceaux n'envoie rien d'incomplet, l'ancien contenu reste lisible.
+    let part = |p: &str, offset: usize, data: &[u8], last: bool| {
+        act("explorer_write", json!({ "chemin": p, "offset": offset, "données": hex::encode(data), "fin": last }))
+    };
+    let content = |p: &str| act("explorer_read", json!({ "chemin": p, "offset": 0 })).unwrap()["données"].clone();
+    let sync = || {
+        let s = sh.clone();
+        async move { tokio::task::spawn_blocking(move || s3m_connector::daemon::sync_drive(&s)).await.unwrap().unwrap().unwrap() }
+    };
+    let root = || sh.drive.as_ref().unwrap().lock().unwrap().root_hash();
+    sync().await;
+    let before = root();
+    part("/Photos/a.bin", 0, &a, false).unwrap();
+    part("/Photos/neuf.bin", 0, &a, false).unwrap();
+    assert_eq!(sync().await, 0, "rien d'incomplet à envoyer");
+    assert_eq!(root(), before);
+    assert_eq!(content("/Photos/a.bin"), "0303");
+    assert_eq!(names("/Photos"), vec!["2026", "a.bin"]);
+    // Morceau manquant : refus, et la copie est abandonnée.
+    assert!(part("/Photos/neuf.bin", a.len() + 1, &b, true).is_err());
+    assert!(part("/Photos/neuf.bin", a.len(), &b, true).is_err());
+    // Abandon : l'ancien contenu n'est ni tronqué ni supprimé.
+    act("explorer_write_cancel", json!({ "chemin": "/Photos/a.bin" })).unwrap();
+    assert!(part("/Photos/a.bin", a.len(), &b, true).is_err());
+    assert_eq!(content("/Photos/a.bin"), "0303");
+    let kept = || std::fs::read_dir(dir.join("data/workspace/uploads")).unwrap().count();
+    assert_eq!(kept(), 0, "aucun reste sur le disque");
+    // Copie menée à son terme : fichier en place d'un coup.
+    part("/Photos/a.bin", 0, &a, false).unwrap();
+    assert_eq!(kept(), 1);
+    part("/Photos/a.bin", a.len(), &b, true).unwrap();
+    assert_eq!(kept(), 0);
+    assert_eq!(sh.drive.as_ref().unwrap().lock().unwrap().read("/Photos/a.bin", 0, 2 << 20).unwrap(), [a.clone(), b.clone()].concat());
+    content("/Photos/a.bin");
     let last = || s3m_connector::explorer::recents(&sh)[0].action.clone();
     assert_eq!(last(), "téléchargé");
     // Affiché dans la page (`#affichage-fichier`) : pas un téléchargement.

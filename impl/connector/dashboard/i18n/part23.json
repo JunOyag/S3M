@@ -295,5 +295,6 @@
 ["s3.section_help", "Accès aux fichiers de /S3 pour les logiciels de sauvegarde.", "Access to the files in /S3 for backup programs.", "백업 프로그램이 /S3의 파일에 접근할 수 있게 합니다."],
 ["s3.keys_title", "Clés d'accès S3", "S3 access keys", "S3 액세스 키"],
 ["s3.keys_help", "Une clé par logiciel, révocable à tout moment.", "One key per program, revocable at any time.", "프로그램마다 키 하나, 언제든지 취소할 수 있습니다."],
-["error.parent_folder_name", "« .. » n'est pas un nom de fichier", "“..” is not a file name", "“..”은 파일 이름이 될 수 없습니다"]
+["error.parent_folder_name", "« .. » n'est pas un nom de fichier", "“..” is not a file name", "“..”은 파일 이름이 될 수 없습니다"],
+["error.upload_interrupted", "copie interrompue : recommencez l'envoi de ce fichier", "copy interrupted: send this file again", "복사가 중단되었습니다. 이 파일을 다시 보내세요"]
 ]
