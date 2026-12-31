@@ -173,7 +173,7 @@ async fn explorer_creates_uploads_reads_moves_and_deletes() {
     let link = |path: &str, bucket: &str, key: &str| s3("s3_link", json!({ "chemin": path, "nom du bucket": bucket, "clé": key, "droit": "lecture" }));
     let tagged = |parent: &str, n: &str| {
         let l = act("explorer_list", json!({ "chemin": parent })).unwrap();
-        l["entrées"].as_array().unwrap().iter().find(|e| e["nom"] == n).unwrap()["buckets s3"].clone()
+        l["entrées"].as_array().unwrap().iter().find(|e| e["nom"] == n).unwrap()["buckets"].clone()
     };
     s3("s3_add_key", json!({ "nom de la clé": "essai", "buckets de /S3": "aucun" })).unwrap();
     act("explorer_mkdir", json!({ "chemin": "/Été" })).unwrap();
@@ -186,6 +186,20 @@ async fn explorer_creates_uploads_reads_moves_and_deletes() {
     }
     assert!(link("/Été/2026", "ete", "INCONNUE").is_err());
     assert_eq!(tagged("/Été", "2026"), json!([]), "un refus n'enregistre rien");
+    // Dossier nommé comme un libellé de S3m : jamais traduit.
+    act("explorer_mkdir", json!({ "chemin": "/Contacts" })).unwrap();
+    let mut info = s3("s3_link_info", json!({ "chemin": "/Contacts" })).unwrap();
+    s3m_protocol::i18n::keyify(&mut info);
+    assert_eq!(info["proposé"], "contacts");
+    link("/Contacts", "contacts", &key).unwrap();
+    let mut v = json!({});
+    s3m_connector::s3_api::status(&sh, &mut v);
+    s3m_protocol::i18n::keyify(&mut v);
+    assert_eq!(v["buckets s3"][0]["bucket"], "contacts");
+    let grid = &v["clés d'accès s3"][0]["_actions"][0]["panneau"]["formulaires"][0]["grille"];
+    assert_eq!((&grid["valeurs"]["buckets de /S3"], &grid["valeurs"]["bucket « contacts »"]), (&json!("aucun"), &json!("lecture")), "{grid}");
+    assert_eq!((&grid["champs"][1], &grid["options"][0][0]), (&json!("bucket « contacts »"), &json!("aucun")));
+    s3("s3_unlink", json!({ "bucket": "contacts" })).unwrap();
     link("/Été/2026", "ete", &key).unwrap();
     assert!(link("/Photos", "ete", "").is_err(), "nom déjà pris");
     assert_eq!(tagged("/Été", "2026"), json!(["ete"]));
@@ -197,6 +211,38 @@ async fn explorer_creates_uploads_reads_moves_and_deletes() {
     assert_eq!(rights(), (Right::Lecture, Right::Aucun));
     s3("s3_key_rights", json!({ "clé": key, "buckets de /S3": "lecture", "bucket « ete »": "ecriture" })).unwrap();
     assert_eq!(rights(), (Right::Ecriture, Right::Lecture));
+    // Le droit des nouveaux buckets ne touche pas ceux qui existent ; celui
+    // d'un bucket suit son renommage, et disparaît avec lui.
+    let of = |b: &str| {
+        let s = sh.s3.settings.read().unwrap();
+        s.right(&s.cles[0], b)
+    };
+    for p in ["/S3", "/S3/ancien", "/S3/ferme"] {
+        act("explorer_mkdir", json!({ "chemin": p })).unwrap();
+    }
+    s3("s3_key_rights", json!({ "clé": key, "buckets de /S3": "ecriture", "bucket « ferme »": "aucun" })).unwrap();
+    assert_eq!((of("ancien"), of("ferme"), of("nouveau")), (Right::Lecture, Right::Aucun, Right::Ecriture));
+    act("explorer_move", json!({ "de": "/S3/ferme", "vers": "/S3/clos" })).unwrap();
+    assert_eq!((of("clos"), of("ferme")), (Right::Aucun, Right::Ecriture));
+    act("explorer_delete", json!({ "chemin": "/S3/clos" })).unwrap();
+    assert_eq!(of("clos"), Right::Ecriture);
+    act("explorer_delete", json!({ "chemin": "/S3" })).unwrap();
+    assert_eq!((of("ancien"), of("ete")), (Right::Ecriture, Right::Ecriture));
+    // Portée : API active d'abord, adresse publique exigée pour Internet.
+    assert!(s3("s3_scope", json!({ "portée": "reseau" })).is_err());
+    sh.s3.settings.write().unwrap().active = true;
+    for v in [json!({ "portée": "monde" }), json!({ "portée": "internet" }), json!({ "portée": "internet", "adresse publique": "192.168.1.1" })] {
+        assert!(s3("s3_scope", v.clone()).is_err(), "{v}");
+    }
+    assert_eq!(sh.s3.settings.read().unwrap().portee, s3m_connector::s3_api::Scope::Ordinateur, "un refus n'ouvre rien");
+    // Valeurs relues par la page telles quelles, pas comme des libellés.
+    sh.s3.settings.write().unwrap().portee = s3m_connector::s3_api::Scope::Internet;
+    let mut v = json!({});
+    s3m_connector::s3_api::status(&sh, &mut v);
+    s3m_protocol::i18n::keyify(&mut v);
+    let forms = v["api s3"]["_formulaires"].as_array().unwrap();
+    assert_eq!(forms.iter().find(|f| f["nom"] == "s3_scope").unwrap()["portée"]["valeurs"]["portée"], "internet");
+    s3("s3_disable", json!({})).unwrap();
     // Dossier parent renommé dans S3m : le bucket suit. Supprimé : retiré.
     act("explorer_move", json!({ "de": "/Été", "vers": "/Hiver" })).unwrap();
     assert_eq!(tagged("/Hiver", "2026"), json!(["ete"]));

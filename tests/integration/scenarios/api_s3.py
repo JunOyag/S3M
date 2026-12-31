@@ -1,12 +1,13 @@
 """API compatible S3 : vraies sauvegardes de rclone et de restic."""
 import re
 
-from harness import check, dispersed, poll, settle, synced
+from harness import PROJECT, check, dispersed, poll, settle, synced
+from harness import sh as docker
 
 SPEC_REF = "protocols.api-s3"
 EXPECTED = ("rclone et restic sauvegardent dans /S3 par l'API locale, relisent à l'identique, y compris Nœud gelé "
             "et cache vidé ; sans clé valable, rien n'est accessible ; depuis une autre machine, seulement une fois "
-            "l'accès distant allumé, en HTTPS et avec une clé.")
+            "l'API ouverte, en HTTPS et avec une clé ; ouverte au réseau local, elle refuse les adresses publiques.")
 # Volumes modestes : un partenaire récent n'accepte que peu de données.
 PORT = 8780
 
@@ -76,10 +77,8 @@ def run(w, case):
         w.c1.drop_cache()
         sh("restic check --read-data")
 
-    @case("S3-05", "Accès distant : restic et rclone depuis une autre machine en HTTPS, puis refermé", needs=["S3-02"])
-    def _():
-        switch = lambda on: w.c1.act("s3_remote", _={"connexions d'autres machines": on})
-        far = f"{w.c1.ip}:{PORT}"
+    def reach(wan, far):
+        scope = lambda v, a="": w.c1.act("s3_scope", _={"portée": v, "adresse publique": a})
         env = (f"export HOME=/tmp RCLONE_CONFIG_S_TYPE=s3 RCLONE_CONFIG_S_PROVIDER=Other RCLONE_CONFIG_S_REGION=us-east-1 "
                f"RCLONE_CONFIG_S_ENDPOINT=https://{far} RCLONE_CONFIG_S_ACCESS_KEY_ID={st['id']} RCLONE_CA_CERT=/tmp/s3m.pem "
                f"RCLONE_CONFIG_S_SECRET_ACCESS_KEY={st['secret']} AWS_ACCESS_KEY_ID={st['id']} AWS_SECRET_ACCESS_KEY={st['secret']} "
@@ -94,7 +93,9 @@ def run(w, case):
 
         code = lambda url, *o: w.host.ex("curl", "-s", "-o", "/dev/null", "-w", "%{http_code}", "-m", "5", *o, url, ok=None).stdout.decode()
         check(code(f"https://{far}/", "-k") == "000", "éteint : injoignable")
-        switch(True)
+        scope("reseau")
+        check(code(f"https://{far}/", "-k") == "403", "réseau local : joignable, clé exigée")
+        check(code(f"https://{wan}/", "-k") == "000" and code(f"http://{wan}/") == "000", "réseau local : adresse publique refusée, sans réponse")
         pem = w.c1.act("s3_certificate")["révéler"]["à copier"]
         check("PRIVATE" not in pem, "certificat public seulement")
         there(f"cat > /tmp/s3m.pem <<'FIN'\n{pem}\nFIN\n")
@@ -105,10 +106,35 @@ def run(w, case):
         there("R='restic --cacert /tmp/s3m.pem'; $R init && $R backup /tmp/d && $R check --read-data && $R restore latest --target /tmp/o && diff -r /tmp/d /tmp/o/tmp/d")
         there("rclone mkdir s:distant && rclone copy /tmp/d s:distant && rclone check /tmp/d s:distant --download")
         sh("rclone lsf s:distant")
-        switch(False)
-        check(code(f"https://{far}/", "-k") == "000", "refermé : injoignable")
+        # Internet : adresse publique portée par le certificat (jointe ici par détour).
+        public = "198.51.100.7"
+        via = ["--cacert", "/tmp/s3m.pem", "--connect-to", f"{public}:{PORT}:{far}"]
+        check(code(f"https://{public}:{PORT}/", *via) == "000", "réseau local : certificat sans adresse publique")
+        scope("internet", public)
+        check(code(f"https://{public}:{PORT}/", *via) == "403", "Internet : certificat valable pour l'adresse publique, clé exigée")
+        check(f"https://{public}:{PORT}" in str(w.c1.status()), "adresse publique affichée")
+        check("a.bin" in there(f"rclone lsf s:distant --s3-endpoint https://{wan}"), "Internet : lecture depuis une adresse publique")
+        scope("ordinateur")
+        check(code(f"https://{far}/", "-k") == "000" and code(f"https://{wan}/", "-k") == "000", "refermé : injoignable")
         there("rclone lsf s: --retries 1 --low-level-retries 1 --contimeout 5s", ok=False)
         sh("rclone purge s:distant && rclone purge s:loin")
+
+    @case("S3-05", "Portée : réseau local sans Internet, puis Internet, puis refermée ; restic et rclone en HTTPS", needs=["S3-02"])
+    def _():
+        # Le banc donne des adresses publiques à ses machines (`wan`) ; un
+        # second réseau, privé, tient lieu de réseau local (`far`).
+        wan, net, lan = f"{w.c1.ip}:{PORT}", f"{PROJECT}-s3-lan", "10.77.5.10"
+        clean = lambda: docker("docker", "network", "rm", "-f", net, ok=None)
+        clean()
+        docker("docker", "network", "create", "--internal", "--subnet", "10.77.5.0/24", net)
+        try:
+            docker("docker", "network", "connect", "--ip", lan, net, w.c1.c)
+            docker("docker", "network", "connect", "--ip", "10.77.5.11", net, w.host.c)
+            reach(wan, f"{lan}:{PORT}")
+        finally:
+            for box in (w.c1, w.host):
+                docker("docker", "network", "disconnect", "-f", net, box.c, ok=None)
+            clean()
 
     @case("S3-06", "Bucket posé sur un dossier : lecture seule, puis écriture, dossier renommé, bucket retiré", needs=["S3-01"])
     def _():

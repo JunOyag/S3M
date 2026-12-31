@@ -24,6 +24,8 @@ const SKIP: &[&str] = &[
     "kind",
     // Journal : toujours en anglais.
     "événement", "source",
+    // Noms de buckets S3, choisis par l'utilisateur.
+    "bucket", "buckets", "proposé",
 ];
 
 fn exact(s: &str) -> Option<&'static str> {

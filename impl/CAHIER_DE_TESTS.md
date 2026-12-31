@@ -118,6 +118,7 @@ et faire apparaître les améliorations importantes ou critiques à cadrer.
 | CON-09 | P0 | Sauvegarde par l'API S3 locale avec restic et rclone, puis panne du Nœud | Contenus identiques, restauration depuis les partenaires, écritures gardées en attente, accès refusé sans clé valable | ✅ `s3_api::*` · E2E ✅ S3-00 à S3-04 |
 | CON-10 | P0 | API S3 ouverte aux autres machines, puis refermée | HTTPS et clé exigés, certificat vérifié, sauvegarde restic et rclone depuis une autre machine, plus rien une fois refermée | ✅ `s3_api::other_machines_need_https_the_right_certificate_and_a_key` · E2E ✅ S3-05 (2026-12-30) |
 | CON-11 | P0 | Bucket posé sur un dossier hors de `/S3`, droits par clé et par bucket | Rien sans droit, lecture seule respectée, dossier suivi quand S3m le renomme, retrait sans perte de fichier | ✅ `s3_api::a_bucket_may_point_to_a_folder_and_each_key_has_its_rights`, `explorer::*` · E2E ✅ S3-06 (2026-12-30) |
+| CON-12 | P0 | Portée de l'API S3 : ce PC, réseau local, Internet | Adresses d'Internet refusées en « Réseau local », certificat valable pour l'adresse publique en « Internet », rien d'ouvert en « Ce PC » | ✅ `s3_api::the_local_network_excludes_the_internet`, `s3_api::other_machines_need_https_the_right_certificate_and_a_key` · E2E ✅ S3-05 (2026-12-31) ; vraie box : à faire à la main |
 | CON-08 | P2 | Libération d'espace puis réouverture hors ligne d'un fichier libéré | Message clair ; lecture de secours si possible | 🟡 |
 
 ## 6. Accès concurrents
@@ -525,6 +526,8 @@ Accès distant à l'API S3 (même jour, après la beta.10) :
 | `20261230-212648` | `api_s3` avec S3-05, sauvegarde depuis une autre machine | 5 cas sur 6 ; **échec** de S3-05, défaut du banc : restic 0.14 ignore `RESTIC_CACERT` |
 | `20261230-213427` | le même, avec `restic --cacert` | 6 cas sur 6 |
 | `20261230-231617` | `api_s3` avec S3-06, bucket posé sur un dossier et droits par clé ; seuls des libellés et le style ont changé ensuite | 7 cas sur 7 |
+| `20261231-093511`, `-094351` | `api_s3`, premières versions de S3-05 pour la portée | 6 cas sur 7 ; **échecs** de S3-05, défauts du scénario : le banc a des adresses publiques, que « Réseau local » refuse comme prévu, puis une fonction appelée avant sa définition |
+| `20261231-095156` | `api_s3` avec la portée (réseau local, Internet) et les droits en tableau ; deux traductions ajoutées ensuite | 7 cas sur 7 |
 
 La campagne complète n'a pas été rejouée avec l'accès distant. Essai sur un seul
 hôte Docker : ni pare-feu, ni box, ni logiciel sous Windows. Duplicati n'a pas été essayé.

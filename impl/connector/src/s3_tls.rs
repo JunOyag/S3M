@@ -31,6 +31,35 @@ struct Saved {
     clé: String,
 }
 
+/// Ouverture aux autres machines.
+pub struct Remote {
+    pub authority: Authority,
+    /// Réseau local seulement : les adresses d'Internet sont refusées.
+    pub local_only: bool,
+    /// Adresse ou nom public, porté par le certificat : derrière une box,
+    /// l'adresse jointe par le client n'est pas celle de cette machine.
+    pub public: Option<String>,
+}
+
+/// `peer` est-il sur le réseau de `here`, l'adresse jointe de cette machine ?
+/// Réseaux privés et lien local ; même /64 en IPv6 ; plage partagée
+/// 100.64.0.0/10 seulement si elle a été jointe (VPN qui l'emploie).
+pub fn nearby(here: IpAddr, peer: IpAddr) -> bool {
+    let shared = |v: Ipv4Addr| v.octets()[0] == 100 && v.octets()[1] & 0xc0 == 64;
+    let (here, peer) = (here.to_canonical(), peer.to_canonical());
+    if here == peer || peer.is_loopback() {
+        return true;
+    }
+    match (here, peer) {
+        (IpAddr::V4(h), IpAddr::V4(p)) => p.is_private() || p.is_link_local() || shared(p) && shared(h),
+        (IpAddr::V6(h), IpAddr::V6(p)) => {
+            let s = p.segments();
+            s[0] & 0xfe00 == 0xfc00 || s[0] & 0xffc0 == 0xfe80 || s[..4] == h.segments()[..4]
+        }
+        _ => false,
+    }
+}
+
 /// Autorité de cet appareil : les logiciels distants ne font confiance qu'à
 /// elle, et les adresses de la machine peuvent changer.
 pub struct Authority {
@@ -81,14 +110,16 @@ impl Authority {
     }
 
     /// Réglages TLS d'une connexion : certificat au nom demandé par le
-    /// client et à l'adresse de la machine qu'il a jointe.
-    fn config(&self, name: Option<&str>, ip: IpAddr) -> Result<Arc<rustls::ServerConfig>, Error> {
+    /// client, à l'adresse de la machine qu'il a jointe, à l'adresse publique.
+    fn config(&self, name: Option<&str>, ip: IpAddr, public: Option<&str>) -> Result<Arc<rustls::ServerConfig>, Error> {
         let mut p = CertificateParams::default();
         p.alg = &rcgen::PKCS_ECDSA_P256_SHA256;
         p.distinguished_name = rcgen::DistinguishedName::new();
         p.distinguished_name.push(DnType::CommonName, "S3m");
         p.subject_alt_names = vec![SanType::IpAddress(ip)];
         p.subject_alt_names.extend(name.map(|n| SanType::DnsName(n.to_string())));
+        // Un nom public est déjà celui demandé par le client.
+        p.subject_alt_names.extend(public.and_then(|a| a.parse().ok()).filter(|a| *a != ip).map(SanType::IpAddress));
         p.extended_key_usages = vec![rcgen::ExtendedKeyUsagePurpose::ServerAuth];
         let now = rcgen::date_time_ymd(1970, 1, 1) + std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?;
         p.not_before = now - DAY;
@@ -104,10 +135,10 @@ impl Authority {
         Ok(Arc::new(c))
     }
 
-    async fn accept(&self, s: TcpStream) -> Result<TlsStream<TcpStream>, Error> {
+    async fn accept(&self, s: TcpStream, public: Option<&str>) -> Result<TlsStream<TcpStream>, Error> {
         let ip = s.local_addr()?.ip().to_canonical();
         let hello = LazyConfigAcceptor::new(Default::default(), s).await?;
-        let config = self.config(hello.client_hello().server_name(), ip)?;
+        let config = self.config(hello.client_hello().server_name(), ip, public)?;
         Ok(hello.into_stream(config).await?)
     }
 }
@@ -120,14 +151,17 @@ pub enum Accepted {
 
 /// Reçoit une connexion : HTTP simple pour cet ordinateur seulement, HTTPS
 /// pour tous. `None` : refusée.
-pub async fn receive(authority: &Authority, mut s: TcpStream, peer: SocketAddr) -> Option<Accepted> {
+pub async fn receive(remote: &Remote, mut s: TcpStream, peer: SocketAddr) -> Option<Accepted> {
+    if remote.local_only && !nearby(s.local_addr().ok()?.ip(), peer.ip()) {
+        return None;
+    }
     let open = async {
         let mut first = [0u8];
         if s.peek(&mut first).await.ok()? == 0 {
             return None;
         }
         if first[0] == TLS_RECORD {
-            return authority.accept(s).await.ok().map(|t| Accepted::Tls(Box::new(t)));
+            return remote.authority.accept(s, remote.public.as_deref()).await.ok().map(|t| Accepted::Tls(Box::new(t)));
         }
         if peer.ip().to_canonical().is_loopback() {
             return Some(Accepted::Plain(s));

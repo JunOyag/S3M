@@ -545,7 +545,7 @@ function rows() {
     name.appendChild(label);
     if (e["favori"]) name.appendChild(el("span", "★", "fav"));
     if (e["gardé"]) name.appendChild(el("span", "sur cet appareil", "tag"));
-    (e["buckets s3"] || []).forEach((b) => {
+    (e["buckets"] || []).forEach((b) => {
       const t = el("span", "bucket " + b, "tag");
       t.translate = false;
       t.title = "Dossier présenté par l'API S3 sous ce nom de bucket";
@@ -719,7 +719,7 @@ function menuItems(e) {
     if (e["dossier"]) org.push({ label: "Couleur de dossier…", fn: () => pickColor(e) });
     items.push({ label: "Organiser", sub: org });
     if (e["dossier"] && path !== "/S3" && !path.startsWith("/S3/")) {
-      const s3 = (e["buckets s3"] || []).map((b) => ({ label: T("explorer.s3_remove", { name: b }), fn: () => s3Unlink(b) }));
+      const s3 = (e["buckets"] || []).map((b) => ({ label: T("explorer.s3_remove", { name: b }), fn: () => s3Unlink(b) }));
       s3.unshift({ label: "Créer un bucket vers ce dossier…", fn: () => s3Link(e) });
       items.push({ label: "API S3", sub: s3 });
     }

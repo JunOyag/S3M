@@ -1664,7 +1664,176 @@ function sinceNode(at) {
   return n;
 }
 
+// Grille de choix : une ligne par élément, une colonne par valeur. Rend un
+// champ caché par ligne, envoyé comme les autres.
+function choiceGrid(f, g) {
+  const t = el("table", undefined, "choice-grid");
+  const top = t.createTHead().insertRow();
+  top.appendChild(el("th", cap(g["entête"])));
+  g["options"].forEach(([, label]) => top.appendChild(el("th", label)));
+  const body = t.createTBody();
+  const group = "g" + Math.random().toString(36).slice(2);
+  const inputs = g["lignes"].map((l, n) => {
+    const i = el("input");
+    i.type = "hidden";
+    i.name = g["champs"][n];
+    i.value = g["valeurs"][i.name];
+    const r = body.insertRow();
+    const th = el("th");
+    th.scope = "row";
+    // Nom exigé tel quel ; sans nom, le détail est un libellé.
+    if (l["nom"]) {
+      const name = el("span", l["nom"], "grid-name");
+      const detail = el("span", l["détail"], "muted");
+      name.translate = detail.translate = false;
+      th.append(name, detail);
+    } else {
+      th.appendChild(el("span", l["détail"], "grid-name"));
+      r.className = "grid-default";
+    }
+    r.appendChild(th);
+    g["options"].forEach(([v, label]) => {
+      const td = r.insertCell();
+      const hit = el("label");
+      hit.title = label;
+      const x = el("input");
+      x.type = "radio";
+      x.name = group + n;
+      x.checked = v === i.value;
+      x.setAttribute("aria-label", (l["nom"] || l["détail"]) + " : " + label);
+      x.addEventListener("change", () => (i.value = v));
+      hit.appendChild(x);
+      td.appendChild(hit);
+    });
+    f.appendChild(i);
+    return i;
+  });
+  f.appendChild(t);
+  return inputs;
+}
+
+// Portée de l'API S3 : schéma du PC à Internet (`protocols.api-s3#portee`).
+const SCOPE_ICONS = {
+  ordinateur: '<rect x="3" y="4" width="18" height="12" rx="1.5"/><path d="M9 20h6M12 16v4"/>',
+  reseau: '<rect x="9" y="3" width="6" height="5" rx="1"/><rect x="2.5" y="16" width="6" height="5" rx="1"/><rect x="15.5" y="16" width="6" height="5" rx="1"/><path d="M12 8v4M5.5 16v-4h13v4"/>',
+  box: '<rect x="3" y="12" width="18" height="7" rx="1.5"/><path d="M7 15.5h.01M10.5 15.5h.01M17 12V7M14.5 6a3.5 3.5 0 0 1 5 0"/>',
+  internet: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18"/>',
+};
+const SCOPES = [
+  ["ordinateur", "Ce PC", "Vos logiciels ici"],
+  ["reseau", "Réseau local", "Autres PC, NAS…"],
+  ["internet", "Internet", "Partout ailleurs"],
+];
+const SCOPE_CONFIRM = {
+  reseau: "Ouvrir l'API S3 au réseau local ? Les appareils de ce réseau pourront s'y présenter ; seule une clé d'accès ouvre vos fichiers. Les échanges sont chiffrés (HTTPS).",
+  internet: "Ouvrir l'API S3 à Internet ? Une fois la box réglée, toute machine du monde pourra s'y présenter, et une clé d'accès volée ouvrira vos buckets depuis n'importe où. Les échanges sont chiffrés (HTTPS).",
+};
+function scopeForm(a, done) {
+  const s = Object.assign({}, a["portée"], a["portée"]["valeurs"]);
+  const f = el("form", undefined, "form scope");
+  f.appendChild(el("h3", "Qui peut se connecter ?"));
+  const map = el("div", undefined, "scope-map");
+  map.setAttribute("role", "radiogroup");
+  map.setAttribute("aria-label", "Qui peut se connecter ?");
+  const icon = (k) => {
+    const x = el("span", undefined, "scope-icon");
+    x.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true">${SCOPE_ICONS[k]}</svg>`;
+    return x;
+  };
+  const steps = [];
+  const group = "p" + Math.random().toString(36).slice(2);
+  const add = (node, level) => {
+    steps.push([node, level]);
+    map.appendChild(node);
+  };
+  const boxState = el("span", "", "muted");
+  const radios = SCOPES.map(([v, title, detail], n) => {
+    if (n) add(el("span", undefined, "scope-link"), n);
+    if (v === "internet") {
+      const box = el("div", undefined, "scope-zone scope-box");
+      box.append(icon("box"), el("strong", "Votre box"), boxState);
+      add(box, n);
+      add(el("span", undefined, "scope-link"), n);
+    }
+    const l = el("label", undefined, "scope-zone");
+    const x = el("input");
+    x.type = "radio";
+    x.name = group;
+    x.value = v;
+    x.checked = v === s["portée"];
+    l.append(x, icon(v), el("strong", title), el("span", detail, "muted"));
+    add(l, n);
+    x.addEventListener("change", show);
+    return x;
+  });
+  const text = el("div", undefined, "scope-text");
+  const address = el("input");
+  address.value = s["adresse publique"] || "";
+  address.placeholder = "maison.exemple.fr";
+  address.autocomplete = "off";
+  address.addEventListener("input", ready);
+  const b = el("button", "Appliquer");
+  b.type = "submit";
+  f.append(map, text, b);
+  const chosen = () => radios.find((x) => x.checked).value;
+  function ready() {
+    const v = chosen();
+    b.disabled = v === s["portée"] && (v !== "internet" || address.value.trim() === (s["adresse publique"] || ""));
+  }
+  function show() {
+    const v = chosen(), level = SCOPES.findIndex((x) => x[0] === v);
+    steps.forEach(([node, n]) => node.classList.toggle("open", n <= level));
+    boxState.textContent = v === "internet" ? "Port à rediriger" : "Ne laisse rien entrer";
+    const list = (tag, items) => {
+      const o = el(tag);
+      items.forEach((t) => {
+        const li = el("li");
+        li.append(...(Array.isArray(t) ? t : [t]));
+        o.appendChild(li);
+      });
+      return o;
+    };
+    text.replaceChildren();
+    const add = (...n) => text.append(...n);
+    const secure = [T("s3.scope_firewall", { port: s["port"] }), "Sur l'autre machine, installez le certificat de cet appareil : bouton « Afficher le certificat », une fois ce choix appliqué.", "Créez une clé par logiciel, avec les seuls droits nécessaires."];
+    if (v === "ordinateur") {
+      add(el("p", "Seuls les logiciels de ce PC peuvent se connecter. Rien n'est ouvert sur le réseau : c'est le choix le plus sûr, et il n'y a rien à régler."));
+    } else if (v === "reseau") {
+      add(el("p", "Les appareils du même réseau que ce PC peuvent se connecter, en HTTPS et avec une clé d'accès. S3m refuse les adresses venues d'Internet."), el("h4", "À faire"), list("ol", secure), el("h4", "À savoir"),
+        list("ul", ["Sur un Wi-Fi public, « le réseau local » est celui de tout le monde : revenez à « Ce PC ».", "Ne redirigez pas ce port dans la box : certaines masquent l'adresse d'origine, et S3m ne pourrait plus reconnaître une connexion d'Internet."]));
+    } else {
+      const l = el("label");
+      l.append(el("span", "Adresse publique de la box, ou nom de domaine"), address);
+      const t = el("table", undefined, "scope-nat");
+      [["Protocole", "TCP"], ["Port externe", s["port"]], ["Adresse de destination", s["adresse locale"] || "—"], ["Port de destination", s["port"]]].forEach(([k, x]) => {
+        const r = t.insertRow();
+        r.append(el("th", k), el("td", String(x)));
+      });
+      add(el("p", "Toute machine du monde peut tenter de se connecter. Seule une clé d'accès ouvre vos fichiers, et les échanges sont chiffrés (HTTPS)."), l,
+        el("p", "Elle est ajoutée au certificat et aux réglages à copier. Si elle change de temps en temps, préférez un nom de domaine qui la suit.", "muted"),
+        el("h4", "À faire"),
+        list("ol", [["Dans la page de réglage de votre box, créez cette redirection de port. S3m ne le fait pas pour vous.", t], "Toujours dans la box, réservez cette adresse à ce PC (bail DHCP fixe) : sinon la redirection peut viser un autre appareil.", ...secure, "Essayez depuis l'extérieur, par exemple en 4G : S3m ne peut pas le vérifier d'ici."]),
+        el("h4", "À savoir"),
+        list("ul", ["Une clé volée ouvre vos buckets depuis n'importe où : révoquez-la au moindre doute. Un VPN vers votre box évite d'exposer l'API.", "En IPv6, il n'y a pas de redirection : autorisez ce port vers ce PC dans le pare-feu de la box.", "Si votre opérateur partage une adresse IPv4 entre plusieurs abonnés, la redirection peut être impossible : demandez-lui une adresse dédiée.", "Pour refermer, choisissez un autre niveau ici, puis supprimez la redirection dans la box."]));
+    }
+    ready();
+  }
+  f.addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    const v = chosen(), rank = (x) => SCOPES.findIndex((y) => y[0] === x);
+    // Confirmation à l'ouverture seulement.
+    if (rank(v) > rank(s["portée"]) && !(await askConfirm(SCOPE_CONFIRM[v]))) return;
+    const body = { "portée": v };
+    if (v === "internet") body["adresse publique"] = address.value.trim();
+    if ((await runAction(a["nom"], body, b, "Appliquer")) && done) done();
+    ready();
+  });
+  show();
+  return f;
+}
+
 function actionForm(a, done) {
+  if (a["portée"]) return scopeForm(a, done);
   // `_aller` : bouton vers une page, et un onglet de réglages.
   if (a["nom"] === "_aller") {
     const box = el("div", undefined, "form-button");
@@ -1750,7 +1919,8 @@ function actionForm(a, done) {
     return box;
   }
   // `preuve_phrase` : mots de la phrase demandés dans une fenêtre, à l'envoi.
-  const inputs = plainFields.map((name) => {
+  // `grille` : tableau de choix, à la place des champs.
+  const inputs = a["grille"] ? choiceGrid(f, a["grille"]) : plainFields.map((name) => {
     const l = el("label");
     labelsOf[name] = l;
     const type = types[name];
@@ -1897,6 +2067,12 @@ function actionForm(a, done) {
   // Tous les champs inactifs : rien à envoyer.
   if (inputs.length && inputs.every((x) => x.disabled)) b.disabled = true;
   f.appendChild(b);
+  if (a["grille"] && done) {
+    const no = el("button", "Annuler", "secondary");
+    no.type = "button";
+    no.addEventListener("click", () => done());
+    f.appendChild(no);
+  }
   const kb = keyButton(a, "secondary");
   if (kb) f.appendChild(kb);
   const submit = async (withKey) => {

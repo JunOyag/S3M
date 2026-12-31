@@ -507,7 +507,7 @@ pub fn action(sh: &Arc<Shared>, name: &str, v: &Value) -> Option<Result<Value, S
                             "favori": favs.contains(&full),
                             "partages": shared.iter().filter(|s| **s == full).count(),
                             "couleur": tints.get(&full),
-                            "buckets s3": crate::s3_api::buckets_of(sh, &full),
+                            "buckets": crate::s3_api::buckets_of(sh, &full),
                             "lecture seule": writable(&full).is_err() })
                 }).collect::<Vec<_>>(),
             }))
