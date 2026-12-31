@@ -68,8 +68,8 @@ L'ancien interrupteur « Connexions d'autres machines », s'il était allumé, v
 Règles communes à « Réseau local » et « Internet » :
 
 - **HTTPS obligatoire** pour les autres machines : `https://<adresse>:<port>`.
-  Une requête HTTP venue d'ailleurs est refusée sans être lue. Cet ordinateur
-  garde `http://localhost`.
+  Une requête HTTP venue d'ailleurs est refusée ; ce qu'elle contient est jeté
+  sans être regardé. Cet ordinateur garde `http://localhost`.
 - **TLS 1.3 seulement**, avec l'échange de clés hybride X25519 + ML-KEM-768
   quand le logiciel le connaît. Un logiciel plus ancien se connecte sans la
   protection post-quantique du transport.
@@ -191,6 +191,11 @@ client, copie d'une partie.
 ([`protocols.write-queue`](write-queue.md)), une écriture attend jusqu'à
 45 secondes, puis est refusée par `SlowDown` (503), que les logiciels savent
 retenter. Un objet plus gros que le budget est accepté si rien n'attend.
+
+**Refus pendant un envoi.** Un logiciel peut envoyer tout son fichier avant de
+lire la réponse. Après un refus, la connexion n'est donc pas coupée aussitôt :
+la suite de l'envoi est jetée jusqu'à sa fin, pendant 30 secondes au plus
+(10 pour une requête HTTP venue d'ailleurs) ou 2 secondes sans rien recevoir.
 
 **Envois en plusieurs parties** jamais terminés : effacés après 7 jours.
 
