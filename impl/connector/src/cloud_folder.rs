@@ -5,7 +5,7 @@
 //! modifications locales sont relues après un temps de calme
 //! ([`crate::folder_sync`]).
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::ffi::c_void;
 use std::io::Read;
 use std::os::windows::ffi::OsStrExt;
@@ -33,6 +33,13 @@ const FILE_ATTRIBUTE_DIRECTORY: u32 = 0x10;
 const FILE_ATTRIBUTE_ARCHIVE: u32 = 0x20;
 const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
 const FILE_SHARE_ALL: u32 = 0x7;
+const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+/// Suppression annoncée mais élément toujours là (recréé sous le même nom) :
+/// surveillance abandonnée après ce délai.
+const STILL_HERE: Duration = Duration::from_secs(10);
+/// Suppression autorisée dont la fin n'est jamais annoncée (Windows y a
+/// renoncé) : oubliée après ce délai.
+const ASKED: Duration = Duration::from_secs(60);
 /// Morceau transmis par lecture (multiple de 4 Kio).
 const CHUNK: u64 = 1 << 20;
 
@@ -46,8 +53,12 @@ pub struct Folder {
     on_write: WriteHook,
     /// Dossiers dont les fantômes ont été fournis (chemins du lecteur).
     populated: Mutex<BTreeSet<String>>,
-    /// Sorties du dossier autorisées, pas encore constatées.
-    leaving: Mutex<BTreeSet<String>>,
+    /// Sorties pas encore constatées sur le disque : déplacement autorisé
+    /// (`None`), ou suppression annoncée par Windows (depuis quand).
+    leaving: Mutex<BTreeMap<String, Option<Instant>>>,
+    /// Suppressions autorisées, fin pas encore annoncée : jamais recréées par
+    /// [`Folder::refresh`].
+    asked: Mutex<HashMap<String, Instant>>,
     pending: Mutex<Debounce>,
     started: Instant,
     /// Arrêt demandé (identité arrêtée sans quitter S3m).
@@ -247,6 +258,30 @@ fn open(path: &Path, write: bool) -> std::io::Result<std::fs::File> {
     o.share_mode(FILE_SHARE_ALL)
         .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
         .open(path)
+}
+
+/// Présence d'un élément sur le disque.
+enum Seen {
+    Here,
+    Gone,
+    /// Suppression en cours (un programme le tient encore ouvert), ou accès
+    /// refusé : à revoir.
+    Unknown,
+}
+
+/// Demandé à Windows par une ouverture : `std::fs::metadata` se rabat sur le
+/// listage du dossier, où un élément en cours de suppression figure encore.
+fn seen(path: &Path) -> Seen {
+    let r = std::fs::OpenOptions::new()
+        .access_mode(0x80)
+        .share_mode(FILE_SHARE_ALL)
+        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
+        .open(path);
+    match r {
+        Ok(_) => Seen::Here,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Seen::Gone,
+        Err(_) => Seen::Unknown,
+    }
 }
 
 fn handle(f: &std::fs::File) -> HANDLE {
@@ -494,40 +529,70 @@ impl Folder {
     /// déplacer, et peut y renoncer : rien n'est retiré du lecteur avant la
     /// fin de l'opération ([`Folder::gone`]).
     fn delete(&self, info: &CF_CALLBACK_INFO) {
-        let ok = self
+        let path = self
             .callback_path(info.NormalizedPath)
-            .is_some_and(|p| !self.drive.lock().unwrap().read_only(&p));
+            .filter(|p| !self.drive.lock().unwrap().read_only(p));
+        let ok = path.is_some();
+        if let Some(p) = path {
+            self.asked.lock().unwrap().insert(p, Instant::now());
+        }
         Self::ack(info, false, ok);
     }
 
-    /// Éléments dont la sortie du dossier est autorisée : Windows n'en
-    /// annonce pas la fin, constatée sur le disque.
+    /// Fin d'une suppression. L'élément peut rester un moment sur le disque,
+    /// tant qu'un autre programme (antivirus, indexation) le tient ouvert :
+    /// sa disparition est alors constatée par [`Folder::left`].
+    fn deleted(&self, path: String) {
+        if !matches!(self.gone(&path), Seen::Gone) {
+            self.leaving.lock().unwrap().entry(path).or_insert(Some(Instant::now()));
+        }
+    }
+
+    /// Éléments dont la sortie du dossier est autorisée ou annoncée, mais pas
+    /// encore constatée sur le disque.
     fn left(&self) {
-        let out: Vec<String> = self.leaving.lock().unwrap().iter().cloned().collect();
-        for p in out {
-            if self.gone(&p) {
+        self.asked.lock().unwrap().retain(|_, t| t.elapsed() < ASKED);
+        let out: Vec<_> = self.leaving.lock().unwrap().clone().into_iter().collect();
+        for (p, since) in out {
+            let here = matches!(self.gone(&p), Seen::Here);
+            if here && since.is_some_and(|t| t.elapsed() > STILL_HERE) {
                 self.leaving.lock().unwrap().remove(&p);
             }
         }
     }
 
+    /// Plus rien à attendre sur `path` ni dessous.
+    fn settle(&self, path: &str) {
+        self.asked.lock().unwrap().retain(|p, _| !under(p, path));
+        self.leaving.lock().unwrap().retain(|p, _| !under(p, path));
+    }
+
+    /// Éléments de `dir` en train de partir (chemins du lecteur).
+    fn going(&self, dir: &str) -> BTreeSet<String> {
+        let inside = |p: &&String| p.rfind('/').is_some_and(|i| &p[..i] == dir.trim_end_matches('/'));
+        let mut out: BTreeSet<String> = self.asked.lock().unwrap().keys().filter(inside).cloned().collect();
+        out.extend(self.leaving.lock().unwrap().keys().filter(inside).cloned());
+        out
+    }
+
     /// Élément supprimé ou sorti du dossier : retiré du lecteur avec son
     /// contenu, seulement s'il n'est plus sur le disque (et que le dossier
     /// synchronisé, lui, y est toujours).
-    fn gone(&self, path: &str) -> bool {
-        use std::io::ErrorKind::NotFound;
-        let absent = |p: &Path| matches!(p.symlink_metadata(), Err(e) if e.kind() == NotFound);
-        let Some(local) = local_path(&self.root, path) else {
-            return false;
+    fn gone(&self, path: &str) -> Seen {
+        let Some(local) = local_path(&self.root, path).filter(|_| path != "/") else {
+            return Seen::Here;
         };
-        if path == "/" || !absent(&local) || !self.root.is_dir() {
-            return false;
+        match seen(&local) {
+            Seen::Gone if self.root.is_dir() => {}
+            Seen::Gone => return Seen::Unknown,
+            s => return s,
         }
         if !crate::keychain::hidden(path) && self.drive.lock().unwrap().remove_tree(path).is_ok() {
             (self.on_write)(path, 0);
         }
         self.forget(path);
-        true
+        self.settle(path);
+        Seen::Gone
     }
 
     fn rename(&self, info: &CF_CALLBACK_INFO, p: &CF_CALLBACK_PARAMETERS_0_10) {
@@ -568,7 +633,7 @@ impl Folder {
             (Some(from), None) => {
                 let ok = !self.drive.lock().unwrap().read_only(&from);
                 if ok {
-                    self.leaving.lock().unwrap().insert(from);
+                    self.leaving.lock().unwrap().insert(from, None);
                 }
                 ok
             }
@@ -719,12 +784,6 @@ impl Folder {
             // préserver, une entrée disparue (partage retiré, renommé) part.
             let read_only = dir == crate::drive::SHARED_DIR
                 || dir.starts_with(&format!("{}/", crate::drive::SHARED_DIR));
-            // Trousseau montré par une version antérieure : retiré du disque,
-            // gardé dans l'espace ([`Folder::gone`]).
-            let remote = match self.drive.lock().unwrap().list(&dir) {
-                Ok(l) => shown(&dir, l),
-                Err(_) => continue,
-            };
             let Some(local_dir) = local_path(&self.root, &dir) else {
                 continue;
             };
@@ -749,7 +808,18 @@ impl Folder {
                     })
                 })
                 .collect();
-            let plan = plan_refresh(&remote, &local);
+            // Dans cet ordre : le disque, les suppressions en cours, puis le
+            // lecteur. Un élément que l'utilisateur supprime en même temps est
+            // alors absent du lecteur, ou en train de partir : pas recréé.
+            let going = self.going(&dir);
+            // Trousseau montré par une version antérieure : retiré du disque,
+            // gardé dans l'espace ([`Folder::gone`]).
+            let remote = match self.drive.lock().unwrap().list(&dir) {
+                Ok(l) => shown(&dir, l),
+                Err(_) => continue,
+            };
+            let mut plan = plan_refresh(&remote, &local);
+            plan.create.retain(|n| !going.contains(&join(&dir, n)));
             let meta_of = |n: &str| remote.iter().find(|(x, _)| x == n).map(|(_, m)| *m);
             if !plan.create.is_empty() {
                 let names: Vec<Vec<u16>> = plan
@@ -780,6 +850,7 @@ impl Folder {
             }
             for n in &plan.remove {
                 let p = local_dir.join(n);
+                self.settle(&join(&dir, n));
                 let _ = if p.is_dir() {
                     std::fs::remove_dir_all(&p)
                 } else {
@@ -885,7 +956,7 @@ unsafe extern "system" fn on_deleted(
 ) {
     if let Some((f, info)) = folder(info) {
         if let Some(p) = f.callback_path(info.NormalizedPath) {
-            f.gone(&p);
+            f.deleted(p);
         }
     }
 }
@@ -1140,6 +1211,7 @@ pub fn start_with(
         on_write,
         populated: Mutex::new(populated),
         leaving: Default::default(),
+        asked: Default::default(),
         pending: Mutex::new(Debounce::default()),
         started: Instant::now(),
         stopped: Default::default(),

@@ -320,6 +320,133 @@ fn a_folder_deleted_elsewhere_leaves_the_disk_and_comes_back_when_undone() {
     let _ = std::fs::remove_dir_all(&base);
 }
 
+/// Autre programme de [`a_file_deleted_while_held_open_does_not_come_back`] :
+/// supprime le fichier donné à l'ancienne manière (retiré du disque à la
+/// dernière fermeture). Sans fichier donné, ne fait rien.
+#[test]
+fn another_program_deletes_a_file() {
+    use std::os::windows::{fs::OpenOptionsExt, io::AsRawHandle};
+    use windows::Win32::Foundation::HANDLE;
+    use windows::Win32::Storage::FileSystem::{FileDispositionInfo, SetFileInformationByHandle, FILE_DISPOSITION_INFO};
+    let Some(file) = std::env::var_os("S3M_TEST_DELETE") else {
+        return;
+    };
+    // DELETE | FILE_READ_ATTRIBUTES.
+    let f = std::fs::OpenOptions::new().access_mode(0x1_0080).share_mode(7).open(file).unwrap();
+    let info = FILE_DISPOSITION_INFO { DeleteFile: true };
+    unsafe {
+        SetFileInformationByHandle(
+            HANDLE(f.as_raw_handle()),
+            FileDispositionInfo,
+            &info as *const _ as *const _,
+            std::mem::size_of_val(&info) as u32,
+        )
+    }
+    .unwrap();
+}
+
+/// `protocols.acces-applicatif#mode-dossier` : fichier supprimé pendant qu'un
+/// autre programme (antivirus, indexation) le tient ouvert. Windows ne le
+/// retire qu'à la fermeture et répond « accès refusé » d'ici là : la
+/// suppression est enregistrée ensuite, le fichier ne revient pas.
+#[test]
+fn a_file_deleted_while_held_open_does_not_come_back() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let _alone = alone();
+    let base = std::env::temp_dir().join(format!("p2p-cloud-held-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    let root = base.join("S3m");
+    let mut d = Drive::open(Arc::new(MemNode::default()), [9; 32], base.join("ws"), Arc::new(|| 1_000)).unwrap();
+    d.create("/a.txt", false).unwrap();
+    d.write("/a.txt", 0, b"bonjour").unwrap();
+    d.sync().unwrap();
+    let drive = Arc::new(Mutex::new(d));
+    let stop = s3m_connector::cloud_folder::start(&root, drive.clone(), Arc::new(|_, _| {})).unwrap();
+    let file = root.join("a.txt");
+    // Attributs seulement, tout partage permis : la suppression est acceptée.
+    let look = || std::fs::OpenOptions::new().access_mode(0x80).share_mode(7).open(&file);
+    let held = look().unwrap();
+    let out = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "another_program_deletes_a_file"])
+        .env("S3M_TEST_DELETE", &file)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stdout));
+    let e = look().expect_err("suppression en cours");
+    assert_eq!(e.kind(), std::io::ErrorKind::PermissionDenied, "{e}");
+    std::thread::sleep(Duration::from_secs(1));
+    drop(held);
+    assert!(!file.exists());
+    wait("suppression enregistrée", || drive.lock().unwrap().stat("/a.txt").unwrap().is_none());
+    std::thread::sleep(Duration::from_secs(3));
+    assert!(!file.exists(), "fichier revenu");
+    stop();
+    let _ = s3m_connector::cloud_folder::unregister(&root);
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// `protocols.acces-applicatif#mode-dossier` : dossier supprimé depuis Windows
+/// pendant que S3m met à jour les dossiers ouverts (un autre appareil envoie
+/// des fichiers). Rien n'est recréé en cours de route : Windows finit la
+/// suppression, et elle est enregistrée.
+#[test]
+fn a_folder_deleted_during_a_refresh_is_not_recreated() {
+    let _alone = alone();
+    let base = std::env::temp_dir().join(format!("p2p-cloud-race-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    let root = base.join("S3m");
+    let mut d = Drive::open(Arc::new(MemNode::default()), [9; 32], base.join("ws"), Arc::new(|| 1_000)).unwrap();
+    const TURNS: usize = 3;
+    for t in 0..TURNS {
+        d.create(&format!("/p{t}"), true).unwrap();
+        for s in 0..8 {
+            d.create(&format!("/p{t}/{s}"), true).unwrap();
+            for i in 0..12 {
+                d.create(&format!("/p{t}/{s}/{i}.txt"), false).unwrap();
+            }
+        }
+    }
+    d.create("/autre", true).unwrap();
+    d.sync().unwrap();
+    let drive = Arc::new(Mutex::new(d));
+    let stop = s3m_connector::cloud_folder::start(&root, drive.clone(), Arc::new(|_, _| {})).unwrap();
+    shell(&["dir", "/B", "/S"], &[&root]);
+    let over = std::sync::atomic::AtomicBool::new(false);
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            for i in 0.. {
+                if over.load(std::sync::atomic::Ordering::SeqCst) {
+                    break;
+                }
+                let mut d = drive.lock().unwrap();
+                d.create(&format!("/autre/{i}.txt"), false).unwrap();
+                d.sync().unwrap();
+                drop(d);
+                std::thread::sleep(Duration::from_millis(100));
+            }
+        });
+        let mut wrong = Vec::new();
+        for t in 0..TURNS {
+            let p = root.join(format!("p{t}"));
+            let out = std::process::Command::new("cmd").args(["/C", "rd", "/S", "/Q"]).arg(&p).output().unwrap();
+            let said = String::from_utf8_lossy(&out.stderr).into_owned();
+            let t0 = Instant::now();
+            let gone = || !p.exists() && drive.lock().unwrap().stat(&format!("/p{t}")).unwrap().is_none();
+            while !gone() && t0.elapsed() < Duration::from_secs(5) {
+                std::thread::sleep(Duration::from_millis(100));
+            }
+            if !said.is_empty() || !gone() {
+                wrong.push((t, said, p.exists()));
+            }
+        }
+        over.store(true, std::sync::atomic::Ordering::SeqCst);
+        assert!(wrong.is_empty(), "{wrong:?}");
+    });
+    stop();
+    let _ = s3m_connector::cloud_folder::unregister(&root);
+    let _ = std::fs::remove_dir_all(&base);
+}
+
 /// Dossier déjà connecté par une autre identité : le refus de Windows
 /// (0x8007017A) est expliqué, pas recopié.
 #[test]

@@ -161,7 +161,10 @@ tard ; extension d'application signée). Linux n'en a pas besoin :
   du disque. Windows demande en effet pour chaque fichier d'un dossier avant
   de le mettre à la corbeille, relit alors les fichiers libérés, et peut
   renoncer. Un dossier remis en place (corbeille, déplacement) est enregistré
-  avec son contenu.
+  avec son contenu. Un fichier supprimé pendant qu'un autre programme le tient
+  ouvert (antivirus, indexation) ne quitte le disque qu'à sa fermeture : le
+  Connecteur attend ce moment pour l'enregistrer. Un élément en cours de
+  suppression n'est jamais recréé par une mise à jour venue d'ailleurs.
 - **Modifications faites ailleurs** (autre appareil, Explorateur du tableau
   de bord, changements annulés) : dans les dossiers déjà
   ouverts, les fantômes sont créés, supprimés ou remplacés ; un fichier

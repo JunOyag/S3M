@@ -572,10 +572,22 @@ d'intervalle :
 | `20261231-212642`, `-212912`, `-213732` | campagne complète, 17 scénarios | **17 scénarios sur 17, 105 cas sur 105** |
 | `20261231-213143` | mise à jour sur place : 16 Nœuds et un Connecteur de la 0.1.0-beta.10 publiée, programmes remplacés puis relancés (scénario temporaire, hors du banc) | 3 cas sur 3 : mêmes identités, même quota, fichiers relus à l'octet près, nouvelle écriture dispersée |
 
-**Reste ouvert, antérieur à cette version** (`protocols.acces-applicatif`, dossier
-synchronisé) : sur un PC très chargé, une suppression faite depuis Windows n'est
-parfois pas enregistrée en 15 s (tests `cloud_folder` : 3 passages en échec sur 40
-avec l'ancien code, 1 sur 24 avec le nouveau). Retard ou perte : non déterminé.
+**Suppression non enregistrée par le dossier synchronisé**
+(`protocols.acces-applicatif`, présent dans la 0.1.0-beta.11 et avant, corrigé le
+2027-01-01). C'était une perte, pas un retard, et elle ne dépendait pas que de la
+charge du PC. Deux causes :
+
+- un fichier supprimé mais encore tenu ouvert par un autre programme était cru
+  présent, et la suppression oubliée ;
+- une mise à jour des dossiers ouverts (envoi d'un autre appareil) faite pendant
+  la suppression recréait des fichiers : Windows s'arrêtait sur « Le répertoire
+  n'est pas vide ».
+
+| Essai | Avant | Après |
+|---|---|---|
+| `cloud_folder::a_file_deleted_while_held_open_does_not_come_back` | échec | réussi |
+| `cloud_folder::a_folder_deleted_during_a_refresh_is_not_recreated` | échec, 3 passages sur 3 | réussi, 3 passages sur 3 |
+| `cloud_folder::a_folder_deleted_elsewhere_leaves_the_disk_and_comes_back_when_undone`, PC très chargé (charge différente avant et après) | 37 passages réussis sur 40 | 40 sur 40 |
 
 ## 10. Parcours débutant (mode simple)
 
