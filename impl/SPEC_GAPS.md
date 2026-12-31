@@ -53,6 +53,20 @@ référence du commit qui met à jour docs/ en conséquence)*
 
 ---
 
+## `protocols.api-s3` — Portée : ce PC, réseau local ou Internet
+
+**Constat** (2026-12-31) : l'utilisateur demande de choisir sur un schéma qui
+peut joindre l'API S3, avec les conséquences de chaque choix. L'interrupteur
+unique ouvrait à la fois au réseau local et à Internet.
+**Question** : qu'est-ce qui distingue les deux, S3m ne réglant pas la box ?
+**Impact si non résolu** : utilisateur exposé à Internet en croyant n'ouvrir
+qu'à son réseau.
+**Résolution** (2026-12-31 ; validée par l'utilisateur) : « Réseau local »
+refuse les adresses extérieures ; « Internet » demande l'adresse publique et
+affiche la redirection à faire à la main. L'ancien interrupteur allumé devient
+« Réseau local ». Le droit par défaut d'une clé ne vaut plus que pour les
+nouveaux buckets de `/S3` (`docs/04-protocols/api-s3.md#portee`, `#droits`).
+
 ## `protocols.api-s3` — Buckets hors de `/S3`, droits par clé et par bucket
 
 **Constat** (2026-12-30) : l'utilisateur demande qu'un bucket puisse désigner un

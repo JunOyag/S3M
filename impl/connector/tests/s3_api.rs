@@ -11,9 +11,9 @@ use std::time::Duration;
 use hmac::{Hmac, Mac};
 use s3m_connector::drive::*;
 use s3m_connector::fs::BlockHash;
-use s3m_connector::s3_api::{multipart_etag, serve, AccessKey, Facade, Right, Settings};
+use s3m_connector::s3_api::{multipart_etag, public_address, serve, AccessKey, Facade, Right, Scope, Settings};
 use s3m_connector::s3_store::*;
-use s3m_connector::s3_tls::Authority;
+use s3m_connector::s3_tls::{nearby, Authority, Remote};
 use sha2::{Digest, Sha256};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio_rustls::rustls;
@@ -343,7 +343,7 @@ fn text(r: &Reply) -> String {
 async fn only_signed_requests_are_served_and_revocation_is_immediate() {
     let b = bench("http");
     let key = |id: &str| AccessKey { defaut: Right::Ecriture, droits: Default::default(), nom: id.into(), id: id.into(), secret: format!("secret-{id}"), le: 0 };
-    let set = Arc::new(RwLock::new(Settings { active: true, port: 0, distant: false, cles: vec![key("CLE1"), key("CLE2")], liens: vec![] }));
+    let set = Arc::new(RwLock::new(Settings { active: true, port: 0, portee: Scope::Ordinateur, adresse: None, cles: vec![key("CLE1"), key("CLE2")], liens: vec![] }));
     let run = serve(0, Facade::new(b.store.clone(), 1 << 30, Duration::ZERO), set.clone(), None).unwrap();
     let c = |id: &str, secret: &str| Client { at: LOCAL, tls: None, port: run.port, id: id.into(), secret: secret.into() };
     let ok = c("CLE1", "secret-CLE1");
@@ -430,7 +430,7 @@ async fn only_signed_requests_are_served_and_revocation_is_immediate() {
 async fn a_full_write_queue_asks_to_retry_later() {
     let b = bench("pleine");
     let k = AccessKey { defaut: Right::Ecriture, droits: Default::default(), nom: "k".into(), id: "K".into(), secret: "s".into(), le: 0 };
-    let set = Arc::new(RwLock::new(Settings { active: true, port: 0, distant: false, cles: vec![k], liens: vec![] }));
+    let set = Arc::new(RwLock::new(Settings { active: true, port: 0, portee: Scope::Ordinateur, adresse: None, cles: vec![k], liens: vec![] }));
     let run = serve(0, Facade::new(b.store.clone(), 100, Duration::ZERO), set, None).unwrap();
     let c = Client { at: LOCAL, tls: None, port: run.port, id: "K".into(), secret: "s".into() };
     // Plus gros que le budget, mais rien n'attend : accepté.
@@ -456,7 +456,7 @@ fn trusting(a: &Authority) -> Arc<rustls::ClientConfig> {
 async fn other_machines_need_https_the_right_certificate_and_a_key() {
     let b = bench("distant");
     let k = AccessKey { defaut: Right::Ecriture, droits: Default::default(), nom: "k".into(), id: "K".into(), secret: "s".into(), le: 0 };
-    let set = Arc::new(RwLock::new(Settings { active: true, port: 0, distant: true, cles: vec![k], liens: vec![] }));
+    let set = Arc::new(RwLock::new(Settings { active: true, port: 0, portee: Scope::Reseau, adresse: None, cles: vec![k], liens: vec![] }));
     let authority = Authority::open(&b.dir).unwrap();
     let pem = authority.pem().to_string();
     // Adresse de cette machine hors boucle locale : vue comme une autre.
@@ -470,7 +470,7 @@ async fn other_machines_need_https_the_right_certificate_and_a_key() {
     assert!(tokio::net::TcpStream::connect((lan, shut.port)).await.is_err());
     drop(shut);
 
-    let run = serve(0, Facade::new(b.store.clone(), 1 << 30, Duration::ZERO), set.clone(), Some(Arc::new(authority))).unwrap();
+    let run = serve(0, Facade::new(b.store.clone(), 1 << 30, Duration::ZERO), set.clone(), Some(Arc::new(Remote { authority, local_only: true, public: None }))).unwrap();
     // Relue du disque : la même autorité, les logiciels gardent leur certificat.
     let again = Authority::open(&b.dir).unwrap();
     assert_eq!(again.pem(), pem);
@@ -506,6 +506,17 @@ async fn other_machines_need_https_the_right_certificate_and_a_key() {
     let wrong = tokio_rustls::TlsConnector::from(trusting(&Authority::open(&other).unwrap()));
     assert!(wrong.connect(lan.to_string().try_into().unwrap(), s).await.is_err());
 
+    // Ouvert à Internet : le certificat porte aussi l'adresse publique, que
+    // cette machine derrière sa box ne connaît pas.
+    let public = |s: &str| Client { tls: Some((trusting(&again), s.into())), ..far.clone() };
+    let tcp = tokio::net::TcpStream::connect((lan, run.port)).await.unwrap();
+    assert!(tokio_rustls::TlsConnector::from(trusting(&again)).connect("198.51.100.7".try_into().unwrap(), tcp).await.is_err());
+    let r = Remote { authority: Authority::open(&b.dir).unwrap(), local_only: false, public: Some("198.51.100.7".into()) };
+    let wide = serve(0, Facade::new(b.store.clone(), 1 << 30, Duration::ZERO), set.clone(), Some(Arc::new(r))).unwrap();
+    for name in ["198.51.100.7".to_string(), "maison.example".into(), lan.to_string()] {
+        assert_eq!(Client { port: wide.port, ..public(&name) }.send("GET", "/sauve/loin", "", &[], b"").await.0, 200, "{name}");
+    }
+
     // Une machine muette ne bloque personne.
     let _mute = tokio::net::TcpStream::connect((lan, run.port)).await.unwrap();
     assert_eq!(far.send("GET", "/sauve/loin", "", &[], b"").await.0, 200);
@@ -539,7 +550,7 @@ async fn a_bucket_may_point_to_a_folder_and_each_key_has_its_rights() {
         key("ECRIT", Right::Lecture, &[("photos-ete", Right::Ecriture)]),
     ];
     let liens = vec![Link { bucket: "photos-ete".into(), dossier: "/Docs/Photos Été".into(), cree }];
-    let set = Arc::new(RwLock::new(Settings { active: true, port: 0, distant: false, cles, liens }));
+    let set = Arc::new(RwLock::new(Settings { active: true, port: 0, portee: Scope::Ordinateur, adresse: None, cles, liens }));
     let run = serve(0, Facade::new(b.store.clone(), 1 << 30, Duration::ZERO), set.clone(), None).unwrap();
     let c = |id: &str| Client { at: LOCAL, tls: None, port: run.port, id: id.into(), secret: "s".into() };
     let (all, reads, writes) = (c("TOUT"), c("LIT"), c("ECRIT"));
@@ -597,7 +608,50 @@ async fn a_bucket_may_point_to_a_folder_and_each_key_has_its_rights() {
 }
 
 #[test]
+fn the_local_network_excludes_the_internet() {
+    let near = |h: &str, p: &str| nearby(h.parse().unwrap(), p.parse().unwrap());
+    for (h, p) in [
+        ("192.168.1.20", "192.168.1.7"),
+        ("192.168.1.20", "10.8.0.2"),
+        ("::ffff:192.168.1.20", "::ffff:172.17.0.1"),
+        ("203.0.113.5", "203.0.113.5"),
+        ("100.70.0.1", "100.99.0.2"),
+        ("2001:db8:1:2::20", "2001:db8:1:2:abcd::7"),
+        ("2001:db8:1:2::20", "fe80::1"),
+        ("fd00::1", "fd12::9"),
+    ] {
+        assert!(near(h, p), "{p} vers {h}");
+    }
+    for (h, p) in [
+        ("192.168.1.20", "203.0.113.9"),
+        ("::ffff:192.168.1.20", "::ffff:203.0.113.9"),
+        ("203.0.113.5", "203.0.113.6"),
+        ("192.168.1.20", "100.99.0.2"),
+        ("192.168.1.20", "172.32.0.1"),
+        ("2001:db8:1:2::20", "2001:db8:1:3::7"),
+    ] {
+        assert!(!near(h, p), "{p} vers {h}");
+    }
+}
+
+#[test]
+fn a_public_address_is_an_address_or_a_name_reachable_from_the_internet() {
+    for (s, want) in [(" https://Maison.Exemple.fr/ ", "maison.exemple.fr"), ("198.51.100.7", "198.51.100.7"), ("[2a01:db8::7]", "2a01:db8::7")] {
+        assert_eq!(public_address(s).unwrap(), want);
+    }
+    for s in ["", "maison", "192.168.1.20", "100.70.0.1", "fe80::1", "a.fr:8780", "a.fr/x", "1.2.3", "-a.fr", "a..fr", "a b.fr", "http://a.fr"] {
+        assert!(public_address(s).is_err(), "{s}");
+    }
+}
+
+#[test]
 fn a_key_from_before_the_rights_keeps_its_access() {
     let s: Settings = serde_json::from_str(r#"{"active":true,"port":8780,"cles":[{"nom":"n","id":"K","secret":"s","le":1}]}"#).unwrap();
     assert_eq!(s.right(&s.cles[0], "sauve"), Right::Ecriture);
+    assert_eq!(s.portee, Scope::Ordinateur);
+    // L'ancien interrupteur ouvert valait réseau local, jamais Internet.
+    let old = |on: &str| serde_json::from_str::<Settings>(&format!(r#"{{"active":true,"distant":{on}}}"#)).unwrap().portee;
+    assert_eq!((old("true"), old("false")), (Scope::Reseau, Scope::Ordinateur));
+    let kept: Settings = serde_json::from_str(&serde_json::to_string(&Settings { portee: Scope::Internet, ..s }).unwrap()).unwrap();
+    assert_eq!(kept.portee, Scope::Internet);
 }

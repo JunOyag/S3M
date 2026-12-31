@@ -530,6 +530,8 @@
 ["s3.linked_nokey", "Bucket créé : {name}. Aucune clé n'y a encore accès : réglez ses droits page API S3", "Bucket created: {name}. No key can access it yet: set its rights on the S3 API page", "버킷을 만들었습니다: {name}. 아직 접근할 수 있는 키가 없습니다. S3 API 페이지에서 권한을 설정하세요"],
 ["explorer.s3_remove", "Retirer le bucket « {name} »", "Remove the bucket “{name}”", "버킷 “{name}” 제거"],
 ["explorer.s3_title", "Bucket S3 vers « {name} »", "S3 bucket for “{name}”", "“{name}”의 S3 버킷"],
+["s3.scope_firewall", "Autorisez le port TCP {port} dans le pare-feu de ce PC.", "Allow TCP port {port} in this PC's firewall.", "이 PC의 방화벽에서 TCP 포트 {port}을(를) 허용하세요."],
+["s3.rights_more", "et {n} autres", "and {n} more", "외 {n}개"],
 ["s3.error", "API S3 : {e}", "S3 API: {e}", "S3 API: {e}"],
 ["s3.port_taken", "le port {port} est déjà pris : choisissez-en un autre", "port {port} is already in use: choose another one", "포트 {port}은(는) 이미 사용 중입니다. 다른 포트를 선택하세요"],
 ["s3.too_many", "{n} clés au plus : révoquez-en une", "{n} keys at most: revoke one", "키는 최대 {n}개입니다. 하나를 취소하세요"]

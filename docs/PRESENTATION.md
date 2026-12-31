@@ -877,7 +877,7 @@ L'historique est votre réponse au rançongiciel : « Restaurer tout l'espace à
 
 ### B.3 bis API S3 : restic, rclone…
 
-![Page API S3 : interrupteur d'accès distant, adresses, clés d'accès](assets/connecteur-expert-api-s3.png)
+![Page API S3 : adresses, portée, clés d'accès](assets/connecteur-expert-api-s3.png)
 
 Désactivée par défaut, puis joignable par cet ordinateur seulement. Créez une clé par logiciel et copiez ses réglages : le secret ne s'affiche qu'une fois. Chaque dossier de `/S3` est un bucket ; le reste de vos fichiers n'est pas visible, sauf les dossiers que vous choisissez.
 
@@ -931,25 +931,38 @@ Renommé ou déplacé dans S3M, le dossier garde son bucket. Renommé depuis le 
 
 ![Buckets, clés autorisées et droits](assets/connecteur-s3-droits.png)
 
-« Droits », sur un bucket ou sur une clé : aucun accès, lecture seule, ou lecture et écriture. L'écriture permet aussi de supprimer. Un dossier relié n'est ouvert qu'aux clés que vous choisissez ; donnez une clé à chaque logiciel, avec le strict nécessaire. Vos clés d'avant gardent leur accès à `/S3`, sans plus.
+« Droits », sur un bucket ou sur une clé : aucun accès, lecture seule, ou lecture et écriture. L'écriture permet aussi de supprimer. Un dossier relié n'est ouvert qu'aux clés que vous choisissez ; donnez une clé à chaque logiciel, avec le strict nécessaire. La première ligne vaut pour les buckets créés plus tard dans `/S3`. Vos clés d'avant gardent leur accès à `/S3`, sans plus.
 
 Clés, droits et dossiers reliés restent **sur cet ordinateur** : sur un autre appareil, recréez-les.
 
 ---
 
+### B.3 bis API S3 : qui peut se connecter ?
+
+*Après la 0.1.0-beta.10.* Choisissez sur le schéma, puis « Appliquer » :
+
+![Schéma : ce PC, réseau local, box, Internet](assets/connecteur-s3-portee.png)
+
+| Choix | Qui | À faire |
+|---|---|---|
+| **Ce PC** | vos logiciels, ici | rien |
+| **Réseau local** | les appareils de chez vous ; les adresses d'Internet sont refusées | pare-feu, certificat, une clé |
+| **Internet** | toute machine peut tenter, une clé reste nécessaire | la même chose, plus la redirection dans la box |
+
+Sur un Wi-Fi public, revenez à « Ce PC » : le réseau local y est celui de tout le monde.
+
+---
+
 ### B.3 bis API S3 : depuis une autre machine
 
-*Après la 0.1.0-beta.10.* Allumez « Connexions d'autres machines », puis :
-
-1. « Afficher le certificat » : enregistrez-le dans `s3m.pem` sur l'autre machine.
-2. Créez une clé pour cette machine, et prenez l'« adresse pour les autres machines ».
+« Afficher le certificat » : enregistrez-le dans `s3m.pem` sur l'autre machine, et créez-lui une clé.
 
 ```bash
 restic --cacert s3m.pem -r s3:https://192.168.1.20:8780/sauvegarde backup ~/Documents
 rclone --ca-cert s3m.pem copy ~/Photos s3m:photos
 ```
 
-Les échanges sont toujours chiffrés (HTTPS) : une connexion en HTTP simple est refusée. Le pare-feu de cet ordinateur doit laisser passer le port. Hors de chez vous, préférez un VPN à un port ouvert sur la box.
+**Par Internet**, saisissez l'adresse publique de la box ou un nom de domaine : elle remplace `192.168.1.20`. S3M affiche la redirection à recopier dans la box, mais ne la crée pas et ne peut pas vérifier l'accès : essayez en 4G. Un VPN reste plus sûr qu'un port ouvert.
 
 ---
 

@@ -22,21 +22,50 @@ voient aucune différence, et aucun format n'est modifié.
 - **Désactivée par défaut**, activée par l'utilisateur, par identité (mode
   expert, page « API S3 »).
 - **Boucle locale par défaut** : `http://localhost:<port>` (8780 par défaut,
-  réglable), en `127.0.0.1` et `::1`. Un interrupteur, éteint par défaut,
-  admet les autres machines ([accès distant](#acces-distant)). C'est la seule
-  exception à la règle « aucun service réseau pour l'accès aux fichiers ».
+  réglable), en `127.0.0.1` et `::1`. L'utilisateur peut ouvrir l'API au
+  réseau local ou à Internet ([portée](#portee)). C'est la seule exception à
+  la règle « aucun service réseau pour l'accès aux fichiers ».
 - **Requêtes signées** (AWS Signature Version 4) : une requête anonyme, mal
   signée, ou signée par une clé révoquée est refusée. La signature protège
   aussi d'une page web malveillante ouverte dans un navigateur.
 - **Adresses de type chemin** : `http://localhost:<port>/<bucket>/<clé>`. La
   région est libre (`us-east-1` convient).
 
+## Portée {: #portee }
+
+Trois niveaux, au choix de l'utilisateur, présentés sur un schéma qui va de
+l'ordinateur à Internet. Élargir demande une confirmation ; désactiver l'API
+ramène au premier niveau.
+
+| Portée | Machines admises |
+|---|---|
+| Ce PC (par défaut) | cet ordinateur ; rien n'écoute ailleurs que sur la boucle locale |
+| Réseau local | aussi celles du même réseau |
+| Internet | toutes |
+
+Au-delà de « Ce PC », l'API écoute sur toutes les adresses de l'ordinateur,
+IPv4 et IPv6, sur le même port.
+
+**« Réseau local »** admet les adresses privées et de lien local (IPv4 et
+IPv6), et en IPv6 celles qui partagent les 64 premiers bits de l'adresse
+jointe. La plage 100.64.0.0/10 n'est admise que si l'adresse jointe en fait
+partie (VPN qui l'emploie). Toute autre connexion est fermée sans être lue. Ce
+filtre ne remplace pas le pare-feu : une box qui masque l'adresse d'origine
+fait passer une connexion d'Internet pour une connexion locale.
+
+**« Internet »** demande l'adresse publique de la box, ou un nom de domaine,
+ajoutée au certificat et aux réglages à copier. S3m n'ouvre aucun port : la
+page donne la redirection à créer dans la box (protocole, port, adresse de
+l'ordinateur) et rappelle les limites (adresse qui change, IPv6 sans
+redirection, adresse IPv4 partagée par l'opérateur). S3m ne vérifie pas que
+l'accès fonctionne de l'extérieur. Un VPN évite cette exposition.
+
+L'ancien interrupteur « Connexions d'autres machines », s'il était allumé, vaut
+« Réseau local ».
+
 ## Accès distant {: #acces-distant }
 
-Ajout du 2026-12-30, à la demande de l'utilisateur. L'interrupteur
-« Connexions d'autres machines » fait écouter l'API sur toutes les adresses
-de l'ordinateur, IPv4 et IPv6, sur le même port. L'allumer demande une
-confirmation ; désactiver l'API l'éteint.
+Règles communes à « Réseau local » et « Internet » :
 
 - **HTTPS obligatoire** pour les autres machines : `https://<adresse>:<port>`.
   Une requête HTTP venue d'ailleurs est refusée sans être lue. Cet ordinateur
@@ -48,16 +77,12 @@ confirmation ; désactiver l'API l'éteint.
   dont la clé privée reste dans un fichier réservé au compte. L'utilisateur
   donne son certificat public à l'autre machine (`restic --cacert`,
   `rclone --ca-cert`). Il reste valable si l'adresse change : le certificat de
-  chaque connexion porte l'adresse jointe et le nom demandé.
+  chaque connexion porte l'adresse jointe, le nom demandé et l'adresse
+  publique saisie.
 - **Mêmes clés d'accès**, mêmes [droits](#droits), rien d'autre. Le tableau de bord
   reste réservé à cet ordinateur.
 - 256 connexions à la fois au plus ; une connexion qui n'aboutit pas en
   10 secondes est fermée.
-
-**Hors du réseau local.** S3m n'ouvre aucun port sur la box ni dans le
-pare-feu. À travers une redirection de port, utiliser un nom de domaine : le
-certificat ne porte pas l'adresse publique de la box. Un VPN évite d'exposer
-l'API à Internet.
 
 ## Clés d'accès {: #cles }
 
@@ -92,16 +117,22 @@ rien n'est copié ni déplacé.
 ## Droits par clé et par bucket {: #droits }
 
 Trois droits : aucun accès, lecture seule, lecture et écriture. L'écriture
-comprend la suppression des objets. Ils se règlent page « API S3 », depuis une
-clé ou depuis un bucket, avec effet immédiat.
+comprend la suppression des objets. Ils se règlent page « API S3 », dans un
+tableau qui montre le droit appliqué à chaque ligne : les buckets d'une clé, ou
+les clés d'un bucket. L'effet est immédiat.
 
 | Bucket | Droit d'une clé |
 |---|---|
-| dans `/S3` | celui choisi pour ce bucket, sinon celui de la clé pour les « buckets de /S3 » (lecture et écriture à la création, réglable) |
+| dans `/S3` | celui choisi pour ce bucket, sinon celui de la clé pour les nouveaux buckets de `/S3` (lecture et écriture à la création, réglable) |
 | relié à un dossier | celui choisi pour ce bucket, sinon aucun |
 
 - La liste des buckets ne montre que ceux que la clé peut lire.
-- Créer un bucket demande l'écriture sur les « buckets de /S3 ».
+- Changer le droit des nouveaux buckets de `/S3` ne change pas celui des
+  buckets présents.
+- Un bucket de `/S3` renommé dans S3m garde ses droits ; supprimé dans S3m ou
+  par un logiciel S3, il les perd. Renommé par une autre voie, il compte comme
+  un nouveau bucket.
+- Créer un bucket demande l'écriture sur les nouveaux buckets de `/S3`.
 - Copier un objet demande la lecture à la source et l'écriture à la
   destination.
 - **Propres à cet appareil** : les clés, les droits et les liens ne sont ni
