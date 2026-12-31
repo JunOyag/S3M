@@ -53,6 +53,21 @@ référence du commit qui met à jour docs/ en conséquence)*
 
 ---
 
+## `network.dht-directory`, `deploiement.appairage-admin`, `protocols.partage`, `protocols.espace-secours`, `protocols.acces-applicatif` — Durcissement des entrées
+
+**Constat** (2026-12-31) : relecture de sécurité. Plusieurs pages ne disaient
+pas quoi faire d'une valeur choisie par un tiers : date future d'une entrée
+d'annuaire, décompte des essais du canal d'administration, auteur d'un retrait
+de partage, débit d'une relecture de secours, noms contenus dans un partage.
+**Question** : quelles bornes, sans gêner un usage normal ?
+**Impact si non résolu** : un tiers peut gêner le service d'un Nœud ou l'accès
+d'un autre Utilisateur.
+**Résolution** (2026-12-31 ; corrections demandées par l'utilisateur, valeurs
+choisies par l'orchestrateur) : règles écrites dans les cinq pages. Essais
+d'administration comptés par adresse et non par `PeerId` (il se remplace à
+volonté), avec un total quotidien pour les adresses inconnues : un code à
+6 chiffres se devinerait sinon depuis assez d'adresses.
+
 ## `protocols.api-s3` — Portée : ce PC, réseau local ou Internet
 
 **Constat** (2026-12-31) : l'utilisateur demande de choisir sur un schéma qui
