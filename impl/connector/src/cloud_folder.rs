@@ -206,12 +206,34 @@ fn drive_path(root: &Path, full: &Path) -> Option<String> {
     Some(format!("/{}", parts.join("/")))
 }
 
-fn local_path(root: &Path, path: &str) -> PathBuf {
+/// Nom que Windows peut donner à un élément d'un dossier : ni séparateur, ni
+/// lecteur ou flux (`:`), ni caractère interdit, ni nom fait de points et
+/// d'espaces. Aucun fichier local ne peut en porter un autre.
+fn local_name(name: &str) -> bool {
+    crate::fs::is_plain_name(name)
+        && !name.contains(|c: char| c < ' ' || "<>:\"|?*".contains(c))
+        && !name.trim_end_matches(['.', ' ']).is_empty()
+}
+
+/// Éléments de `dir` à montrer. Un seul nom impossible ferait refuser par
+/// Windows le dossier entier.
+fn shown<T>(dir: &str, list: Vec<(String, T)>) -> Vec<(String, T)> {
+    let mut l = crate::keychain::shown(dir, list);
+    l.retain(|(n, _)| local_name(n));
+    l
+}
+
+/// Chemin local d'un chemin du lecteur, toujours sous `root` ; `None` si l'un
+/// de ses noms n'est pas possible sous Windows.
+fn local_path(root: &Path, path: &str) -> Option<PathBuf> {
     let mut p = root.to_path_buf();
     for part in path.split('/').filter(|s| !s.is_empty()) {
+        if !local_name(part) {
+            return None;
+        }
         p.push(part);
     }
-    p
+    Some(p)
 }
 
 fn open(path: &Path, write: bool) -> std::io::Result<std::fs::File> {
@@ -391,7 +413,7 @@ impl Folder {
         let path = self.callback_path(info.NormalizedPath);
         let list = path
             .as_ref()
-            .map(|p| self.drive.lock().unwrap().list(p).map(|l| crate::keychain::shown(p, l)).map_err(|_| ()))
+            .map(|p| self.drive.lock().unwrap().list(p).map(|l| shown(p, l)).map_err(|_| ()))
             .unwrap_or(Err(()));
         let op = Self::op(info, CF_OPERATION_TYPE_TRANSFER_PLACEHOLDERS);
         let (status, entries) = match list {
@@ -495,7 +517,10 @@ impl Folder {
     fn gone(&self, path: &str) -> bool {
         use std::io::ErrorKind::NotFound;
         let absent = |p: &Path| matches!(p.symlink_metadata(), Err(e) if e.kind() == NotFound);
-        if path == "/" || !absent(&local_path(&self.root, path)) || !self.root.is_dir() {
+        let Some(local) = local_path(&self.root, path) else {
+            return false;
+        };
+        if path == "/" || !absent(&local) || !self.root.is_dir() {
             return false;
         }
         if !crate::keychain::hidden(path) && self.drive.lock().unwrap().remove_tree(path).is_ok() {
@@ -697,10 +722,12 @@ impl Folder {
             // Trousseau montré par une version antérieure : retiré du disque,
             // gardé dans l'espace ([`Folder::gone`]).
             let remote = match self.drive.lock().unwrap().list(&dir) {
-                Ok(l) => crate::keychain::shown(&dir, l),
+                Ok(l) => shown(&dir, l),
                 Err(_) => continue,
             };
-            let local_dir = local_path(&self.root, &dir);
+            let Some(local_dir) = local_path(&self.root, &dir) else {
+                continue;
+            };
             let Ok(rd) = std::fs::read_dir(&local_dir) else {
                 continue;
             };
@@ -1199,7 +1226,9 @@ pub fn start_with(
                 // Gardés sur cet appareil : ce qui s'y ajoute est téléchargé.
                 let keep = folder.options.keep.lock().unwrap().clone();
                 for k in keep {
-                    hydrate_all(&local_path(&folder.root, &k));
+                    if let Some(p) = local_path(&folder.root, &k) {
+                        hydrate_all(&p);
+                    }
                 }
             }
             folder.left();
@@ -1321,4 +1350,22 @@ fn watch(folder: &'static Folder) {
 pub fn unregister(root: &Path) -> Result<(), String> {
     let w = wide(root.as_os_str());
     unsafe { CfUnregisterSyncRoot(PCWSTR(w.as_ptr())) }.map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn local_paths_never_leave_the_synced_folder() {
+        let root = Path::new(r"D:\S3m");
+        assert_eq!(local_path(root, "/a/b.txt"), Some(root.join("a").join("b.txt")));
+        assert_eq!(local_path(root, "/"), Some(root.to_path_buf()));
+        for p in ["/..", "/a/../b", "/a/..\\b", "/C:b", "/C:", "/a:flux", "/... ", "/.. ", "/quoi ?"] {
+            assert_eq!(local_path(root, p), None, "{p}");
+        }
+        for n in ["..a", "a..b", ".bashrc", "fin.", "con.txt", "été (1).md"] {
+            assert!(local_name(n), "{n}");
+        }
+    }
 }

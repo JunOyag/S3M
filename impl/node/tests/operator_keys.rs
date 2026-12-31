@@ -6,7 +6,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use libp2p::PeerId;
-use s3m_node::admin::{hotp, Auth, Mode, SecretFn};
+use s3m_node::admin::{hotp, Auth, Caller, Mode, SecretFn};
 use s3m_node::daemon::*;
 use s3m_node::local_http::{ActionFn, StatusFn};
 use s3m_protocol::admin::{AdminRequest, AdminResponse};
@@ -223,7 +223,7 @@ async fn a_key_opens_and_guards_the_remote_channel() {
     let act: ActionFn = Arc::new(move |name, v| if name == "restart_node" { Ok(json!({ "ok": v })) } else { act(&sh3, name, v) });
     let mut auth = Auth::new(Mode::Node { secret, keys: Some(remote_operator(&n.sh)), unlock: None }, peer);
     let t0 = Instant::now();
-    let mut ask = |p: PeerId, r: AdminRequest| auth.handle(p, r, t0, n.now, &st, &act);
+    let mut ask = |p: PeerId, r: AdminRequest| auth.handle(Caller { peer: p, ip: [192, 0, 2, 1].into() }, r, t0, n.now, &st, &act);
     let pub_node = ed25519_dalek::SigningKey::from_bytes(&n.sh.priv_node).verifying_key().to_bytes();
     let login = |b: [u8; 32]| AdminRequest::MfaChallenge { op: "login".into(), binding: hex::encode(b) };
     let none = binding(&[]);

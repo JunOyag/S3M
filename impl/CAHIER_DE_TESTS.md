@@ -102,6 +102,7 @@ et faire apparaître les améliorations importantes ou critiques à cadrer.
 | DHT-05 | P1 | Partition réseau (deux moitiés pendant 1 h) puis réunion | Convergence des entrées, aucune incohérence durable | ❌ |
 | DHT-07 | P1 | Adresse IPv6 filtrée par la box, ou changement de préfixe | Jamais publiée sans la connexion réelle d'un autre Nœud ; retirée dès qu'elle disparaît | ✅ `reach6`, `nat` · E2E ✅ V6-00 (publication ; filtrage et changement de préfixe : unitaires seulement) · 🟡 réel |
 | DHT-08 | P1 | Nœud ou Connecteur sans IPv4, pair sans IPv6 | Fonctionnement normal en IPv6 ; joint par un relais à deux familles | E2E ✅ V6-01 à V6-04 (2026-12-29) · 🟡 réel |
+| DHT-09 | P0 | Entrée signée mais datée loin dans l'avenir, reçue du réseau ou relue du disque | Refusée au-delà de 1 jour ; durée de vie toujours bornée ; une entrée valide la remplace | ✅ `dht::entries_dated_in_the_future_are_refused_beyond_the_clock_tolerance`, `dht_records::an_absurd_expiry_on_disk_is_bounded` (2026-12-31) |
 | DHT-06 | P2 | Aucun Nœud sur le réseau local, aucun pair connu | Message clair dans l'assistant ; saisie d'une adresse permet d'entrer | 🟡 |
 
 ## 5. Connecteur et données
@@ -141,6 +142,8 @@ et faire apparaître les améliorations importantes ou critiques à cadrer.
 | PAR-04 | P1 | Lien de partage transmis à un tiers | Documenter la portée (le porteur lit) | 🟡 |
 | PAR-05 | P2 | Propriétaire supprimé pour inactivité | Partages caducs, message clair au destinataire | ❌ |
 | PAR-06 | P0 | Invitation hybride (X25519 + ML-KEM) : code de contact manquant, altéré, ou d'un algorithme inconnu | Refus expliqué, jamais d'invitation affaiblie | ✅ `share`, `contact_card`, `share_rotation` · E2E ✅ CNT-01 (2026-12-29) |
+| PAR-08 | P0 | Partage reçu contenant des noms impossibles (`..`, séparateurs) | Entrées écartées, reste du partage affiché, rien d'écrit hors du dossier synchronisé | ✅ `shares::*`, `cloud_folder::a_received_share_cannot_write_outside_its_folder` (vrai dossier Windows, 2026-12-31) · ❌ lecteurs WinFsp et FUSE |
+| PAR-09 | P1 | Utilisateur qui retire le partage d'un autre | Sans effet sur le partage visé | ✅ `share::a_user_cannot_revoke_the_share_of_another_user` (2026-12-31) |
 | PAR-07 | P1 | QR code d'un code de contact lu par la caméra | Code complet lu | 🟡 caméra simulée dans Chrome le 2026-12-29 ; vraie caméra à essayer |
 
 ## 8. Identités utilisateur
@@ -166,6 +169,7 @@ et faire apparaître les améliorations importantes ou critiques à cadrer.
 | ADM-05 | P0 | Clé de sécurité à la place du code (Nœud, compte Utilisateur, administration à distance) : enregistrement, action critique, retrait, clé copiée, réponse rejouée ou d'une autre page | Action immédiate avec la bonne clé, refus sinon, 72 h ou 7 jours sans facteur | ✅ `webauthn::*`, `operator_keys::*`, `security_keys::*`, `exchange::*` · essai dans Chrome avec un authentificateur virtuel (2026-12-24) · ❌ réel (clé USB, Windows Hello, Touch ID ; Safari, Firefox) |
 | ADM-06 | P0 | Copie du dossier de données d'un Nœud sans sa phrase | Aucun secret lisible (SMTP, webhook, MFA) | ✅ `secrets::*` |
 | ADM-07 | P1 | Nœud réinstallé avec ses seuls 24 mots | Réglages publiés retrouvés, 2FA à scanner de nouveau | ✅ `secrets::a_new_installation_gets_the_published_settings_back` · ❌ réel |
+| ADM-09 | P0 | Essais répétés sur le canal d'administration (phrase, code, appairage), depuis une ou plusieurs adresses | Seules les adresses en cause sont bloquées ; 100 échecs par jour au plus pour les adresses inconnues ; l'opérateur garde l'accès | ✅ `admin::failed_logins_block_their_own_address_only`, `admin::many_addresses_together_are_limited_but_not_a_known_one`, `appairage::failed_logins_from_one_address_leave_the_channel_open_to_another` (vraies connexions, 2026-12-31) · ❌ réel |
 | ADM-08 | P1 | Processeur, mémoire ou disque au-delà du seuil | Une seule alerte, par les canaux réglés | ✅ `monitoring::*`, `daemon::alert_limits_apply_at_once_and_reach_the_alerts` · ❌ réel (température, conteneur Linux) |
 
 ---
@@ -531,6 +535,26 @@ Accès distant à l'API S3 (même jour, après la beta.10) :
 
 La campagne complète n'a pas été rejouée avec l'accès distant. Essai sur un seul
 hôte Docker : ni pare-feu, ni box, ni logiciel sous Windows. Duplicati n'a pas été essayé.
+
+### Durcissement des entrées et bibliothèques à jour (2026-12-31)
+
+Branche `fix/durcissement-entrees` (non fusionnée), `libp2p` 0.57.1. Trois
+copies du banc menées en parallèle sur un même hôte, chacune sur son réseau.
+
+| Exécution | Périmètre | Résultat |
+|---|---|---|
+| `20261231-185334` | campagne complète, 17 scénarios | **16 scénarios sur 17** ; **échec** de FIC-09 (226 blocs décomptés, 159 attendus), reproduit deux fois (168 et 194) |
+| suffixe `-mixte` | `echanges`, 7 partenaires sur 16 Nœuds restés en `libp2p` 0.54.1 | réussi |
+
+**FIC-09, défaut ouvert, antérieur à cette branche.** L'Explorateur écrit un
+fichier par morceaux ; une synchronisation qui passe pendant la copie envoie le
+fichier incomplet, et cette version reste décomptée du quota (occupation
+inchangée après 40 s). Fichier envoyé seul : 130 blocs pour 8 Mio, décompte
+exact. Les envois sont environ 5 fois plus rapides qu'avant (8 Mio en 3 s au
+lieu de 17 s), donc une synchronisation tombe plus souvent pendant la copie du
+fichier suivant. L'ancienne version donne le même excédent si la copie est
+lente (204 blocs au lieu de 148). Seuil du test laissé tel quel ; à cadrer :
+ne pas synchroniser un fichier dont la copie n'est pas finie.
 
 ## 10. Parcours débutant (mode simple)
 

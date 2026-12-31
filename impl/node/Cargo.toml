@@ -10,19 +10,19 @@ axum = { version = "0.7", features = ["ws"] }
 bip39 = "2"
 getrandom = "0.2"
 flate2 = "1"
-maxminddb = "=0.24.0"
+maxminddb = "0.35"
 ureq = "2"
 hex = "0.4"
 ed25519-dalek = "2"
 flatbuffers = "=23.5.26"
 futures = "0.3"
-libp2p = { version = "0.54", features = ["kad", "tcp", "noise", "yamux", "tokio", "macros", "ed25519", "request-response", "identify", "autonat", "relay", "dcutr", "quic", "mdns", "json"] }
-igd-next = { version = "0.14", features = ["aio_tokio"] }
+libp2p = { version = "0.57", features = ["kad", "tcp", "noise", "yamux", "tokio", "macros", "ed25519", "request-response", "identify", "autonat", "relay", "dcutr", "quic", "mdns", "json"] }
+igd-next = { version = "0.18", features = ["aio_tokio"] }
 s3m-core = { path = "../core" }
 s3m-protocol = { path = "../protocol", features = ["vault", "webauthn"] }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "net", "signal"] }
 libc = "0.2"
-rusqlite = { version = "0.32", features = ["bundled"] }
+rusqlite = { version = "0.44", features = ["bundled", "fallible_uint"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 thiserror = "2"

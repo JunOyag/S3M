@@ -68,11 +68,9 @@ pub fn spawn(ports: Vec<u16>, nat: Arc<Mutex<NatState>>, tx: mpsc::Sender<Multia
                 tokio::time::sleep(RETRY).await;
                 continue;
             };
-            let opts = SearchOptions {
-                bind_addr: SocketAddr::new(IpAddr::V4(lan), 0),
-                timeout: Some(Duration::from_secs(5)),
-                ..Default::default()
-            };
+            let mut opts = SearchOptions::default();
+            opts.bind_addr = SocketAddr::new(IpAddr::V4(lan), 0);
+            opts.timeout = Some(Duration::from_secs(5));
             let gw = match search_gateway(opts).await {
                 Ok(g) => g,
                 Err(_) => {

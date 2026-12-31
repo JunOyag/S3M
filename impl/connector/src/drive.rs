@@ -117,6 +117,8 @@ pub enum DriveError {
     ReadOnly,
     #[error("« .shared » est réservé aux partages reçus : choisissez un autre nom")]
     Reserved,
+    #[error("« .. » n'est pas un nom de fichier")]
+    BadName,
     #[error("Nœud : {0}")]
     Node(String),
     #[error(transparent)]
@@ -494,8 +496,12 @@ fn shared_rel(p: &str) -> Option<String> {
 }
 
 /// Écriture refusée sous [`SHARED_DIR`] : le nom lui-même est réservé,
-/// son contenu en lecture seule, que des partages soient montés ou non.
+/// son contenu en lecture seule, que des partages soient montés ou non ;
+/// refusée aussi sous un nom qui désigne le dossier parent.
 fn reserved(p: &str) -> Result<(), DriveError> {
+    if p != "/" && !p[1..].split('/').all(crate::fs::is_plain_name) {
+        return Err(DriveError::BadName);
+    }
     match shared_rel(p) {
         Some(r) if r == "/" => Err(DriveError::Reserved),
         Some(_) => Err(DriveError::ReadOnly),

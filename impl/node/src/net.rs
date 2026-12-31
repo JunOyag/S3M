@@ -259,17 +259,27 @@ fn tcp_of(a: &str) -> Option<(String, u16)> {
     Some((ip?, port?))
 }
 
-#[derive(NetworkBehaviour)]
-pub(crate) struct NodeBehaviour {
-    kad: kad::Behaviour<MemoryStore>,
-    rr: request_response::Behaviour<FrameCodec>,
-    identify: identify::Behaviour,
-    autonat: autonat::Behaviour,
-    relay_server: Toggle<relay::Behaviour>,
-    relay_client: relay::client::Behaviour,
-    dcutr: dcutr::Behaviour,
-    mdns: Toggle<mdns::tokio::Behaviour>,
-    reach: request_response::json::Behaviour<ReachRequest, ReachResponse>,
+pub(crate) use behaviour::NodeBehaviour;
+use behaviour::NodeBehaviourEvent;
+
+/// À part : `derive(NetworkBehaviour)` produit des branches inatteignables
+/// pour un comportement sans message vers ses connexions (mDNS).
+#[allow(unreachable_code)]
+mod behaviour {
+    use super::*;
+
+    #[derive(NetworkBehaviour)]
+    pub(crate) struct NodeBehaviour {
+        pub(super) kad: kad::Behaviour<MemoryStore>,
+        pub(super) rr: request_response::Behaviour<FrameCodec>,
+        pub(super) identify: identify::Behaviour,
+        pub(super) autonat: autonat::Behaviour,
+        pub(super) relay_server: Toggle<relay::Behaviour>,
+        pub(super) relay_client: relay::client::Behaviour,
+        pub(super) dcutr: dcutr::Behaviour,
+        pub(super) mdns: Toggle<mdns::tokio::Behaviour>,
+        pub(super) reach: request_response::json::Behaviour<ReachRequest, ReachResponse>,
+    }
 }
 
 impl RrHost for Swarm<NodeBehaviour> {
@@ -904,7 +914,7 @@ async fn run(
                     NodeBehaviourEvent::RelayServer(relay::Event::CircuitReqAccepted { .. }) => {
                         nat.lock().unwrap().relay_circuits_served += 1;
                     }
-                    NodeBehaviourEvent::Reach(request_response::Event::Message { peer, message }) => match message {
+                    NodeBehaviourEvent::Reach(request_response::Event::Message { peer, message, .. }) => match message {
                         request_response::Message::Request { request, channel, .. } => {
                             let now = std::time::Instant::now();
                             let able = v6_listened.iter().any(|a| assume_listen_public || is_public(a));

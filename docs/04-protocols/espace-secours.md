@@ -120,8 +120,10 @@ blocs sont rangés sous le propriétaire `EmergencyDepositor`
 **Relecture** : `EmergencyGet`, sans identifiant — les blocs sont chiffrés
 `K_block` et leurs hashes impossibles à deviner. Le partenaire ne sert que
 les blocs rangés sous cette `emergency_pub` ; débit limité comme le
-[secours](echange-blocs.md#autorisation-de-secours) (64 par seconde et par
-`emergency_pub`, rafale 256). Réponse `BlockData`.
+[secours](echange-blocs.md#autorisation-de-secours) (64 par seconde, rafale
+256), mais **par demandeur** (`PeerId` de la connexion ; révisé le
+2026-12-31) : la requête ne prouve pas la possession d'`emergency_pub`.
+Réponse `BlockData`.
 
 ```
 --8<-- "network/EmergencyRelease.table.md"

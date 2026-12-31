@@ -425,3 +425,49 @@ fn inspect_envelope_reports_kind_timestamp_seq_and_expiry() {
         Err(DhtError::WrongFileIdentifier) | Err(DhtError::Format(_))
     ));
 }
+
+fn dispersal_envelope(ts: u64) -> Vec<u8> {
+    let mut fbb = FlatBufferBuilder::new();
+    let key = fbb.create_vector(&pub_of(&SEED));
+    let e = fb::DispersalEntry::create(
+        &mut fbb,
+        &fb::DispersalEntryArgs { sig_pub_dispersal: Some(key), timestamp: ts, ciphertext: None },
+    );
+    fb::finish_dispersal_entry_buffer(&mut fbb, e);
+    let p = fbb.finished_data().to_vec();
+    build_envelope(&p, &sign(&SEED, EntryKind::Dispersal.signature_label(), &p))
+}
+
+/// `network.dht-directory#regles-de-verification-a-la-lecture` : un
+/// `timestamp` en avance de plus d'un jour est refusé, un léger décalage
+/// d'horloge ne l'est pas.
+#[test]
+fn entries_dated_in_the_future_are_refused_beyond_the_clock_tolerance() {
+    let accept = |ts| accept_record(&[7; 32], &dispersal_envelope(ts), None, NOW, &fake_vdf);
+    assert_eq!(accept(NOW).unwrap(), NOW + TTL_SIX_MONTHS_S);
+    assert!(accept(NOW + CLOCK_TOLERANCE_S).is_ok());
+    for ts in [NOW + CLOCK_TOLERANCE_S + 1, NOW + 600 * ONE_YEAR_S, u64::MAX] {
+        assert!(matches!(accept(ts), Err(DhtError::FutureTimestamp)), "{ts}");
+    }
+}
+
+/// Une entrée détenue et datée du futur ne bloque pas les suivantes.
+#[test]
+fn a_held_entry_dated_in_the_future_does_not_block_valid_ones() {
+    let held = dispersal_envelope(NOW + 10 * ONE_YEAR_S);
+    assert!(accept_record(&[7; 32], &dispersal_envelope(NOW), Some(&held), NOW, &fake_vdf).is_ok());
+    let held = dispersal_envelope(NOW + 5);
+    assert!(matches!(
+        accept_record(&[7; 32], &dispersal_envelope(NOW), Some(&held), NOW, &fake_vdf),
+        Err(DhtError::StaleTimestamp)
+    ));
+}
+
+/// La durée de vie restante reste ajoutable à un instant, quelle que soit la
+/// date reçue ou relue sur disque.
+#[test]
+fn remaining_life_is_bounded_by_the_longest_entry_life() {
+    assert_eq!(remaining_life(NOW + 60, NOW).as_secs(), 60);
+    assert_eq!(remaining_life(NOW - 60, NOW).as_secs(), 0);
+    assert_eq!(remaining_life(u64::MAX, NOW).as_secs(), TTL_TEN_YEARS_S + CLOCK_TOLERANCE_S);
+}

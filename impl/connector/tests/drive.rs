@@ -866,3 +866,23 @@ fn names_that_windows_cannot_show_are_listed_until_they_are_fixed() {
     d.rename("/e/a:b", "/e/a-b", false).unwrap();
     assert!(w.review(&mut d).is_empty());
 }
+
+/// Un élément ne peut pas s'appeler `..` : sur un autre appareil, ce nom
+/// désignerait le dossier parent.
+#[test]
+fn parent_folder_names_are_refused_when_writing() {
+    let ws = std::env::temp_dir().join(format!("p2p-drive-parent-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&ws);
+    let mut d = Drive::open(Arc::new(MemNode::default()), [9; 32], ws.clone(), Arc::new(|| 1000)).unwrap();
+    d.create("/a", true).unwrap();
+    d.create("/a/f.txt", false).unwrap();
+    for p in ["/..", "/a/..", "/a/../b", "\\a\\..\\b"] {
+        assert!(matches!(d.create(p, true), Err(DriveError::BadName)), "{p}");
+        assert!(matches!(d.rename("/a/f.txt", p, true), Err(DriveError::BadName)), "{p}");
+    }
+    let src = ws.join("source");
+    std::fs::write(&src, b"x").unwrap();
+    assert!(matches!(d.place_file("/a/..", &src, None), Err(DriveError::BadName)));
+    d.create("/a/..b", false).unwrap();
+    let _ = std::fs::remove_dir_all(&ws);
+}

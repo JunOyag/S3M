@@ -304,7 +304,7 @@ pub fn save_records(store: &mut MemoryStore, path: &std::path::Path, now: u64) {
 }
 
 fn expiry_instant(expires_at: u64, now: u64) -> Instant {
-    Instant::now() + Duration::from_secs(expires_at.saturating_sub(now))
+    Instant::now() + s3m_protocol::dht::remaining_life(expires_at, now)
 }
 
 type PendingGets =

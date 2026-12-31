@@ -212,7 +212,8 @@ modification de l'élément. Le destinataire vérifie ce changement auprès du
 Nœud qu'il a retenu, à la dernière adresse connue de celui-ci : il envoie
 `MigrationStatus` avec son autorisation de partage (`ShareCredential`) et
 reçoit l'avis de migration signé par le propriétaire
-(`SignedMigrationNotice`), gardé 6 mois par l'ancien Nœud.
+(`SignedMigrationNotice`), gardé 6 mois par l'ancien Nœud. Débit : 64
+demandes par seconde et par demandeur, rafale 256.
 
 - Avis valide : le nouveau Nœud est retenu. Plusieurs changements
   successifs sont suivis l'un après l'autre (8 au plus).
@@ -227,7 +228,8 @@ reçoit l'avis de migration signé par le propriétaire
 
 Le propriétaire retire un partage : son Connecteur envoie `RevokeShare` à
 son Nœud, qui refuse désormais l'autorisation, et publie un pointeur
-`revoked`. **Ce qu'un destinataire a déjà téléchargé ne peut pas lui être
+`revoked`. Le retrait ne vaut que pour les partages de l'Utilisateur qui le
+demande (10 000 au plus par Utilisateur ; précisé le 2026-12-31). **Ce qu'un destinataire a déjà téléchargé ne peut pas lui être
 repris** : c'est la limite de tout partage chiffré. Pour couper aussi
 l'accès aux versions suivantes, le partage est retiré, pas seulement mis à
 jour.
@@ -238,6 +240,9 @@ jour.
   suivante.
 - Le destinataire voit la taille, le nom et l'arborescence de l'élément
   partagé, pas le reste de l'espace du propriétaire.
+- Les noms viennent du propriétaire : une entrée dont le nom est vide, `.`,
+  `..`, ou contient `/`, `\` ou un caractère nul est écartée, le reste du
+  partage s'affiche (ajout du 2026-12-31).
 - Le Nœud du propriétaire doit être joignable par le destinataire : un
   Nœud joignable seulement sur le réseau local ne sert que ce réseau.
 

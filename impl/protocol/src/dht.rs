@@ -32,6 +32,8 @@ pub const TTL_TEN_YEARS_S: u64 = 315_360_000;
 pub const MAX_KAD_MESSAGE: usize = 64 * 1024;
 /// Période de republication (« mensuelle »).
 pub const REPUBLISH_PERIOD_S: u64 = 2_592_000;
+/// Avance d'horloge tolérée sur le `timestamp` d'une entrée : 1 jour.
+pub const CLOCK_TOLERANCE_S: u64 = 86_400;
 /// Version de protocole portée par l'AAD des blobs (`schema_version`).
 pub const SCHEMA_VERSION: u16 = 1;
 /// Libellé de signature du pointeur de migration.
@@ -56,6 +58,8 @@ pub enum DhtError {
     InvalidVdf,
     #[error("entrée expirée")]
     Expired,
+    #[error("entrée datée du futur")]
+    FutureTimestamp,
     #[error("séquence non strictement croissante")]
     StaleSequence,
     #[error("entrée plus ancienne que celle déjà détenue")]
@@ -299,7 +303,21 @@ fn check_vdf(
     }
 }
 
+/// `timestamp` en avance sur `now` de plus que la tolérance.
+fn in_the_future(timestamp: u64, now: u64) -> bool {
+    timestamp > now.saturating_add(CLOCK_TOLERANCE_S)
+}
+
+/// Durée de vie restante d'une entrée, bornée par la plus longue possible :
+/// toujours ajoutable à un instant, quelle que soit l'expiration lue.
+pub fn remaining_life(expires_at: u64, now: u64) -> std::time::Duration {
+    std::time::Duration::from_secs(expires_at.saturating_sub(now).min(TTL_TEN_YEARS_S + CLOCK_TOLERANCE_S))
+}
+
 fn check_ttl(kind: EntryKind, timestamp: u64, now: u64) -> Result<(), DhtError> {
+    if in_the_future(timestamp, now) {
+        return Err(DhtError::FutureTimestamp);
+    }
     if now > timestamp.saturating_add(kind.ttl_seconds()) {
         return Err(DhtError::Expired);
     }
@@ -495,9 +513,10 @@ pub fn accept_record(
             return Err(DhtError::BadSignature);
         }
     }
+    // Une entrée détenue et datée du futur ne bloque pas les suivantes.
     let previous = previous
         .and_then(|p| inspect_envelope(p).ok())
-        .filter(|p| p.kind == summary.kind);
+        .filter(|p| p.kind == summary.kind && !in_the_future(p.timestamp, now));
     let previous_seq = previous.and_then(|p| p.seq);
     // Une entrée plus ancienne ne remplace jamais une plus récente (pas de
     // résurrection d'une entrée supprimée ou republiée).

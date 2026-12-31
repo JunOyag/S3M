@@ -31,7 +31,6 @@ async fn write(io: &mut (impl futures::AsyncWrite + Unpin + Send), d: Vec<u8>) -
     io.close().await
 }
 
-#[async_trait::async_trait]
 impl request_response::Codec for Codec {
     type Protocol = StreamProtocol;
     type Request = Vec<u8>;
@@ -99,6 +98,7 @@ pub async fn start(
             let SwarmEvent::Behaviour(NetEvent::Rr(request_response::Event::Message {
                 peer,
                 message: request_response::Message::Request { request, channel, .. },
+                ..
             })) = sw.select_next_some().await
             else {
                 continue;

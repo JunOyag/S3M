@@ -211,3 +211,57 @@ fn received_folder_name_survives_owner_rename() {
 fn denied_fetch() -> Fetch {
     Arc::new(|_, _, _, _| Err(FetchError::Denied))
 }
+
+/// `protocols.partage#limites` : un nom qui n'est pas un simple nom de
+/// fichier (`..`, séparateur) est écarté, le reste du partage se lit.
+#[test]
+fn names_that_are_not_plain_file_names_are_left_out_of_a_received_share() {
+    use s3m_connector::fs::{write_directory, Entry, Sealing};
+    let (key, salt) = ([5; 32], [6; 16]);
+    let node = Arc::new(MemNode::default());
+    let mut n = 0u8;
+    let mut nonce = || {
+        n += 1;
+        [n; 12]
+    };
+    let names = ["", ".", "..", "../a.txt", "..\\..\\a.txt", "a/b", "a\0b", "photo.jpg", "a..b", "..c"];
+    let entries: Vec<Entry> = names
+        .iter()
+        .map(|n| Entry { name: n.to_string(), mime_type: "text/plain".into(), ..Default::default() })
+        .collect();
+    let chain = write_directory(&entries, &mut Sealing { master_key: &key, encryption_salt: &salt, nonce: &mut nonce }).unwrap();
+    for (h, b) in &chain.blocks {
+        node.put(h, b.clone()).unwrap();
+    }
+    let store = Arc::new(Mutex::new(ShareStore::default()));
+    store.lock().unwrap().received.push(ReceivedShare {
+        id: "01".into(),
+        pointer: Some(CachedPointer {
+            name: "Photos".into(),
+            is_dir: true,
+            first_block_hash: hex::encode(chain.first),
+            element_key: hex::encode(s3m_core::k_block::derive_k_elem(&key, &salt).unwrap()),
+            grant: "00".into(),
+            grant_signature: "00".into(),
+            ..Default::default()
+        }),
+        ..Default::default()
+    });
+    let tree = ReceivedTree::new(store, Arc::new(move |_, _, _, h| node.get(h).ok_or(FetchError::Unavailable)));
+    let seen: Vec<String> = tree.list("/Photos").unwrap().into_iter().map(|(n, _)| n).collect();
+    assert_eq!(seen, ["photo.jpg", "a..b", "..c"]);
+    assert!(tree.stat("/Photos/..").unwrap().is_none());
+    assert!(tree.stat("/Photos/photo.jpg").unwrap().is_some());
+}
+
+/// Le nom du dossier d'un partage reçu, calculé ou retenu, reste un simple nom.
+#[test]
+fn a_received_share_is_never_named_like_a_parent_folder() {
+    for bad in ["..", ".", ""] {
+        let p = CachedPointer { name: bad.into(), ..Default::default() };
+        assert_eq!(folder_name(&p), "_", "{bad:?}");
+        let mut st = ShareStore::default();
+        st.received.push(ReceivedShare { folder: "..".into(), pointer: Some(p), ..Default::default() });
+        assert_eq!(st.visible()[0].0, "_");
+    }
+}

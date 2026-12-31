@@ -113,6 +113,10 @@ pages:
       - dht_records::records_survive_a_restart_until_they_expire
       - dht_client::known_peers_reach_the_directory_when_the_bootstrap_node_is_down
       - dht_client::a_newer_entry_from_another_device_is_seen_by_the_first_publisher
+      - dht::entries_dated_in_the_future_are_refused_beyond_the_clock_tolerance
+      - dht::a_held_entry_dated_in_the_future_does_not_block_valid_ones
+      - dht::remaining_life_is_bounded_by_the_longest_entry_life
+      - dht_records::an_absurd_expiry_on_disk_is_bounded
 
   - id: network.traversee-nat
     kind: narrative
@@ -1140,6 +1144,9 @@ pages:
       - fuse::received_shares_are_read_only_and_an_unreachable_node_answers_at_once
       - fuse::mounting_never_hides_files_and_unmounting_always_frees_the_folder
       - fuse::a_mount_left_by_a_crash_is_replaced
+      - cloud_folder::a_received_share_cannot_write_outside_its_folder
+      - cloud_folder::local_paths_never_leave_the_synced_folder
+      - drive::parent_folder_names_are_refused_when_writing
 
   - id: protocols.integrite-lecture
     kind: narrative
@@ -1211,6 +1218,8 @@ pages:
       - emergency::deposit_fetch_and_release_against_a_real_partner
       - drive::emergency_tree_is_built_offline_and_committed_unchanged_on_return
       - drive::a_later_change_supersedes_the_emergency_tree
+      - emergency::a_third_party_cannot_exhaust_the_reading_rate_of_a_depositor
+      - exchange::rescue_limiter_forgets_idle_buckets_and_keeps_exhausted_ones
 
   - id: protocols.api-s3
     kind: narrative
@@ -1256,6 +1265,10 @@ pages:
       - exchange::a_rotation_envelope_is_given_once_to_its_device_only
       - share_rotation::shares_survive_the_rotation_and_the_old_phrase_cannot_forge_them
       - share_rotation::a_new_node_is_followed_only_when_the_former_one_confirms_the_move
+      - share::a_user_cannot_revoke_the_share_of_another_user
+      - share::older_revocations_stay_and_follow_an_identity_rotation
+      - shares::names_that_are_not_plain_file_names_are_left_out_of_a_received_share
+      - shares::a_received_share_is_never_named_like_a_parent_folder
 
   - id: protocols.canal-noeud
     kind: narrative
@@ -1890,6 +1903,10 @@ pages:
       - appairage::the_remote_dashboard_keeps_the_world_map
       - appairage::the_admin_address_is_short_and_always_targets_the_known_node
       - daemon::the_admin_address_to_type_prefers_the_lan
+      - admin::failed_logins_block_their_own_address_only
+      - admin::addresses_of_the_same_network_share_their_tries
+      - admin::many_addresses_together_are_limited_but_not_a_known_one
+      - appairage::failed_logins_from_one_address_leave_the_channel_open_to_another
 
   # ------------------------------------------------------------ agilité crypto
   - id: agilite.kem-vs-nike

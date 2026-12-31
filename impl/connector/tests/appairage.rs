@@ -182,6 +182,51 @@ fn the_admin_address_is_short_and_always_targets_the_known_node() {
     std::fs::remove_file(&f).unwrap();
 }
 
+/// Relais local : ses connexions arrivent au Nœud depuis `from`.
+async fn through(from: &'static str, node: std::net::SocketAddr) -> std::net::SocketAddr {
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let here = l.local_addr().unwrap();
+    tokio::spawn(async move {
+        while let Ok((mut c, _)) = l.accept().await {
+            let s = tokio::net::TcpSocket::new_v4().unwrap();
+            s.bind(from.parse().unwrap()).unwrap();
+            let mut n = s.connect(node).await.unwrap();
+            tokio::spawn(async move { tokio::io::copy_bidirectional(&mut c, &mut n).await });
+        }
+    });
+    here
+}
+
+/// Essais limités par adresse (`deploiement.appairage-admin#canal`), à travers
+/// de vraies connexions : une adresse se trompe, une autre garde l'accès.
+#[tokio::test(flavor = "multi_thread")]
+async fn failed_logins_from_one_address_leave_the_channel_open_to_another() {
+    let key = libp2p::identity::Keypair::generate_ed25519();
+    let peer = key.public().to_peer_id();
+    let secret: SecretFn = Arc::new(|| Some([5u8; 20]));
+    let mode = Mode::Node { secret, keys: None, unlock: None };
+    let server = serve(key, "/ip4/127.0.0.1/tcp/0", false, false, mode, Arc::new(|| json!({})), Arc::new(|_, _| Ok(json!({}))), None)
+        .await
+        .unwrap();
+    let direct = admin_addr(&server.listen.lock().unwrap().clone(), peer);
+    let port = direct.iter().find_map(|p| if let Protocol::Tcp(p) = p { Some(p) } else { None }).unwrap();
+    let relay = through("127.0.0.2:0", ([127, 0, 0, 1], port).into()).await;
+    let other: Multiaddr = format!("/ip4/127.0.0.1/tcp/{}/p2p/{peer}", relay.port()).parse().unwrap();
+    let code = |step: u64| {
+        let unix = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
+        format!("{:06}", hotp(&[5u8; 20], unix / TOTP_STEP + step, 6))
+    };
+    const BLOCKED: &str = "too_many_attempts";
+    // Une identité neuve à chaque essai ne change rien.
+    for _ in 0..s3m_node::admin::MAX_FAILURES {
+        let e = AdminClient::start().unwrap().login(&other, &code(1000)).await.err().unwrap();
+        assert!(!e.contains(BLOCKED), "{e}");
+    }
+    let e = AdminClient::start().unwrap().login(&other, &code(0)).await.err().unwrap();
+    assert!(e.contains(BLOCKED), "{e}");
+    AdminClient::start().unwrap().login(&direct, &code(0)).await.unwrap();
+}
+
 /// Administration en IPv6 (`network.traversee-nat#ipv6`), avec l'adresse
 /// telle qu'on la saisit.
 #[tokio::test(flavor = "multi_thread")]

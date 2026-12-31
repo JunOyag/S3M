@@ -85,24 +85,13 @@ impl Geo {
                 city: String::new(),
             });
         };
-        let c: maxminddb::geoip2::City = r.lookup(ip).ok()?;
-        let loc = c.location?;
-        let en = |n: Option<std::collections::BTreeMap<&str, &str>>| {
-            n.and_then(|m| m.get("en").map(|s| s.to_string()))
-                .unwrap_or_default()
-        };
+        let c: maxminddb::geoip2::City = r.lookup(ip).ok()?.decode().ok()??;
+        let text = |s: Option<&str>| s.unwrap_or_default().to_string();
         Some(Place {
-            lat: loc.latitude?,
-            lon: loc.longitude?,
-            country: c
-                .country
-                .map(|x| {
-                    x.iso_code
-                        .map(str::to_string)
-                        .unwrap_or_else(|| en(x.names))
-                })
-                .unwrap_or_default(),
-            city: c.city.map(|x| en(x.names)).unwrap_or_default(),
+            lat: c.location.latitude?,
+            lon: c.location.longitude?,
+            country: text(c.country.iso_code.or(c.country.names.english)),
+            city: text(c.city.names.english),
         })
     }
 }

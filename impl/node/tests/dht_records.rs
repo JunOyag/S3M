@@ -36,3 +36,18 @@ fn records_survive_a_restart_until_they_expire() {
     assert_eq!(load_records(&mut MemoryStore::new(PeerId::random()), &path, now), 0);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// Une expiration démesurée relue sur disque est ramenée à la plus longue
+/// durée de vie d'une entrée, sans arrêter le Nœud.
+#[test]
+fn an_absurd_expiry_on_disk_is_bounded() {
+    let dir = std::env::temp_dir().join(format!("s3m-dht-absurde-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("dht_records.json");
+    std::fs::write(&path, format!(r#"[{{"k":"01","v":"02","exp":{}}}]"#, u64::MAX)).unwrap();
+    let mut s = MemoryStore::new(PeerId::random());
+    assert_eq!(load_records(&mut s, &path, 1_800_000_000), 1);
+    let left = s.get(&RecordKey::new(&[1u8])).unwrap().expires.unwrap().saturating_duration_since(Instant::now());
+    assert!(left.as_secs() <= s3m_protocol::dht::TTL_TEN_YEARS_S + s3m_protocol::dht::CLOCK_TOLERANCE_S);
+    let _ = std::fs::remove_dir_all(&dir);
+}
