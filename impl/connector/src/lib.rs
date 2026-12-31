@@ -58,6 +58,7 @@ pub mod s3_tls;
 pub mod share_ops;
 pub mod shares;
 pub mod unsent;
+pub mod uploads;
 pub mod usage;
 #[cfg(all(windows, feature = "mount"))]
 pub mod winfsp_backend;

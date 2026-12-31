@@ -1803,6 +1803,7 @@ pages:
       - daemon::a_new_identity_explains_its_setup_steps
       - dashboard_shared::node_and_connector_dashboards_are_identical
       - explorer::explorer_creates_uploads_reads_moves_and_deletes
+      - uploads::copies_left_by_the_last_stop_are_erased
       - identities::identities_are_listed_added_and_set_aside
       - identities::archived_identities_are_restored_or_purged
       - identities::icon_follows_the_worst_identity

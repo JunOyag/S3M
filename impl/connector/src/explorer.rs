@@ -533,20 +533,7 @@ pub fn action(sh: &Arc<Shared>, name: &str, v: &Value) -> Option<Result<Value, S
             let offset = v.get("offset").and_then(|x| x.as_u64()).unwrap_or(0);
             let data = hex::decode(text(v, "données")).map_err(|_| "données invalides")?;
             let last = v.get("fin").and_then(|x| x.as_bool()).unwrap_or(false);
-            let mut d = drive.lock().unwrap();
-            if offset == 0 {
-                // Nouveau fichier, ou remplacement d'un fichier existant.
-                match d.stat(&p).map_err(|e| e.to_string())? {
-                    Some(m) if m.is_dir => return Err(format!("{p} est un dossier")),
-                    Some(_) => d.set_size(&p, 0).map_err(|e| e.to_string())?,
-                    None => d.create(&p, false).map_err(|e| e.to_string())?,
-                }
-            }
-            if !data.is_empty() {
-                d.write(&p, offset, &data).map_err(|e| e.to_string())?;
-            }
-            drop(d);
-            let size = offset + data.len() as u64;
+            let size = sh.uploads.write(&drive, &p, offset, &data, last)?;
             if last {
                 if importing(v) {
                     noted(sh, &p, size);
@@ -556,6 +543,10 @@ pub fn action(sh: &Arc<Shared>, name: &str, v: &Value) -> Option<Result<Value, S
                 note_recent(sh, &p, "envoyé");
             }
             Ok(json!({ "ok": true, "taille": size }))
+        }
+        "explorer_write_cancel" => {
+            sh.uploads.cancel(&norm(&text(v, "chemin")));
+            Ok(json!({ "ok": true }))
         }
         "explorer_read" => {
             let p = norm(&text(v, "chemin"));

@@ -867,6 +867,8 @@ pub struct Shared {
     /// surveillance) : deux envois d'avance simultanés enverraient chacun
     /// les mêmes fichiers.
     pub sync_gate: Mutex<()>,
+    /// Copies en cours de l'Explorateur.
+    pub uploads: crate::uploads::Uploads,
     /// Début de la synchronisation en cours (voir [`sync_since`]).
     pub sync_started_at: Mutex<u64>,
     /// Nettoyage chez le Nœud : en cours depuis, résultat du dernier.
@@ -5626,6 +5628,7 @@ pub async fn start(
         sync_requested: Default::default(),
         sync_running: Default::default(),
         sync_gate: Mutex::new(()),
+        uploads: crate::uploads::Uploads::new(&config.data_dir.join("workspace")).map_err(|e| DaemonError::Config(format!("lecteur : {e}")))?,
         sync_started_at: Default::default(),
         cleanup: Default::default(),
         drive_held: Default::default(),

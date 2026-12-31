@@ -546,15 +546,23 @@ copies du banc menées en parallèle sur un même hôte, chacune sur son réseau
 | `20261231-185334` | campagne complète, 17 scénarios | **16 scénarios sur 17** ; **échec** de FIC-09 (226 blocs décomptés, 159 attendus), reproduit deux fois (168 et 194) |
 | suffixe `-mixte` | `echanges`, 7 partenaires sur 16 Nœuds restés en `libp2p` 0.54.1 | réussi |
 
-**FIC-09, défaut ouvert, antérieur à cette branche.** L'Explorateur écrit un
-fichier par morceaux ; une synchronisation qui passe pendant la copie envoie le
-fichier incomplet, et cette version reste décomptée du quota (occupation
-inchangée après 40 s). Fichier envoyé seul : 130 blocs pour 8 Mio, décompte
-exact. Les envois sont environ 5 fois plus rapides qu'avant (8 Mio en 3 s au
-lieu de 17 s), donc une synchronisation tombe plus souvent pendant la copie du
-fichier suivant. L'ancienne version donne le même excédent si la copie est
-lente (204 blocs au lieu de 148). Seuil du test laissé tel quel ; à cadrer :
-ne pas synchroniser un fichier dont la copie n'est pas finie.
+**FIC-09, défaut antérieur à cette branche, corrigé le même jour**
+(`deploiement.packaging#explorateur`, branche `feat/deploiement-packaging-envoi`).
+L'Explorateur écrivait un fichier morceau par morceau dans l'espace ; une
+synchronisation qui passait pendant la copie envoyait le fichier incomplet, et
+cette version restait décomptée du quota. Les envois environ 5 fois plus rapides
+(8 Mio en 3 s au lieu de 17 s) rendaient le cas plus fréquent ; l'ancienne
+version donnait le même excédent si la copie était lente (204 blocs au lieu de
+148). Un fichier prend maintenant sa place d'un coup, une fois complet.
+
+| Exécution, avec ce correctif | Périmètre | Résultat |
+|---|---|---|
+| `20261231-203554`, `-203555` | trois bancs démarrés ensemble : `fichiers` sur chacun, puis `echanges`, `api_et_cli`, `chaos`, `compte`, `api_s3` | FIC-09 réussi 3 fois sur 3 (150 blocs) ; `echanges`, `api_et_cli`, `chaos`, `compte` et `api_s3` réussis ; **échec** de FIC-04 3 fois sur 3 : 296 fragments, pas un multiple de 12 |
+| `20261231-210041`, `-210517` | `fichiers` seul, deux fois | tous les cas réussis ; FIC-04 : 300 fragments, 25 groupes complets |
+
+L'échec de FIC-04 n'apparaît que si les trois bancs démarrent ensemble. Il manque
+4 fragments à un seul groupe, celui de l'instantané du Nœud. Cause probable, non
+démontrée : 8 partenaires seulement étaient prêts à ce moment sur l'hôte chargé.
 
 ## 10. Parcours débutant (mode simple)
 

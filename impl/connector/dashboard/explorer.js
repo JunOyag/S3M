@@ -1536,22 +1536,20 @@ async function downloadMany() {
 
 // ------------------------------------------------------------ envoi
 
-// Échec : `e.wrote` dit si une partie du fichier a déjà été écrite.
+// Le fichier n'apparaît qu'une fois complet : un échec laisse l'ancien intact.
 async function upload(file, dir) {
   const path = join(dir, file.name);
   let off = 0;
-  let wrote = false;
   try {
     do {
       const slice = new Uint8Array(await file.slice(off, off + CHUNK).arrayBuffer());
       const last = off + slice.length >= file.size;
       status(T("explorer.uploading_pct", { name: file.name, p: file.size ? Math.round((100 * off) / file.size) : 0 }));
       await call("explorer_write", { chemin: path, offset: off, "données": toHex(slice), fin: last, import: true });
-      wrote = true;
       off += slice.length;
     } while (off < file.size);
   } catch (e) {
-    e.wrote = wrote;
+    await call("explorer_write_cancel", { chemin: path }).catch(() => {});
     throw e;
   }
 }
@@ -1571,8 +1569,7 @@ async function ensureDir(path, made) {
 // `items` : [{ file, rel }] où `rel` est le chemin relatif (« a/b/c.txt »).
 // Fichier illisible par le navigateur (DOMException : souvent un fichier
 // « en ligne uniquement » d'OneDrive ou de Google Drive) : ignoré, l'import
-// continue. Erreur du Connecteur (quota, Nœud…) : import arrêté. Un fichier
-// à moitié écrit est retiré.
+// continue. Erreur du Connecteur (quota, Nœud…) : import arrêté.
 async function sendAll(items, dir) {
   if (!items.length) return;
   busy++;
@@ -1588,13 +1585,6 @@ async function sendAll(items, dir) {
         await upload(file, sub);
         done++;
       } catch (e) {
-        if (e.wrote) {
-          try {
-            await call("explorer_delete", { chemin: join(sub, file.name) });
-          } catch (_) {
-            // Déjà absent.
-          }
-        }
         if (!(e instanceof DOMException)) throw e;
         unreadable.push(rel);
       }
