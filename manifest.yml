@@ -1903,6 +1903,10 @@ pages:
       - appairage::the_remote_dashboard_keeps_the_world_map
       - appairage::the_admin_address_is_short_and_always_targets_the_known_node
       - daemon::the_admin_address_to_type_prefers_the_lan
+      - admin::failed_logins_block_their_own_address_only
+      - admin::addresses_of_the_same_network_share_their_tries
+      - admin::many_addresses_together_are_limited_but_not_a_known_one
+      - appairage::failed_logins_from_one_address_leave_the_channel_open_to_another
 
   # ------------------------------------------------------------ agilité crypto
   - id: agilite.kem-vs-nike

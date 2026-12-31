@@ -85,9 +85,23 @@ Connecteur présente le résultat dans un dashboard servi sur son propre
 (une requête d'un autre pair est refusée), expiré après 30 min
 d'inactivité.
 
-**Essais limités** : après 5 échecs (appairage ou 2FA), toute nouvelle
-tentative est refusée pendant 1 min, durée doublée à chaque nouvel échec
-jusqu'à 1 h ; un succès remet le compteur à zéro.
+**Essais limités** (appairage, 2FA, phrase de passe ; révisé le 2026-12-31),
+décomptés par **adresse IP** d'origine (par réseau /64 en IPv6) :
+
+- après 5 échecs d'une adresse, ses tentatives sont refusées pendant 1 min,
+  durée doublée à chaque nouvel échec jusqu'à 1 h ; un succès, ou 24 h sans
+  échec, remet son compteur à zéro ;
+- au plus **100 échecs par 24 h** pour l'ensemble des adresses qui ne se sont
+  jamais connectées depuis le démarrage du Nœud : au-delà, elles sont toutes
+  refusées jusqu'à la fin de ces 24 h. Une adresse déjà connectée n'est
+  soumise qu'à son propre compteur ;
+- le `PeerId` du client ne compte pas : il est tiré au hasard à chaque
+  démarrage du Connecteur et se remplace à volonté ;
+- une [clé de sécurité](../05-securite/mfa.md#noeud) et le tableau de bord
+  local ne sont pas concernés.
+
+**Limite** : des machines derrière la même adresse (même box, ou Nœud dans un
+conteneur dont le réseau masque l'adresse d'origine) partagent leurs essais.
 
 ## Appairage (identité temporaire) {: #appairage }
 

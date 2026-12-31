@@ -5,14 +5,16 @@
 //! opérations `status` et `action` sont celles du dashboard local.
 
 use std::collections::HashMap;
+use std::net::IpAddr;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use futures::StreamExt;
 use hmac::{Hmac, Mac};
+use libp2p::multiaddr::Protocol;
 use libp2p::request_response::{self, ProtocolSupport};
 use libp2p::swarm::behaviour::toggle::Toggle;
-use libp2p::swarm::{NetworkBehaviour, SwarmEvent};
+use libp2p::swarm::{ConnectionId, NetworkBehaviour, SwarmEvent};
 use libp2p::{identity, mdns, tcp, yamux, Multiaddr, PeerId, StreamProtocol};
 use s3m_protocol::admin::{
     confirm_mac, pake_finish, pake_start, AdminRequest, AdminResponse, Side, MODE_LOCKED, MODE_NODE, MODE_SETUP,
@@ -27,8 +29,15 @@ use crate::local_http::{ActionFn, StatusFn};
 pub const TOTP_STEP: u64 = 30;
 /// Expiration d'une session inactive.
 pub const SESSION_IDLE: Duration = Duration::from_secs(30 * 60);
-/// Échecs tolérés avant blocage.
+/// Échecs tolérés par adresse avant blocage.
 pub const MAX_FAILURES: u32 = 5;
+/// Échecs tolérés par jour pour l'ensemble des adresses jamais connectées.
+pub const MAX_STRANGER_FAILURES: u32 = 100;
+/// Durée du décompte ci-dessus, et d'oubli des échecs d'une adresse.
+const FAILURE_WINDOW: Duration = Duration::from_secs(24 * 3600);
+/// Adresses connectées retenues au plus.
+const MAX_KNOWN: usize = 64;
+const TOO_MANY: &str = "trop d'essais : réessayez plus tard";
 /// Actions réservées au dashboard local.
 pub const LOCAL_ONLY: &[&str] = &[
     "show_totp",
@@ -153,14 +162,88 @@ struct Session {
     by: Opened,
 }
 
+/// Auteur d'une requête : identité de sa connexion, adresse d'où elle vient.
+#[derive(Debug, Clone, Copy)]
+pub struct Caller {
+    pub peer: PeerId,
+    pub ip: IpAddr,
+}
+
+struct Failures {
+    count: u32,
+    last: Instant,
+    until: Option<Instant>,
+}
+
+/// Essais limités (`deploiement.appairage-admin#canal`), par adresse : une
+/// identité de pair se fabrique à volonté, elle ne compte pas.
+#[derive(Default)]
+struct Tries {
+    sources: HashMap<IpAddr, Failures>,
+    /// Adresses qui ont réussi à se connecter, la plus récente en dernier.
+    known: Vec<IpAddr>,
+    /// Échecs des autres adresses depuis le début du décompte.
+    strangers: u32,
+    since: Option<Instant>,
+}
+
+/// Unité de décompte : l'adresse IPv4, le réseau /64 en IPv6.
+fn source_of(ip: IpAddr) -> IpAddr {
+    match ip.to_canonical() {
+        IpAddr::V6(a) => {
+            let s = a.segments();
+            IpAddr::from([s[0], s[1], s[2], s[3], 0, 0, 0, 0])
+        }
+        v4 => v4,
+    }
+}
+
+impl Tries {
+    fn blocked(&self, ip: IpAddr, now: Instant) -> bool {
+        let ip = source_of(ip);
+        let own = self.sources.get(&ip).and_then(|f| f.until).is_some_and(|t| now < t);
+        let all = self.strangers >= MAX_STRANGER_FAILURES
+            && self.since.is_some_and(|t| now.saturating_duration_since(t) < FAILURE_WINDOW)
+            && !self.known.contains(&ip);
+        own || all
+    }
+
+    fn failed(&mut self, ip: IpAddr, now: Instant) {
+        let ip = source_of(ip);
+        self.sources.retain(|_, f| now.saturating_duration_since(f.last) < FAILURE_WINDOW);
+        let f = self.sources.entry(ip).or_insert(Failures { count: 0, last: now, until: None });
+        f.count += 1;
+        f.last = now;
+        if f.count >= MAX_FAILURES {
+            let n = (f.count - MAX_FAILURES).min(6);
+            f.until = Some(now + Duration::from_secs((60u64 << n).min(3600)));
+        }
+        if !self.known.contains(&ip) {
+            if self.since.is_none_or(|t| now.saturating_duration_since(t) >= FAILURE_WINDOW) {
+                (self.since, self.strangers) = (Some(now), 0);
+            }
+            self.strangers += 1;
+        }
+    }
+
+    fn succeeded(&mut self, ip: IpAddr) {
+        let ip = source_of(ip);
+        self.sources.remove(&ip);
+        self.known.retain(|k| *k != ip);
+        self.known.push(ip);
+        if self.known.len() > MAX_KNOWN {
+            self.known.remove(0);
+        }
+    }
+}
+
 /// Règles d'authentification, indépendantes du transport (testables).
 pub struct Auth {
     mode: Mode,
     node_peer: PeerId,
     pakes: HashMap<PeerId, Vec<u8>>,
     sessions: HashMap<String, Session>,
-    failures: u32,
-    locked_until: Option<Instant>,
+    tries: Tries,
     last_step: u64,
     /// Points de la carte du monde (opération `map`), si exposée.
     map: Option<StatusFn>,
@@ -173,8 +256,7 @@ impl Auth {
             node_peer,
             pakes: HashMap::new(),
             sessions: HashMap::new(),
-            failures: 0,
-            locked_until: None,
+            tries: Tries::default(),
             last_step: 0,
             map: None,
         }
@@ -186,30 +268,20 @@ impl Auth {
         self
     }
 
-    fn locked(&self, now: Instant) -> bool {
-        self.locked_until.is_some_and(|t| now < t)
-    }
-
-    fn fail(&mut self, now: Instant) -> AdminResponse {
-        self.failures += 1;
-        if self.failures >= MAX_FAILURES {
-            let n = (self.failures - MAX_FAILURES).min(6);
-            let d = Duration::from_secs((60u64 << n).min(3600));
-            self.locked_until = Some(now + d);
-        }
+    fn fail(&mut self, from: Caller, now: Instant) -> AdminResponse {
+        self.tries.failed(from.ip, now);
         AdminResponse::Error("authentification refusée".into())
     }
 
-    fn open(&mut self, peer: PeerId, by: Opened, now: Instant) -> String {
-        self.failures = 0;
-        self.locked_until = None;
+    fn open(&mut self, from: Caller, by: Opened, now: Instant) -> String {
+        self.tries.succeeded(from.ip);
         let mut t = [0u8; 32];
         getrandom::getrandom(&mut t).expect("aléa système");
         let token = hex::encode(t);
         self.sessions.insert(
             token.clone(),
             Session {
-                peer,
+                peer: from.peer,
                 last: now,
                 by,
             },
@@ -237,13 +309,13 @@ impl Auth {
 
     /// Nouveau facteur exigé par une action de [`REMOTE_CODE`] ; les codes
     /// essayés comptent avec ceux de la connexion.
-    fn check_action_code(&mut self, peer: &PeerId, name: &str, body: &serde_json::Value, now: Instant, unix: u64) -> Result<(), String> {
+    fn check_action_code(&mut self, from: Caller, name: &str, body: &serde_json::Value, now: Instant, unix: u64) -> Result<(), String> {
         if let Some(a) = assertion_of(body)? {
             let keys = self.keys().ok_or(NO_KEY)?;
-            return keys.verify(&peer.to_bytes(), name, action_binding(name, body), &a, unix);
+            return keys.verify(&from.peer.to_bytes(), name, action_binding(name, body), &a, unix);
         }
-        if self.locked(now) {
-            return Err("trop d'essais : réessayez plus tard".into());
+        if self.tries.blocked(from.ip, now) {
+            return Err(TOO_MANY.into());
         }
         let code = body.get(CODE_FIELD).and_then(serde_json::Value::as_str).unwrap_or("");
         // Pas un code (champ vide, faute de frappe) : essai non compté.
@@ -252,11 +324,10 @@ impl Auth {
         }
         let secret = self.current_secret().ok_or(KEY_ONLY)?;
         if !self.totp_ok(&secret, code, unix) {
-            self.fail(now);
+            self.tries.failed(from.ip, now);
             return Err("code 2FA invalide ou déjà utilisé".into());
         }
-        self.failures = 0;
-        self.locked_until = None;
+        self.tries.succeeded(from.ip);
         Ok(())
     }
 
@@ -283,10 +354,10 @@ impl Auth {
         }
     }
 
-    /// Traite une requête de `peer` ; `unix` = heure courante (TOTP).
+    /// Traite une requête de `from` ; `unix` = heure courante (TOTP).
     pub fn handle(
         &mut self,
-        peer: PeerId,
+        from: Caller,
         req: AdminRequest,
         now: Instant,
         unix: u64,
@@ -294,6 +365,7 @@ impl Auth {
         action: &ActionFn,
     ) -> AdminResponse {
         let setup = matches!(self.mode, Mode::Setup { .. });
+        let peer = from.peer;
         match req {
             AdminRequest::Hello {} => AdminResponse::Hello {
                 mode: match &self.mode {
@@ -312,16 +384,16 @@ impl Auth {
                 let Mode::Locked { unlock } = &self.mode else {
                     return AdminResponse::Error("Nœud non verrouillé".into());
                 };
-                if self.locked(now) {
-                    return AdminResponse::Error("trop d'essais : réessayez plus tard".into());
+                if self.tries.blocked(from.ip, now) {
+                    return AdminResponse::Error(TOO_MANY.into());
                 }
                 let unlock = unlock.clone();
                 match unlock(&passphrase) {
                     Ok(()) => {
-                        self.failures = 0;
+                        self.tries.succeeded(from.ip);
                         AdminResponse::Result(serde_json::json!({ "ok": true }))
                     }
-                    Err(None) => self.fail(now),
+                    Err(None) => self.fail(from, now),
                     Err(Some(e)) => AdminResponse::Error(e),
                 }
             }
@@ -329,8 +401,8 @@ impl Auth {
                 let Mode::Setup { code } = &self.mode else {
                     return AdminResponse::Error("Nœud déjà configuré : code 2FA attendu".into());
                 };
-                if self.locked(now) {
-                    return AdminResponse::Error("trop d'essais : réessayez plus tard".into());
+                if self.tries.blocked(from.ip, now) {
+                    return AdminResponse::Error(TOO_MANY.into());
                 }
                 let Ok(msg) = hex::decode(msg) else {
                     return AdminResponse::Error("message invalide".into());
@@ -347,8 +419,8 @@ impl Auth {
                 }
             }
             AdminRequest::PakeConfirm { mac } => {
-                if self.locked(now) {
-                    return AdminResponse::Error("trop d'essais : réessayez plus tard".into());
+                if self.tries.blocked(from.ip, now) {
+                    return AdminResponse::Error(TOO_MANY.into());
                 }
                 let Some(k) = self.pakes.remove(&peer) else {
                     return AdminResponse::Error("appairage non commencé".into());
@@ -356,9 +428,9 @@ impl Auth {
                 let (np, cp) = (self.node_peer.to_bytes(), peer.to_bytes());
                 let want = confirm_mac(&k, Side::Client, &np, &cp);
                 if hex::decode(mac).ok().as_deref() != Some(&want[..]) {
-                    return self.fail(now);
+                    return self.fail(from, now);
                 }
-                let token = self.open(peer, Opened::Pairing, now);
+                let token = self.open(from, Opened::Pairing, now);
                 AdminResponse::Session {
                     token,
                     mac: Some(hex::encode(confirm_mac(&k, Side::Node, &np, &cp))),
@@ -387,7 +459,7 @@ impl Auth {
                 };
                 match keys.verify(&peer.to_bytes(), LOGIN, binding(&[]), &a, unix) {
                     Ok(()) => AdminResponse::Session {
-                        token: self.open(peer, Opened::Key(a.credential_id), now),
+                        token: self.open(from, Opened::Key(a.credential_id), now),
                         mac: None,
                     },
                     Err(e) => AdminResponse::Error(e),
@@ -399,8 +471,8 @@ impl Auth {
                         "Nœud à configurer : code d'appairage attendu".into(),
                     );
                 }
-                if self.locked(now) {
-                    return AdminResponse::Error("trop d'essais : réessayez plus tard".into());
+                if self.tries.blocked(from.ip, now) {
+                    return AdminResponse::Error(TOO_MANY.into());
                 }
                 // Pas un code (champ vide, faute de frappe) : essai non compté.
                 if s3m_protocol::code_2fa::totp(&totp).is_none() {
@@ -412,11 +484,11 @@ impl Auth {
                 };
                 if self.totp_ok(&secret, &totp, unix) {
                     AdminResponse::Session {
-                        token: self.open(peer, Opened::Code(secret), now),
+                        token: self.open(from, Opened::Code(secret), now),
                         mac: None,
                     }
                 } else {
-                    self.fail(now)
+                    self.fail(from, now)
                 }
             }
             AdminRequest::Call {
@@ -463,7 +535,7 @@ impl Auth {
                         }
                         let mut body = body;
                         if !setup && REMOTE_CODE.contains(&name.as_str()) {
-                            if let Err(e) = self.check_action_code(&peer, &name, &body, now, unix) {
+                            if let Err(e) = self.check_action_code(from, &name, &body, now, unix) {
                                 return AdminResponse::Error(e);
                             }
                             if let Some(o) = body.as_object_mut() {
@@ -500,6 +572,19 @@ mod behaviour {
         pub(super) rr: request_response::json::Behaviour<AdminRequest, AdminResponse>,
         pub(super) mdns: Toggle<mdns::tokio::Behaviour>,
     }
+}
+
+/// Adresse illisible : toutes celles-là partagent le même décompte.
+const NO_IP: IpAddr = IpAddr::V4(std::net::Ipv4Addr::UNSPECIFIED);
+
+fn ip_of(a: &Multiaddr) -> IpAddr {
+    a.iter()
+        .find_map(|p| match p {
+            Protocol::Ip4(i) => Some(IpAddr::V4(i)),
+            Protocol::Ip6(i) => Some(IpAddr::V6(i)),
+            _ => None,
+        })
+        .unwrap_or(NO_IP)
 }
 
 /// Serveur en cours ; s'arrête par [`AdminServer::stop`] (ou à l'abandon).
@@ -570,20 +655,29 @@ pub async fn serve(
     let a2 = addrs.clone();
     let mut auth = Auth::new(mode, me).with_map(map);
     let task = tokio::spawn(async move {
+        // Adresse d'origine de chaque connexion.
+        let mut ips: HashMap<ConnectionId, IpAddr> = HashMap::new();
         loop {
             match swarm.select_next_some().await {
+                SwarmEvent::ConnectionEstablished { connection_id, endpoint, .. } => {
+                    ips.insert(connection_id, ip_of(endpoint.get_remote_address()));
+                }
+                SwarmEvent::ConnectionClosed { connection_id, .. } => {
+                    ips.remove(&connection_id);
+                }
                 SwarmEvent::NewListenAddr { address, .. } => a2.lock().unwrap().push(address),
                 SwarmEvent::Behaviour(AdminBehaviourEvent::Rr(
                     request_response::Event::Message {
                         peer,
+                        connection_id,
                         message:
                             request_response::Message::Request {
                                 request, channel, ..
                             },
-                        ..
                     },
                 )) => {
-                    let resp = match auth.handle(peer, request, Instant::now(), now_s(), &status, &action) {
+                    let from = Caller { peer, ip: ips.get(&connection_id).copied().unwrap_or(NO_IP) };
+                    let resp = match auth.handle(from, request, Instant::now(), now_s(), &status, &action) {
                         // Aucun texte français vers le connecteur : clés du catalogue.
                         AdminResponse::Result(mut v) => {
                             s3m_protocol::i18n::keyify(&mut v);
