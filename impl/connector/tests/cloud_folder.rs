@@ -329,3 +329,81 @@ fn a_folder_already_connected_is_explained() {
     let _ = s3m_connector::cloud_folder::unregister(&root);
     let _ = std::fs::remove_dir_all(&base);
 }
+
+/// Partage reçu dont les noms visent d'autres dossiers : « Photos » dès le
+/// départ, « Voyage » après une mise à jour de son propriétaire.
+#[derive(Default)]
+struct HostileShare(std::sync::atomic::AtomicBool);
+
+impl SharedTree for HostileShare {
+    fn stat(&self, _: &str) -> Result<Option<Meta>, DriveError> {
+        Ok(Some(Meta { is_dir: false, size: 3, created_at: 1_000, modified_at: 1_000 }))
+    }
+    fn list(&self, rel: &str) -> Result<Vec<(String, Meta)>, DriveError> {
+        let m = |is_dir| Meta { is_dir, size: 3, created_at: 1_000, modified_at: 1_000 };
+        if rel == "/" {
+            return Ok(vec![("Photos".into(), m(true)), ("Voyage".into(), m(true))]);
+        }
+        let mut out = vec![("photo.txt".to_string(), m(false))];
+        if rel == "/Photos" || self.0.load(std::sync::atomic::Ordering::SeqCst) {
+            for n in ["..\\..\\sorti-1.txt", "../../sorti-2.txt", "../sorti-3.txt", "b.txt:flux", ".."] {
+                out.push((n.into(), m(n == "..")));
+            }
+            out.push(("suite.txt".into(), m(false)));
+        }
+        Ok(out)
+    }
+    fn read(&self, _: &str, _: u64, len: usize) -> Result<Vec<u8>, DriveError> {
+        Ok(b"abc"[..len.min(3)].to_vec())
+    }
+    fn version(&self) -> u64 {
+        self.0.load(std::sync::atomic::Ordering::SeqCst).into()
+    }
+}
+
+/// `protocols.acces-applicatif#mode-dossier` : rien n'est écrit hors du
+/// dossier d'un partage reçu, le reste du partage s'affiche.
+#[test]
+fn a_received_share_cannot_write_outside_its_folder() {
+    let base = std::env::temp_dir().join("p2p-cloud-hostile");
+    let root = base.join("un").join("S3m");
+    let _ = s3m_connector::cloud_folder::unregister(&root);
+    let _ = std::fs::remove_dir_all(&base);
+    let mut d = Drive::open(Arc::new(MemNode::default()), [9; 32], base.join("ws"), Arc::new(|| 1_000)).unwrap();
+    let share = Arc::new(HostileShare::default());
+    d.shared = Some(share.clone());
+    let stop = s3m_connector::cloud_folder::start(&root, Arc::new(Mutex::new(d)), Arc::new(|_, _| {})).unwrap();
+    let escaped = || {
+        let mut out = Vec::new();
+        let mut todo = vec![base.clone()];
+        while let Some(dir) = todo.pop() {
+            for p in std::fs::read_dir(&dir).into_iter().flatten().flatten().map(|e| e.path()) {
+                if p.to_string_lossy().contains("sorti-") {
+                    out.push(p.clone());
+                }
+                if p.is_dir() && !p.ends_with("Photos") {
+                    todo.push(p);
+                }
+            }
+        }
+        out
+    };
+    // Ouverts par un autre processus, comme l'Explorateur.
+    let voyage = root.join(".shared").join("Voyage");
+    shell(&["dir", "/B"], &[&root.join(".shared")]);
+    assert_eq!(shell(&["dir", "/B"], &[&voyage]).trim(), "photo.txt");
+    share.0.store(true, std::sync::atomic::Ordering::SeqCst);
+    let t = Instant::now();
+    while !voyage.join("suite.txt").exists() && t.elapsed() < Duration::from_secs(10) {
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    assert_eq!(escaped(), Vec::<std::path::PathBuf>::new(), "écrits hors de leur dossier");
+    assert!(voyage.join("suite.txt").exists());
+    assert_eq!(std::fs::read(voyage.join("photo.txt")).unwrap(), b"abc");
+    let seen = shell(&["dir", "/B"], &[&root.join(".shared").join("Photos")]);
+    assert_eq!(seen.split_whitespace().collect::<Vec<_>>(), ["photo.txt", "suite.txt"]);
+    assert!(escaped().is_empty());
+    stop();
+    let _ = s3m_connector::cloud_folder::unregister(&root);
+    let _ = std::fs::remove_dir_all(&base);
+}

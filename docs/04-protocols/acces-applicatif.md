@@ -145,6 +145,11 @@ tard ; extension d'application signée). Linux n'en a pas besoin :
   (« toujours disponible » dans l'Explorateur), jamais libérés ; ce qui
   s'ajoute dans un dossier gardé est téléchargé à son tour. Un fichier
   épinglé autrement (`attrib +P`) n'est pas libéré non plus.
+- **Noms impossibles** (2026-12-31) : un élément dont le nom contient un
+  caractère refusé par Windows (`< > : " | ? *`, `/`, `\`, caractère de
+  contrôle), ou n'est fait que de points et d'espaces, n'est pas montré dans le
+  dossier ; il reste dans l'espace. Aucun chemin local n'est construit hors du
+  dossier synchronisé.
 - **Modifications locales** : écrites par l'application dans le vrai
   fichier. Le Connecteur les détecte, attend 2 s sans nouvelle écriture,
   relit le fichier et n'enregistre que les blocs de 64 Kio qui diffèrent,

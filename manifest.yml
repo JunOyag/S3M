@@ -1144,6 +1144,9 @@ pages:
       - fuse::received_shares_are_read_only_and_an_unreachable_node_answers_at_once
       - fuse::mounting_never_hides_files_and_unmounting_always_frees_the_folder
       - fuse::a_mount_left_by_a_crash_is_replaced
+      - cloud_folder::a_received_share_cannot_write_outside_its_folder
+      - cloud_folder::local_paths_never_leave_the_synced_folder
+      - drive::parent_folder_names_are_refused_when_writing
 
   - id: protocols.integrite-lecture
     kind: narrative
