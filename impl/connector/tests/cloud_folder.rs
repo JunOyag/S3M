@@ -45,6 +45,13 @@ fn shell(cmd: &[&str], paths: &[&Path]) -> String {
     String::from_utf8_lossy(&out.stdout).into_owned()
 }
 
+/// Un dossier synchronisé à la fois : Windows répond parfois trop tard, ou
+/// refuse, quand plusieurs s'enregistrent et se remplissent ensemble.
+fn alone() -> std::sync::MutexGuard<'static, ()> {
+    static ONE: Mutex<()> = Mutex::new(());
+    ONE.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 fn wait(what: &str, mut ok: impl FnMut() -> bool) {
     let t = Instant::now();
     while !ok() {
@@ -58,6 +65,7 @@ fn wait(what: &str, mut ok: impl FnMut() -> bool) {
 
 #[test]
 fn folder_shows_placeholders_hydrates_and_records_local_changes() {
+    let _alone = alone();
     let base = std::env::temp_dir().join(format!("p2p-cloud-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&base);
     let root = base.join("S3m");
@@ -241,6 +249,7 @@ fn folder_shows_placeholders_hydrates_and_records_local_changes() {
 /// suppression locale annulée : tout y revient.
 #[test]
 fn a_folder_deleted_elsewhere_leaves_the_disk_and_comes_back_when_undone() {
+    let _alone = alone();
     let base = std::env::temp_dir().join(format!("p2p-cloud-del-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&base);
     let root = base.join("S3m");
@@ -315,6 +324,7 @@ fn a_folder_deleted_elsewhere_leaves_the_disk_and_comes_back_when_undone() {
 /// (0x8007017A) est expliqué, pas recopié.
 #[test]
 fn a_folder_already_connected_is_explained() {
+    let _alone = alone();
     let base = std::env::temp_dir().join(format!("p2p-cloud-busy-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&base);
     let root = base.join("S3m");
@@ -365,7 +375,8 @@ impl SharedTree for HostileShare {
 /// dossier d'un partage reçu, le reste du partage s'affiche.
 #[test]
 fn a_received_share_cannot_write_outside_its_folder() {
-    let base = std::env::temp_dir().join("p2p-cloud-hostile");
+    let _alone = alone();
+    let base = std::env::temp_dir().join(format!("p2p-cloud-hostile-{}", std::process::id()));
     let root = base.join("un").join("S3m");
     let _ = s3m_connector::cloud_folder::unregister(&root);
     let _ = std::fs::remove_dir_all(&base);
