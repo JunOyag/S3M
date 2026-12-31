@@ -522,6 +522,51 @@ async fn other_machines_need_https_the_right_certificate_and_a_key() {
     assert_eq!(far.send("GET", "/sauve/loin", "", &[], b"").await.0, 200);
 }
 
+/// Un logiciel qui envoie tout son fichier avant de lire la réponse doit
+/// recevoir le refus, pas une connexion coupée.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_refusal_reaches_a_client_still_sending_its_file() {
+    let b = bench("refus");
+    let set = Arc::new(RwLock::new(Settings { active: true, port: 0, portee: Scope::Reseau, adresse: None, cles: vec![], liens: vec![] }));
+    let authority = Authority::open(&b.dir).unwrap();
+    let tls = tokio_rustls::TlsConnector::from(trusting(&authority));
+    let u = std::net::UdpSocket::bind("0.0.0.0:0").unwrap();
+    u.connect("192.0.2.1:9").expect("ce test demande une route réseau");
+    let lan = u.local_addr().unwrap().ip();
+    let run = serve(0, Facade::new(b.store.clone(), 1 << 30, Duration::ZERO), set, Some(Arc::new(Remote { authority, local_only: true, public: None }))).unwrap();
+
+    let signed = "PUT /sauve/gros HTTP/1.1\r\nhost: x\r\ncontent-length: 4194304\r\n\r\n";
+    // Sans clé, en-tête illisible, HTTP simple venu d'une autre machine.
+    for (at, https, head, code) in [(LOCAL, false, signed, "403"), (lan, true, signed, "403"), (LOCAL, false, "PUT\r\n\r\n", "400"), (lan, false, signed, "400")] {
+        let s = tokio::net::TcpStream::connect((at, run.port)).await.unwrap();
+        let mut s: Box<dyn Stream> = if https { Box::new(tls.connect(lan.to_string().try_into().unwrap(), s).await.unwrap()) } else { Box::new(s) };
+        s.write_all(head.as_bytes()).await.unwrap();
+        s.flush().await.unwrap();
+        for _ in 0..4 {
+            // Le refus part pendant l'envoi.
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            s.write_all(&vec![7; 1 << 20]).await.unwrap_or_else(|e| panic!("{at} https={https} {code} : envoi coupé, {e}"));
+        }
+        let mut out = Vec::new();
+        s.read_to_end(&mut out).await.unwrap_or_else(|e| panic!("{at} https={https} {code} : réponse perdue, {e}"));
+        let out = String::from_utf8_lossy(&out);
+        assert!(out.starts_with(&format!("HTTP/1.1 {code} ")), "{at} https={https} : {out}");
+    }
+
+    // Un client qui ne ferme jamais ne garde pas la connexion.
+    let mut s = tokio::net::TcpStream::connect((LOCAL, run.port)).await.unwrap();
+    s.write_all(signed.as_bytes()).await.unwrap();
+    let mut out = Vec::new();
+    s.read_to_end(&mut out).await.unwrap();
+    tokio::time::sleep(Duration::from_secs(4)).await;
+    let mut cut = false;
+    for _ in 0..20 {
+        cut |= s.write_all(b"x").await.is_err();
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert!(cut, "connexion gardée ouverte");
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_bucket_may_point_to_a_folder_and_each_key_has_its_rights() {
     let b = bench("liens");

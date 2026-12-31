@@ -10,7 +10,7 @@ use std::time::Duration;
 
 use rcgen::{BasicConstraints, CertificateParams, DnType, IsCa, Issuer, KeyPair, KeyUsagePurpose, SanType};
 use serde::{Deserialize, Serialize};
-use tokio::io::AsyncWriteExt;
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::net::TcpStream;
 use tokio_rustls::rustls;
 use tokio_rustls::server::TlsStream;
@@ -22,6 +22,9 @@ const HANDSHAKE: Duration = Duration::from_secs(10);
 /// Premier octet d'une connexion TLS.
 const TLS_RECORD: u8 = 0x16;
 const DAY: Duration = Duration::from_secs(86_400);
+/// Fermeture d'une connexion : silence toléré, et durée totale.
+const QUIET: Duration = Duration::from_secs(2);
+const LINGER: Duration = Duration::from_secs(30);
 
 type Error = Box<dyn std::error::Error + Send + Sync>;
 
@@ -164,15 +167,29 @@ pub async fn receive(remote: &Remote, mut s: TcpStream, peer: SocketAddr) -> Opt
         if peer.ip().to_canonical().is_loopback() {
             return Some(Accepted::Plain(s));
         }
-        // Rien de ce que le client a envoyé n'est lu.
+        // Rien de ce que le client a envoyé n'est regardé.
         let text = "S3m: use https:// from another machine\n";
         let _ = s
             .write_all(format!("HTTP/1.1 400 Bad Request\r\nconnection: close\r\ncontent-length: {}\r\n\r\n{text}", text.len()).as_bytes())
             .await;
-        let _ = s.shutdown().await;
+        close(s).await;
         None
     };
     tokio::time::timeout(HANDSHAKE, open).await.ok()?
+}
+
+/// Ferme une connexion après la réponse. Fermer pendant que le client envoie
+/// encore son fichier la romprait, et la réponse serait perdue avant d'être
+/// lue : la suite est jetée jusqu'à ce qu'il ait fini, sans l'attendre plus
+/// que `QUIET` en silence ni `LINGER` en tout.
+pub(crate) async fn close<S: AsyncRead + AsyncWrite + Unpin>(mut s: S) {
+    let rest = async {
+        s.shutdown().await.ok()?;
+        let mut waste = vec![0; 16 << 10];
+        while tokio::time::timeout(QUIET, s.read(&mut waste)).await.ok()?.ok()? > 0 {}
+        Some(())
+    };
+    let _ = tokio::time::timeout(LINGER, rest).await;
 }
 
 /// Écoute sur toutes les adresses de la machine, IPv4 et IPv6.

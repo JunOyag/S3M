@@ -27,8 +27,8 @@ qrcode = { version = "0.14", default-features = false, features = ["svg"] }
 thiserror = "1"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "net", "signal", "fs", "io-util"] }
 s3s = "0.17"
-hyper = "1"
-hyper-util = { version = "0.1.23", features = ["server-auto", "tokio"] }
+hyper = { version = "1", features = ["http1", "server"] }
+hyper-util = { version = "0.1.23", features = ["tokio"] }
 bytes = "1"
 http = "1"
 # HTTPS de l'API S3 pour les autres machines ; mêmes versions que libp2p.

@@ -1031,12 +1031,15 @@ async fn answer<S>(s: S, service: Service, remote: bool)
 where
     S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
 {
-    let mut b = hyper_util::server::conn::auto::Builder::new(hyper_util::rt::TokioExecutor::new()).http1_only();
+    let mut b = hyper::server::conn::http1::Builder::new();
     if remote {
-        b.http1().timer(hyper_util::rt::TokioTimer::new()).header_read_timeout(IDLE);
+        b.timer(hyper_util::rt::TokioTimer::new()).header_read_timeout(IDLE);
     }
-    let service = hyper::service::service_fn(move |r: http::Request<hyper::body::Incoming>| explained(service.clone(), r.map(s3s::Body::from)));
-    let _ = b.serve_connection(hyper_util::rt::TokioIo::new(s), service).await;
+    let service = hyper::service::service_fn(move |r: http::Request<hyper::body::Incoming>| Box::pin(explained(service.clone(), r.map(s3s::Body::from))));
+    let mut c = b.serve_connection(hyper_util::rt::TokioIo::new(s), service);
+    // Une requête illisible reçoit aussi une réponse avant l'erreur.
+    let _ = std::future::poll_fn(|cx| c.poll_without_shutdown(cx)).await;
+    s3_tls::close(c.into_parts().io.into_inner()).await;
 }
 
 /// Sert l'API (`port` 0 : au choix du système) sur la boucle locale, ou sur
