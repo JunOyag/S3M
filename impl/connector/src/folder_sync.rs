@@ -15,6 +15,23 @@ pub const BLOCK: usize = 65_536;
 /// Délai sans nouvelle écriture avant relecture d'un fichier modifié.
 pub const QUIET_MS: u64 = 2_000;
 
+/// Suite de `path` après le dossier `root`, casse indifférente ; `None` hors
+/// de `root`. La coupe se fait dans le texte d'origine : certains caractères
+/// (« İ », signe kelvin) changent de longueur en minuscules.
+pub fn after_root<'a>(path: &'a str, root: &str) -> Option<&'a str> {
+    let mut want = root.chars().flat_map(char::to_lowercase).peekable();
+    let mut chars = path.chars();
+    while want.peek().is_some() {
+        for c in chars.next()?.to_lowercase() {
+            if want.next() != Some(c) {
+                return None;
+            }
+        }
+    }
+    let rest = chars.as_str();
+    (rest.is_empty() || rest.starts_with('\\')).then_some(rest)
+}
+
 /// Enregistre le contenu `content` du fichier local `path` dans le lecteur :
 /// création au besoin, puis seuls les blocs qui diffèrent sont écrits.
 /// Renvoie `true` si quelque chose a changé.

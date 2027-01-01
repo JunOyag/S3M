@@ -161,3 +161,15 @@ fn changes_made_while_closed_are_told_apart() {
     assert_eq!(run(&[("/a.t", 1), ("/b.t", 2)], &[("/a.t", 2), ("/b.t", 1)]), is("", ""));
     assert_eq!(run(&[("/a.t", 1), ("/b.t", 2)], &[("/b.t", 1), ("/c.t", 2)]), is("", ""));
 }
+
+/// Chemin sous le dossier synchronisé, quels que soient la casse et les
+/// caractères qui changent de longueur en minuscules.
+#[test]
+fn the_path_under_the_folder_keeps_its_own_characters() {
+    let root = "\\Users\\\u{130}lker\\S3m";
+    assert_eq!(after_root("\\users\\\u{130}LKER\\s3M\\\u{130}\u{212A}.txt", root), Some("\\\u{130}\u{212A}.txt"));
+    assert_eq!(after_root(root, root), Some(""));
+    for other in ["\\Users\\\u{130}lker\\S3m2\\a", "\\Users\\\u{130}lker", "\\Autre\\S3m\\a", ""] {
+        assert_eq!(after_root(other, root), None, "{other}");
+    }
+}
