@@ -34,4 +34,11 @@ const rowActions = new Function("el", "lab", "checkFormats", "askConfirm", "runA
   const tips = row.kids.filter((k) => k.tag === "button").map((b) => b.title);
   assert.deepStrictEqual(tips, ["Effet", undefined, undefined], "infobulle du bouton");
   console.log("ok : boutons de ligne");
+
+  // Export CSV : aucune cellule n'est une formule pour un tableur.
+  const at = src.indexOf("function csvCell(");
+  const csvCell = new Function(src.slice(at, src.indexOf("\n}\n", at) + 2) + "; return csvCell;")();
+  const cells = { "=1+1": "\"'=1+1\"", "@x": "\"'@x\"", "-5 Ko": "\"'-5 Ko\"", "-5,2": '"-5,2"', "+33 1": '"+33 1"', 'a"b': '"a""b"', "3 Go": '"3 Go"' };
+  for (const [v, want] of Object.entries(cells)) assert.strictEqual(csvCell(v), want, v);
+  console.log("ok : cellules CSV");
 })().catch((e) => { console.error(e.message); process.exit(1); });

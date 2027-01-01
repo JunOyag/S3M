@@ -129,6 +129,19 @@ fn user_entry_is_accepted_and_opens_with_the_user_key_only() {
     assert!(open_user_entry(&[8; 32], &env).is_err());
 }
 
+/// `network.dht-directory#cle-de-recherche` : la clé de recherche engage la clé
+/// de signature, l'entrée d'un autre n'y est jamais acceptée.
+#[test]
+fn a_user_entry_signed_by_someone_else_is_refused_at_this_key() {
+    let plain = UserPlain::default();
+    let entry = |seed: u8, at| user_entry_envelope(&[seed; 32], &pk(&[seed; 32]), at, &proof(), &plain, &[2; 12]).unwrap();
+    let ((key, mine), (_, other)) = (entry(7, 1_000), entry(8, 1_001));
+    let accept = |env: &[u8], held: Option<&[u8]>| accept_record(&key, env, held, 2_000, &|_, _| Ok(true));
+    assert!(accept(&mine, None).is_ok());
+    assert!(accept(&other, None).is_err());
+    assert!(accept(&other, Some(&mine)).is_err());
+}
+
 #[test]
 fn device_lists_merge_by_latest_change() {
     let d = |id: u8, name: &str, at: u64| DeviceRec { device_id: [id; 16], name: name.into(), updated_at: at, added_at: id as u64, ..Default::default() };

@@ -142,12 +142,12 @@ L'unicité fait l'objet d'un test unitaire du noyau (`impl/core`,
 | `"dispersal-signing"` | graine de `sig_priv_dispersal` | `K_attach` | — | — | [`crypto.k-attach`](k-attach.md) |
 | `"dispersal-content"` | `K_dispersal_content` | `K_attach` | — | — | [`crypto.k-dispersal`](k-dispersal.md) |
 | `"dispersal-block"` | `K_dispersal_block` | `K_dispersal_content` | sel du nœud d'index | — | [`crypto.k-dispersal`](k-dispersal.md) |
+| `"dispersal-origin"` | `node_proof` : preuve d'origine d'une fiche de dispersion | `priv_node` | — | `sig_pub_dispersal`, `u64(timestamp)`, `ciphertext` | [`deploiement.disaster-recovery`](../07-deploiement/disaster-recovery.md#reprise) |
 | `"emergency-content"` | `K_emergency_content` | `K_attach` | — | — | [`protocols.espace-secours`](../04-protocols/espace-secours.md) |
 | `"emergency-signing"` | graine de `sig_priv_emergency` | `K_attach` | — | — | [`protocols.espace-secours`](../04-protocols/espace-secours.md) |
 | `"attachment-recovery"` | `K_self` | `priv_user` | — | — | [`crypto.k-self`](k-self.md) |
 | `"root-descriptor"` | `K_root` | `priv_user` | — | — | [`crypto.k-self#k-root`](k-self.md#k-root) |
 | `"node-recovery"` | `K_node_self` | `priv_node` | — | — | [`crypto.k-node-self`](k-node-self.md) |
-| `"dht-lookup"` | `user_dht_key` | `priv_user` | — | `pub_user` | [`network.dht-directory`](../01-network-dht/dht-directory.md) |
 | `"dht-signing"` | graine de `sig_priv_user` | `priv_user` | — | `pub_user` | [`network.dht-directory`](../01-network-dht/dht-directory.md) |
 | `"element"` | `K_elem` (clé d'élément) | `master_key[version]` | `encryption_salt` | — | [`crypto.k-block`](k-block.md) |
 | `"block"` | `K_block` | `K_elem` | — | `u32(index_du_bloc)` | [`crypto.k-block`](k-block.md) |
@@ -165,7 +165,9 @@ L'unicité fait l'objet d'un test unitaire du noyau (`impl/core`,
 
 - `K_attach` porte l'étiquette `"attach-hybrid"`. `"attach"`, sa version
   X25519 seule, est retirée depuis le 2026-12-28 et jamais réutilisable. Il en
-  va de même de `"rotation-envelope"` et de `"share-invite"`, X25519 seule, depuis le 2026-12-29.
+  va de même de `"rotation-envelope"` et de `"share-invite"`, X25519 seule, depuis le 2026-12-29,
+  et de `"dht-lookup"`, l'ancienne clé de recherche d'une entrée User, depuis le
+  2027-01-01.
 - `"master-key-wrap"` est aussi un contexte d'AAD : les deux registres sont
   distincts (l'un qualifie une dérivation, l'autre un chiffré), la
   coïncidence est sans effet.
@@ -180,13 +182,15 @@ L'unicité fait l'objet d'un test unitaire du noyau (`impl/core`,
 
 ### Dérivées par simple hachage (hors KDF)
 
-Ces clés de recherche DHT sont des hachages publics d'un secret, hors
-convention KDF (inchangés depuis la V2) :
+Ces valeurs sont des hachages, hors convention KDF. Une clé de recherche de
+l'annuaire est le hachage de la clé qui signe l'entrée
+([`network.dht-directory`](../01-network-dht/dht-directory.md#cle-de-recherche)) :
 
 | Dérivation | Produit | Page |
 |---|---|---|
-| `SHA-256(K_attach)` | `dht_key` du DispersalManifest | [`network.dht-directory`](../01-network-dht/dht-directory.md) |
-| `SHA-256(K_attach ‖ "emergency")` | `emergency_dht_key` | [`protocols.espace-secours`](../04-protocols/espace-secours.md) |
+| `SHA-256(sig_pub_user ‖ "user")` | `user_dht_key` | [`network.dht-directory`](../01-network-dht/dht-directory.md) |
+| `SHA-256(sig_pub_dispersal ‖ "dispersal")` | `dht_key` du DispersalManifest | [`network.dht-directory`](../01-network-dht/dht-directory.md) |
+| `SHA-256(sig_pub_emergency ‖ "emergency")` | `emergency_dht_key` | [`protocols.espace-secours`](../04-protocols/espace-secours.md) |
 | `SHA-256(L("s3m/share-id") ‖ S)` | `share_id` d'un partage | [`protocols.partage`](../04-protocols/partage.md#cles) |
 | `SHA-256(sig_pub_share ‖ "share")` | clé de l'annuaire d'un partage | [`protocols.partage`](../04-protocols/partage.md#cles) |
 

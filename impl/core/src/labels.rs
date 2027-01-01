@@ -22,6 +22,8 @@ pub const DISPERSAL_SIGNING: &str = "dispersal-signing";
 pub const DISPERSAL_CONTENT: &str = "dispersal-content";
 /// `K_dispersal_block` — crypto.k-dispersal.
 pub const DISPERSAL_BLOCK: &str = "dispersal-block";
+/// Preuve d'origine d'une fiche de dispersion — deploiement.disaster-recovery.
+pub const DISPERSAL_ORIGIN: &str = "dispersal-origin";
 /// `K_emergency_content` — protocols.espace-secours.
 pub const EMERGENCY_CONTENT: &str = "emergency-content";
 /// `sig_priv_emergency` — protocols.espace-secours.
@@ -32,8 +34,6 @@ pub const ATTACHMENT_RECOVERY: &str = "attachment-recovery";
 pub const ROOT_DESCRIPTOR: &str = "root-descriptor";
 /// `K_node_self` — crypto.k-node-self.
 pub const NODE_RECOVERY: &str = "node-recovery";
-/// `user_dht_key` — network.dht-directory.
-pub const DHT_LOOKUP: &str = "dht-lookup";
 /// graine de `sig_priv_user` — network.dht-directory.
 pub const DHT_SIGNING: &str = "dht-signing";
 /// `K_elem` (clé d'élément) — crypto.k-block, protocols.partage.
@@ -74,6 +74,7 @@ pub const MLDSA_KEYGEN: &str = "mldsa65-keygen";
 
 /// Les 27 étiquettes KDF du registre — source du test d'unicité.
 pub const ALL_KDF_LABELS: [&str; 27] = [
+    DISPERSAL_ORIGIN,
     KEM_KEYGEN,
     KEM_ENCAPS,
     ATTACH_HYBRID,
@@ -93,7 +94,6 @@ pub const ALL_KDF_LABELS: [&str; 27] = [
     ATTACHMENT_RECOVERY,
     ROOT_DESCRIPTOR,
     NODE_RECOVERY,
-    DHT_LOOKUP,
     DHT_SIGNING,
     BLOCK,
     MASTER_KEY_WRAP,
@@ -103,9 +103,10 @@ pub const ALL_KDF_LABELS: [&str; 27] = [
     NODE_CONFIG,
 ];
 
-/// Étiquettes retirées en V3 — jamais réutilisables (test `tests/labels.rs`).
-pub const RETIRED_LABELS: [&str; 6] = [
+/// Étiquettes retirées — jamais réutilisables (test `tests/labels.rs`).
+pub const RETIRED_LABELS: [&str; 7] = [
     "attach",
+    "dht-lookup",
     "share-invite",
     "rotation-envelope",
     "s3m/block/v1",

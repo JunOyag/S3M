@@ -54,6 +54,8 @@ pub enum DhtError {
     InconsistentKeyAlgorithm,
     #[error("signature invalide")]
     BadSignature,
+    #[error("clé de recherche d'un autre signataire")]
+    WrongKey,
     #[error("preuve VDF absente, mal formée ou invalide")]
     InvalidVdf,
     #[error("entrée expirée")]
@@ -216,14 +218,39 @@ pub fn next_republish_at(identifier: &[u8], now: u64) -> u64 {
     }
 }
 
-/// `dht_key` du DispersalManifest : `SHA-256(K_attach)`.
-pub fn dispersal_dht_key(k_attach: &[u8; 32]) -> [u8; 32] {
-    hash_sha256(k_attach)
+/// Clé de recherche d'une entrée `kind` signée par la clé `signer` :
+/// `SHA-256(signer ‖ rôle)`. Elle engage le signataire, personne d'autre ne
+/// peut donc occuper la place d'une entrée. `None` pour un Nœud, cherché par
+/// son `pub_node` (`#cle-de-recherche`).
+pub fn lookup_key(kind: EntryKind, signer: &[u8; 32]) -> Option<[u8; 32]> {
+    let role: &[u8] = match kind {
+        EntryKind::Node => return None,
+        EntryKind::User => return Some(s3m_core::keys::user_dht_key(signer)),
+        EntryKind::Share => return Some(s3m_core::share::share_dht_key(signer)),
+        EntryKind::Alert => return Some(alert_dht_key(signer)),
+        EntryKind::Dispersal => b"dispersal",
+        EntryKind::Emergency => b"emergency",
+    };
+    Some(hash_sha256(&[&signer[..], role].concat()))
 }
 
-/// `emergency_dht_key = SHA-256(K_attach ‖ "emergency")`.
+/// L'entrée est-elle à sa place sous `key` ? Ne remplace pas
+/// [`accept_record`] : signature, preuve et dates ne sont pas vérifiées.
+pub fn in_place(key: &[u8], envelope: &[u8]) -> bool {
+    let Ok(s) = inspect_envelope(envelope) else { return false };
+    envelope_signer(envelope).is_some_and(|signer| lookup_key(s.kind, &signer).is_none_or(|k| key == k))
+}
+
+/// Clé de recherche du DispersalManifest, pour qui connaît `K_attach`.
+pub fn dispersal_dht_key(k_attach: &[u8; 32]) -> [u8; 32] {
+    let seed = s3m_core::k_attach::derive_sig_priv_dispersal(k_attach).expect("clé de 32 octets");
+    lookup_key(EntryKind::Dispersal, &signer_id(&seed)).expect("type lié à son signataire")
+}
+
+/// Clé de recherche de l'EmergencyManifest, pour qui connaît `K_attach`.
 pub fn emergency_dht_key(k_attach: &[u8; 32]) -> [u8; 32] {
-    hash_sha256(&[&k_attach[..], b"emergency"].concat())
+    let keys = crate::emergency::emergency_keys(k_attach).expect("clé de 32 octets");
+    lookup_key(EntryKind::Emergency, &keys.sig_pub).expect("type lié à son signataire")
 }
 
 /// Clé DHT d'une alerte : `SHA-256(pub_node_announce ‖ "alert")`.
@@ -473,33 +500,11 @@ pub fn accept_record(
     vdf: VdfVerifier<'_>,
 ) -> Result<u64, DhtError> {
     let summary = inspect_envelope(envelope)?;
-    if summary.kind == EntryKind::Alert {
-        // La clé de recherche est liée à la clé d'annonce : pas d'usurpation.
-        let env = flatbuffers::root::<dht::DhtEnvelope>(envelope)
-            .map_err(|_| DhtError::Format("DhtEnvelope"))?;
-        let payload = env.payload().ok_or(DhtError::Format("payload"))?.bytes();
-        let e = dht::root_as_alert_entry(payload).map_err(|_| DhtError::Format("AlertEntry"))?;
-        let announce = e.pub_node_announce().ok_or(DhtError::BadSignature)?.bytes();
-        if key != alert_dht_key(announce) {
-            return Err(DhtError::Format("clé d'alerte"));
-        }
-    }
-    if summary.kind == EntryKind::Share {
-        // Clé de recherche liée à la clé du propriétaire : un destinataire
-        // ne peut pas réécrire le pointeur.
-        let env = flatbuffers::root::<dht::DhtEnvelope>(envelope)
-            .map_err(|_| DhtError::Format("DhtEnvelope"))?;
-        let payload = env.payload().ok_or(DhtError::Format("payload"))?.bytes();
-        let e = dht::root_as_share_entry(payload).map_err(|_| DhtError::Format("ShareEntry"))?;
-        let sig: [u8; 32] = e
-            .sig_pub_share()
-            .ok_or(DhtError::BadSignature)?
-            .bytes()
-            .try_into()
-            .map_err(|_| DhtError::Format("sig_pub_share"))?;
-        if key != s3m_core::share::share_dht_key(&sig) {
-            return Err(DhtError::Format("clé de partage"));
-        }
+    // Clé de recherche liée à celle qui signe : une entrée valide d'un autre
+    // n'est jamais acceptée à cette place. La signature elle-même (absente ou
+    // tronquée comprise) est vérifiée plus bas.
+    if envelope_signer(envelope).and_then(|s| lookup_key(summary.kind, &s)).is_some_and(|k| key != k) {
+        return Err(DhtError::WrongKey);
     }
     let node_key: Option<[u8; 32]> = match summary.kind {
         EntryKind::Node => Some(key.try_into().map_err(|_| DhtError::Format("clé Node"))?),
@@ -530,6 +535,63 @@ pub fn accept_record(
     };
     verify_envelope(envelope, summary.kind, &ctx, vdf)?;
     Ok(summary.expires_at())
+}
+
+/// Lecture en cours d'une entrée. Un pair peut rendre une version signée mais
+/// dépassée : la plus récente des réponses valides est gardée
+/// (`network.dht-directory#lecture`).
+pub struct Reading {
+    key: Vec<u8>,
+    best: Option<Vec<u8>>,
+    answers: usize,
+    first: Option<std::time::Instant>,
+}
+
+impl Reading {
+    /// Réponses valides qui suffisent.
+    pub const ENOUGH: usize = 3;
+    /// Attente des suivantes après la première.
+    pub const WAIT: std::time::Duration = std::time::Duration::from_millis(1_500);
+
+    pub fn new(key: Vec<u8>) -> Self {
+        Self { key, best: None, answers: 0, first: None }
+    }
+
+    pub fn key(&self) -> &[u8] {
+        &self.key
+    }
+
+    /// Garde `envelope` si elle est valide et pas plus ancienne que la
+    /// meilleure connue ; rend si elle l'est.
+    pub fn offer(&mut self, envelope: &[u8], now: u64, vdf: VdfVerifier<'_>) -> bool {
+        if self.best.as_deref() == Some(envelope) {
+            return true;
+        }
+        let ok = accept_record(&self.key, envelope, self.best.as_deref(), now, vdf).is_ok();
+        if ok {
+            self.best = Some(envelope.to_vec());
+        }
+        ok
+    }
+
+    /// Réponse d'un pair ; `true` : il y en a assez.
+    pub fn answer(&mut self, envelope: &[u8], now: u64, vdf: VdfVerifier<'_>) -> bool {
+        if self.offer(envelope, now, vdf) {
+            self.answers += 1;
+            self.first.get_or_insert_with(std::time::Instant::now);
+        }
+        self.answers >= Self::ENOUGH
+    }
+
+    /// Première réponse reçue il y a [`Self::WAIT`] : ne plus attendre.
+    pub fn waited(&self) -> bool {
+        self.first.is_some_and(|t| t.elapsed() >= Self::WAIT)
+    }
+
+    /// La plus récente des entrées valides reçues.
+    pub fn best(self) -> Option<Vec<u8>> {
+        self.best
+    }
 }
 
 /// `envelope` (entrée du Nœud `id`) vient-elle de la clé de l'entrée détenue
@@ -607,6 +669,7 @@ pub fn dispersal_deletion_envelope(sig_priv_dispersal: &[u8; 32], timestamp: u64
             sig_pub_dispersal: Some(key),
             timestamp,
             ciphertext: None,
+            node_proof: None,
         },
     );
     dht::finish_dispersal_entry_buffer(&mut fbb, e);

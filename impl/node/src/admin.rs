@@ -37,6 +37,8 @@ pub const MAX_STRANGER_FAILURES: u32 = 100;
 const FAILURE_WINDOW: Duration = Duration::from_secs(24 * 3600);
 /// Adresses connectées retenues au plus.
 const MAX_KNOWN: usize = 64;
+/// Appairages commencés au plus.
+const MAX_PAKES: usize = 64;
 const TOO_MANY: &str = "trop d'essais : réessayez plus tard";
 /// Actions réservées au dashboard local.
 pub const LOCAL_ONLY: &[&str] = &[
@@ -410,6 +412,10 @@ impl Auth {
                 let (state, mine) = pake_start(code);
                 match pake_finish(state, &msg) {
                     Ok(k) => {
+                        // Appairages commencés sans suite : bornés.
+                        if self.pakes.len() >= MAX_PAKES {
+                            self.pakes.retain(|p, _| *p == peer);
+                        }
                         self.pakes.insert(peer, k);
                         AdminResponse::PakeReply {
                             msg: hex::encode(mine),
@@ -569,6 +575,7 @@ mod behaviour {
 
     #[derive(NetworkBehaviour)]
     pub(super) struct AdminBehaviour {
+        pub(super) doors: crate::doors::Doors,
         pub(super) rr: request_response::json::Behaviour<AdminRequest, AdminResponse>,
         pub(super) mdns: Toggle<mdns::tokio::Behaviour>,
     }
@@ -626,6 +633,7 @@ pub async fn serve(
         .map_err(|e| e.to_string())?
         .with_behaviour(|k| {
             Ok(AdminBehaviour {
+                doors: crate::doors::Doors::new(crate::doors::ADMIN),
                 rr: request_response::json::Behaviour::new(
                     [(StreamProtocol::new(s3m_protocol::network::admin_protocol(n)), ProtocolSupport::Inbound)],
                     request_response::Config::default(),

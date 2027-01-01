@@ -1,6 +1,7 @@
 // ---- DispersalEntry.fbs ----
 // Entrée DHT du DispersalManifest d'un couple (User, Node), indexée par
-// SHA-256(K_attach). Payload d'une DhtEnvelope signée par sig_priv_dispersal.
+// SHA-256(sig_pub_dispersal || "dispersal"). Payload d'une DhtEnvelope signée
+// par sig_priv_dispersal.
 // Source: ST-S3M-2026-V3-modifications.md §5.1 (V3, intégré 2026-11-19)
 include "../dispersal/DispersalManifest.fbs";
 namespace S3m.Dht;
@@ -18,6 +19,7 @@ table DispersalEntry {
   sig_pub_dispersal: [ubyte];     // en clair ; clé de vérification de l'enveloppe
   timestamp: uint64;
   ciphertext: [ubyte];            // nonce ‖ chiffré ‖ tag de DispersalRootPointer sous K_attach
+  node_proof: [ubyte];            // ajout 2027-01-01 : 32 o, preuve que l'entrée vient du Nœud lui-même (K_attach est aussi connue de l'Utilisateur)
 }
 
 root_type DispersalEntry;

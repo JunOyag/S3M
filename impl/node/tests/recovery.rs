@@ -17,6 +17,7 @@ use s3m_node::exchange::{BlockServer, NodeService, PartnerState, UserAccount};
 use s3m_node::publish::{publish_if_due, NodeEntryState};
 use s3m_node::recovery::{recover, restore_user, was_attached, Net, RestoreState, UserOrigin};
 use s3m_node::snapshot_engine::run_snapshot;
+use s3m_protocol::dispersal::{BlockRef, StripeDesc};
 
 const NODE: [u8; 32] = [0x10; 32];
 const USER: [u8; 32] = [0x40; 32];
@@ -267,6 +268,16 @@ async fn node_restored_from_seed_alone_recovers_users_partners_and_every_block()
     assert!(!was_attached(&third, &dht2, &pk(&USER), &attach::attachment(&USER, &NODE, &[8; 16]))
         .await
         .unwrap());
+    // L'Utilisateur connaît K_attach : sa propre fiche, valide dans l'annuaire,
+    // ne prouve rien (`deploiement.disaster-recovery#reprise`).
+    let forger: [u8; 32] = [0x77; 32];
+    let k = attach::k_attach(&forger, &NODE, &[7; 16]);
+    let blocks = (0..8).map(|i| BlockRef { hash: [i as u8; 32], index: i, partner_id: i, key_version: 1, is_padding: false }).collect();
+    let stripe = StripeDesc { stripe_id: [1; 32], k: 4, m: 4, blocks, encryption_salt: Some([6; 16]) };
+    let p = s3m_protocol::dispersal::RootPointer { root_hash: [5; 32], partners: vec![], salt: [6; 16], root_stripe: stripe };
+    let own = s3m_protocol::dispersal::dispersal_entry_envelope(&forger, &k, 2_000, &[1; 12], &p).unwrap();
+    dht2.put(s3m_protocol::dht::dispersal_dht_key(&k).to_vec(), own).await.unwrap();
+    assert!(!was_attached(&third, &dht2, &pk(&forger), &attach::attachment(&forger, &NODE, &[7; 16])).await.unwrap());
     third.lock().unwrap().users.insert(
         pk(&USER),
         UserAccount {

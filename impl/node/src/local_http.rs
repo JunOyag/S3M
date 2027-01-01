@@ -91,7 +91,7 @@ async fn asset(State(st): State<AppState>, h: HeaderMap, path: Option<Path<Strin
                 (header::CACHE_CONTROL, "no-store"),
                 (
                     header::CONTENT_SECURITY_POLICY,
-                    "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; connect-src 'self' ws://localhost:*",
+                    "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; connect-src 'self' ws://localhost:*; frame-ancestors 'self'; base-uri 'none'; form-action 'self'",
                 ),
                 (header::REFERRER_POLICY, "no-referrer"),
             ],

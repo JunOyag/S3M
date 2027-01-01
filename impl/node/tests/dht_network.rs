@@ -34,6 +34,11 @@ async fn node(seed: u8, bootstrap: Vec<libp2p::Multiaddr>, accept_vdf: bool) -> 
     .expect("démarrage")
 }
 
+/// Clé de recherche des entrées `kind` signées par `seed`.
+fn key_of(kind: EntryKind, seed: &[u8; 32]) -> Vec<u8> {
+    s3m_protocol::dht::lookup_key(kind, &pub_of(seed)).unwrap().to_vec()
+}
+
 fn dispersal_envelope(seed: &[u8; 32], ts: u64) -> Vec<u8> {
     let mut fbb = FlatBufferBuilder::new();
     let key = fbb.create_vector(&pub_of(seed));
@@ -43,6 +48,7 @@ fn dispersal_envelope(seed: &[u8; 32], ts: u64) -> Vec<u8> {
             sig_pub_dispersal: Some(key),
             timestamp: ts,
             ciphertext: None,
+            node_proof: None,
         },
     );
     fb::finish_dispersal_entry_buffer(&mut fbb, e);
@@ -101,10 +107,10 @@ async fn entry_published_on_one_node_is_read_from_another() {
     let (_a, b, c) = mesh([true; 3]).await;
     let seed = [0x31; 32];
     let env = dispersal_envelope(&seed, NOW);
-    c.put(b"cle-dispersal".to_vec(), env.clone())
+    c.put(key_of(EntryKind::Dispersal, &seed), env.clone())
         .await
         .expect("put");
-    let got = tokio::time::timeout(Duration::from_secs(10), b.get(b"cle-dispersal".to_vec()))
+    let got = tokio::time::timeout(Duration::from_secs(10), b.get(key_of(EntryKind::Dispersal, &seed)))
         .await
         .expect("délai")
         .expect("get");
@@ -118,12 +124,12 @@ async fn invalid_entries_are_refused_before_storage() {
     let n = tampered.len();
     tampered[n - 20] ^= 1;
     assert!(matches!(
-        a.put(b"k1".to_vec(), tampered).await,
+        a.put(key_of(EntryKind::Dispersal, &[0x31; 32]), tampered).await,
         Err(DhtNodeError::Rejected(_))
     ));
     let expired = dispersal_envelope(&[0x31; 32], NOW - 15_552_001);
     assert!(matches!(
-        a.put(b"k2".to_vec(), expired).await,
+        a.put(key_of(EntryKind::Dispersal, &[0x31; 32]), expired).await,
         Err(DhtNodeError::Rejected(DhtError::Expired))
     ));
 }
@@ -134,14 +140,14 @@ async fn invalid_entries_are_refused_before_storage() {
 async fn node_never_returns_an_entry_it_cannot_verify() {
     let (a, b, _c) = mesh([true, false, true]).await;
     let env = user_envelope(&[0x41; 32]);
-    a.put(b"cle-user".to_vec(), env.clone()).await.expect("put");
-    let got = tokio::time::timeout(Duration::from_secs(10), b.get(b"cle-user".to_vec()))
+    a.put(key_of(EntryKind::User, &[0x41; 32]), env.clone()).await.expect("put");
+    let got = tokio::time::timeout(Duration::from_secs(10), b.get(key_of(EntryKind::User, &[0x41; 32])))
         .await
         .expect("délai")
         .expect("get");
     assert_eq!(got, None);
     assert!(matches!(
-        b.put(b"cle-user".to_vec(), env).await,
+        b.put(key_of(EntryKind::User, &[0x41; 32]), env).await,
         Err(DhtNodeError::Rejected(DhtError::InvalidVdf))
     ));
 }
@@ -156,18 +162,18 @@ async fn node_deletes_dispersal_entry_and_old_entry_cannot_come_back() {
     let (a, b, _c) = mesh([true; 3]).await;
     let seed = [0x31; 32];
     let old = dispersal_envelope(&seed, NOW - 10);
-    a.put(b"cle-d".to_vec(), old.clone()).await.unwrap();
-    delete_dispersal_entry(&a, b"cle-d".to_vec(), &seed, NOW)
+    a.put(key_of(EntryKind::Dispersal, &seed), old.clone()).await.unwrap();
+    delete_dispersal_entry(&a, key_of(EntryKind::Dispersal, &seed), &seed, NOW)
         .await
         .unwrap();
-    let got = tokio::time::timeout(Duration::from_secs(10), b.get(b"cle-d".to_vec()))
+    let got = tokio::time::timeout(Duration::from_secs(10), b.get(key_of(EntryKind::Dispersal, &seed)))
         .await
         .unwrap()
         .unwrap()
         .unwrap();
     assert!(is_dispersal_deletion(&got));
     assert!(matches!(
-        a.put(b"cle-d".to_vec(), old).await,
+        a.put(key_of(EntryKind::Dispersal, &seed), old).await,
         Err(DhtNodeError::Rejected(DhtError::StaleTimestamp))
     ));
 }

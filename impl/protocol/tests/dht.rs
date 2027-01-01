@@ -161,9 +161,10 @@ fn blob_matches_generated_vector_and_is_bound_to_its_label() {
 
 #[test]
 fn lookup_keys_match_generated_vectors() {
-    let k = arr(FX_K_ATTACH_HEX);
-    assert_eq!(hex::encode(dispersal_dht_key(&k)), DISPERSAL_DHT_KEY_HEX);
-    assert_eq!(hex::encode(emergency_dht_key(&k)), EMERGENCY_DHT_KEY_HEX);
+    let of = |kind| lookup_key(kind, &arr(FX_SIGNER_HEX)).map(hex::encode);
+    assert_eq!(of(EntryKind::Dispersal).as_deref(), Some(DISPERSAL_DHT_KEY_HEX));
+    assert_eq!(of(EntryKind::Emergency).as_deref(), Some(EMERGENCY_DHT_KEY_HEX));
+    assert_eq!(of(EntryKind::Node), None);
 }
 
 #[test]
@@ -426,12 +427,16 @@ fn inspect_envelope_reports_kind_timestamp_seq_and_expiry() {
     ));
 }
 
+fn dispersal_key() -> [u8; 32] {
+    lookup_key(EntryKind::Dispersal, &pub_of(&SEED)).unwrap()
+}
+
 fn dispersal_envelope(ts: u64) -> Vec<u8> {
     let mut fbb = FlatBufferBuilder::new();
     let key = fbb.create_vector(&pub_of(&SEED));
     let e = fb::DispersalEntry::create(
         &mut fbb,
-        &fb::DispersalEntryArgs { sig_pub_dispersal: Some(key), timestamp: ts, ciphertext: None },
+        &fb::DispersalEntryArgs { sig_pub_dispersal: Some(key), timestamp: ts, ciphertext: None, node_proof: None },
     );
     fb::finish_dispersal_entry_buffer(&mut fbb, e);
     let p = fbb.finished_data().to_vec();
@@ -443,7 +448,7 @@ fn dispersal_envelope(ts: u64) -> Vec<u8> {
 /// d'horloge ne l'est pas.
 #[test]
 fn entries_dated_in_the_future_are_refused_beyond_the_clock_tolerance() {
-    let accept = |ts| accept_record(&[7; 32], &dispersal_envelope(ts), None, NOW, &fake_vdf);
+    let accept = |ts| accept_record(&dispersal_key(), &dispersal_envelope(ts), None, NOW, &fake_vdf);
     assert_eq!(accept(NOW).unwrap(), NOW + TTL_SIX_MONTHS_S);
     assert!(accept(NOW + CLOCK_TOLERANCE_S).is_ok());
     for ts in [NOW + CLOCK_TOLERANCE_S + 1, NOW + 600 * ONE_YEAR_S, u64::MAX] {
@@ -455,10 +460,10 @@ fn entries_dated_in_the_future_are_refused_beyond_the_clock_tolerance() {
 #[test]
 fn a_held_entry_dated_in_the_future_does_not_block_valid_ones() {
     let held = dispersal_envelope(NOW + 10 * ONE_YEAR_S);
-    assert!(accept_record(&[7; 32], &dispersal_envelope(NOW), Some(&held), NOW, &fake_vdf).is_ok());
+    assert!(accept_record(&dispersal_key(), &dispersal_envelope(NOW), Some(&held), NOW, &fake_vdf).is_ok());
     let held = dispersal_envelope(NOW + 5);
     assert!(matches!(
-        accept_record(&[7; 32], &dispersal_envelope(NOW), Some(&held), NOW, &fake_vdf),
+        accept_record(&dispersal_key(), &dispersal_envelope(NOW), Some(&held), NOW, &fake_vdf),
         Err(DhtError::StaleTimestamp)
     ));
 }
@@ -470,4 +475,29 @@ fn remaining_life_is_bounded_by_the_longest_entry_life() {
     assert_eq!(remaining_life(NOW + 60, NOW).as_secs(), 60);
     assert_eq!(remaining_life(NOW - 60, NOW).as_secs(), 0);
     assert_eq!(remaining_life(u64::MAX, NOW).as_secs(), TTL_TEN_YEARS_S + CLOCK_TOLERANCE_S);
+}
+
+/// `network.dht-directory#lecture` : un pair peut rendre une ancienne version,
+/// signée et valide ; la plus récente reçue est gardée.
+#[test]
+fn a_reading_keeps_the_freshest_valid_answer() {
+    use s3m_protocol::dht::{dispersal_deletion_envelope, lookup_key, Reading};
+    let seed = [0x31; 32];
+    let key = lookup_key(EntryKind::Dispersal, &pub_of(&seed)).unwrap().to_vec();
+    let at = |t: u64| dispersal_deletion_envelope(&seed, t);
+    let (old, new, later) = (at(1_000), at(2_000), at(3_000));
+    let other = dispersal_deletion_envelope(&[0x32; 32], 9_000);
+    let mut r = Reading::new(key.clone());
+    for (e, enough) in [(&old, false), (&other, false), (&new, false), (&old, false), (&new, true)] {
+        assert_eq!(r.answer(e, 3_000, &fake_vdf), enough);
+    }
+    assert!(!r.waited());
+    assert_eq!(r.best(), Some(new.clone()));
+    // Copie locale : comparée, sans compter comme une réponse.
+    let mut r = Reading::new(key.clone());
+    assert!(!r.answer(&new, 3_000, &fake_vdf));
+    assert!(!r.offer(&old, 3_000, &fake_vdf));
+    assert!(r.offer(&later, 3_000, &fake_vdf));
+    assert_eq!(r.best(), Some(later));
+    assert_eq!(Reading::new(key).best(), None);
 }

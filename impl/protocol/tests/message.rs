@@ -214,6 +214,37 @@ fn addressed_info_reaches_only_its_recipient_and_alerts_cannot_carry_it() {
     assert_eq!(o.since(0, 0, &bob).len(), 1);
 }
 
+/// Un Utilisateur qui provoque beaucoup de messages ne fait oublier que les
+/// siens (`protocols.canal-noeud#conservation`).
+#[test]
+fn a_noisy_user_only_loses_its_own_messages() {
+    let priv_node = [1u8; 32];
+    let node = pk(&priv_node);
+    let mut o = Outbox::default();
+    let mut seq = 0;
+    let mut push = |o: &mut Outbox, to: Option<Id>| {
+        seq += 1;
+        let mut m = msg(&node, seq, Kind::Info, None);
+        m.recipient = to;
+        o.push(sign_message(&priv_node, &m), &node, None).unwrap();
+        o.prune(1_000);
+    };
+    let count = |o: &Outbox, to: Option<Id>| o.sent.iter().filter(|(m, _)| m.recipient == to).count();
+    push(&mut o, None);
+    push(&mut o, Some([0xa1; 32]));
+    for _ in 0..MAX_PER_USER + 20 {
+        push(&mut o, Some([0xb2; 32]));
+    }
+    assert_eq!(count(&o, Some([0xb2; 32])), MAX_PER_USER);
+    assert!(count(&o, Some([0xa1; 32])) == 1 && count(&o, None) == 1);
+    // Beaucoup d'Utilisateurs : le plus bavard cède d'abord.
+    for n in 0..240u8 {
+        push(&mut o, Some([n; 32]));
+    }
+    assert_eq!(o.sent.len(), MAX_KEPT);
+    assert!(count(&o, None) == 1 && count(&o, Some([0xa1; 32])) >= 1 && count(&o, Some([3; 32])) == 1);
+}
+
 /// Messages non lus du Nœud : nouveaux non lus, marqués lus par
 /// utilisateur ; un message conservé avant cette notion compte comme lu.
 #[test]

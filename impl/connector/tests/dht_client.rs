@@ -24,6 +24,11 @@ fn pub_of(seed: &[u8; 32]) -> [u8; 32] {
     s3m_protocol::dht::signer_id(seed)
 }
 
+/// Clé de recherche des entrées `kind` signées par `seed`.
+fn key_of(kind: EntryKind, seed: &[u8; 32]) -> Vec<u8> {
+    s3m_protocol::dht::lookup_key(kind, &pub_of(seed)).unwrap().to_vec()
+}
+
 fn dispersal_envelope(seed: &[u8; 32]) -> Vec<u8> {
     dispersal_at(seed, NOW)
 }
@@ -37,6 +42,7 @@ fn dispersal_at(seed: &[u8; 32], timestamp: u64) -> Vec<u8> {
             sig_pub_dispersal: Some(key),
             timestamp,
             ciphertext: None,
+            node_proof: None,
         },
     );
     fb::finish_dispersal_entry_buffer(&mut fbb, e);
@@ -144,19 +150,19 @@ async fn connector_and_nodes_exchange_entries() {
     let (a, b, addr) = nodes().await;
     let c = client(addr, true).await;
     let from_client = dispersal_envelope(&[0x51; 32]);
-    c.put(b"cle-client".to_vec(), from_client.clone())
+    c.put(key_of(EntryKind::Dispersal, &[0x51; 32]), from_client.clone())
         .await
         .expect("put client");
-    let seen = tokio::time::timeout(Duration::from_secs(10), b.get(b"cle-client".to_vec()))
+    let seen = tokio::time::timeout(Duration::from_secs(10), b.get(key_of(EntryKind::Dispersal, &[0x51; 32])))
         .await
         .unwrap()
         .unwrap();
     assert_eq!(seen, Some(from_client));
     let from_node = dispersal_envelope(&[0x52; 32]);
-    a.put(b"cle-noeud".to_vec(), from_node.clone())
+    a.put(key_of(EntryKind::Dispersal, &[0x52; 32]), from_node.clone())
         .await
         .unwrap();
-    assert_eq!(get(&c, b"cle-noeud").await, Some(from_node));
+    assert_eq!(get(&c, &key_of(EntryKind::Dispersal, &[0x52; 32])).await, Some(from_node));
 }
 
 /// Le Connecteur applique la même règle que le Nœud : une entrée qu'il ne
@@ -166,10 +172,10 @@ async fn connector_refuses_entries_it_cannot_verify() {
     let (a, _b, addr) = nodes().await;
     let c = client(addr, false).await;
     let env = user_envelope(&[0x61; 32]);
-    a.put(b"cle-user".to_vec(), env.clone()).await.unwrap();
-    assert_eq!(get(&c, b"cle-user").await, None);
+    a.put(key_of(EntryKind::User, &[0x61; 32]), env.clone()).await.unwrap();
+    assert_eq!(get(&c, &key_of(EntryKind::User, &[0x61; 32])).await, None);
     assert!(matches!(
-        c.put(b"cle-user".to_vec(), env).await,
+        c.put(key_of(EntryKind::User, &[0x61; 32]), env).await,
         Err(DhtClientError::Rejected(DhtError::InvalidVdf))
     ));
 }
@@ -183,7 +189,7 @@ async fn known_peers_reach_the_directory_when_the_bootstrap_node_is_down() {
     let known = c.known_peers().await.unwrap();
     assert!(known.contains(&addr), "{known:?}");
     let env = dispersal_envelope(&[0x53; 32]);
-    a.put(b"cle-secours".to_vec(), env.clone()).await.unwrap();
+    a.put(key_of(EntryKind::Dispersal, &[0x53; 32]), env.clone()).await.unwrap();
     // Client amorcé sur un Nœud éteint : rien, puis les Nœuds connus.
     let dead: libp2p::Multiaddr = format!(
         "/ip4/127.0.0.1/tcp/9/p2p/{}",
@@ -192,10 +198,10 @@ async fn known_peers_reach_the_directory_when_the_bootstrap_node_is_down() {
     .parse()
     .unwrap();
     let c2 = client(dead, true).await;
-    assert_eq!(get(&c2, b"cle-secours").await, None);
+    assert_eq!(get(&c2, &key_of(EntryKind::Dispersal, &[0x53; 32])).await, None);
     c2.add_peers(vec![b.listen_addr().await.unwrap()]).await.unwrap();
     tokio::time::sleep(Duration::from_millis(300)).await;
-    assert_eq!(get(&c2, b"cle-secours").await, Some(env));
+    assert_eq!(get(&c2, &key_of(EntryKind::Dispersal, &[0x53; 32])).await, Some(env));
 }
 
 /// Entrée remplacée depuis par un autre appareil : la copie gardée par la
@@ -208,7 +214,7 @@ async fn a_newer_entry_from_another_device_is_seen_by_the_first_publisher() {
     // Signature ML-DSA avec aléa : chaque entrée est signée une seule fois.
     let signed = [1, 2, 3].map(|n| dispersal_at(&seed, NOW - 10 + n));
     let entry = |n: usize| signed[n - 1].clone();
-    let key = [0x5A; 32];
+    let key = key_of(EntryKind::Dispersal, &seed);
     let first = client(addr.clone(), true).await;
     let second = client(addr, true).await;
     first.put(key.to_vec(), entry(1)).await.unwrap();

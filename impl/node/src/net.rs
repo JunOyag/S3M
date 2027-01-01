@@ -47,6 +47,8 @@ use crate::exchange::{
 };
 
 /// Délai laissé à un pair pour présenter l'Identify du même réseau.
+/// Pairs dont une caractéristique est retenue (relais refusé ou possible).
+const MAX_REMEMBERED: usize = 4096;
 pub const IDENTIFY_DEADLINE: Duration = Duration::from_secs(10);
 
 /// Mise à niveau Noise liée au réseau (prologue `s3m/<réseau>/noise/v1`) :
@@ -279,6 +281,7 @@ mod behaviour {
         pub(super) dcutr: dcutr::Behaviour,
         pub(super) mdns: Toggle<mdns::tokio::Behaviour>,
         pub(super) reach: request_response::json::Behaviour<ReachRequest, ReachResponse>,
+        pub(super) doors: crate::doors::Doors,
     }
 }
 
@@ -391,7 +394,7 @@ pub async fn start(cfg: NetConfig) -> Result<NodeNet, String> {
             // Index par adresse IP publique (`network.decouverte-noeuds`).
             kcfg.set_provider_record_ttl(Some(crate::dht_directory::PROVIDER_TTL));
             kcfg.set_provider_publication_interval(Some(crate::dht_directory::PROVIDER_REPUBLISH));
-            let mut kad = kad::Behaviour::with_config(id, MemoryStore::new(id), kcfg);
+            let mut kad = kad::Behaviour::with_config(id, crate::dht_guard::open_store(id), kcfg);
             kad.set_mode(Some(kad::Mode::Server));
             let relay_cfg = relay::Config {
                 max_reservations: limits.max_reservations,
@@ -420,6 +423,7 @@ pub async fn start(cfg: NetConfig) -> Result<NodeNet, String> {
                     [(StreamProtocol::try_from_owned(s3m_net::reach_protocol(n)).expect("protocole valide"), ProtocolSupport::Full)],
                     request_response::Config::default().with_request_timeout(2 * reach6::TRY),
                 ),
+                doors: crate::doors::Doors::new(crate::doors::NODE),
             }
         })
         .map_err(|e| net(&e))?
@@ -489,9 +493,11 @@ pub async fn start(cfg: NetConfig) -> Result<NodeNet, String> {
     } else {
         drop(utx);
     }
+    let mut dl = DhtLoop::new(peer_id, cfg.vdf, cfg.clock.clone());
     if let Some(path) = &cfg.records_file {
         let n = crate::dht_directory::load_records(
             swarm.behaviour_mut().kad.store_mut(),
+            &mut dl.guard,
             path,
             (cfg.clock)(),
         );
@@ -500,7 +506,6 @@ pub async fn start(cfg: NetConfig) -> Result<NodeNet, String> {
         }
     }
     let records = cfg.records_file.clone().map(|p| (p, cfg.clock.clone()));
-    let mut dl = DhtLoop::new(cfg.vdf, cfg.clock.clone());
     // Entrées rechargées du disque : relues sur le réseau à la première
     // requête d'amorçage réussie, la plus récente l'emporte.
     if !cfg.bootstrap.is_empty() {
@@ -615,8 +620,10 @@ async fn run(
     let mut relays_pending: HashMap<PeerId, Multiaddr> = HashMap::new();
     let mut tick = tokio::time::interval(Duration::from_secs(20));
     let mut private = false;
+    let mut read_tick = tokio::time::interval(crate::dht_directory::READ_TICK);
     loop {
         tokio::select! {
+            _ = read_tick.tick(), if dl.reading() => dl.on_tick(&mut swarm.behaviour_mut().kad),
             cmd = drx.recv() => match cmd {
                 None => return,
                 Some(c) => {
@@ -645,7 +652,7 @@ async fn run(
             }
             _ = save_tick.tick(), if records.is_some() => {
                 if let Some((path, clock)) = &records {
-                    crate::dht_directory::save_records(swarm.behaviour_mut().kad.store_mut(), path, clock());
+                    crate::dht_directory::save_records(swarm.behaviour_mut().kad.store_mut(), &mut dl.guard, path, clock());
                 }
             }
             _ = ident_tick.tick() => {
@@ -747,6 +754,13 @@ async fn run(
                         let _ = swarm.listen_on(c.with(Protocol::P2pCircuit));
                     }
                 }
+                // Rien n'est gardé d'un pair parti : une identité est gratuite.
+                SwarmEvent::ConnectionClosed { peer_id, num_established: 0, .. } => {
+                    el.on_gone(&peer_id);
+                    identified.remove(&peer_id);
+                    awaiting.remove(&peer_id);
+                    helpers.remove(&peer_id);
+                }
                 // Essai fait pour un autre Nœud : son échec ne dit rien de nos
                 // échanges avec lui.
                 SwarmEvent::OutgoingConnectionError { connection_id, .. } if trying.contains_key(&connection_id) => {
@@ -841,7 +855,7 @@ async fn run(
                     nat.lock().unwrap().external.retain(|a| *a != s);
                 }
                 SwarmEvent::Behaviour(ev) => match ev {
-                    NodeBehaviourEvent::Kad(e) => dl.on_event(&mut swarm.behaviour_mut().kad, e),
+                    NodeBehaviourEvent::Kad(e) => dl.on_event(&mut swarm.behaviour_mut().kad, e, &|p| el.ip_of(p)),
                     NodeBehaviourEvent::Rr(e) => el.on_event(&mut swarm, e),
                     NodeBehaviourEvent::Identify(identify::Event::Received { peer_id, info, .. }) => {
                         // Réseau du pair (`network.reseaux`) : l'autre réseau
@@ -849,6 +863,9 @@ async fn run(
                         if info.protocol_version != s3m_net::identify_protocol(network) {
                             awaiting.remove(&peer_id);
                             if s3m_net::is_foreign_identify(&info.protocol_version, network) {
+                                if refused.len() >= MAX_REMEMBERED {
+                                    refused.clear();
+                                }
                                 refused.insert(peer_id);
                             }
                             let _ = swarm.disconnect_peer_id(peer_id);
@@ -878,7 +895,8 @@ async fn run(
                         } else {
                             helpers.remove(&peer_id);
                         }
-                        if info.protocols.iter().any(|p| p.as_ref() == RELAY_HOP) {
+                        let room = relay_capable.len() < MAX_REMEMBERED || relay_capable.contains_key(&peer_id);
+                        if room && info.protocols.iter().any(|p| p.as_ref() == RELAY_HOP) {
                             relay_capable.insert(peer_id, info.listen_addrs.clone());
                         }
                         // Adresse vue par un pair distant : adresse publique

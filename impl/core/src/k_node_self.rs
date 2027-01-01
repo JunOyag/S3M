@@ -36,6 +36,19 @@ pub fn derive_k_node_config(priv_node: &[u8; 32]) -> Result<[u8; 32], CoreError>
     kdf(priv_node, labels::NODE_CONFIG, &[], &[])
 }
 
+/// Preuve qu'une fiche de dispersion a été publiée par ce Nœud, et par lui
+/// seul : `KDF(priv_node, "dispersal-origin", —, sig_pub_dispersal,
+/// u64(timestamp), chiffré)` (`deploiement.disaster-recovery#reprise`).
+/// `K_attach`, qui signe la fiche, est aussi connue de l'Utilisateur.
+pub fn dispersal_origin(
+    priv_node: &[u8; 32],
+    sig_pub_dispersal: &[u8],
+    timestamp: u64,
+    ciphertext: &[u8],
+) -> Result<[u8; 32], CoreError> {
+    kdf(priv_node, labels::DISPERSAL_ORIGIN, &[], &[sig_pub_dispersal, &timestamp.to_be_bytes(), ciphertext])
+}
+
 /// `K_node_snapshot = KDF(priv_node, "node-snapshot", sel, u32(index))` —
 /// clé du bloc `index` du snapshot du NodeManifest
 /// (`deploiement.disaster-recovery` § Snapshot), sel de 16 o neuf à chaque

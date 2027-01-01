@@ -162,11 +162,7 @@ fn load(seed: &Path) -> Result<Option<VaultFile>, VaultError> {
 
 fn save(seed: &Path, v: &VaultFile) -> Result<(), VaultError> {
     let p = vault_path(seed);
-    let tmp = p.with_extension("coffre.tmp");
-    std::fs::write(&tmp, serde_json::to_vec_pretty(v).map_err(|e| VaultError::Format(e.to_string()))?)?;
-    restrict(&tmp);
-    std::fs::rename(&tmp, &p)?;
-    Ok(())
+    Ok(write_private(&p, &serde_json::to_vec_pretty(v).map_err(|e| VaultError::Format(e.to_string()))?)?)
 }
 
 /// Droits restreints au propriétaire (Unix : 0600).
@@ -494,8 +490,7 @@ pub fn protect_passphrase(seed: &Path, words: &str, pass: &str, with_unlock_key:
 
 /// Remet la phrase en clair (export, retour au mode historique).
 pub fn to_plain(seed: &Path, words: &str) -> Result<(), VaultError> {
-    std::fs::write(seed, format!("{}\n", words.trim()))?;
-    restrict(seed);
+    write_private(seed, format!("{}\n", words.trim()).as_bytes())?;
     if let Some(o) = load(seed)? {
         std::fs::remove_file(vault_path(seed))?;
         release(seed, &o.compte);
@@ -510,8 +505,7 @@ pub fn to_plain(seed: &Path, words: &str) -> Result<(), VaultError> {
 pub fn write(seed: &Path, words: &str) -> Result<(), VaultError> {
     match load(seed)? {
         None => {
-            std::fs::write(seed, format!("{}\n", words.trim()))?;
-            restrict(seed);
+            write_private(seed, format!("{}\n", words.trim()).as_bytes())?;
             Ok(())
         }
         Some(v) if v.mode == "systeme" => sys_store(seed, words),

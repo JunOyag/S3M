@@ -145,7 +145,7 @@ sig_priv_emergency  = KDF(K_attach, "emergency-signing")
 ```
 
 L'[`emergency.EmergencyManifest`](../02-schemas/emergency/EmergencyManifest.md)
-est publié sous `emergency_dht_key = SHA-256(K_attach ‖ "emergency")`, dans
+est publié sous `emergency_dht_key = SHA-256(sig_pub_emergency ‖ "emergency")`, dans
 une [`network.EmergencyEntry`](../02-schemas/network/EmergencyEntry.md)
 signée avec `sig_priv_emergency` (voir
 [`network.dht-directory`](../01-network-dht/dht-directory.md)). L'entrée est

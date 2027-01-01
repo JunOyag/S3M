@@ -1353,8 +1353,16 @@ function openExplorer(path) {
   go("explorateur");
 }
 
+// Un texte venu d'un autre (nom, message) n'est jamais lu comme une formule par
+// un tableur ; un nombre reste un nombre.
+function csvCell(s) {
+  const t = String(s);
+  const formula = /^[=+\-@\t\r]/.test(t) && !/^[+-]?[\d\s.,]+$/.test(t);
+  return '"' + (formula ? "'" : "") + t.replace(/"/g, '""') + '"';
+}
+
 function csvOf(cols, rows) {
-  const q = (s) => '"' + String(s).replace(/"/g, '""') + '"';
+  const q = csvCell;
   return [cols.map((c) => q(lab(c).text)).join(";"), ...rows.map((o) => cols.map((c) => q(fmt(c, o[c]))).join(";"))].join("\r\n");
 }
 

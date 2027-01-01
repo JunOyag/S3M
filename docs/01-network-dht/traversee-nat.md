@@ -41,7 +41,7 @@ la traduit. Le Nœud retient ses adresses publiques stables ; une adresse
 temporaire (extensions de confidentialité) ne sert qu'à défaut d'adresse
 stable. Une adresse périmée par le système n'est jamais retenue.
 
-**Vérification avant publication** {: #verification-ipv6 }. Une box filtre
+**Vérification avant publication**{: #verification-ipv6 }. Une box filtre
 souvent les connexions IPv6 entrantes : avoir une adresse ne suffit pas à être
 joignable. Chaque adresse retenue (TCP, puis QUIC) n'est publiée qu'après
 qu'un autre Nœud s'y est réellement connecté :
@@ -166,6 +166,14 @@ Le catalogue porte une seule adresse par partenaire (`ip`/`port`) : IPv4
 directe s'il en publie une, sinon IPv6, sinon vide. L'entrée Node du partenaire,
 relue dans l'annuaire, reste la source de ses adresses ; le catalogue ne sert
 qu'à défaut.
+
+## Connexions entrantes {: #connexions-entrantes }
+
+Ajout du 2027-01-01. Un Nœud garde au plus 1 024 connexions entrantes, dont
+128 par adresse publique (en IPv6, par réseau /64) ; son canal
+d'administration, 128 et 16. Une adresse privée n'est bornée que par le total :
+derrière une traduction d'adresses, elle peut en cacher beaucoup d'autres. Une
+connexion de trop est fermée ; celles que le Nœud ouvre ne comptent pas.
 
 ## Limites
 

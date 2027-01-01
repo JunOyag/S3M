@@ -81,8 +81,8 @@ Règles communes à « Réseau local » et « Internet » :
   publique saisie.
 - **Mêmes clés d'accès**, mêmes [droits](#droits), rien d'autre. Le tableau de bord
   reste réservé à cet ordinateur.
-- 256 connexions à la fois au plus ; une connexion qui n'aboutit pas en
-  10 secondes est fermée.
+- 256 connexions à la fois au plus, dont 64 par appareil (en IPv6, par réseau
+  /64) ; une connexion qui n'aboutit pas en 10 secondes est fermée.
 
 ## Clés d'accès {: #cles }
 

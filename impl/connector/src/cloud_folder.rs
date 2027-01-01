@@ -49,7 +49,7 @@ const CHUNK: u64 = 1 << 20;
 /// Dossier synchronisé connecté.
 pub struct Folder {
     root: PathBuf,
-    /// Chemin de la racine sans lecteur, en minuscules (`\users\x\s3m`), pour
+    /// Chemin de la racine sans lecteur (`\Users\x\S3m`), pour
     /// relier les chemins des rappels.
     norm_root: String,
     drive: Arc<Mutex<Drive>>,
@@ -714,12 +714,7 @@ impl Folder {
             return None;
         }
         let s = unsafe { p.to_string() }.ok()?;
-        let low = s.to_lowercase();
-        let rest = low.strip_prefix(&self.norm_root)?;
-        if !(rest.is_empty() || rest.starts_with('\\')) {
-            return None;
-        }
-        let rest = &s[s.len() - rest.len()..];
+        let rest = crate::folder_sync::after_root(&s, &self.norm_root)?;
         let parts: Vec<&str> = rest.split('\\').filter(|x| !x.is_empty()).collect();
         Some(format!("/{}", parts.join("/")))
     }
@@ -1567,7 +1562,7 @@ pub fn start_with(
         .filter(|_| s.as_bytes().get(1) == Some(&b':'))
         .ok_or("le dossier doit être sur un disque local (C:, D:…)")?
         .trim_end_matches('\\')
-        .to_lowercase();
+        .to_string();
     // Relevé du lancement précédent, seulement si c'est bien le même dossier :
     // effacé, déplacé ou recréé, il ne dit rien de ce que l'utilisateur a
     // supprimé.

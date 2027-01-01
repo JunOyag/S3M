@@ -932,7 +932,8 @@ async fn emit_tree(
         root_stripe,
     };
     new_index.push(root);
-    publish(fabric, user, &node_id, k_attach, &pointer, u, now).await?;
+    let priv_node = service.lock().unwrap().priv_node();
+    publish(fabric, &priv_node, user, k_attach, &pointer, u, now).await?;
     u.tree.partner_ids = table.ids.iter().map(|(n, i)| (hx(n), *i)).collect();
     u.tree.next_partner_id = table.next;
     Ok(new_index)
@@ -940,20 +941,21 @@ async fn emit_tree(
 
 async fn publish(
     fabric: &dyn Fabric,
+    priv_node: &[u8; 32],
     user: &Id,
-    node_id: &Id,
     k_attach: &[u8; 32],
     pointer: &RootPointer,
     u: &mut UserDispersal,
     now: u64,
 ) -> Result<(), String> {
-    let env = dispersal_entry_envelope(k_attach, now, &random::<12>(), pointer)
+    let env = dispersal_entry_envelope(priv_node, k_attach, now, &random::<12>(), pointer)
         .map_err(|e| e.to_string())?;
     fabric
         .publish(dispersal_dht_key(k_attach).to_vec(), env)
         .await?;
     u.pointer = Some(hx(&encode_root_pointer(pointer)));
     u.published_at = now;
+    let node_id = crate::channel::pub_of(priv_node);
     u.next_republish = next_republish_at(&[&user[..], &node_id[..]].concat(), now + 1);
     Ok(())
 }
@@ -1159,7 +1161,6 @@ pub async fn run_cycle(
             u.pending.push(hx(&hash));
         }
     }
-    let node_id = service.lock().unwrap().node_id();
     let mut grouping = false;
     for (user, salt) in users {
         let Ok(k_attach) = derive_k_attach_as_node(&priv_node, &user, &salt) else {
@@ -1198,7 +1199,7 @@ pub async fn run_cycle(
                 .and_then(|b| decode_root_pointer(&b).ok());
             if let Some(p) = pointer {
                 let span = schedule::enter(Job::Publish, now, Why::Due);
-                result = publish(fabric, &user, &node_id, &k_attach, &p, &mut u, now).await;
+                result = publish(fabric, &priv_node, &user, &k_attach, &p, &mut u, now).await;
                 span.result(1, &result);
                 if result.is_ok() {
                     report.published += 1;
@@ -1210,7 +1211,7 @@ pub async fn run_cycle(
             let old = u.pointer.as_deref().and_then(|p| hex::decode(p).ok()).and_then(|b| decode_root_pointer(&b).ok());
             if let Some(p) = old {
                 let last = u.published_at;
-                if publish(fabric, &user, &node_id, &k_attach, &p, &mut u, now).await.is_ok() {
+                if publish(fabric, &priv_node, &user, &k_attach, &p, &mut u, now).await.is_ok() {
                     report.published += 1;
                 }
                 u.published_at = last;

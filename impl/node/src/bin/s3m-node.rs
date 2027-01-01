@@ -87,8 +87,7 @@ fn init(dir: &Path, identity: bool) -> Result<(), Box<dyn std::error::Error>> {
     if identity {
         // Identité neuve : la phrase reste dans node.seed (Nœud d'essai).
         let phrase = s3m_node::daemon::generate_mnemonic()?;
-        std::fs::write(dir.join("node.seed"), phrase)?;
-        s3m_protocol::vault::restrict(&dir.join("node.seed"));
+        s3m_protocol::vault::write_private(&dir.join("node.seed"), phrase.as_bytes())?;
         std::fs::write(
             s3m_node::daemon::new_identity_marker(&dir.join("node.seed")),
             b"",

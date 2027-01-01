@@ -1195,3 +1195,122 @@ mod security_keys {
         assert_eq!(s.twofa[&pk(&USER)].recovery.len(), 1);
     }
 }
+
+/// `protocols.echange-blocs#limites` : ce qu'un Utilisateur fait garder à son
+/// Nœud est borné.
+#[test]
+fn a_root_seal_has_a_maximum_length() {
+    let mut s = service_with_user(NODE, 1 << 20);
+    let commit = |n: u8, len: usize| Body::CommitRoot { base_root: vec![0; 32], new_root: vec![n; 32], root_seal: vec![1; len] };
+    let r = s.handle(b"c", None, b"n", user_req(&NODE, commit(1, MAX_ROOT_SEAL + 1), b"c", b"n"), NOW);
+    assert_eq!(r, Response::Failure(Refusal::Malformed));
+    let r = s.handle(b"c", None, b"n", user_req(&NODE, commit(1, MAX_ROOT_SEAL), b"c", b"n"), NOW);
+    assert!(matches!(r, Response::RootState { committed: true, .. }), "{r:?}");
+}
+
+/// Une rafale de versions ne chasse pas celles qui ont duré.
+#[test]
+fn a_burst_of_versions_never_evicts_the_lasting_ones() {
+    let mut s = service_with_user(NODE, 1 << 20);
+    let root = |n: u32| [&n.to_be_bytes()[..], &[1; 28]].concat();
+    let version = |n: u32, from: u64, until: u64| RootVersion {
+        root: root(n),
+        root_seal: vec![],
+        valid_from: from,
+        replaced_at: until,
+        committed_by: vec![],
+    };
+    // Une version par jour pendant 9 jours, puis une rafale d'une seconde.
+    let end = NOW + 10 * 86_400;
+    let mut h: Vec<_> = (1..10).map(|n| version(n, NOW + u64::from(n) * 86_400, NOW + u64::from(n + 1) * 86_400)).collect();
+    h.extend((10..MAX_ROOT_VERSIONS as u32).map(|n| version(n, end, end + 1)));
+    s.root_history.insert(pk(&USER), h);
+    s.users.get_mut(&pk(&USER)).unwrap().root = root(1_000_000).try_into().unwrap();
+    for n in 1_000_001..1_000_020 {
+        let b = Body::CommitRoot { base_root: root(n - 1), new_root: root(n), root_seal: vec![] };
+        let r = s.handle(b"c", None, b"n", user_req(&NODE, b, b"c", b"n"), end + u64::from(n - 1_000_000));
+        assert!(matches!(r, Response::RootState { committed: true, .. }), "{n} : {r:?}");
+    }
+    let h = &s.root_history[&pk(&USER)];
+    assert_eq!(h.len(), MAX_ROOT_VERSIONS);
+    assert!((1..10).all(|n| h.iter().any(|v| v.root == root(n))), "versions durables gardées");
+}
+
+#[test]
+fn delegations_and_cancelled_migrations_are_limited_per_day() {
+    let mut s = service_with_user(NEW_NODE, 0);
+    let mut call = |body: Body, now: u64| s.handle(b"c", None, b"nn", user_req(&NEW_NODE, body, b"c", b"nn"), now);
+    let d = |n: u64| {
+        let g = issue_grant(&NODE, &s3m_protocol::dht::signer_id(&DEVICE), NOW, &[]);
+        Body::Delegate(delegate(&DEVICE, g, &pk(&NEW_NODE), NOW + 1_000 + n))
+    };
+    let (same, refused) = (d(0), Response::Failure(Refusal::RateLimited));
+    for _ in 0..3 {
+        assert_eq!(call(same.clone(), NOW), Response::Ack { freed: 0 });
+    }
+    for n in 1..DAILY_ACTS as u64 {
+        assert_eq!(call(d(n), NOW), Response::Ack { freed: 0 });
+    }
+    assert_eq!(call(d(99), NOW), refused);
+    assert_eq!(call(same, NOW), Response::Ack { freed: 0 }, "déjà reçue");
+    let cancel = |n: u8| Body::CancelMigration { migration_id: vec![n; 16] };
+    assert_eq!(call(cancel(1), NOW), refused, "limite commune");
+    assert_eq!(call(cancel(1), NOW + 86_400), Response::Ack { freed: 0 }, "le lendemain");
+    assert_eq!(s.delegations.len(), DAILY_ACTS);
+}
+
+/// Retrait du MFA demandé deux fois : une seule échéance, un seul message ;
+/// les opérations en attente sont bornées.
+#[test]
+fn deferred_operations_do_not_pile_up() {
+    let mut s = service_with_user(NODE, 1 << 20);
+    let mut call = |body: Body| s.handle(b"c", None, b"n", user_req(&NODE, body, b"c", b"n"), NOW);
+    let rot = |n: u8| Body::RotateUser { new_user_id: vec![n; 32], new_salt: vec![1; ATTACHMENT_LEN], code: String::new(), assertion: None, envelopes: Vec::new() };
+    for n in 0..MAX_PENDING_OPS as u8 {
+        assert!(matches!(call(rot(0x60 + n)), Response::Deferred { .. }), "{n}");
+    }
+    assert_eq!(call(rot(0x90)), Response::Failure(Refusal::RateLimited));
+    assert_eq!(s.pending_ops[&pk(&USER)].len(), MAX_PENDING_OPS);
+}
+
+/// Contrôler une preuve VDF est lent, en inventer une ne coûte rien : une
+/// origine qui en envoie de fausses attend la minute suivante, les autres non
+/// (`network.vdf-identity#cout-du-controle`).
+#[test]
+fn false_proofs_are_not_checked_endlessly() {
+    use std::sync::atomic::{AtomicU32, Ordering};
+    let checks = Arc::new(AtomicU32::new(0));
+    let count = checks.clone();
+    let mut s = NodeService::new(NODE);
+    s.vdf = Some(Arc::new(move |_, p| {
+        count.fetch_add(1, Ordering::SeqCst);
+        p.y == [1; 100]
+    }));
+    s.attach_policy.enabled = true;
+    let mut ask = |user: u8, y: u8, ip: &str, now: u64| {
+        let user = [user; 32];
+        let sig = s3m_core::keys::derive_sig_priv_user(&user, &pk(&user)).unwrap();
+        s.caller_ip = Some(ip.parse().unwrap());
+        let req = Request {
+            credential: Some(Credential::User {
+                user_id: pk(&user).to_vec(),
+                proof: connector_proof(&attach::k_attach(&user, &NODE, &SALT), b"c", b"n").to_vec(),
+            }),
+            body: Body::Attach {
+                salt: attach::attachment(&user, &NODE, &SALT),
+                sig_pub_user: s3m_protocol::dht::signer_id(&sig).to_vec(),
+                vdf_y: vec![y; 100],
+                vdf_pi: vec![2; 100],
+                signature: attach_signature(&sig, &pk(&user), &pk(&NODE)),
+            },
+        };
+        s.handle(b"c", None, b"n", req, now)
+    };
+    for n in 0..30 {
+        let r = ask(n, 9, "8.8.8.8", NOW);
+        assert!(matches!(r, Response::Failure(Refusal::Unauthorized | Refusal::RateLimited)), "{r:?}");
+    }
+    assert_eq!(checks.load(Ordering::SeqCst), s3m_node::vdf_guard::FAILURES);
+    assert!(matches!(ask(40, 1, "8.8.4.4", NOW), Response::Attached { .. }), "autre origine");
+    assert!(matches!(ask(41, 1, "8.8.8.8", NOW + 60), Response::Attached { .. }), "minute suivante");
+}

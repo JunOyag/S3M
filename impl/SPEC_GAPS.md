@@ -53,6 +53,26 @@ référence du commit qui met à jour docs/ en conséquence)*
 
 ---
 
+## `network.dht-directory`, `deploiement.disaster-recovery`, `network.traversee-nat`, `protocols.echange-blocs` — Seconde passe de durcissement
+
+**Constat** (2027-01-01) : relecture de sécurité. Les clés de recherche de
+l'annuaire ne dépendaient pas toutes de la clé qui signe l'entrée ; la page
+`#reprise` tenait la fiche de dispersion pour une preuve de rattachement, alors
+que l'Utilisateur connaît aussi `K_attach` ; plusieurs pages ne bornaient pas ce
+qu'un pair fait garder à un Nœud.
+**Question** : quelles règles, sans gêner un usage normal ni attendre une
+identité VDF pour chaque entrée ?
+**Impact si non résolu** : un tiers peut gêner le service d'un Nœud ou l'accès
+d'un autre Utilisateur.
+**Résolution** (2027-01-01 ; corrections demandées par l'utilisateur, valeurs
+choisies par l'orchestrateur) : clé de recherche dérivée du signataire
+(`#cle-de-recherche`), champ `node_proof` ajouté à `DispersalEntry`
+(`#reprise`), place de l'annuaire partagée par origine (`#place`), réponse la
+plus récente retenue (`#lecture`), connexions entrantes bornées
+(`#connexions-entrantes`), limites par Utilisateur
+(`protocols.echange-blocs#limites`). Les anciennes clés de recherche ne sont pas
+relues : le projet n'est pas en production.
+
 ## `network.dht-directory`, `deploiement.appairage-admin`, `protocols.partage`, `protocols.espace-secours`, `protocols.acces-applicatif` — Durcissement des entrées
 
 **Constat** (2026-12-31) : relecture de sécurité. Plusieurs pages ne disaient

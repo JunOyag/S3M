@@ -234,6 +234,11 @@ impl UsageBook {
         self.users.entry(hx(u)).or_default()
     }
 
+    /// Appareil de `u` déjà compté.
+    pub fn has_device(&self, u: &Id, peer: &[u8]) -> bool {
+        self.users.get(&hx(u)).is_some_and(|x| x.devices.contains_key(&hx(peer)))
+    }
+
     /// Octets d'une requête d'un appareil de `u` et de sa réponse.
     pub fn device(&mut self, u: &Id, peer: &[u8], now: u64, up: u64, down: u64) {
         let d = self.user(u).devices.entry(hx(peer)).or_default();

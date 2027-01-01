@@ -102,11 +102,31 @@ fn dispersal_entry_is_accepted_by_the_dht_and_opens_under_k_attach() {
         salt: [6; 16],
         root_stripe: stripe(4, 8, Some([6; 16])),
     };
-    let env = dispersal_entry_envelope(&k, 1_000, &[1; 12], &p).unwrap();
+    let env = dispersal_entry_envelope(&[9; 32], &k, 1_000, &[1; 12], &p).unwrap();
     let key = dispersal_dht_key(&k);
     assert!(accept_record(&key, &env, None, 1_000, &|_, _| Ok(true)).is_ok());
     assert_eq!(open_dispersal_entry(&k, &env).unwrap(), p);
     assert!(open_dispersal_entry(&[4; 32], &env).is_err());
+    // Entrée valide d'un autre attachement : refusée à cette clé.
+    let other = dispersal_entry_envelope(&[9; 32], &[4; 32], 1_001, &[1; 12], &p).unwrap();
+    assert!(accept_record(&key, &other, None, 2_000, &|_, _| Ok(true)).is_err());
+    assert!(accept_record(&key, &other, Some(&env), 2_000, &|_, _| Ok(true)).is_err());
+}
+
+/// `deploiement.disaster-recovery#reprise` : l'Utilisateur connaît `K_attach`,
+/// il ne peut pourtant pas fabriquer la fiche d'un Nœud, ni en modifier une.
+#[test]
+fn only_the_node_can_prove_it_published_an_entry() {
+    let (node, k) = ([9u8; 32], [3u8; 32]);
+    let p = RootPointer { root_hash: [5; 32], partners: partners(2), salt: [6; 16], root_stripe: stripe(4, 8, Some([6; 16])) };
+    let env = dispersal_entry_envelope(&node, &k, 1_000, &[1; 12], &p).unwrap();
+    assert!(published_by(&node, &env));
+    assert!(!published_by(&[8; 32], &env), "autre Nœud");
+    let forged = dispersal_entry_envelope(&[7; 32], &k, 1_000, &[1; 12], &p).unwrap();
+    assert!(accept_record(&dispersal_dht_key(&k), &forged, None, 1_000, &|_, _| Ok(true)).is_ok());
+    assert!(!published_by(&node, &forged));
+    assert!(!published_by(&node, &s3m_protocol::dht::dispersal_deletion_envelope(&[3; 32], 1_000)));
+    assert!(!published_by(&node, b"rien"));
 }
 
 #[test]

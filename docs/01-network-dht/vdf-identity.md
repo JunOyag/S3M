@@ -135,6 +135,16 @@ discriminant de 128 octets. La bibliothèque ne reçoit pas la longueur de la
 forme de départ lors de la vérification : ce contrôle appartient à
 l'appelant.
 
+### Coût du contrôle {: #cout-du-controle }
+
+Ajout du 2027-01-01. Un contrôle dure environ 20 ms. Un Nœud retient les
+4 096 dernières preuves reconnues et ne les contrôle pas de nouveau. Une origine
+(adresse publique ; en IPv6, son réseau /64) dont 8 preuves se sont révélées
+fausses dans la même minute n'en fait plus contrôler avant la suivante : ses
+entrées d'annuaire, demandes de rattachement, de partenariat et de dépôt de
+secours sont ignorées ou refusées. La limite est de 64 pour une adresse privée
+ou inconnue, qui peut en cacher beaucoup d'autres.
+
 ## Calibration de `T`
 
 `T = 5 400 000` est la valeur de protocole. Les durées de génération qui en

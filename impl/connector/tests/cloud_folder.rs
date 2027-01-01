@@ -847,3 +847,30 @@ fn a_received_share_cannot_write_outside_its_folder() {
     let _ = s3m_connector::cloud_folder::unregister(&root);
     let _ = std::fs::remove_dir_all(&base);
 }
+
+/// Noms dont les minuscules n'ont pas la même longueur (« İ », signe kelvin) :
+/// fichiers et dossiers s'ouvrent comme les autres.
+#[test]
+fn names_that_change_length_in_lowercase_open_normally() {
+    let _alone = alone();
+    let base = std::env::temp_dir().join(format!("p2p-cloud-noms-{}", std::process::id()));
+    let root = base.join("S3m");
+    let _ = s3m_connector::cloud_folder::unregister(&root);
+    let _ = std::fs::remove_dir_all(&base);
+    let mut d = Drive::open(Arc::new(MemNode::default()), [9; 32], base.join("ws"), Arc::new(|| 1_000)).unwrap();
+    d.create("/\u{130}\u{130}", true).unwrap();
+    let names = ["/\u{130}mza.txt", "/\u{130}\u{130}/a.txt", "/\u{212A}\u{212A}.txt", "/\u{212A}.txt"];
+    for n in names {
+        d.create(n, false).unwrap();
+        d.write(n, 0, n.as_bytes()).unwrap();
+    }
+    let stop = s3m_connector::cloud_folder::start(&root, Arc::new(Mutex::new(d)), Arc::new(|_, _| {})).unwrap();
+    shell(&["dir", "/B"], &[&root]);
+    shell(&["dir", "/B"], &[&root.join("\u{130}\u{130}")]);
+    for n in names {
+        assert_eq!(std::fs::read(root.join(&n[1..])).unwrap_or_default(), n.as_bytes(), "{n}");
+    }
+    stop();
+    let _ = s3m_connector::cloud_folder::unregister(&root);
+    let _ = std::fs::remove_dir_all(&base);
+}

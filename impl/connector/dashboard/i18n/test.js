@@ -3,7 +3,8 @@
 const fs = require("fs");
 const path = require("path");
 const vm = require("vm");
-const src = fs.readFileSync(path.join(__dirname, "..", "i18n.js"), "utf8");
+// Fins de ligne de Windows ramenées à celles du dépôt.
+const src = fs.readFileSync(path.join(__dirname, "..", "i18n.js"), "utf8").replace(/\r\n/g, "\n");
 let failed = 0;
 function load(lang) {
   const store = { "s3m-lang": lang };

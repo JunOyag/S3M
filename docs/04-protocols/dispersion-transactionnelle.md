@@ -87,8 +87,10 @@ Précisions d'implémentation (2026-11-20, `impl/SPEC_GAPS.md`) :
   secondes (600 par défaut, 60 au moins), à la première occasion une fois
   ce délai écoulé (ajout du 2026-12-05).
 - **Publication** : `DispersalRootPointer` (avec `dispersal_root_stripe`)
-  chiffré sous `K_attach`, signé par `sig_priv_dispersal`, publié sous
-  `SHA-256(K_attach)` puis republié selon
+  chiffré sous `K_attach`, signé par `sig_priv_dispersal`, publié sous sa
+  [clé de recherche](../01-network-dht/dht-directory.md#cle-de-recherche) avec la
+  [preuve d'origine](../07-deploiement/disaster-recovery.md#reprise) du Nœud, puis
+  republié selon
   [`network.dht-directory`](../01-network-dht/dht-directory.md#expiration-et-republication).
 
 ## Copie locale jusqu'à la dispersion {: #copie-locale }
