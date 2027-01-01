@@ -342,6 +342,25 @@ async fn an_invitation_needs_the_contact_code_and_brings_back_the_owner_one() {
     // Code de Bob, coupé par une messagerie : il complète le contact existant.
     let r = contact(&bob, "copy_my_id", json!({})).await.unwrap();
     let code = r["révéler"]["à copier"].as_str().unwrap().to_string();
+    // Son QR code en image animée (`protocols.partage#qr-image`) : les mêmes QR
+    // codes qu'à l'écran, au même rythme, en boucle.
+    let r = contact(&bob, "save_my_qr", json!({})).await.unwrap();
+    assert_eq!(r["télécharger"]["type"], "image/gif");
+    let bytes = hex::decode(r["télécharger"]["hex"].as_str().unwrap()).unwrap();
+    assert!(bytes.len() < 200_000, "{} octets", bytes.len());
+    let mut gif = gif::DecodeOptions::new().read_info(&bytes[..]).unwrap();
+    let parts = s3m_protocol::contact_card::qr_parts(&code);
+    let mut seen = 0;
+    while let Some(f) = gif.read_next_frame().unwrap() {
+        let qr = qrcode::QrCode::with_error_correction_level(parts[seen].as_bytes(), qrcode::EcLevel::L).unwrap();
+        let (w, side) = (qr.width(), usize::from(f.width));
+        let px = side / (w + 8);
+        let dark = |x: usize, y: usize| f.buffer[((y + 4) * px + px / 2) * side + (x + 4) * px + px / 2] == 1;
+        assert!(qr.to_colors().iter().enumerate().all(|(i, c)| dark(i % w, i / w) == (*c == qrcode::Color::Dark)), "image {seen}");
+        assert!(f.width == f.height && px >= 8 && f.delay == 25);
+        seen += 1;
+    }
+    assert_eq!((seen, gif.repeat()), (parts.len(), gif::Repeat::Infinite));
     let r = contact(&alice, "add_contact", json!({ "pseudo": "", "identifiant": format!("{}\n{}", &code[..70], &code[70..]) })).await.unwrap();
     assert_eq!(r["message"], "Code de contact ajouté");
     assert_eq!(alice.contacts.lock().unwrap().pseudos(), ["Bob"]);

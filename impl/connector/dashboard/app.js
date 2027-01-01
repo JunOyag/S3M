@@ -680,11 +680,12 @@ async function runAction(nom, body, button, label) {
       }
       // `révéler` : secret à noter, affiché une seule fois dans un panneau.
       if (res["révéler"]) showReveal(res["révéler"]);
-      // `télécharger` : { nom, contenu, type } enregistré par le navigateur.
+      // `télécharger` : { nom, contenu (texte) ou hex (octets), type }
+      // enregistré par le navigateur.
       const dl = res["télécharger"];
       if (dl) {
         const link = el("a");
-        link.href = URL.createObjectURL(new Blob([dl["contenu"] || ""], { type: dl["type"] || "application/octet-stream" }));
+        link.href = URL.createObjectURL(new Blob([dl["hex"] ? Uint8Array.from(dl["hex"].match(/../g), (h) => parseInt(h, 16)) : dl["contenu"] || ""], { type: dl["type"] || "application/octet-stream" }));
         link.download = dl["nom"] || "export";
         document.body.appendChild(link);
         link.click();

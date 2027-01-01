@@ -749,7 +749,8 @@ son autorisation signée). Fiche d'un contact : partages faits avec lui
 et reçus de lui, « Partager avec… ». Partage reçu d'un inconnu : « Ajouter
 aux contacts » (identifiant lu dans l'autorisation). « Mon identifiant » :
 identifiant, empreinte et code de contact à communiquer (« Copier mon code de
-contact », ou QR code ; révisé le 2026-12-29). Chaque fiche dit si le code du
+contact », QR code, ou [image GIF](../04-protocols/partage.md#qr-image) à envoyer ;
+révisé le 2027-01-01). Chaque fiche dit si le code du
 contact est reçu. « Exporter » (à côté de
 « Ajouter un contact ») télécharge `contacts-s3m.json` ; « Importer »
 ouvre le choix d'un fichier JSON (contacts déjà présents gardés, pseudo
