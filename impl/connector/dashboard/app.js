@@ -652,7 +652,8 @@ function withWizardLang(nom, body) {
   return l ? Object.assign({}, body, { "langue choisie": l }) : body;
 }
 
-// Rend `true` si l'action a réussi.
+// Rend `true` si l'action a réussi. Réponse `à confirmer` ({ texte, oui,
+// valeurs }) : rien n'est fait ; acceptée, l'action repart avec `valeurs`.
 async function runAction(nom, body, button, label) {
   body = withWizardLang(nom, body);
   let ok = false;
@@ -665,6 +666,8 @@ async function runAction(nom, body, button, label) {
     });
     if (r.ok) {
       const res = await r.json().catch(() => ({}));
+      const c = res["à confirmer"];
+      if (c) return (await askConfirm(c["texte"], c["oui"])) && (await runAction(nom, Object.assign({}, body, c["valeurs"]), button, label));
       // `ouvrir` : page à ouvrir (dashboard d'un Nœud administré à distance).
       const w = res.ouvrir ? window.open(res.ouvrir, "_blank", "noopener") : true;
       toast(res.message || (label ? `${label} : c'est fait` : "C'est fait"), "ok", w ? undefined : res.ouvrir);

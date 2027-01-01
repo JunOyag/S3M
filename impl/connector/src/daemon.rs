@@ -2841,7 +2841,7 @@ fn contacts_status(sh: &Shared, v: &mut Value) {
     v["contacts"] = json!({ "_contenu": contacts, "_formulaires": [{ "nom": "add_contact", "libellé": "Ajouter un contact",
         "panneau": { "titre": "Ajouter un contact", "formulaires": [{ "nom": "add_contact", "libellé": "Ajouter",
             "texte": "Le pseudo remplace l'identifiant dans S3m (partages) ; il n'est visible que par vous.",
-            "champs": ["pseudo", "identifiant"], "scanner": "identifiant",
+            "champs": ["pseudo", "identifiant"], "scanner": "identifiant", "fixes": { "prévenir": true },
             "aide": { "pseudo": "Nom de votre choix, unique dans vos contacts ; facultatif",
                       "identifiant": "Code de contact S3MC1:… de la personne (page « Contacts » de son S3m, « Copier mon code de contact ») ; vérifiez ensemble l'empreinte" } }] } },
         // Export : fichier JSON téléchargé ; import : fichier choisi sur l'appareil.
@@ -2952,7 +2952,17 @@ pub fn contact_action(sh: &Shared, name: &str, v: &Value) -> Result<Value, Strin
             "Code de contact ajouté"
         }
         "add_contact" => {
-            c.upsert(None, &text("pseudo"), &id, now)?;
+            let mut next = c.clone();
+            next.upsert(None, &text("pseudo"), &id, now)?;
+            // Identifiant seul, saisi dans la page : confirmation d'abord
+            // (`deploiement.contacts#identifiant-seul`).
+            let known = || sh.contact_keys.lock().unwrap().code_of(&id.to_lowercase()).is_some();
+            if v["prévenir"] == true && code.is_none() && !known() {
+                return Ok(json!({ "ok": true, "à confirmer": {
+                    "texte": "Ceci est un identifiant, pas un code de contact. Vous ne pourrez rien partager avec cette personne tant que vous n'aurez pas son code.",
+                    "oui": "Ajouter quand même", "valeurs": { "prévenir": false } } }));
+            }
+            *c = next;
             "Contact ajouté"
         }
         "edit_contact" => {

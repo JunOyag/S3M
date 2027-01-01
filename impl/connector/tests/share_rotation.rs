@@ -325,8 +325,17 @@ async fn an_invitation_needs_the_contact_code_and_brings_back_the_owner_one() {
         let s = sh.clone();
         blocking(move || contact_action(&s, name, &v))
     };
-    // Identifiant seul : contact gardé, invitation refusée avec la marche à suivre.
-    contact(&alice, "add_contact", json!({ "pseudo": "Bob", "identifiant": bob_id })).await.unwrap();
+    // Identifiant seul, depuis la page : confirmation demandée, rien d'ajouté ;
+    // une saisie fausse est refusée d'abord.
+    let form = status(&alice)["contacts"]["_formulaires"][0]["panneau"]["formulaires"][0]["fixes"].clone();
+    assert_eq!(form, json!({ "prévenir": true }));
+    let r = contact(&alice, "add_contact", json!({ "pseudo": "Bob", "identifiant": bob_id, "prévenir": true })).await.unwrap();
+    assert!(r["à confirmer"]["texte"].as_str().unwrap().contains("pas un code de contact"), "{r}");
+    assert_eq!(r["à confirmer"]["valeurs"], json!({ "prévenir": false }));
+    assert!(alice.contacts.lock().unwrap().list.is_empty());
+    assert!(contact(&alice, "add_contact", json!({ "pseudo": "Bob", "identifiant": "abc", "prévenir": true })).await.is_err());
+    // Accepté : contact gardé, invitation refusée avec la marche à suivre.
+    contact(&alice, "add_contact", json!({ "pseudo": "Bob", "identifiant": bob_id, "prévenir": false })).await.unwrap();
     let e = act(&alice, "create_share", json!({ "élément": "a.txt", "destinataire": "Bob" })).await.unwrap_err();
     assert!(e.contains("il manque le code de contact de « Bob »"), "{e}");
     assert!(alice.shares.lock().unwrap().given.is_empty());
@@ -343,7 +352,10 @@ async fn an_invitation_needs_the_contact_code_and_brings_back_the_owner_one() {
     act(&bob, "add_received", json!({ "lien ou invitation": invite })).await.unwrap();
     refresh_until(&bob, "partage reçu", |r| r.pointer.is_some()).await;
     assert_eq!(read_shared(&bob).await.as_deref(), Some("pour Bob"));
-    // Bob a reçu la clé d'Alice avec le partage : il l'invite sans son code.
+    // Bob a reçu la clé d'Alice avec le partage : son identifiant suffit, sans
+    // confirmation, et il l'invite sans son code.
+    let r = contact(&bob, "add_contact", json!({ "pseudo": "Alice", "identifiant": hex::encode(alice_id), "prévenir": true })).await.unwrap();
+    assert_eq!(r["message"], "Contact ajouté");
     assert_eq!(bob.contact_keys.lock().unwrap().kem_of(&alice_id).unwrap(), Some(s3m_core::hybrid::user_kem_public(&alice_priv).unwrap()));
     let r = act(&bob, "create_share", json!({ "élément": "a.txt", "destinataire": hex::encode(alice_id) })).await.unwrap();
     let back = r["révéler"]["à copier"].as_str().unwrap().to_string();
