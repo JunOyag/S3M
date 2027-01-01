@@ -374,6 +374,7 @@
 ["network.data_of_other_network_node", "données du réseau {net} : lancez le Nœud avec --net {net}", "data of the {net} network: start the Node with --net {net}", "{net} 네트워크의 데이터입니다: --net {net}(으)로 노드를 시작하세요"],
 ["network.data_of_other_network_connector", "données du réseau {net} : lancez le Connecteur avec --net {net}", "data of the {net} network: start the Connector with --net {net}", "{net} 네트워크의 데이터입니다: --net {net}(으)로 커넥터를 시작하세요"],
 ["label.proof_word", "Mot n° {n}", "Word no. {n}", "{n}번째 단어"],
+["label.qr_progress", "Morceaux lus : {n} sur {max}. Gardez la caméra en place.", "Parts read: {n} of {max}. Keep the camera in place.", "{max}개 중 {n}개를 읽었습니다. 카메라를 그대로 두세요."],
 ["label.paste_too_long", "Le texte collé contient {n} mots, pour {max} cases.", "The pasted text has {n} words, for {max} boxes.", "붙여 넣은 텍스트에는 단어가 {n}개 있지만 칸은 {max}개입니다."],
 ["msg.cache_set", "Cache des blocs : {path}, {size} au plus", "Block cache: {path}, at most {size}", "블록 캐시: {path}, 최대 {size}"],
 ["msg.cache_emptied", "Cache vidé : {size} libérés", "Cache emptied: {size} freed", "캐시를 비웠습니다: {size} 확보"],

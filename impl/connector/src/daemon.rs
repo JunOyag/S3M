@@ -2831,10 +2831,10 @@ fn contacts_status(sh: &Shared, v: &mut Value) {
         "_contenu": {
             "identifiant": me,
             "empreinte": s3m_protocol::pseudo::fingerprint(&sh.pub_user),
-            "QR code": code_qr_svg(&code),
+            "QR code": { "_qr": code_qr_svgs(&code) },
         },
         "_formulaires": [{ "nom": "copy_my_id", "libellé": "Copier mon code de contact", "style": "secondary",
-            "texte": "Communiquez votre code de contact (ou faites scanner le QR code) : on vous ajoute à ses contacts, puis on peut vous partager des fichiers. Vérifiez ensemble l'empreinte.",
+            "texte": "Communiquez votre code de contact (ou faites scanner le QR code à l'écran : il défile, une photo ne suffit pas) : on vous ajoute à ses contacts, puis on peut vous partager des fichiers. Vérifiez ensemble l'empreinte.",
             "champs": [] }],
     });
     let contacts = v["contacts"].take();
@@ -2863,13 +2863,14 @@ fn my_code(sh: &Shared) -> String {
     s3m_protocol::contact_card::own_card(&sh.priv_user).map(|c| s3m_protocol::contact_card::text(&c)).unwrap_or_default()
 }
 
-/// QR code d'un code de contact (environ 2 000 caractères) : correction
-/// minimale, pour des points aussi gros que possible.
-fn code_qr_svg(code: &str) -> String {
-    match qrcode::QrCode::with_error_correction_level(code.as_bytes(), qrcode::EcLevel::L) {
-        Ok(c) => c.render::<qrcode::render::svg::Color>().min_dimensions(480, 480).quiet_zone(true).build(),
-        Err(_) => String::new(),
-    }
+/// QR code animé d'un code de contact (`protocols.partage#qr-anime`) : un seul
+/// (125 × 125) ne se lisait que sur une image parfaite.
+fn code_qr_svgs(code: &str) -> Vec<String> {
+    let svg = |t: String| {
+        let c = qrcode::QrCode::with_error_correction_level(t.as_bytes(), qrcode::EcLevel::L).ok()?;
+        Some(c.render::<qrcode::render::svg::Color>().module_dimensions(1, 1).quiet_zone(true).build())
+    };
+    s3m_protocol::contact_card::qr_parts(code).into_iter().filter_map(svg).collect()
 }
 
 /// QR code (SVG) d'un texte.

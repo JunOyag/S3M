@@ -98,7 +98,7 @@ que du chiffré : il ne sait ni ce qui est partagé ni avec qui.
 
 Ajout du 2026-12-29 (validé par l'utilisateur). Le `user_id` donne la clé
 X25519 d'un Utilisateur, pas sa clé ML-KEM. Il la remet donc avec son
-identifiant, dans un texte à copier ou un QR code :
+identifiant, dans un texte à copier ou un [QR code animé](#qr-anime) :
 
 ```
 clé ML-KEM = ML-KEM-768.KeyGen(graine tirée de priv_user)        # comme celle du Nœud
@@ -124,6 +124,30 @@ environ 2 000 caractères ; espaces et retours à la ligne sont ignorés.
   ([`agilite.migration-vehicule`](../08-agilite-crypto/migration-vehicule.md#invitations)).
   Une clé d'algorithme inconnu est ignorée ; un code qui n'en a aucune connue
   demande de mettre S3m à jour.
+
+### QR code animé {: #qr-anime }
+
+Ajout du 2027-01-01 (validé par l'utilisateur). Un code de contact tient dans un
+QR code, mais de 125 × 125 points : une caméra n'en lit rien dès que l'image est un
+peu floue. La clé ML-KEM occupe presque toute la place : un seul QR code ne peut pas
+être beaucoup moins dense. L'écran fait donc défiler de petits QR codes de 41 × 41
+points (version 6, correction L, mode alphanumérique), 4 par seconde, en boucle :
+
+```
+morceau = "S3MQ1:" ‖ i ‖ "/" ‖ n ‖ ":" ‖ repère ‖ ":" ‖ 172 caractères du code
+```
+
+- `i` va de 1 à `n` (12 pour une clé). Le lecteur range les morceaux dans
+  n'importe quel ordre et affiche combien il en a lu.
+- `repère` : 8 derniers caractères du code, donc de sa signature. Un morceau d'un
+  autre repère fait recommencer. Il ne protège rien : une fois réuni, le code est
+  vérifié par sa signature, comme un code collé.
+- Un QR code qui porte le code entier est encore lu.
+- Chaque image de la caméra est réduite par moyennes successives, à 240, 300, 360,
+  480 ou 720 lignes : en petit, le bruit disparaît ; en grand, un QR code éloigné
+  reste lisible.
+- **Limite assumée** : une photo ou une impression ne suffit pas. À distance, le
+  texte du code se copie et se colle.
 
 ## Invitation {: #invitation }
 
