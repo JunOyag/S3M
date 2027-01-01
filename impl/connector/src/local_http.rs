@@ -51,10 +51,10 @@ struct AppState {
 pub const DASHBOARD_LANG_FILE: &str = "langue-tableau-de-bord";
 
 /// Contenus admis dans les pages servies.
-const CSP: &str = "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; connect-src 'self' ws://localhost:*";
+const CSP: &str = "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; connect-src 'self' ws://localhost:*; frame-ancestors 'self'; base-uri 'none'; form-action 'self'";
 /// Explorateur : affiche aussi un fichier lu en mémoire (`blob:`) comme image,
 /// son, vidéo ou PDF, jamais comme script.
-const EXPLORER_CSP: &str = "default-src 'self'; img-src 'self' data: blob:; media-src blob:; frame-src blob:; style-src 'self' 'unsafe-inline'; connect-src 'self' ws://localhost:*";
+const EXPLORER_CSP: &str = "default-src 'self'; img-src 'self' data: blob:; media-src blob:; frame-src blob:; style-src 'self' 'unsafe-inline'; connect-src 'self' ws://localhost:*; frame-ancestors 'self'; base-uri 'none'; form-action 'self'";
 
 /// Langue par défaut d'un tableau de bord : celle choisie dans l'assistant
 /// pour cette identité, sinon celle du processus (langue de S3m).

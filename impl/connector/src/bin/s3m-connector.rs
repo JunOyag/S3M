@@ -24,8 +24,7 @@ fn init(dir: &Path) -> Result<(), Box<dyn std::error::Error>> {
         return Err(format!("{} existe déjà", seed.display()).into());
     }
     let mnemonic = generate_mnemonic()?;
-    std::fs::write(&seed, mnemonic.clone() + "\n")?;
-    s3m_protocol::vault::restrict(&seed);
+    s3m_protocol::vault::write_private(&seed, (mnemonic.clone() + "\n").as_bytes())?;
     let (_, pub_user) = user_keys(&mnemonic, 0)?;
     let salt = hex::encode(&random32()?[..16]);
     let config = Config {

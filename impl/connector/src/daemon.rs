@@ -591,8 +591,7 @@ pub(crate) fn device_key(dir: &Path) -> Result<[u8; 32], DaemonError> {
             .map_err(|_| DaemonError::Config("device.key corrompu".into())),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
             let k = random32()?;
-            std::fs::write(&p, k)?;
-            s3m_protocol::vault::restrict(&p);
+            s3m_protocol::vault::write_private(&p, &k)?;
             Ok(k)
         }
         Err(e) => Err(e.into()),
