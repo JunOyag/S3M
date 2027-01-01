@@ -173,7 +173,11 @@ const LABELS = {
   "lettre": ["Lettre du lecteur", "Lettre libre sous laquelle vos fichiers apparaîtront dans l'Explorateur."],
   "point de montage": ["Point de montage", "Dossier vide où le lecteur sera monté."],
   "code d'appairage": ["Code d'appairage", "Code affiché par le Nœud à configurer."],
-  "phrase de récupération": ["Phrase de récupération", "Les 24 mots d'une identité existante, séparés par des espaces."],
+  "phrase de récupération": ["Phrase de récupération", "Les 24 mots d'une identité existante."],
+  "ma phrase de récupération": ["Ma phrase de récupération", "Les 24 mots qui redonnent accès à tout si vos appareils sont perdus."],
+  "historique de ma phrase": ["Historique de ma phrase", "Chaque fois que la phrase a été enregistrée, affichée ou vérifiée, et sur quel appareil."],
+  "phrase de récupération du Nœud": ["Phrase de récupération du Nœud", "Les 24 mots qui permettent de reconstruire ce Nœud sur une autre machine."],
+  "historique de la phrase du Nœud": ["Historique de la phrase du Nœud", "Chaque fois que la phrase a été enregistrée, affichée ou vérifiée, et sur quel appareil."],
   "24 mots": ["Phrase de récupération (24 mots)", "À noter et garder en lieu sûr : elle permet de tout restaurer."],
   "QR code": ["QR code", ""],
   "code": ["Code", ""],
@@ -741,6 +745,7 @@ function openPanel(p) {
   d.appendChild(body);
   if (p["clé"]) livePanel = { key: p["clé"], d, close, body, json: JSON.stringify([p["contenu"], p["message"]]) };
   const forms = (p["formulaires"] || []).map((a) => d.appendChild(actionForm(a, close)));
+  if (d.querySelector(".proof-grid")) d.classList.add("proof");
   // Formulaire unique avec « Annuler » : ses boutons dans la barre fixe.
   const no = forms.length === 1 && forms[0].querySelector(".cancel");
   if (no) {
@@ -756,11 +761,16 @@ function openPanel(p) {
   if (first) first.focus();
 }
 
-// Secret affiché une seule fois (24 mots en grille 6 × 4) et démarche.
+// Secret affiché dans un panneau (24 mots en grille 6 × 4) et démarche.
+// `revoir` : phrase qui peut être revue, fermée sans confirmation ;
+// `fermer après` : se ferme seule (secondes) ; `vérifier` : phrase que S3m ne
+// garde pas, 4 mots en sont demandés avant la fermeture.
 function showReveal(r) {
   const { d, close, foot, show } = modal(r["titre"] || "À noter", false);
-  (r["texte"] || []).forEach((t, i) => d.appendChild(el("p", `${i + 1}. ${t}`)));
-  if (r["24 mots"]) d.appendChild(wordGrid(r["24 mots"]));
+  const words = r["24 mots"];
+  const steps = r["texte"] || [];
+  steps.forEach((t, i) => d.appendChild(el("p", steps.length > 1 ? `${i + 1}. ${t}` : t)));
+  const grid = words ? d.appendChild(wordGrid(words)) : null;
   // `à copier` : texte à transmettre (lien, invitation), avec bouton de copie.
   if (r["à copier"]) {
     const t = el("textarea", undefined, "to-copy");
@@ -782,10 +792,90 @@ function showReveal(r) {
   const b = el("button", r["fermer"] || "Fermer");
   b.type = "button";
   b.addEventListener("click", async () => {
-    if (!r["24 mots"] || (await askConfirm("Avez-vous bien noté les 24 mots ? Ils ne seront plus affichés.", "Oui, je les ai notés"))) close();
+    if (!words || r["revoir"]) return close();
+    // Mots cachés pendant la question.
+    grid.hidden = true;
+    const noted = r["vérifier"]
+      ? await checkNoted(words)
+      : await askConfirm("Avez-vous bien noté les 24 mots ? Ils ne seront plus affichés.", "Oui, je les ai notés");
+    grid.hidden = false;
+    if (noted) close();
   });
+  if (r["fermer après"]) closeAfter(r["fermer après"], d, close, foot);
   foot.appendChild(b);
   show();
+}
+
+// Ferme le panneau au bout de `seconds`, d'après l'horloge : un ordinateur
+// sorti de veille ne montre plus la phrase.
+function closeAfter(seconds, d, close, foot) {
+  const end = Date.now() + seconds * 1000;
+  const info = foot.appendChild(el("span", undefined, "muted closes-in"));
+  const left = el("span");
+  info.append(el("span", "Fermeture dans"), " ", left);
+  const tick = () => {
+    const s = Math.ceil((end - Date.now()) / 1000);
+    left.textContent = `${Math.floor(Math.max(s, 0) / 60)}:${String(Math.max(s, 0) % 60).padStart(2, "0")}`;
+    if (s <= 0) close();
+  };
+  const timer = setInterval(tick, 500);
+  d.addEventListener("close", () => clearInterval(timer));
+  tick();
+}
+
+// 4 mots de la phrase, demandés par la page elle-même : rend vrai si elle est
+// notée, ou si l'utilisateur confirme s'en passer.
+async function checkNoted(words) {
+  const list = words.trim().split(/\s+/);
+  const answers = await proofDialog({ "libellé": "Vérifier ma phrase" }, drawPositions(list.length), list.length);
+  if (!answers) return askConfirm("Fermer sans vérifier ? Ces mots ne seront plus jamais affichés.", "Oui, je les ai notés");
+  const good = Object.entries(answers).every(([k, v]) => sameWord(v, list[Number(k.slice(4)) - 1]));
+  toast(good ? "Phrase bien notée" : "Un des mots est faux : relisez la phrase et corrigez votre papier.", good ? "ok" : "error");
+  return good;
+}
+
+// 4 positions différentes, dans l'ordre.
+function drawPositions(count) {
+  const all = Array.from({ length: count }, (_, i) => i + 1);
+  const r = crypto.getRandomValues(new Uint32Array(4));
+  return Array.from(r, (x) => all.splice(x % all.length, 1)[0]).sort((a, b) => a - b);
+}
+
+// Mot saisi en entier, ou par ses 4 premières lettres au moins (BIP-39).
+function sameWord(typed, word) {
+  const t = typed.trim().toLowerCase();
+  return t === word || (t.length >= 4 && word.startsWith(t));
+}
+
+// Fiche à imprimer (`deploiement.packaging#sauvegarde-phrase`) : cases vides,
+// à remplir à la main. Les mots n'y sont jamais.
+function printSheet(p) {
+  const s = el("div", undefined, "print-sheet");
+  s.appendChild(el("h1", p["titre"]));
+  const t = s.appendChild(el("table"));
+  [...(p["lignes"] || []), ["date", new Date().toLocaleDateString()]].forEach(([k, v]) => {
+    const r = t.insertRow();
+    r.append(el("th", lab(k).text), el("td", v));
+  });
+  s.appendChild(el("p", p["consigne"]));
+  const grid = s.appendChild(el("ol", undefined, "print-words"));
+  for (let n = 0; n < p["cases"]; n++) grid.appendChild(el("li"));
+  const list = (title, items) => {
+    s.appendChild(el("h2", title));
+    const o = s.appendChild(el("ul"));
+    (items || []).forEach((x) => o.appendChild(el("li", x)));
+  };
+  list("Pour tout retrouver", p["étapes"]);
+  list("Où garder cette fiche", p["conseils"]);
+  document.body.appendChild(s);
+  document.body.classList.add("printing");
+  const done = () => {
+    document.body.classList.remove("printing");
+    s.remove();
+  };
+  window.addEventListener("afterprint", done, { once: true });
+  // Après la traduction des textes ajoutés.
+  setTimeout(() => window.print(), 50);
 }
 
 function cell(v) {
@@ -891,9 +981,11 @@ function wordGrid(text) {
 }
 
 // Saisie d'un mot BIP-39 (`securite.incidents-compromissions#preuve-phrase`) :
-// à partir de la 2e lettre, liste des mots possibles ; 4 lettres désignent un
-// seul mot, complété aussitôt. `multi` : phrase entière (le mot en cours de
-// frappe est complété). `next` : champ à atteindre une fois le mot complété.
+// à partir de la 2e lettre, liste des mots possibles ; à la 4e, un seul mot
+// reste : il se complète, la fin surlignée, et le curseur ne bouge pas (la fin
+// de « abandon » est aussi le début de « donate » : rien n'est deviné). Espace,
+// Entrée ou Tab passe à la suite. `multi` : plusieurs mots dans le champ ;
+// `next` : case suivante. `input.fill` pose un mot collé.
 function bip39Complete(input, multi, next) {
   if (typeof BIP39_WORDS === "undefined") return input;
   const wrap = el("span", undefined, "bip39-wrap");
@@ -916,6 +1008,12 @@ function bip39Complete(input, multi, next) {
     return [a, b, v.slice(a, b).toLowerCase()];
   };
   const close = () => { list.hidden = true; on = -1; };
+  const starting = (t) => (t ? BIP39_WORDS.filter((w) => w.startsWith(t)) : []);
+  // Mot que `t` désigne à lui seul : ce mot, ou le seul qui commence ainsi.
+  const meant = (t) => {
+    const c = starting(t);
+    return c.includes(t) ? t : c.length === 1 ? c[0] : null;
+  };
   const pick = (w) => {
     const [a, b] = current();
     const v = input.value;
@@ -936,11 +1034,44 @@ function bip39Complete(input, multi, next) {
     const v = input.value.trim().toLowerCase();
     input.classList.toggle("bad", v !== "" && !BIP39_WORDS.includes(v));
   };
-  const show = () => {
-    const [, , t] = current();
+  input.fill = (t) => { input.value = meant(t) || t; close(); check(); };
+  // Espace tapé après un mot : mot complété, puis case suivante. Si plusieurs
+  // mots restent possibles, le curseur attend devant la liste.
+  const spaced = () => {
+    const v = input.value;
+    const pos = multi ? input.selectionStart || 0 : v.length;
+    if (!/\s/.test(v.charAt(pos - 1))) return false;
+    if (multi) {
+      const t = v.slice(0, pos - 1).match(/\S*$/)[0].toLowerCase();
+      const w = meant(t);
+      if (w && w !== t) {
+        input.value = v.slice(0, pos - 1 - t.length) + w + v.slice(pos - 1);
+        input.setSelectionRange(pos - t.length + w.length, pos - t.length + w.length);
+      }
+      close();
+      return true;
+    }
+    const t = v.trim().toLowerCase();
+    if (/\s/.test(t)) return false;
+    const w = meant(t);
+    input.value = w || t;
+    if (!w && starting(t).length) show();
+    else {
+      close();
+      if (t && next) next.focus();
+    }
+    return true;
+  };
+  // `typed` : une lettre vient d'être tapée (effacer ne complète pas).
+  const show = (typed) => {
+    const [a, b, t] = current();
     if (t.length < 2) return close();
-    items = BIP39_WORDS.filter((w) => w.startsWith(t));
-    if (t.length >= 4 && items.length === 1 && items[0] !== t) return pick(items[0]);
+    items = starting(t);
+    if (typed && t.length >= 4 && items.length === 1 && items[0] !== t && input.selectionStart === b) {
+      input.value = input.value.slice(0, a) + items[0] + input.value.slice(b);
+      input.setSelectionRange(a + t.length, a + items[0].length);
+      return close();
+    }
     if (!items.length || (items.length === 1 && items[0] === t)) return close();
     list.textContent = "";
     items.forEach((w, j) => {
@@ -951,10 +1082,23 @@ function bip39Complete(input, multi, next) {
     });
     list.hidden = false;
   };
-  input.addEventListener("input", () => { on = -1; show(); check(); });
+  input.addEventListener("input", (ev) => {
+    on = -1;
+    const typed = !/^delete/.test(ev.inputType || "");
+    // Clavier de téléphone (mot en composition) : la liste, sans surlignage.
+    if (!typed || !spaced()) show(typed && !ev.isComposing);
+    check();
+  });
   input.addEventListener("blur", () => { close(); check(); });
   input.addEventListener("keydown", (ev) => {
-    if (list.hidden) return;
+    if (ev.key === "Tab" && ev.shiftKey) return;
+    if (list.hidden) {
+      if (ev.key === "Enter" && !multi && next && input.value.trim()) {
+        ev.preventDefault();
+        next.focus();
+      }
+      return;
+    }
     if (ev.key === "ArrowDown" || ev.key === "ArrowUp") {
       ev.preventDefault();
       on = (on + (ev.key === "ArrowDown" ? 1 : items.length - 1)) % items.length;
@@ -994,12 +1138,54 @@ function proofGrid(positions, count) {
     }
     g.appendChild(cell);
   }
-  // Complétion, puis passage à la case ouverte suivante.
+  // Complétion ; la case suivante est la prochaine ouverte.
   inputs.forEach((i, j) => {
     const cell = i.parentNode;
     cell.appendChild(bip39Complete(i, false, inputs[j + 1]));
   });
   return { grid: g, fields };
+}
+
+// Texte collé dans la case `at` d'une grille de `count` mots : ses mots (sans
+// les numéros ni la ponctuation) et la première case à remplir. La phrase
+// entière remplit toute la grille. `null` : un seul mot, collage ordinaire.
+// `extra` : mots en trop.
+function spreadWords(text, at, count) {
+  const words = text.toLowerCase().match(/[a-z]+/g) || [];
+  if (words.length < 2) return null;
+  const from = words.length === count ? 0 : at;
+  const extra = from + words.length - count;
+  return extra > 0 ? { from, words, extra } : { from, words };
+}
+
+// Première case oubliée, ou -1. `short` : nombre de mots d'une phrase plus
+// courte, acceptée si elle remplit les premières cases.
+function firstHole(values, short) {
+  const hole = values.findIndex((v) => !v.trim());
+  return short && hole === short && values.slice(hole).every((v) => !v.trim()) ? -1 : hole;
+}
+
+// Phrase entière, une case par mot, dans la même grille : champ caché `name`,
+// dont la valeur est la suite des mots, et ses cases (`cells`). `paste` : la
+// phrase peut être collée ; `short` : nombre de mots d'une phrase plus courte
+// acceptée (phrase à reprendre).
+function wordsField(name, count, paste, short) {
+  const { grid, fields } = proofGrid(Array.from({ length: count }, (_, i) => i + 1), count);
+  const input = el("input");
+  input.type = "hidden";
+  input.name = name;
+  input.cells = Object.values(fields);
+  input.hole = () => input.cells[firstHole(input.cells.map((c) => c.value), short)];
+  Object.defineProperty(input, "value", { get: () => input.cells.map((c) => c.value.trim()).filter(Boolean).join(" ") });
+  if (paste) input.cells.forEach((cell, at) => cell.addEventListener("paste", (ev) => {
+    const r = spreadWords(ev.clipboardData.getData("text"), at, count);
+    if (!r) return;
+    ev.preventDefault();
+    if (r.extra) return toast(T("label.paste_too_long", { n: r.words.length, max: count - r.from }), "error");
+    r.words.forEach((w, i) => (input.cells[r.from + i].fill || ((x) => (input.cells[r.from + i].value = x)))(w));
+    (input.cells.find((c) => c.classList.contains("bad")) || input.hole() || input.cells[count - 1]).focus();
+  }));
+  return { grid, input };
 }
 
 // QR code : SVG fourni par le moteur, affiché comme image (jamais inséré).
@@ -1901,12 +2087,14 @@ function actionForm(a, done) {
     box.append(b, pick);
     return box;
   }
-  // `panneau` : simple bouton qui ouvre le panneau (ex. « Ajouter un volume »).
-  if (a["panneau"]) {
+  // `panneau` : simple bouton qui ouvre le panneau (ex. « Ajouter un volume ») ;
+  // `imprimer` : fiche à imprimer.
+  if (a["panneau"] || a["imprimer"]) {
     const box = el("div", undefined, "form-button");
     const b = el("button", a["libellé"], a["style"]);
     b.type = "button";
-    b.addEventListener("click", () => openPanel(a["panneau"]));
+    b.addEventListener("click", () => (a["panneau"] ? openPanel(a["panneau"]) : printSheet(a["imprimer"])));
+    if (a["titre"]) box.appendChild(el("h3", a["titre"]));
     box.appendChild(b);
     return box;
   }
@@ -1946,9 +2134,15 @@ function actionForm(a, done) {
   }
   // `preuve_phrase` : mots de la phrase demandés dans une fenêtre, à l'envoi.
   const inputs = plainFields.map((name) => {
+    const type = types[name];
+    // `mots` : phrase entière ; `cases` : { champ: nombre de mots }.
+    if (type === "mots") {
+      const w = wordsField(name, a["cases"][name], a["coller"], a["court"]);
+      f.append(w.grid, w.input);
+      return w.input;
+    }
     const l = el("label");
     labelsOf[name] = l;
-    const type = types[name];
     const i = type === "texte" ? el("textarea") : type === "choix" ? el("select") : el("input");
     i.name = name;
     i.autocomplete = "off";
@@ -2143,9 +2337,15 @@ function actionForm(a, done) {
       nan.focus();
       return false;
     }
+    const hole = inputs.map((i) => i.hole && i.hole()).find(Boolean);
+    if (hole) {
+      toast("Il manque des mots : remplissez toutes les cases", "error");
+      hole.focus();
+      return false;
+    }
     if (!checkFormats(a["formats"], inputs.filter((i) => !(labelsOf[i.name] && labelsOf[i.name].hidden) && !(key && i.name === "code 2FA")))) return false;
-    // `confirmer` : fenêtre de confirmation avant l'envoi.
-    if (a["confirmer"] && !(await askConfirm(a["confirmer"]))) return false;
+    // `confirmer` : fenêtre de confirmation avant l'envoi ; `oui` : son bouton.
+    if (a["confirmer"] && !(await askConfirm(a["confirmer"], a["oui"]))) return false;
     // `preuve_phrase` : mots demandés dans la grille, dans une fenêtre.
     if (a["preuve_phrase"]) {
       const words = await askProof(a);

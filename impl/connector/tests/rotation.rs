@@ -9,6 +9,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use s3m_connector::daemon::*;
+use s3m_protocol::phrase_history::Kind;
 use s3m_node::exchange::{BlockServer, NodeService, UserAccount};
 use serde_json::json;
 
@@ -132,7 +133,7 @@ async fn a_compromised_phrase_is_replaced_without_losing_files() {
         assert_eq!(s.security.lock().unwrap().as_ref().map(|x| x.active), Some(true));
         assert!(rotate_identity(&s, &json!({ "je confirme": true })).is_err(), "sans code : refusé");
         let r = rotate_identity(&s, &json!({ "je confirme": true, "code 2FA": code(1_000_000 / 30 + 1) })).unwrap();
-        r["24 mots"].as_str().unwrap().to_string()
+        r["révéler"]["24 mots"].as_str().unwrap().to_string()
     })
     .await;
     stop(sh).await;
@@ -152,7 +153,7 @@ async fn a_compromised_phrase_is_replaced_without_losing_files() {
     // Redémarrage sous la nouvelle identité : anciens fichiers lisibles,
     // rechiffrement proposé et appliqué.
     let sh = open(&path).await;
-    let s = sh.clone();
+    let (s, shown) = (sh.clone(), words.clone());
     blocking(move || {
         sync_drive(&s).unwrap().unwrap();
         assert_eq!(read(&s, "/a.txt"), "contenu A");
@@ -188,10 +189,20 @@ async fn a_compromised_phrase_is_replaced_without_losing_files() {
         sync_drive(&s).unwrap().unwrap();
         assert_eq!(read(&s, "/d/x.txt"), "contenu X");
         assert_eq!(read(&s, "/d/y.txt"), "contenu Y");
-        // Nouvelle phrase réaffichée jusqu'à confirmation.
+        // Nouvelle phrase, historique neuf : elle peut être revue jusqu'à sa
+        // vérification, mais ses mots ne sont jamais dans l'état.
         let st = status(&s);
         s3m_protocol::i18n::assert_no_french(&st);
-        assert_eq!(st["nouvelle phrase de récupération"]["_contenu"]["24 mots"].as_str().unwrap().split_whitespace().count(), 24);
+        let w: Vec<&str> = shown.split(' ').collect();
+        assert!(!st.to_string().contains(&w[..3].join(" ")));
+        assert!(st["bandeau"].to_string().contains("phrase de récupération n'est pas encore vérifiée"), "{}", st["bandeau"]);
+        let kinds = || s.phrase_history.lock().unwrap().events().iter().map(|e| e.kind).collect::<Vec<_>>();
+        assert_eq!(kinds(), [Kind::Created, Kind::Shown]);
+        assert_eq!(phrase_action(&s, "phrase_show", &json!({})).unwrap()["révéler"]["24 mots"], shown);
+        let answer = json!({ "phrase de récupération": shown, "affichages reconnus": "oui" });
+        phrase_action(&s, "phrase_verify_whole", &answer).unwrap();
+        assert!(phrase_action(&s, "phrase_show", &json!({})).is_err(), "plus affichée une fois vérifiée");
+        assert_eq!(kinds(), [Kind::Created, Kind::Shown, Kind::Verified]);
         // Nœud qui ne connaît plus le 2FA (changement de Nœud, Nœud
         // reconstruit) : rappel de réactivation, en tête de l'accueil.
         assert!(st.get("2FA à réactiver").is_none());
@@ -216,8 +227,8 @@ async fn a_compromised_phrase_is_replaced_without_losing_files() {
     })
     .await;
     stop(sh).await;
-    // Le fichier ne porte que l'identité, jamais les mots.
-    assert_eq!(std::fs::read_to_string(dir.join("data").join(NEW_PHRASE_FILE)).unwrap(), hex::encode(new_user));
+    let kept = std::fs::read_to_string(dir.join("user.seed.historique")).unwrap();
+    assert!(words.split(' ').filter(|w| w.len() > 4).all(|w| !kept.contains(w)), "aucun mot dans l'historique");
     assert!(!dir.join("data").join(PENDING_PHRASE_FILE).exists() && !dir.join("data").join(PENDING_ROTATION_FILE).exists());
     assert!(!dir.join("data").join("vdf_proof.id").exists()
         || std::fs::read_to_string(dir.join("data").join("vdf_proof.id")).unwrap().trim()
@@ -365,7 +376,7 @@ async fn without_2fa_the_rotation_is_deferred_then_applied() {
     let r = blocking(move || rotate_identity(&s, &json!({ "je confirme": true })).unwrap()).await;
     assert!(r["message"].as_str().unwrap().contains("programmé"), "{r}");
     let next = std::fs::read_to_string(dir.join("data").join(PENDING_PHRASE_FILE)).unwrap();
-    assert_eq!(next, r["24 mots"].as_str().unwrap());
+    assert_eq!(next, r["révéler"]["24 mots"].as_str().unwrap());
     let pending = std::fs::read_to_string(dir.join("data").join(PENDING_ROTATION_FILE)).unwrap();
     assert!(!pending.contains(next.split(' ').next().unwrap()) && !pending.contains("words"), "{pending}");
     assert!(service.lock().unwrap().users.contains_key(&old_user), "rien avant l'échéance");
@@ -540,7 +551,7 @@ async fn other_devices_follow_the_rotation_and_keep_their_pending_changes() {
     // Changement d'identité, B coché, C non ; exécuté à l'échéance.
     let s = a.clone();
     let values = json!({ "je confirme": true, field(&b): true, field(&c): false });
-    let words = blocking(move || rotate_identity(&s, &values).unwrap()["24 mots"].as_str().unwrap().to_string()).await;
+    let words = blocking(move || rotate_identity(&s, &values).unwrap()["révéler"]["24 mots"].as_str().unwrap().to_string()).await;
     watch_once(&b).await;
     assert!(!b.restart_identity.load(std::sync::atomic::Ordering::SeqCst), "rien avant l'échéance");
     assert_eq!(service.lock().unwrap().run_due_ops(1_000_000 + s3m_node::user2fa::DEFER_S), 1);
@@ -560,7 +571,8 @@ async fn other_devices_follow_the_rotation_and_keep_their_pending_changes() {
     assert_eq!(b.pub_user, new_user);
     let st = status(&b);
     s3m_protocol::i18n::assert_no_french(&st);
-    assert!(st.get("identité renouvelée").is_some() && st.get("nouvelle phrase de récupération").is_none());
+    assert!(st.get("identité renouvelée").is_some());
+    assert!(b.phrase_history.lock().unwrap().can_show(), "pas encore vérifiée");
     sync(&b).await;
     s3m_connector::old_keys::tick(&b, true).await;
     assert_eq!(content(&b, "/a.txt").await, "de A");

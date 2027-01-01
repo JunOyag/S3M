@@ -2,6 +2,7 @@
 
 use s3m_core::vdf::VdfProof;
 use s3m_protocol::dht::accept_record;
+use s3m_protocol::phrase_history::{Event, Kind};
 use s3m_protocol::entries::*;
 
 fn pk(s: &[u8; 32]) -> [u8; 32] {
@@ -120,6 +121,11 @@ fn user_entry_is_accepted_and_opens_with_the_user_key_only() {
         ],
         mass_change_threshold: 250,
         mass_change_threshold_at: 7,
+        phrase_events: vec![
+            Event { at: 5, kind: Kind::Created, device: [1; 16] },
+            Event { at: 6, kind: Kind::Shown, device: [1; 16] },
+            Event { at: 9, kind: Kind::Verified, device: [2; 16] },
+        ],
     };
     let (key, env) =
         user_entry_envelope(&priv_user, &pub_user, 1_000, &proof(), &plain, &[2; 12]).unwrap();

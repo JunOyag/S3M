@@ -20,6 +20,7 @@ use s3m_protocol::entries::{
     decode_proof, encode_proof, merge_contacts, merge_devices, merge_mass_change, open_user_entry,
     published_contacts, user_entry_envelope, user_identity, UserPlain, MAX_CONTACTS,
 };
+use s3m_protocol::phrase_history::merge as merge_phrase_events;
 
 use crate::dht_directory::DhtClient;
 
@@ -118,6 +119,7 @@ pub fn lacks(entry: &UserPlain, mine: &UserPlain) -> bool {
     };
     mine.devices.iter().any(device)
         || mine.mass_change_threshold_at > entry.mass_change_threshold_at
+        || merge_phrase_events(&entry.phrase_events, &mine.phrase_events) != entry.phrase_events
         // Carnet trop grand pour être publié entier : il manque toujours des
         // contacts, sans que republier y change rien.
         || (mine.contacts.len() <= MAX_CONTACTS && mine.contacts.iter().any(contact))
@@ -153,6 +155,7 @@ pub async fn publish_if_changed(
             (plain.mass_change_threshold, plain.mass_change_threshold_at),
             (cur.mass_change_threshold, cur.mass_change_threshold_at),
         );
+        out.phrase_events = merge_phrase_events(&plain.phrase_events, &cur.phrase_events);
         // Espace local neuf (nouvel appareil, changement de Nœud) : ne jamais
         // remplacer une racine publiée par la racine vide, ce qui ferait perdre
         // la trace des fichiers aux autres appareils. De même, une racine
@@ -171,6 +174,7 @@ pub async fn publish_if_changed(
                 contacts: vec![],
                 mass_change_threshold: 0,
                 mass_change_threshold_at: 0,
+                phrase_events: vec![],
                 ..comparable(p)
             };
             lists(cur) == lists(&out) && !lacks(cur, &out)

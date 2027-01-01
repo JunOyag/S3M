@@ -132,7 +132,7 @@ async fn a_key_replaces_the_code_on_the_local_dashboard() {
     n.add_first(&k);
     assert_eq!(admin_secret(&n.sh), None);
     let st = n.status();
-    assert!(st.get("bandeau").is_none(), "MFA actif : plus de bandeau");
+    assert!(!st["bandeau"].to_string().contains("double authentification"), "MFA actif : plus d'invitation, {}", st["bandeau"]);
     assert_eq!(st["clés de sécurité du nœud"]["_contenu"][0]["nom"], "Bureau");
     let form = &st["clés de sécurité du nœud"]["_formulaires"][0];
     assert!(form["mfa"]["key"] == true && !form.to_string().contains("preuve_phrase"), "{form}");

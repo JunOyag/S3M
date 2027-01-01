@@ -364,13 +364,25 @@ pages:
       - entries::device_lists_merge_by_latest_change
       - rotation::devices_are_named_merged_and_shown_in_node_messages
 
+  - id: network.PhraseEvent
+    kind: schema
+    path: 02-schemas/network/PhraseEvent.md
+    title: "PhraseEvent"
+    section: "§3.11"
+    fbs: "schemas/network/UserEntry.fbs#PhraseEvent"
+    refs: [network.UserEntryPlaintext, network.DeviceRecord, deploiement.packaging]
+    verified_by:
+      - phrase_history::events_from_every_device_are_gathered
+      - contacts_sync::contacts_follow_the_identity_on_all_its_devices
+      - entries::user_entry_is_accepted_and_opens_with_the_user_key_only
+
   - id: network.UserEntryPlaintext
     kind: schema
     path: 02-schemas/network/UserEntryPlaintext.md
     title: "UserEntryPlaintext"
     section: "§3.9, §3.11"
     fbs: "schemas/network/UserEntry.fbs#UserEntryPlaintext"
-    refs: [crypto.k-self, network.AttachmentRecord, network.ContactRecord, network.DeviceRecord, dispersal.MasterKeyEntry, crypto.master-key-chain, network.UserEntry]
+    refs: [crypto.k-self, network.AttachmentRecord, network.ContactRecord, network.DeviceRecord, network.PhraseEvent, dispersal.MasterKeyEntry, crypto.master-key-chain, network.UserEntry]
     verified_by:
       - schemas::every_generated_table_builds_and_verifies
 
@@ -1722,6 +1734,25 @@ pages:
       - keyring::the_desktop_keyring_keeps_the_phrase_by_choice
       - rotation::without_2fa_the_rotation_is_deferred_then_applied
       - phrase::the_page_asks_for_the_phrase_then_the_identity_starts
+      - phrase::the_assistant_hides_the_phrase_until_asked
+      - phrase_backup::the_page_never_holds_the_words
+      - phrase_backup::each_display_is_recorded_and_stops_once_verified
+      - phrase_backup::a_refused_windows_prompt_shows_and_records_nothing
+      - phrase_backup::an_unrecognized_display_is_recorded_even_with_the_right_words
+      - phrase_backup::a_miscopied_word_is_given_back_and_wrong_phrases_lock
+      - phrase_backup::the_whole_phrase_is_typed_word_by_word_in_a_grid
+      - phrase_backup::a_phrase_to_restore_opens_a_grid_that_can_be_pasted_into
+      - phrase_backup::the_reminder_comes_after_a_year_and_can_be_turned_off
+      - phrase_backup::the_sheet_has_empty_boxes_and_never_the_words
+      - phrase_backup::each_display_is_recorded_and_alerts_the_operator_until_verified
+      - phrase_backup::a_node_without_its_history_does_not_show_its_phrase
+      - phrase_history::a_phrase_is_shown_until_it_is_verified
+      - phrase_history::a_phrase_typed_here_is_never_shown
+      - phrase_history::an_unrecognized_display_blocks_the_phrase_until_verified_again
+      - phrase_history::a_missing_or_altered_history_is_noticed_and_hides_the_phrase
+      - phrase_history::a_long_history_drops_the_oldest_displays_only
+      - phrase_history::an_unwritable_history_refuses_the_event
+      - phrase_history::the_whole_phrase_is_checked_and_small_mistakes_are_corrected
       - local_server_stop::an_opening_address_works_once_and_hides_the_token
       - usage::dashboard_names_users_and_devices_by_fingerprint
       - version::the_executable_gives_its_version_and_build_date

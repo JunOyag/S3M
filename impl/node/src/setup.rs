@@ -2,15 +2,20 @@
 //! `deploiement.appairage-admin` § Identité temporaire. Deux choix
 //! (nouvelle identité, identité existante), code d'appairage pour la
 //! configuration depuis un Connecteur du réseau local ; la phrase de
-//! récupération n'est écrite qu'après confirmation.
+//! récupération n'est écrite qu'après confirmation. D'ici là, elle est masquée
+//! et peut être vérifiée (`deploiement.packaging#sauvegarde-phrase`).
 
 use std::sync::{Arc, Mutex};
 
+use s3m_protocol::phrase_backup::{self, Backup, Owner, SECTIONS_NODE};
+use s3m_protocol::phrase_history::{History, Kind};
+use s3m_protocol::phrase_proof;
+use s3m_protocol::presence::Answer;
 use serde_json::{json, Value};
 use tokio::sync::oneshot;
 
 use crate::admin::{self, otpauth_uri, qr_svg, Mode};
-use crate::daemon::{generate_mnemonic, node_seed_from_mnemonic, Config};
+use crate::daemon::{generate_mnemonic, node_seed_from_mnemonic, start_phrase_history, unix_now, Config};
 use crate::node2fa::random_secret;
 use crate::local_http::{ActionFn, StatusFn, Switch};
 
@@ -39,10 +44,23 @@ pub fn totp_enrolment(mnemonic: &str, index: u32, secret: &[u8; 20]) -> Result<(
     ))
 }
 
+/// Historique d'une phrase neuve et essais de vérification.
+struct Kept {
+    history: Mutex<History>,
+    tries: Mutex<phrase_proof::State>,
+}
+
+impl Kept {
+    fn backup<'a>(&'a self, phrase: &'a str) -> Backup<'a> {
+        Backup { owner: Owner::Node, history: &self.history, tries: &self.tries, phrase }
+    }
+}
+
 enum Phase {
     Choose,
-    /// `totp` : secret tiré au hasard, enregistré à la confirmation.
-    Reveal { mnemonic: String, restored: bool, totp: [u8; 20] },
+    /// `totp` : secret tiré au hasard, enregistré à la confirmation ; `kept` :
+    /// `None` pour une identité restaurée, dont la phrase est déjà notée.
+    Reveal { mnemonic: String, kept: Option<Box<Kept>>, totp: [u8; 20] },
     Done,
 }
 
@@ -51,6 +69,12 @@ struct State {
     /// Adresses du canal d'administration (`…/p2p/<identité temporaire>`).
     listen: Vec<String>,
     done: Option<oneshot::Sender<()>>,
+}
+
+fn existing_identity() -> Value {
+    let mut a = s3m_protocol::phrase_backup::typed("existing_identity", "Restaurer");
+    a["titre"] = json!("Identité existante (restauration)");
+    a
 }
 
 fn status(st: &State, cfg: &Config, code: &str, temp: &str) -> Value {
@@ -66,32 +90,42 @@ fn status(st: &State, cfg: &Config, code: &str, temp: &str) -> Value {
             "configuration depuis un autre ordinateur": "Dans S3m (Connecteur) sur le même réseau local : « Configurer un Nœud », puis saisir le code d'appairage.",
             "actions": [
                 { "nom": "new_identity", "titre": "Nouvelle identité", "libellé": "Créer une nouvelle identité", "champs": [] },
-                { "nom": "existing_identity", "titre": "Identité existante (restauration)", "libellé": "Restaurer",
-                  "champs": ["phrase de récupération"],
-                  "aide": { "phrase de récupération": "Les 24 mots du Nœud, séparés par des espaces" } }
+                existing_identity()
             ]
         }),
-        Phase::Reveal { mnemonic, restored, totp } => {
+        Phase::Reveal { mnemonic, kept, totp } => {
             let mut v = json!({ "titre": "S3m Nœud — identité à confirmer" });
-            if !restored {
-                v["1. phrase de récupération (à noter sur papier, ne pas photographier)"] = json!({
-                    "24 mots": mnemonic,
-                    "important": "Seule cette phrase permet de reconstruire le Nœud et ses données. Gardez-la hors de cette machine.",
-                });
+            let mut start = json!({ "nom": "confirm", "libellé": "Démarrer et restaurer le Nœud", "champs": [] });
+            if let Some(k) = kept {
+                let node = node_seed_from_mnemonic(mnemonic, cfg.identity_index)
+                    .map(|s| ed25519_dalek::SigningKey::from_bytes(&s).verifying_key().to_bytes())
+                    .unwrap_or_default();
+                let mut s = json!({});
+                k.backup(mnemonic).show_in(&mut s, unix_now(), &|_| String::new(), &[("nœud", s3m_protocol::pseudo::display(&[], &node))]);
+                let mut phrase = s[SECTIONS_NODE.0].take();
+                phrase["_contenu"]["important"] =
+                    json!("Seule cette phrase permet de reconstruire le Nœud et ses données. Gardez-la hors de cette machine.");
+                v["1. phrase de récupération (à noter sur papier, ne pas photographier)"] = phrase;
+                v[SECTIONS_NODE.1] = s[SECTIONS_NODE.1].take();
+                start["libellé"] = json!("Démarrer le Nœud");
+                if k.history.lock().unwrap().can_show() {
+                    start["confirmer"] = json!("Vous n'avez pas vérifié la phrase de récupération du Nœud. Sans elle, ses données sont perdues si cette machine tombe en panne. Le tableau de bord vous le rappellera. Démarrer sans la vérifier ?");
+                    start["oui"] = json!("Vérifier plus tard");
+                }
             }
             let (secret, qr) = totp_enrolment(mnemonic, cfg.identity_index, totp)
                 .unwrap_or_default();
             v["2. double authentification (administration à distance)"] = json!({
                 "QR code 2FA": qr,
                 "clé": secret,
-                "aide": if *restored {
+                "aide": if kept.is_none() {
                     "Scannez ce nouveau QR code avec votre application d'authentification : celui de l'ancienne installation ne vaut plus. Vous pouvez passer cette étape si vous aviez enregistré une clé de sécurité."
                 } else {
                     "Scannez ce QR code (et lui seul) avec votre application d'authentification."
                 },
             });
             v["actions"] = json!([
-                { "nom": "confirm", "libellé": if *restored { "Démarrer et restaurer le Nœud" } else { "J'ai noté ma phrase : démarrer le Nœud" }, "champs": [] },
+                start,
                 { "nom": "back", "libellé": "Revenir au choix", "champs": [] }
             ]);
             v
@@ -106,9 +140,10 @@ fn act(st: &mut State, cfg: &Config, name: &str, v: &Value) -> Result<Value, Str
     match (name, &st.phase) {
         ("new_identity", Phase::Choose) => {
             let mnemonic = generate_mnemonic().map_err(|e| e.to_string())?;
+            let history = start_phrase_history(cfg, &mnemonic, Kind::Created)?;
             st.phase = Phase::Reveal {
                 mnemonic,
-                restored: false,
+                kept: Some(Box::new(Kept { history: Mutex::new(history), tries: Default::default() })),
                 totp: random_secret()?,
             };
             Ok(
@@ -123,7 +158,7 @@ fn act(st: &mut State, cfg: &Config, name: &str, v: &Value) -> Result<Value, Str
             let mnemonic = parse_recovery(input)?;
             st.phase = Phase::Reveal {
                 mnemonic,
-                restored: true,
+                kept: None,
                 totp: random_secret()?,
             };
             Ok(json!({ "ok": true, "message": "Identité reconnue" }))
@@ -132,13 +167,20 @@ fn act(st: &mut State, cfg: &Config, name: &str, v: &Value) -> Result<Value, Str
             st.phase = Phase::Choose;
             Ok(json!({ "ok": true, "message": "Retour au choix" }))
         }
-        ("confirm", Phase::Reveal { mnemonic, restored, totp }) => {
+        (_, Phase::Reveal { mnemonic, kept: Some(k), .. }) if name == phrase_proof::OPEN_ACTION => k.backup(mnemonic).open(unix_now()),
+        // Le code Windows n'est pas demandé : l'assistant peut être ouvert
+        // depuis un autre ordinateur (appairage).
+        (_, Phase::Reveal { mnemonic, kept: Some(k), .. }) if phrase_backup::ACTIONS.contains(&name) => {
+            k.backup(mnemonic).act(name, v, &unix_now, &|_| Answer::Unavailable)
+        }
+        ("confirm", Phase::Reveal { mnemonic, kept, totp }) => {
             let seed_file = &cfg.seed_file;
             let seed = node_seed_from_mnemonic(mnemonic, cfg.identity_index).map_err(|e| e.to_string())?;
             crate::secrets::enrol(&cfg.data_dir, &seed, *totp)?;
             // Identité neuve : aucune sauvegarde à chercher au démarrage.
             let marker = crate::daemon::new_identity_marker(seed_file);
-            if *restored {
+            if kept.is_none() {
+                start_phrase_history(cfg, mnemonic, Kind::Typed)?;
                 let _ = std::fs::remove_file(&marker);
             } else if let Some(dir) = marker.parent() {
                 std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;

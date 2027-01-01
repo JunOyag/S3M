@@ -32,6 +32,8 @@ pub mod s3m {
     pub use self::node_snapshot_pointer_generated::*;
     mod owner_succession_generated;
     pub use self::owner_succession_generated::*;
+    mod phrase_event_generated;
+    pub use self::phrase_event_generated::*;
     mod share_entry_generated;
     pub use self::share_entry_generated::*;
     mod share_pointer_generated;

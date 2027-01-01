@@ -41,4 +41,111 @@ const rowActions = new Function("el", "lab", "checkFormats", "askConfirm", "runA
   const cells = { "=1+1": "\"'=1+1\"", "@x": "\"'@x\"", "-5 Ko": "\"'-5 Ko\"", "-5,2": '"-5,2"', "+33 1": '"+33 1"', 'a"b': '"a""b"', "3 Go": '"3 Go"' };
   for (const [v, want] of Object.entries(cells)) assert.strictEqual(csvCell(v), want, v);
   console.log("ok : cellules CSV");
+
+  // Phrase notée : 4 mots demandés par la page, à des positions distinctes.
+  const grab = (name, ...args) => {
+    const i = src.indexOf(`function ${name}(`);
+    return new Function(...args, src.slice(i, src.indexOf("\n}\n", i) + 2) + `; return ${name};`);
+  };
+  const sameWord = grab("sameWord")();
+  for (const [typed, want] of [["abandon", true], [" ABAN ", true], ["aba", false], ["about", false], ["", false]])
+    assert.strictEqual(sameWord(typed, "abandon"), want, typed);
+  assert.ok(sameWord("act", "act") && !sameWord("acti", "act"), "mot court : en entier");
+  const drawPositions = grab("drawPositions")();
+  for (let n = 0; n < 500; n++) {
+    const p = drawPositions(24);
+    assert.ok(p.length === 4 && new Set(p).size === 4 && p.every((x, i) => x >= 1 && x <= 24 && (!i || x > p[i - 1])), String(p));
+  }
+  console.log("ok : mots demandés par la page");
+
+  // Complétion des mots : la fin du mot est surlignée, le curseur reste dans
+  // la case ; espace, Entrée ou Tab passe à la suivante.
+  const WORDS = ["abandon", "ability", "able", "about", "act", "action", "donate", "zoo"];
+  const node = (tag, text) => ({
+    tag, text, value: "", bad: false, on: {}, children: [], setAttribute() {}, append() {}, scrollIntoView() {},
+    classList: { toggle() {} },
+    addEventListener(n, f) { this.on[n] = f; },
+    appendChild(k) { this.children.push(k); },
+    setSelectionRange(a, b) { this.selectionStart = a; this.selectionEnd = b; },
+    focus() { focused = this; },
+  });
+  let focused = null;
+  const complete = grab("bip39Complete", "el", "BIP39_WORDS")(node, WORDS);
+  // Frappe comme au clavier, dans le champ actif : la lettre remplace la partie surlignée.
+  const put = (i, text, from, to, inputType) => {
+    i.value = i.value.slice(0, from) + text + i.value.slice(to);
+    i.selectionStart = i.selectionEnd = from + text.length;
+    i.on.input({ inputType });
+  };
+  const type = (text) => { for (const c of text) put(focused, c, focused.selectionStart, focused.selectionEnd, "insertText"); };
+  const back = () => {
+    const [a, b] = [focused.selectionStart, focused.selectionEnd];
+    put(focused, "", a === b ? Math.max(0, a - 1) : a, b, "deleteContentBackward");
+  };
+  const press = (key, shiftKey) => {
+    let stopped = false;
+    focused.on.keydown({ key, shiftKey, preventDefault() { stopped = true; } });
+    return stopped;
+  };
+  const boxes = (n) => {
+    const all = Array.from({ length: n }, () => Object.assign(node("input"), { selectionStart: 0, selectionEnd: 0 }));
+    all.forEach((c, i) => complete(c, false, all[i + 1]));
+    focused = all[0];
+    return all;
+  };
+  const values = (all) => all.map((c) => c.value);
+  let all = boxes(3);
+  type("aban");
+  assert.ok(focused === all[0] && all[0].value === "abandon", "complété, curseur dans la case");
+  assert.deepStrictEqual([all[0].selectionStart, all[0].selectionEnd], [4, 7], "fin surlignée");
+  type("don");
+  assert.deepStrictEqual(values(all), ["abandon", "", ""], "mot tapé en entier : rien ne déborde");
+  type(" donate zoo");
+  assert.deepStrictEqual(values(all), ["abandon", "donate", "zoo"], "abandon puis donate");
+  all = boxes(3);
+  type("aban dona zoo ");
+  assert.deepStrictEqual(values(all), ["abandon", "donate", "zoo"], "4 lettres puis espace");
+  all = boxes(2);
+  type("aban"); back();
+  assert.strictEqual(all[0].value, "aban", "retour arrière : fin surlignée");
+  back();
+  assert.strictEqual(all[0].value, "aba", "puis lettre par lettre");
+  press("ArrowDown");
+  assert.ok(all[0].value === "aba" && focused === all[0], "flèche dans la liste");
+  assert.ok(press("Enter") && all[0].value === "abandon" && focused === all[1], "Entrée : mot de la liste, case suivante");
+  all = boxes(2);
+  type("act ");
+  assert.ok(all[0].value === "act" && focused === all[1], "mot court, début d'un autre");
+  all = boxes(2);
+  type("ab ");
+  assert.ok(all[0].value === "ab" && focused === all[0], "plusieurs mots possibles : rien de deviné");
+  all = boxes(2);
+  type(" ");
+  assert.ok(all[0].value === "" && focused === all[0], "espace seul");
+  type("zoo");
+  assert.ok(press("Enter") && focused === all[1], "Entrée : case suivante");
+  assert.ok(!press("Enter"), "dernière case : Entrée envoie");
+  all = boxes(2);
+  type("aba");
+  assert.ok(!press("Tab", true) && all[0].value === "aba", "Maj+Tab revient en arrière");
+  // Phrase dans un seul champ (clé d'annonce).
+  const line = Object.assign(node("input"), { selectionStart: 0, selectionEnd: 0 });
+  complete(line, true);
+  focused = line;
+  type("aban donate abando zoo");
+  assert.strictEqual(line.value, "abandon donate abandon zoo");
+  console.log("ok : complétion des mots");
+
+  // Phrase collée : toute la grille d'un coup.
+  const spread = grab("spreadWords")();
+  const many = Array.from({ length: 24 }, (_, i) => WORDS[i % WORDS.length]);
+  assert.deepStrictEqual(spread(many.map((w, i) => `${i + 1}. ${w.toUpperCase()}`).join("\r\n"), 5, 24), { from: 0, words: many });
+  assert.deepStrictEqual(spread("able zoo", 5, 24), { from: 5, words: ["able", "zoo"] });
+  assert.strictEqual(spread("able", 5, 24), null, "un seul mot : collage ordinaire");
+  assert.deepStrictEqual(spread("able zoo act", 22, 24), { from: 22, words: ["able", "zoo", "act"], extra: 1 });
+  // Case oubliée ; `short` : phrase plus courte acceptée.
+  const firstHole = grab("firstHole")();
+  const filled = (n, size) => Array.from({ length: size }, (_, i) => (i < n ? "zoo" : " "));
+  assert.deepStrictEqual([[24, 0], [23, 0], [12, 0], [12, 12], [13, 12], [0, 12]].map(([n, short]) => firstHole(filled(n, 24), short)), [-1, 23, 12, -1, 13, 0]);
+  console.log("ok : phrase collée");
 })().catch((e) => { console.error(e.message); process.exit(1); });

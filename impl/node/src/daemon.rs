@@ -16,6 +16,8 @@ use s3m_core::identity_derivation::{derive_identity_seed, mnemonic_to_seed, Iden
 use s3m_protocol::exchange::{
     decode_request, encode_request, Body, Delegation, Request, SILENT_NODE_RETENTION_SECONDS,
 };
+use s3m_protocol::phrase_backup::{self, Backup, Owner};
+use s3m_protocol::phrase_history::{path_of, History as PhraseHistory, Kind};
 use s3m_protocol::{mfa, webauthn};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -1054,6 +1056,9 @@ pub struct Shared {
     /// phrase avant le 2FA (`securite.incidents-compromissions#preuve-phrase`).
     pub phrase: String,
     pub phrase_proof: Mutex<s3m_protocol::phrase_proof::State>,
+    /// Affichages et vérifications de la phrase
+    /// (`deploiement.packaging#historique-phrase`).
+    pub phrase_history: Mutex<PhraseHistory>,
     pub admin: Mutex<Option<crate::admin::AdminServer>>,
     /// Brouillon et suivi de la gestion des volumes.
     pub volumes_ui: Mutex<VolumesUi>,
@@ -1183,7 +1188,7 @@ pub fn status(sh: &Shared, now: u64) -> Value {
     v["pages"] = json!([
         { "id": "accueil", "titre": "Accueil", "résumé": true, "carte": true,
           "sections": ["opérations critiques en attente", "horloge", "alertes matérielles", "maintenance", "restauration", "alertes d'intégrité signalées", "santé du nœud", "équilibre du stockage", "identité"], "actions": ["restart_node"] },
-        { "id": "securite", "titre": "Sécurité", "sections": ["opérations critiques en attente", "2FA du nœud", "clés de sécurité du nœud", "phrase secrète du Nœud", "remplacement de ce nœud"], "actions": [] },
+        { "id": "securite", "titre": "Sécurité", "sections": ["opérations critiques en attente", "phrase de récupération du Nœud", "historique de la phrase du Nœud", "2FA du nœud", "clés de sécurité du nœud", "phrase secrète du Nœud", "remplacement de ce nœud"], "actions": [] },
         { "id": "utilisateurs", "titre": "Utilisateurs", "groupe": "Utilisateurs",
           "sections": ["utilisateurs rattachés", "rattachement automatique", "historique des versions"], "actions": [] },
         { "id": "messages", "titre": "Messages", "groupe": "Utilisateurs",
@@ -1214,6 +1219,7 @@ pub fn status(sh: &Shared, now: u64) -> Value {
     ]);
     v["remplacement de ce nœud"] = replacement_status(sh);
     node2fa_status(sh, &mut v);
+    phrase_status(sh, &mut v);
     // En-tête : la page est celle du Nœud lui-même.
     v["moteur"] = json!("noeud");
     balance_status(sh, &mut v);
@@ -3211,16 +3217,58 @@ fn node2fa_status(sh: &Shared, v: &mut Value) {
     crate::node2fa::add_proof_fields(v, !enabled, locked);
 }
 
+/// Un Nœud n'a qu'un appareil : l'historique de sa phrase n'en nomme pas.
+const NO_DEVICE: [u8; 16] = [0; 16];
+
+/// Commence l'historique de la phrase d'un Nœud, à côté de celle-ci.
+pub fn start_phrase_history(config: &Config, mnemonic: &str, first: Kind) -> Result<PhraseHistory, String> {
+    let seed = node_seed_from_mnemonic(mnemonic, config.identity_index).map_err(|e| e.to_string())?;
+    if let Some(dir) = config.seed_file.parent() {
+        std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    }
+    PhraseHistory::start(&path_of(&config.seed_file), &seed, NO_DEVICE, first, unix_now())
+        .map_err(|e| format!("historique de la phrase : {e}"))
+}
+
+fn backup(sh: &Shared) -> Backup<'_> {
+    Backup { owner: Owner::Node, history: &sh.phrase_history, tries: &sh.phrase_proof, phrase: &sh.phrase }
+}
+
+/// Phrase de récupération : vérification, historique et bandeau
+/// (`deploiement.packaging#sauvegarde-phrase`).
+fn phrase_status(sh: &Shared, v: &mut Value) {
+    let now = unix_now();
+    let node = {
+        let s = sh.service.lock().unwrap();
+        s3m_protocol::pseudo::display(&[s.name.as_deref()], &s.node_id())
+    };
+    backup(sh).show_in(v, now, &|_| String::new(), &[("nœud", node)]);
+    if let Some(b) = phrase_backup::banner(Owner::Node, &sh.phrase_history.lock().unwrap(), now) {
+        push_banner(v, b);
+    }
+}
+
+/// Affichage, vérification et rappel de la phrase ; un affichage alerte
+/// l'opérateur et s'inscrit au journal.
+fn phrase_action(sh: &Shared, name: &str, v: &Value) -> Result<Value, String> {
+    let r = backup(sh).act(name, v, &unix_now, &s3m_protocol::presence::ask);
+    crate::node2fa::save_proof(&sh.config.data_dir, &sh.phrase_proof.lock().unwrap());
+    match (name, &r) {
+        (phrase_backup::SHOW, Ok(_)) => {
+            note(sh, "recovery phrase shown");
+            alert_operator(sh, "Phrase de récupération affichée", "La phrase de récupération de votre Nœud vient d'être affichée sur son tableau de bord. Si ce n'est pas vous, quelqu'un l'a peut-être lue : préparez le remplacement de ce Nœud (page « Sécurité »).".into());
+        }
+        (phrase_backup::REMINDER, _) | (_, Ok(_)) => {}
+        (_, Err(_)) => note(sh, "recovery phrase not shown or not verified"),
+    }
+    r
+}
+
 /// Ouverture de la grille : nouvelles positions à chaque fois.
 fn open_phrase_proof(sh: &Shared) -> Result<Value, String> {
-    use s3m_protocol::phrase_proof::{opened, word_count};
-    let mut r = [0u8; 8];
-    getrandom::getrandom(&mut r).map_err(|e| e.to_string())?;
-    let words = word_count(&sh.phrase);
-    let mut st = sh.phrase_proof.lock().unwrap();
-    let p = st.open(&r, words, unix_now());
-    crate::node2fa::save_proof(&sh.config.data_dir, &st);
-    Ok(opened(&p.map_err(|e| e.to_string())?, words))
+    let r = backup(sh).open(unix_now());
+    crate::node2fa::save_proof(&sh.config.data_dir, &sh.phrase_proof.lock().unwrap());
+    r
 }
 
 /// Preuve de la phrase avant d'afficher ou de régénérer le 2FA ; les
@@ -3248,6 +3296,9 @@ pub fn act(sh: &Shared, name: &str, v: Value) -> Result<Value, String> {
 fn act_from(sh: &Shared, caller: Caller, name: &str, v: Value) -> Result<Value, String> {
     if name == s3m_protocol::phrase_proof::OPEN_ACTION {
         return open_phrase_proof(sh);
+    }
+    if phrase_backup::ACTIONS.contains(&name) {
+        return phrase_action(sh, name, &v);
     }
     if name == "mfa_challenge" || name == "key_challenge" {
         return challenge_action(sh, name, v);
@@ -3718,6 +3769,7 @@ fn channel_action(sh: &Shared, name: &str, v: &Value) -> Option<Result<Value, St
                                 "Tant qu'un utilisateur n'a pas accepté, une alerte signée par cette nouvelle clé ne l'atteint pas."
                             ],
                             "24 mots": phrase,
+                            "vérifier": true,
                             "fermer": "J'ai noté les 24 mots"
                         } })
             }),
@@ -3735,6 +3787,7 @@ fn channel_action(sh: &Shared, name: &str, v: &Value) -> Option<Result<Value, St
                                 "Les connecteurs de vos utilisateurs retiennent cette clé à leur prochain passage : créez-la tant que le Nœud est sain."
                             ],
                             "24 mots": phrase,
+                            "vérifier": true,
                             "fermer": "J'ai noté les 24 mots"
                         },
                     })
@@ -4688,6 +4741,7 @@ pub async fn start_with(
         config_changes: Default::default(),
         phrase: mnemonic.clone(),
         phrase_proof: Mutex::new(crate::node2fa::load_proof(&config.data_dir)),
+        phrase_history: Mutex::new(PhraseHistory::open(&path_of(&config.seed_file), &seed, NO_DEVICE, unix_now())),
         admin: Mutex::new(None),
         volumes_ui: Mutex::new(VolumesUi::default()),
         unblacklist: Mutex::new(Vec::new()),

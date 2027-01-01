@@ -173,7 +173,7 @@ Rien n'est publié tant que vous n'avez pas choisi. Machine sans écran ? Dans S
 
 ![Phrase de récupération de 24 mots du Nœud](assets/noeud-phrase.png)
 
-Cette phrase reconstruit le Nœud entier. Pas de photo, pas de gestionnaire de notes, pas sur cette machine. Elle est **différente** de votre phrase d'utilisateur.
+« Afficher ma phrase », recopiez-la sur la fiche imprimée, puis « Vérifier » : ensuite, S3m ne la montre plus. Elle reconstruit le Nœud entier. Pas de photo, pas sur cette machine. Elle est **différente** de votre phrase d'utilisateur.
 
 ---
 
@@ -293,7 +293,7 @@ Une seule identité à la fois, prise dans le même dossier que l'application `S
 
 ![Phrase de récupération de 24 mots de l'utilisateur](assets/connecteur-phrase.png)
 
-Votre compte, ce sont ces 24 mots. Pas d'e-mail, pas de mot de passe, pas de serveur qui puisse les réinitialiser. Recopiez-les **avant** de cliquer sur « Démarrer ».
+Votre compte, ce sont ces 24 mots. Pas d'e-mail, pas de mot de passe, pas de serveur qui puisse les réinitialiser. Recopiez-les sur deux papiers, **vérifiez-les**, et rangez-les dans deux lieux différents.
 
 ---
 
@@ -1194,7 +1194,7 @@ Cas réel de la démo : ses Nœuds n'ont que des adresses locales, absentes de l
 ![Identité existante reconnue : nouveau QR code et bouton Démarrer et restaurer le Nœud](assets/noeud-restauration.png)
 
 1. Nouvelle machine, disque vide, même installation.
-2. « Identité existante », les 24 mots **du Nœud**, puis « Démarrer et restaurer le Nœud ».
+2. « Identité existante », « Saisir les 24 mots » **du Nœud**, puis « Démarrer et restaurer le Nœud ».
 3. Le Nœud lit sa fiche d'annuaire, sa configuration, puis reconstruit chaque utilisateur depuis 4 fragments sur 12.
 
 Les adresses changent ? Refaites la redirection de ports. N'attendez pas : les fragments d'un Nœud muet sont purgés après 6 mois.
@@ -1205,9 +1205,9 @@ Les adresses changent ? Refaites la redirection de ports. N'attendez pas : les f
 
 ### C.5 PC détruit : retrouver ses fichiers
 
-![Reprise d'une identité existante avec les 24 mots](assets/connecteur-reprise.png)
+![Grille de saisie des 24 mots d'une identité existante](assets/connecteur-reprise.png)
 
-Lancez S3m, « Reprendre cette identité », 24 mots **de l'utilisateur**. L'annuaire indique votre Nœud.
+Lancez S3m, « J'ai déjà une identité S3m », « Saisir les 24 mots » **de l'utilisateur**. L'annuaire indique votre Nœud.
 
 | Perdu | Récupérable ? |
 |---|---|

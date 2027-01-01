@@ -71,12 +71,26 @@ async fn a_temporary_node_is_configured_remotely_with_its_pairing_code() {
     assert!(st["actions"].to_string().contains("new_identity"));
     session.action("new_identity", json!({})).await.unwrap();
     let st = session.status().await.unwrap();
-    let words =
-        st.pointer("/1. phrase de récupération (à noter sur papier, ne pas photographier)/24 mots");
-    assert_eq!(
-        words.and_then(|w| w.as_str()).unwrap().split(' ').count(),
-        24
-    );
+    s3m_protocol::i18n::assert_no_french(&st);
+    // Phrase masquée d'office : montrée à la demande, et inscrite. L'assistant
+    // d'un Nœud neuf est la seule page à distance qui le permette.
+    let section = "/1. phrase de récupération (à noter sur papier, ne pas photographier)";
+    assert!(st.pointer(section).unwrap()["_formulaires"].to_string().contains("phrase_show"));
+    assert_eq!(st["historique de la phrase du Nœud"].as_array().unwrap().len(), 1);
+    let start = |st: &serde_json::Value| st["actions"][0].clone();
+    assert!(start(&st)["nom"] == "confirm" && start(&st)["confirmer"].is_string(), "pas encore vérifiée : à confirmer");
+    let shown = session.action("phrase_show", json!({})).await.unwrap();
+    let words = shown["révéler"]["24 mots"].as_str().unwrap().to_string();
+    assert_eq!(words.split(' ').count(), 24);
+    let st = session.status().await.unwrap();
+    assert!(!st.to_string().contains(&words[..20]), "jamais dans l'état");
+    assert_eq!(st["historique de la phrase du Nœud"].as_array().unwrap().len(), 2);
+    // Vérifiée ici : plus affichée, et l'historique suit le Nœud.
+    let answer = json!({ "phrase de récupération": words, "affichages reconnus": "oui" });
+    session.action("phrase_verify_whole", answer).await.unwrap();
+    assert!(session.action("phrase_show", json!({})).await.is_err());
+    let st = session.status().await.unwrap();
+    assert!(start(&st)["confirmer"].is_null());
     assert!(st.to_string().contains("<svg"), "QR code 2FA fourni");
     assert!(
         !config.seed_file.exists(),
@@ -91,6 +105,11 @@ async fn a_temporary_node_is_configured_remotely_with_its_pairing_code() {
     // Identité définitive enregistrée, directement au coffre.
     assert_eq!(s3m_protocol::vault::storage(&config.seed_file), s3m_protocol::vault::Storage::System);
     assert!(!config.seed_file.exists());
+    let seed = s3m_node::daemon::node_seed_from_mnemonic(&words, 0).unwrap();
+    let path = s3m_protocol::phrase_history::path_of(&config.seed_file);
+    let h = s3m_protocol::phrase_history::History::open(&path, &seed, [0; 16], 1);
+    assert!(!h.can_show() && h.events().len() == 3, "{:?}", h.events());
+    assert!(!std::fs::read_to_string(&path).unwrap().contains(words.split(' ').next().unwrap()));
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -98,7 +117,10 @@ async fn a_configured_node_is_administered_with_the_totp_code_only() {
     let key = libp2p::identity::Keypair::generate_ed25519();
     let peer = key.public().to_peer_id();
     let secret: SecretFn = Arc::new(|| Some([5u8; 20]));
-    let st: StatusFn = Arc::new(|| json!({ "titre": "Nœud", "carte": true }));
+    let st: StatusFn = Arc::new(|| {
+        json!({ "titre": "Nœud", "carte": true, "phrase de récupération du Nœud": { "_contenu": { "état": "x" },
+            "_formulaires": [{ "nom": "phrase_show" }, { "libellé": "Vérifier", "panneau": {} }, { "libellé": "Imprimer la fiche", "imprimer": {} }] } })
+    });
     let act: ActionFn = Arc::new(|n, _| Ok(json!({ "fait": n })));
     let server = serve(
         key,
@@ -140,6 +162,11 @@ async fn a_configured_node_is_administered_with_the_totp_code_only() {
         session.action("regenerate_totp", json!({})).await.is_err(),
         "réservée au local"
     );
+    for name in s3m_protocol::phrase_backup::ACTIONS {
+        assert!(session.action(name, json!({})).await.is_err(), "{name} : réservée au local");
+    }
+    let phrase = &v["phrase de récupération du Nœud"];
+    assert!(phrase["_contenu"]["état"] == "x" && phrase["_formulaires"].as_array().unwrap().len() == 1, "{phrase}");
     // Le dashboard distant relaie statut et actions.
     let url = s3m_connector::remote::serve_remote(session).await.unwrap();
     assert!(url.starts_with("http://localhost:"));

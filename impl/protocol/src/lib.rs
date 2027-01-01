@@ -49,7 +49,12 @@ pub mod mfa;
 pub mod migration;
 pub mod network;
 pub mod node_config;
+#[cfg(feature = "vault")]
+pub mod phrase_backup;
+pub mod phrase_history;
 pub mod phrase_proof;
+#[cfg(feature = "vault")]
+pub mod presence;
 pub mod pseudo;
 pub mod rotation;
 pub mod share;

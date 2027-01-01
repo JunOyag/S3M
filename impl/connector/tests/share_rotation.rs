@@ -177,7 +177,7 @@ async fn shares_survive_the_rotation_and_the_old_phrase_cannot_forge_them() {
 
     // Rotation différée (sans 2FA), exécutée par le Nœud 72 h plus tard.
     let s = alice.clone();
-    let words = blocking(move || rotate_identity(&s, &json!({ "je confirme": true })).unwrap()["24 mots"].as_str().unwrap().to_string()).await;
+    let words = blocking(move || rotate_identity(&s, &json!({ "je confirme": true })).unwrap()["révéler"]["24 mots"].as_str().unwrap().to_string()).await;
     assert_eq!(w.service.lock().unwrap().run_due_ops(NOW + s3m_node::user2fa::DEFER_S), 1);
     rotation_tick(&alice).await;
     let (_, new_user) = user_keys(&words, 0).unwrap();

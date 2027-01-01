@@ -238,9 +238,16 @@ le tableau de bord demande donc **4 mots de la phrase** de 24 mots :
   accepté, même avec les bons mots ;
 - la saisie est complétée d'après la liste BIP-39 anglaise : à partir de
   la 2ᵉ lettre, une liste propose les mots possibles ; 4 lettres
-  désignent un seul mot, complété aussitôt (le moteur accepte aussi ces
-  4 lettres seules). La même saisie sert à la reprise d'une identité par
+  désignent un seul mot, qui se complète dans sa case, la fin surlignée (le
+  moteur accepte aussi ces 4 lettres seules). Le curseur ne change **jamais de
+  case tout seul** : espace, Entrée ou Tab passe à la suivante. La fin d'un mot
+  est souvent le début d'un autre (« aban-don », « don-ate ») : changer de case
+  au 4ᵉ caractère ferait déborder un mot tapé en entier. La même saisie sert à
+  la [reprise d'une identité](../07-deploiement/packaging.md#saisie-phrase) par
   sa phrase et à la phrase d'annonce du Nœud.
+
+La même grille sert à vérifier que la phrase est notée
+([`deploiement.packaging`](../07-deploiement/packaging.md#sauvegarde-phrase)).
 
 Le remplacement d'un 2FA déjà actif reste protégé par le code courant.
 Une personne qui détient à la fois la phrase et le tableau de bord n'est

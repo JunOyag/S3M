@@ -27,12 +27,13 @@ local comme « à configurer »
 
 L'assistant propose deux choix :
 
-- **Nouvelle identité** : phrase de récupération tirée au hasard, affichée
-  en [24 mots](../03-crypto/identity-derivation.md#phrase-seule) avec le
+- **Nouvelle identité** : phrase de récupération de
+  [24 mots](../03-crypto/identity-derivation.md#phrase-seule) tirée au hasard,
+  [masquée et à vérifier](packaging.md#sauvegarde-phrase), avec le
   QR code 2FA ; elle n'est écrite
   qu'après confirmation de l'opérateur, puis le Nœud démarre normalement
   (VDF, publication).
-- **Identité existante** : saisie des 24 mots, puis QR code d'un **nouveau**
+- **Identité existante** : [saisie des 24 mots](packaging.md#saisie-phrase), puis QR code d'un **nouveau**
   2FA (ajout du 2026-12-23 ; peut être passé si une clé de sécurité est
   enregistrée) ;
   le Nœud démarre et se restaure depuis son snapshot

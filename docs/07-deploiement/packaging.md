@@ -457,7 +457,8 @@ synchronisation courantes :
   langue de S3m avec le sélecteur de langue affiché
   ([langues](#langue-tableau-de-bord)) : création de
   la [phrase de récupération](../03-crypto/identity-derivation.md#phrase-seule)
-  (24 mots), ou reprise d'une identité existante par ses 24 mots, recherche des
+  (24 mots), ou reprise d'une identité existante par
+  [ses 24 mots](#saisie-phrase), recherche des
   Nœuds du réseau local
   ([`network.bootstrap`](../01-network-dht/bootstrap.md#reseau-local)).
   Les Nœuds proposés (réseau local, même box, Nœuds proches) suivent
@@ -479,7 +480,8 @@ synchronisation courantes :
   ([`protocols.partenariat-automatique`](../04-protocols/partenariat-automatique.md)).
   Un Nœud « à configurer » trouvé se configure depuis sa ligne de la liste
   (saisie du code d'appairage, bouton « Ouvrir son assistant ») ; la phrase
-  de 24 mots s'affiche en grille numérotée de 6 lignes × 4 colonnes ;
+  de 24 mots, [masquée d'office](#sauvegarde-phrase), s'affiche en grille numérotée
+  de 6 lignes × 4 colonnes ;
   l'accès aux fichiers (lecteur ou [dossier](../04-protocols/acces-applicatif.md#mode-dossier))
   se choisit dès l'assistant, le dossier seul si WinFsp est absent ; le dashboard du Connecteur permet ensuite
   d'administrer son Nœud à distance avec le code 2FA
@@ -970,7 +972,7 @@ de l'identité, grâce à la [preuve d'identité](../01-network-dht/vdf-identity
 déjà calculée dans ce dossier (sans preuve, rien ne permet d'en juger).
 
 Sinon, l'identité ne démarre pas. À la place du tableau de bord, une page dit ce
-qui se passe et propose de **ressaisir les 24 mots**, ou de réessayer si le
+qui se passe et propose de [**ressaisir les 24 mots**](#saisie-phrase), ou de réessayer si le
 coffre du système était verrouillé. Les mots d'une autre identité sont refusés.
 Ensuite, l'identité démarre avec sa configuration et ses données. La page
 n'affiche aucune phrase. Avec `s3m-connector <config.json>`, le programme
@@ -982,6 +984,113 @@ s'arrête avec l'erreur, affichée dans son tableau de bord.
 Sur le Nœud, ce rangement se règle dans la section « Phrase secrète du
 Nœud » de la page Sécurité (depuis le 2026-12-24 ; auparavant sur
 « Administration à distance »).
+
+### Saisir une phrase notée {: #saisie-phrase }
+
+Ajout du 2027-01-01. Reprendre une identité (assistants du Connecteur et du Nœud)
+ou [ressaisir sa phrase](#phrase-a-ressaisir) passe par un bouton « Saisir les
+24 mots ». Il ouvre la grille de la
+[preuve de la phrase](../05-securite/incidents-compromissions.md#preuve-phrase),
+toutes cases ouvertes, avec la même complétion.
+
+- **Coller** : la phrase entière, collée dans n'importe quelle case, remplit
+  toute la grille. Les numéros, la ponctuation et les retours à la ligne sont
+  ignorés. Une partie de la phrase remplit les cases à partir de celle où elle
+  est collée. S'il y a plus de mots que de cases, rien n'est rempli. Un mot hors
+  de la liste BIP-39 est signalé en rouge.
+- **Case oubliée** : rien n'est envoyé, le curseur va à cette case. Une phrase de
+  12 mots remplit les 12 premières.
+- La [vérification des 24 mots](#sauvegarde-phrase) accepte aussi ce collage,
+  avec la phrase entière. Elle demande pourtant de partir du papier : une copie
+  collée ne prouve pas que le papier est juste.
+
+### Sauvegarde de la phrase de récupération {: #sauvegarde-phrase }
+
+Ajout du 2027-01-01. Sans la phrase, une identité dont tous les appareils sont
+perdus l'est aussi. S3m aide à la noter, vérifie qu'elle l'est, puis ne la montre
+plus. Les règles sont les mêmes pour la phrase de l'Utilisateur (« Mon compte »)
+et celle du Nœud (page Sécurité) ; chacune a sa vérification et son historique.
+
+- **Masquée d'office.** « Afficher ma phrase » la montre dans une fenêtre qui se
+  ferme seule au bout de **2 minutes**. Chaque demande ajoute une ligne à
+  l'[historique](#historique-phrase). L'état de la page ne contient jamais les
+  mots.
+- **Demande du système.** Sous Windows, S3m demande d'abord le code, l'empreinte
+  ou le mot de passe de la session. Un refus n'affiche rien. Si Windows ne peut
+  rien demander (compte sans mot de passe, service sans écran), la phrase
+  s'affiche et l'historique en garde la trace. Les autres systèmes n'ont que
+  l'historique. L'assistant d'un Nœud neuf ne demande rien non plus : il peut être
+  ouvert depuis un autre ordinateur.
+- **Vérifier**, au choix :
+    - **4 mots** tirés au hasard, par la grille de la
+      [preuve de la phrase](../05-securite/incidents-compromissions.md#preuve-phrase)
+      et avec son blocage ;
+    - **les 24 mots**, dans la même grille, toutes cases ouvertes, ce qui repère
+      aussi une faute de copie. Jusqu'à **3 mots faux**, la phrase est reconnue
+      et S3m donne les mots justes à corriger sur le papier : qui a déjà les
+      21 autres pourrait les retrouver. Au-delà, c'est un échec, compté avec ceux
+      des 4 mots.
+- **Une fois vérifiée**, la phrase n'est plus jamais affichée. Il en va de même
+  d'une phrase saisie sur l'appareil (reprise, [phrase
+  ressaisie](#phrase-a-ressaisir)) : elle est déjà notée. Papier perdu ou volé : il
+  faut [changer d'identité](../05-securite/incidents-compromissions.md#rotation-user).
+- **Plus tard.** L'assistant de premier lancement propose la vérification sans
+  l'imposer : sans papier sous la main, l'exiger ferait tricher. L'accueil la
+  rappelle tant qu'elle n'est pas faite.
+- **Rappel.** Un an après la dernière vérification, l'accueil demande si la phrase
+  est toujours là et propose de la vérifier. Il se désactive.
+- **Fiche à imprimer.** Elle porte 24 cases vides, l'identité, le Nœud, la date et
+  la marche à suivre pour tout retrouver. Les mots n'y sont **jamais** : ils se
+  recopient à la main, et ne passent ni par l'imprimante ni par un fichier.
+- **Changement d'identité.** La nouvelle phrase est à vérifier, avec un historique
+  neuf.
+- **Phrase d'annonce du Nœud** ([`protocols.canal-noeud`](../04-protocols/canal-noeud.md)).
+  Le Nœud ne la garde pas : la page en demande 4 mots avant de fermer la fenêtre,
+  ou une confirmation pour s'en passer.
+- **Nœud à distance.** L'affichage est réservé au tableau de bord local. Seule
+  exception, l'assistant d'un Nœud neuf ouvert par son code d'appairage. Un Nœud
+  dont les [alertes](#alertes) sont réglées en envoie une à chaque
+  affichage.
+
+Conseils donnés par la page et par la fiche : deux exemplaires sur papier, dans
+deux lieux différents ; jamais en photo, par courriel, dans un espace en ligne, ni
+dans S3m lui-même (il faudrait la phrase pour la relire) ; une fiche par phrase ;
+une enveloppe fermée si un proche doit pouvoir s'en servir. Couper la phrase en
+deux est déconseillé : perdre une moitié suffit à tout perdre.
+
+#### Historique des affichages {: #historique-phrase }
+
+Une ligne par événement, avec sa date et l'appareil : phrase enregistrée (créée ou
+reçue par S3m), affichée, vérifiée, saisie, affichage non reconnu, historique
+perdu. Il reste affiché après
+la vérification et n'est pas soumis à la conservation du [journal](#journal).
+
+- **Question.** Vérifier la phrase demande aussi si l'utilisateur reconnaît tous
+  les affichages. « Non » l'inscrit, bloque l'affichage, et l'accueil conseille de
+  changer d'identité jusqu'à ce que ce soit fait ou que la phrase soit vérifiée de
+  nouveau.
+- **Sceaux.** Le fichier (`<phrase>.historique`, à côté de la phrase) porte sur
+  chaque ligne un sceau enchaîné au précédent, et un sceau final sur leur nombre,
+  sous une clé tirée de l'identité
+  ([`crypto.symmetric-suite`](../03-crypto/symmetric-suite.md)). Une ligne
+  modifiée, retirée ou ajoutée se voit.
+- **Absent ou altéré.** Une identité a toujours la ligne de sa création : un
+  historique absent n'est jamais normal. S3m garde les lignes encore valables,
+  inscrit « historique perdu », **n'affiche plus la phrase** et demande de la
+  vérifier. Effacer le fichier ne rend donc pas la phrase visible.
+- **Copie hors de l'ordinateur.** Pour l'Utilisateur, les lignes sont publiées
+  dans sa fiche chiffrée
+  ([`network.PhraseEvent`](../02-schemas/network/PhraseEvent.md)), lisible de ses
+  seuls appareils, et réunies entre eux. Une ligne effacée ici revient donc, et une
+  phrase vérifiée sur un appareil l'est sur tous. Le Nœud a pour trace extérieure
+  ses alertes.
+- **Taille.** 64 lignes au plus : les affichages les plus anciens partent d'abord,
+  jamais le premier ni les autres événements.
+- **Limites.** L'historique ne voit que les affichages faits par S3m. Un programme
+  malveillant lancé sous le même compte peut lire la phrase là où elle est rangée,
+  et refaire les sceaux. Un affichage fait hors connexion peut être effacé avant sa
+  publication. L'historique vaut contre une personne qui passe devant
+  l'ordinateur, pas contre un ordinateur compromis.
 
 ### Accès web {: #acces-web }
 

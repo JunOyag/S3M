@@ -166,7 +166,7 @@ async fn a_user_protects_the_account_with_a_key_alone() {
         assert_eq!(st["mes clés de sécurité"]["_contenu"][0]["nom"], "Bureau");
         assert_eq!(rotate(&st), json!({ "key": true }));
         assert_codes_offer_a_key(&st);
-        assert!(!st["bandeau"].to_string().contains("page simple"), "plus d'invitation : {}", st["bandeau"]);
+        assert!(!st["bandeau"].to_string().contains("double authentification"), "plus d'invitation : {}", st["bandeau"]);
         assert!(!st["mes clés de sécurité"]["_formulaires"][0].to_string().contains("preuve_phrase"));
         assert!(st["sécurité renforcée (2FA)"]["_formulaires"][0].get("mfa").is_none(), "ajout de l'application : sans facteur à ce stade");
 
@@ -216,7 +216,7 @@ async fn a_user_protects_the_account_with_a_key_alone() {
         signed(&s, &mut k, "rotate_identity", ask.clone());
         assert!(rotate_identity(&s, &old).is_err(), "défi remplacé");
         let v = signed(&s, &mut k, "rotate_identity", ask);
-        rotate_identity(&s, &v).unwrap()["24 mots"].as_str().unwrap().to_string()
+        rotate_identity(&s, &v).unwrap()["révéler"]["24 mots"].as_str().unwrap().to_string()
     })
     .await;
     let (_, new_user) = user_keys(&words, 0).unwrap();

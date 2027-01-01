@@ -154,7 +154,9 @@ Le 2026-11-22, le code de récupération `S3M1:…` (autre écriture de la même
 entropie, en QR code) a été retiré : la phrase de 24 mots est l'unique
 forme de la phrase de récupération, affichée en grille numérotée de
 6 lignes × 4 colonnes et saisie telle quelle (casse et espaces
-indifférents). Elle se garde sur papier, jamais en photo.
+indifférents). Elle se garde sur papier, jamais en photo : S3m aide à la noter,
+vérifie qu'elle l'est, puis ne la montre plus
+([`deploiement.packaging`](../07-deploiement/packaging.md#sauvegarde-phrase)).
 
 ## Périmètre de ce schéma
 

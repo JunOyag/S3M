@@ -8,9 +8,10 @@ use std::sync::atomic::Ordering::SeqCst;
 
 use s3m_protocol::exchange::{decode_response, encode_response, Refusal, Response};
 use s3m_protocol::rotation::{self as envelope, Device, NewIdentity, RotationEnvelope};
+use s3m_protocol::phrase_history::Kind;
 use serde_json::{json, Value};
 
-use crate::daemon::{apply_rotation, device_key, network_seed, user_keys, Shared};
+use crate::daemon::{apply_rotation, device_key, network_seed, rotated_phrase_history, user_keys, Shared};
 use crate::exchange::{ExchangeError, NodeSession};
 
 /// Sections du tableau de bord, en tête de l'accueil.
@@ -169,7 +170,11 @@ pub async fn replaced_tick(sh: &Shared) -> bool {
                 if !carry_root(sh, &words, &id.salt).await {
                     return true;
                 }
-                let r = tokio::task::block_in_place(|| apply_rotation(sh, &words, &id.salt, None, None, &succession));
+                let r = tokio::task::block_in_place(|| {
+                    apply_rotation(sh, &words, &id.salt, None, None, &succession)?;
+                    rotated_phrase_history(sh, &words, Kind::Created, None);
+                    Ok::<(), String>(())
+                });
                 if let Err(e) = r {
                     // Enveloppe gardée : nouvel essai au tour suivant.
                     eprintln!("{}", s3m_protocol::i18n::tr(&format!("changement d'identité : {e}")));
@@ -251,6 +256,7 @@ pub fn action(sh: &Shared, name: &str, v: &Value) -> Result<Value, String> {
         return Err("Nœud injoignable : réessayez plus tard".into());
     }
     apply_rotation(sh, &words, &salt, None, version, &succession)?;
+    rotated_phrase_history(sh, &words, Kind::Typed, None);
     done(sh);
     Ok(json!({ "ok": true, "message": "Nouvelle identité en place : cet appareil redémarre avec elle" }))
 }

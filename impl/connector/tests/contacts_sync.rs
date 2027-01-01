@@ -16,6 +16,7 @@ use s3m_core::vdf::VdfProof;
 use s3m_node::dht_directory::{DhtConfig, DhtNode};
 use s3m_node::exchange::{BlockServer, NodeService, UserAccount};
 use s3m_node::service_lock::ServiceLock;
+use s3m_protocol::phrase_history::Status;
 use s3m_protocol::entries::{ContactRec, UserPlain, MAX_CONTACTS};
 use serde_json::{json, Value};
 
@@ -119,6 +120,17 @@ async fn contacts_follow_the_identity_on_all_its_devices() {
     let phone = Device::open(&dir, "portable", &node, &dht).await;
     phone.round(true).await;
     assert_eq!(phone.names(), ["Alix", "Bob"]);
+
+    // Historique de la phrase réuni (`network.PhraseEvent`) : vérifiée ici,
+    // elle l'est là-bas ; les lignes de chaque appareil sont chez les deux.
+    let sh = phone.sh.clone();
+    tokio::task::spawn_blocking(move || phrase_action(&sh, "phrase_verify_whole", &json!({ "phrase de récupération": ALICE }))).await.unwrap().unwrap();
+    phone.round(false).await;
+    pc.round(true).await;
+    let events = |d: &Device| d.sh.phrase_history.lock().unwrap().events().to_vec();
+    assert_eq!(events(&pc), events(&phone));
+    assert!(matches!(pc.sh.phrase_history.lock().unwrap().status(), Status::Verified(_)));
+    assert!(events(&pc).iter().any(|e| e.device == pc.sh.device_id) && events(&pc).iter().any(|e| e.device == phone.sh.device_id));
 
     // Une modification suffit à republier, sans nouveau fichier ; supprimé ici,
     // le contact disparaît là-bas et n'en revient pas.

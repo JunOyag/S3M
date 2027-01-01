@@ -160,6 +160,7 @@ L'unicité fait l'objet d'un test unitaire du noyau (`impl/core`,
 | `"master-key-wrap"` | `K_wrap` | `master_key[version_courante]` | — | `u16(version_wrappée)`, `u16(version_courante)` | cette page |
 | `"node-snapshot"` | `K_node_snapshot` (blocs du snapshot du NodeManifest) | `priv_node` | sel du snapshot (16 o) | `u32(index_du_bloc)` | [`deploiement.disaster-recovery`](../07-deploiement/disaster-recovery.md#snapshot) |
 | `"node-config"` | `K_node_config` (secrets locaux et configuration publiée du Nœud) | `priv_node` | — | — | [`deploiement.configuration-noeud`](../07-deploiement/configuration-noeud.md#cle) |
+| `"phrase-history"` | sceaux de l'historique d'affichage de la phrase | `priv_user` ou `priv_node` | — | sceau précédent, ligne | [`deploiement.packaging`](../07-deploiement/packaging.md#historique-phrase) |
 | `"admin-totp"` | **ancien** secret TOTP du Nœud (20 premiers octets) : secret aléatoire depuis le 2026-12-23, dérivation gardée pour convertir les Nœuds existants | `priv_node` | — | `u32(numéro_de_série)` | [`deploiement.appairage-admin`](../07-deploiement/appairage-admin.md#administration) |
 | `"connector-auth"` | preuve d'authentification Connecteur → Nœud | `K_attach` | — | `PeerId` du Connecteur, `PeerId` du Nœud | [`protocols.echange-blocs`](../04-protocols/echange-blocs.md) |
 

@@ -15,6 +15,7 @@ use s3m_core::CoreError;
 
 use crate::dht::{build_envelope, open_blob, seal_blob, sign, signer_id, DhtError, EntryKind};
 use crate::fb::dht as fb;
+use crate::phrase_history::{merge, Event, Kind, MAX_EVENTS};
 
 /// Identité marquée dont la preuve VDF accompagne l'entrée Node.
 pub fn node_identity(priv_node: &[u8; 32]) -> Result<[u8; 33], CoreError> {
@@ -270,6 +271,8 @@ pub struct UserPlain {
     pub mass_change_threshold: u32,
     /// Dernière modification du seuil : la plus récente l'emporte.
     pub mass_change_threshold_at: u64,
+    /// Historique de la phrase (`deploiement.packaging#historique-phrase`).
+    pub phrase_events: Vec<Event>,
 }
 
 /// Clair de l'entrée User, complété par des zéros (`padding`) jusqu'au
@@ -361,6 +364,16 @@ fn build_user_plain(u: &UserPlain, padding: usize) -> Vec<u8> {
         })
         .collect();
     let contacts = (!contacts.is_empty()).then(|| b.create_vector(&contacts));
+    let events: Vec<_> = u
+        .phrase_events
+        .iter()
+        .take(MAX_EVENTS)
+        .map(|e| {
+            let id = b.create_vector(&e.device);
+            fb::PhraseEvent::create(&mut b, &fb::PhraseEventArgs { at: e.at, kind: e.kind as u8, device_id: Some(id) })
+        })
+        .collect();
+    let events = (!events.is_empty()).then(|| b.create_vector(&events));
     let padding = b.create_vector(&vec![0u8; padding]);
     let p = fb::UserEntryPlaintext::create(
         &mut b,
@@ -377,6 +390,7 @@ fn build_user_plain(u: &UserPlain, padding: usize) -> Vec<u8> {
             devices,
             mass_change_threshold: u.mass_change_threshold,
             mass_change_threshold_at: u.mass_change_threshold_at,
+            phrase_events: events,
         },
     );
     b.finish_minimal(p);
@@ -508,6 +522,21 @@ pub fn open_user_entry(priv_user: &[u8; 32], envelope: &[u8]) -> Result<UserPlai
             .unwrap_or_default(),
         mass_change_threshold: p.mass_change_threshold(),
         mass_change_threshold_at: p.mass_change_threshold_at(),
+        // Ligne d'une sorte inconnue : ignorée.
+        phrase_events: merge(
+            &p.phrase_events()
+                .into_iter()
+                .flatten()
+                .filter_map(|e| {
+                    Some(Event {
+                        at: e.at(),
+                        kind: Kind::from_code(e.kind())?,
+                        device: e.device_id()?.bytes().try_into().ok()?,
+                    })
+                })
+                .collect::<Vec<_>>(),
+            &[],
+        ),
     })
 }
 

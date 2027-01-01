@@ -13,11 +13,13 @@ use std::time::Duration;
 
 use libp2p::multiaddr::Protocol;
 use libp2p::Multiaddr;
+use s3m_protocol::phrase_backup::{self, Backup, Owner, SECTIONS_USER};
+use s3m_protocol::phrase_history::{path_of, History, Kind};
 use serde_json::{json, Value};
 use tokio::sync::oneshot;
 
 use crate::daemon::{
-    generate_mnemonic, random32, user_keys, Config, NodeLink, DEFAULT_Q_MAX_BYTES,
+    generate_mnemonic, random32, start_phrase_history, user_keys, Config, NodeLink, DEFAULT_Q_MAX_BYTES,
     DEFAULT_WATCH_INTERVAL_S,
 };
 use crate::lan::{node_id_of, scan, FoundNode, Origin};
@@ -136,7 +138,22 @@ pub fn reenter(dir: &Path, input: &str) -> Result<(), String> {
     if foreign_phrase(&data, &private, &public) {
         return Err("Ces 24 mots sont ceux d'une autre identité : saisissez ceux de l'identité qui servait ici.".into());
     }
-    s3m_protocol::vault::repair(&seed, &words).map_err(|e| e.to_string())
+    s3m_protocol::vault::repair(&seed, &words).map_err(|e| e.to_string())?;
+    // Ressaisie : elle est notée. L'historique d'avant est gardé.
+    open_history(&seed, &data, (&words, index))?.add(Kind::Typed, unix_now()).map_err(|e| format!("historique de la phrase : {e}"))
+}
+
+/// Historique de la phrase `words` rangée dans `seed`
+/// (`deploiement.packaging#historique-phrase`).
+fn open_history(seed: &Path, data: &Path, (words, index): (&str, u32)) -> Result<History, String> {
+    s3m_protocol::vault::private_dir(data).map_err(|e| e.to_string())?;
+    let (private, _) = user_keys(words, index).map_err(|e| e.to_string())?;
+    let device = crate::daemon::device_id(&crate::daemon::device_key(data).map_err(|e| e.to_string())?);
+    Ok(History::open(&path_of(seed), &private, device, unix_now()))
+}
+
+fn unix_now() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs())
 }
 
 /// État affiché et message d'ouverture de l'assistant de `dir`.
@@ -161,6 +178,7 @@ pub fn prepare(dir: &Path) -> Result<Prepared, String> {
     let mnemonic = if s3m_protocol::vault::storage(&seed) == s3m_protocol::vault::Storage::Missing {
         let m = generate_mnemonic().map_err(|e| e.to_string())?;
         s3m_protocol::vault::create(&seed, &m).map_err(|e| e.to_string())?;
+        start_phrase_history(&seed, &dir.join("data"), (&m, 0), Kind::Created, unix_now())?;
         m
     } else {
         s3m_protocol::vault::read(&seed).map_err(|e| e.to_string())?.trim().to_string()
@@ -198,7 +216,9 @@ pub fn parse_user_recovery(input: &str) -> Result<String, String> {
 /// Remplace l'identité préparée par une identité existante.
 pub fn restore(dir: &Path, input: &str) -> Result<Prepared, String> {
     let mnemonic = parse_user_recovery(input)?;
-    s3m_protocol::vault::create(&dir.join("user.seed"), &mnemonic).map_err(|e| e.to_string())?;
+    let seed = dir.join("user.seed");
+    s3m_protocol::vault::create(&seed, &mnemonic).map_err(|e| e.to_string())?;
+    start_phrase_history(&seed, &dir.join("data"), (&mnemonic, 0), Kind::Typed, unix_now())?;
     prepare(dir)
 }
 
@@ -683,9 +703,7 @@ fn phrase_page(dir: PathBuf, problem: PhraseProblem) -> (StatusFn, ActionFn, one
                 "phrase de récupération à ressaisir": {
                     "_contenu": why,
                     "_formulaires": [
-                        { "nom": "reenter", "libellé": "Enregistrer cette phrase", "champs": ["phrase de récupération"],
-                          "types": { "phrase de récupération": "texte" },
-                          "aide": { "phrase de récupération": "Les 24 mots de cette identité, notés à sa création, séparés par des espaces" } },
+                        phrase_backup::typed("reenter", "Enregistrer cette phrase"),
                         { "nom": "retry", "libellé": "Réessayer sans la ressaisir", "style": "secondary", "champs": [] },
                     ],
                     "_note": note,
@@ -720,7 +738,11 @@ fn setup_page(dir: PathBuf) -> Result<(StatusFn, ActionFn, oneshot::Receiver<Pat
     if let Some(p) = phrase_problem(&dir) {
         return Ok(phrase_page(dir, p));
     }
-    let prepared = Arc::new(Mutex::new(prepare(&dir)?));
+    let first = prepare(&dir)?;
+    let (seed, data) = (dir.join("user.seed"), dir.join("data"));
+    let history = Arc::new(Mutex::new(open_history(&seed, &data, (&first.mnemonic, 0))?));
+    let tries = Arc::new(Mutex::new(s3m_protocol::phrase_proof::State::default()));
+    let prepared = Arc::new(Mutex::new(first));
     let (tx, rx) = oneshot::channel();
     let state = Arc::new(Mutex::new(SetupState {
         notify: Some(tx),
@@ -749,6 +771,7 @@ fn setup_page(dir: PathBuf) -> Result<(StatusFn, ActionFn, oneshot::Receiver<Pat
     }
     let st_fn: StatusFn = {
         let (state, p, dir) = (state.clone(), prepared.clone(), dir.clone());
+        let (history, tries) = (history.clone(), tries.clone());
         Arc::new(move || {
             let p = p.lock().unwrap().clone();
             let s = state.lock().unwrap();
@@ -798,27 +821,33 @@ fn setup_page(dir: PathBuf) -> Result<(StatusFn, ActionFn, oneshot::Receiver<Pat
                     row
                 })
                 .collect();
-            json!({
-                "_assistant": true,
-                "titre": "S3m — premier lancement",
-                "votre phrase de récupération (à noter sur papier, ne pas photographier)": {
-                    "24 mots": p.mnemonic,
-                    "important": "Gardez-la hors de cet ordinateur : elle seule permet de retrouver vos fichiers.",
-                    "_note": if s3m_protocol::vault::storage(&dir.join("user.seed")) == s3m_protocol::vault::Storage::System {
-                        Value::Null
-                    } else if !s3m_protocol::vault::automatic() && s3m_protocol::vault::system_available() {
-                        json!("Sur cet ordinateur, elle est gardée en clair dans un fichier que seul votre compte peut lire. Une fois S3m démarré, vous pourrez la ranger dans le trousseau de votre bureau (page « Mon compte »).")
-                    } else {
-                        json!("Sur cet ordinateur, elle est gardée en clair dans un fichier que seul votre compte peut lire.")
-                    },
-                },
+            let mut v = json!({ "_assistant": true, "titre": "S3m — premier lancement" });
+            // `deploiement.packaging#sauvegarde-phrase` : mots masqués.
+            let node = s.selected.clone().unwrap_or_default();
+            let identity = s3m_protocol::pseudo::fingerprint(&hex::decode(&p.user_id).unwrap_or_default());
+            Backup { owner: Owner::User, history: &history, tries: &tries, phrase: &p.mnemonic }.show_in(
+                &mut v,
+                unix_now(),
+                &|_| "cet appareil".into(),
+                &[("identité", identity), ("nœud", node)],
+            );
+            if s3m_protocol::vault::storage(&dir.join("user.seed")) != s3m_protocol::vault::Storage::System {
+                let keyring = !s3m_protocol::vault::automatic() && s3m_protocol::vault::system_available();
+                v[SECTIONS_USER.0]["_contenu"]["rangement"] = json!(if keyring {
+                    "Sur cet ordinateur, elle est gardée en clair dans un fichier que seul votre compte peut lire. Une fois S3m démarré, vous pourrez la ranger dans le trousseau de votre bureau (page « Mon compte »)."
+                } else {
+                    "Sur cet ordinateur, elle est gardée en clair dans un fichier que seul votre compte peut lire."
+                });
+            }
+            let mut start = start_form(&s.access, &dir);
+            if history.lock().unwrap().can_show() {
+                start["confirmer"] = json!("Vous n'avez pas vérifié votre phrase de récupération. Sans elle, vos fichiers sont perdus si cet ordinateur tombe en panne. S3m vous le rappellera sur la page d'accueil. Démarrer sans la vérifier ?");
+                start["oui"] = json!("Vérifier plus tard");
+            }
+            let rest = json!({
                 "j'ai déjà une identité S3m": {
                     "_contenu": "Reprenez-la avec sa phrase de 24 mots au lieu d'en créer une nouvelle.",
-                    "_formulaires": [
-                        { "nom": "restore", "libellé": "Reprendre cette identité", "champs": ["phrase de récupération"],
-                          "types": { "phrase de récupération": "texte" },
-                          "aide": { "phrase de récupération": "Vos 24 mots, séparés par des espaces" } },
-                    ],
+                    "_formulaires": [phrase_backup::typed("restore", "Reprendre cette identité")],
                 },
                 "retrouver mon nœud": {
                     "_contenu": s.lookup.clone().unwrap_or_else(|| "Après « Reprendre cette identité », votre Nœud est cherché dans l'annuaire. Vous pouvez aussi saisir son identité.".into()),
@@ -841,22 +870,34 @@ fn setup_page(dir: PathBuf) -> Result<(StatusFn, ActionFn, oneshot::Receiver<Pat
                 "démarrer": {
                     "_contenu": { "nœud choisi": s.selected.clone().unwrap_or_else(|| "aucun : choisissez-en un dans la liste ou saisissez son adresse ci-dessous".into()) },
                     "_note": "Le premier rattachement demande un calcul d'une à deux minutes, plus sur un petit ordinateur. Laissez S3m ouvert pendant ce temps : l'arrêter le fait recommencer.",
-                    "_formulaires": [start_form(&s.access, &dir)],
+                    "_formulaires": [start],
                 },
                 "actions": []
-            })
+            });
+            v.as_object_mut().expect("objet").extend(rest.as_object().cloned().unwrap_or_default());
+            v
         })
     };
     let act_fn: ActionFn = {
         let (state, p, dir) = (state.clone(), prepared, dir.clone());
         Arc::new(move |name, v| {
             let addr = match name {
+                n if phrase_backup::ACTIONS.contains(&n) || n == s3m_protocol::phrase_proof::OPEN_ACTION => {
+                    let words = p.lock().unwrap().mnemonic.clone();
+                    let b = Backup { owner: Owner::User, history: &history, tries: &tries, phrase: &words };
+                    return match n == s3m_protocol::phrase_proof::OPEN_ACTION {
+                        true => b.open(unix_now()),
+                        false => b.act(n, &v, &unix_now, &s3m_protocol::presence::ask),
+                    };
+                }
                 "restore" => {
                     let input = v
                         .get("phrase de récupération")
                         .and_then(|x| x.as_str())
                         .unwrap_or_default();
-                    *p.lock().unwrap() = restore(&dir, input)?;
+                    let new = restore(&dir, input)?;
+                    *history.lock().unwrap() = open_history(&seed, &data, (&new.mnemonic, 0))?;
+                    *p.lock().unwrap() = new;
                     lookup(state.clone(), p.clone(), dir.clone(), None);
                     return Ok(
                         json!({ "ok": true, "message": "Identité reprise : recherche de votre Nœud dans l'annuaire…" }),

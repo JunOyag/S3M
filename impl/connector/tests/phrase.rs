@@ -196,6 +196,9 @@ async fn the_page_asks_for_the_phrase_then_the_identity_starts() {
         tokio::task::spawn_blocking(move || http(port, &token, method, &path, &body))
     };
     let st = call("GET", "/api/status", Value::Null).await.unwrap().1;
+    let v: Value = serde_json::from_str(&st).unwrap();
+    let form = &v["phrase de récupération à ressaisir"]["_formulaires"][0];
+    assert_eq!(form["panneau"]["formulaires"][0]["cases"]["phrase de récupération"], 24, "{form}");
     assert!(st.contains("⟦phrase.foreign⟧") && !st.contains(&other) && !st.contains("24 mots\":"), "{st}");
     for (name, words) in [("retry", ""), ("reenter", &other), ("reenter", "pas une phrase"), ("start", "")] {
         let r = call("POST", &format!("/api/action/{name}"), json!({ "phrase de récupération": words })).await.unwrap();
@@ -208,6 +211,49 @@ async fn the_page_asks_for_the_phrase_then_the_identity_starts() {
     server.stop();
     assert!(!needs_assistant(&d));
     assert_eq!(phrase(&d), w);
+}
+
+/// `deploiement.packaging#sauvegarde-phrase` : l'assistant masque la phrase,
+/// inscrit chaque affichage, et laisse démarrer sans vérification.
+#[allow(clippy::await_holding_lock)]
+#[tokio::test(flavor = "multi_thread")]
+async fn the_assistant_hides_the_phrase_until_asked() {
+    let _g = store();
+    let (_, d) = next_dir(&app("masquee")).unwrap();
+    let (_url, _done, server) = serve_setup_in_place(d.clone()).await.unwrap();
+    let words = phrase(&d);
+    let kept: Value = serde_json::from_slice(&std::fs::read(d.join("data/dashboard.json")).unwrap()).unwrap();
+    let (port, token) = (kept["port"].as_u64().unwrap() as u16, kept["token"].as_str().unwrap().to_string());
+    let call = |method: &'static str, path: &str, body: Value| {
+        let (token, path, body) = (token.clone(), path.to_string(), body.to_string());
+        tokio::task::spawn_blocking(move || http(port, &token, method, &path, &body))
+    };
+    let act = |name: &str, body: Value| call("POST", &format!("/api/action/{name}"), body);
+    let st = || async { serde_json::from_str::<Value>(&call("GET", "/api/status", Value::Null).await.unwrap().1).unwrap() };
+    let start = |v: &Value| v["démarrer"]["_formulaires"][0].clone();
+    let first: Vec<&str> = words.split(' ').take(3).collect();
+
+    let v = st().await;
+    s3m_protocol::i18n::assert_no_french(&v);
+    assert!(!v.to_string().contains(&first.join(" ")));
+    assert!(start(&v)["confirmer"].is_string() && start(&v)["oui"].is_string(), "« Plus tard » possible");
+    let r = act("phrase_show", json!({})).await.unwrap();
+    assert!(r.0 == 200 && r.1.contains(&words), "{}", r.1);
+    assert!(!st().await.to_string().contains(&first.join(" ")), "jamais dans l'état");
+    let r = act("phrase_verify_whole", json!({ "phrase de récupération": words, "affichages reconnus": "oui" })).await.unwrap();
+    assert_eq!(r.0, 200, "{}", r.1);
+    assert_eq!(act("phrase_show", json!({})).await.unwrap().0, 400);
+    assert!(start(&st().await)["confirmer"].is_null());
+
+    // Identité reprise : déjà notée, jamais affichée. Un bouton ouvre la grille.
+    let form = &st().await["j'ai déjà une identité S3m"]["_formulaires"][0];
+    assert!(form["champs"].is_null() && form["panneau"]["formulaires"][0]["nom"] == "restore", "{form}");
+    let other = generate_mnemonic().unwrap();
+    act("restore", json!({ "phrase de récupération": other })).await.unwrap();
+    assert_eq!(act("phrase_show", json!({})).await.unwrap().0, 400);
+    assert!(!st().await.to_string().contains(&other));
+    server.stop();
+    vault::remove(&d.join("user.seed"));
 }
 
 /// Requête HTTP minimale : code et corps.

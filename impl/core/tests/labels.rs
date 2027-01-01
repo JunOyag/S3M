@@ -11,7 +11,7 @@ use s3m_core::labels::{
     AAD_CONTEXT_MASTER_KEY_WRAP, ALL_AAD_CONTEXTS, ALL_KDF_LABELS, ATTACHMENT_RECOVERY, NODE_CONFIG,
     BLOCK, CHILD_WRAP, CONNECTOR_AUTH, DHT_SIGNING, DISPERSAL_BLOCK, DISPERSAL_CONTENT, DISPERSAL_ORIGIN,
     DISPERSAL_SIGNING, ELEMENT, EMERGENCY_CONTENT, EMERGENCY_SIGNING, KDF_PREFIX, MASTER_KEY_WRAP,
-    NODE_RECOVERY, NODE_SNAPSHOT, RETIRED_LABELS, ROOT_DESCRIPTOR, SHARE_CONTENT, SHARE_INVITE, SHARE_SIGNING,
+    NODE_RECOVERY, NODE_SNAPSHOT, PHRASE_HISTORY, RETIRED_LABELS, ROOT_DESCRIPTOR, SHARE_CONTENT, SHARE_INVITE, SHARE_SIGNING,
     ROTATION_ENVELOPE, ROTATION_SECRET, ATTACH_HYBRID, KEM_ENCAPS, KEM_KEYGEN, MLDSA_KEYGEN,
 };
 
@@ -59,6 +59,7 @@ fn labels_match_the_spec_registry() {
         (CONNECTOR_AUTH, "connector-auth"),
         (NODE_SNAPSHOT, "node-snapshot"),
         (NODE_CONFIG, "node-config"),
+        (PHRASE_HISTORY, "phrase-history"),
         (ELEMENT, "element"),
         (CHILD_WRAP, "child-wrap"),
         (SHARE_CONTENT, "share-content"),
@@ -70,6 +71,6 @@ fn labels_match_the_spec_registry() {
     for (got, want) in expected {
         assert_eq!(got, want);
     }
-    assert_eq!(ALL_KDF_LABELS.len(), 27);
+    assert_eq!(ALL_KDF_LABELS.len(), 28);
     assert_eq!(AAD_CONTEXT_MASTER_KEY_WRAP, "master-key-wrap");
 }

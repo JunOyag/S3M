@@ -54,6 +54,9 @@ pub enum ProofError {
     /// Au moins un mot faux ; essais restants avant blocage.
     #[error("mots incorrects : {0} essai(s) restant(s)")]
     Wrong(u32),
+    /// Phrase entière : `(mots saisis, mots attendus)`. Pas un échec.
+    #[error("{0} mot(s) saisi(s) sur {1}")]
+    Count(usize, usize),
 }
 
 impl State {
@@ -113,13 +116,46 @@ impl State {
             *self = Self::default();
             return Ok(());
         }
+        Err(self.failed(now))
+    }
+
+    fn failed(&mut self, now: u64) -> ProofError {
         self.failures += 1;
         if self.failures >= MAX_FAILURES {
-            return Err(self.lock(now));
+            return self.lock(now);
         }
-        Err(ProofError::Wrong(MAX_FAILURES - self.failures))
+        ProofError::Wrong(MAX_FAILURES - self.failures)
+    }
+
+    /// Vérifie la phrase entière (`deploiement.packaging#sauvegarde-phrase`) :
+    /// `(position, mot juste)` des fautes de copie, [`MAX_MISTAKES`] au plus.
+    /// Au-delà, échec compté comme ceux de la grille.
+    pub fn verify_whole(&mut self, phrase: &str, typed: &str, now: u64) -> Result<Vec<(u8, String)>, ProofError> {
+        if let Some(min) = self.locked_minutes(now) {
+            return Err(ProofError::Locked(min));
+        }
+        let (words, typed): (Vec<&str>, Vec<&str>) = (phrase.split_whitespace().collect(), typed.split_whitespace().collect());
+        if typed.len() != words.len() {
+            return Err(ProofError::Count(typed.len(), words.len()));
+        }
+        let wrong: Vec<(u8, String)> = words
+            .iter()
+            .zip(&typed)
+            .zip(1u8..)
+            .filter(|((w, t), _)| !word_matches(w, t))
+            .map(|((w, _), i)| (i, w.to_string()))
+            .collect();
+        if wrong.len() > MAX_MISTAKES {
+            return Err(self.failed(now));
+        }
+        *self = Self::default();
+        Ok(wrong)
     }
 }
+
+/// Mots faux tolérés dans la phrase entière : qui a les autres pourrait
+/// retrouver ceux-là.
+pub const MAX_MISTAKES: usize = 3;
 
 /// Nombre de mots de `phrase`, pour [`State::open`].
 pub fn word_count(phrase: &str) -> u8 {

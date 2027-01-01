@@ -751,6 +751,7 @@ pub fn main() {
         notify_as(Some("S3m"), &e);
         return;
     }
+    s3m_protocol::presence::enable();
     let dir = app_dir();
     i18n::set_ui_lang(lang_arg.or_else(|| s3m_connector::app_lang::load(&dir)).unwrap_or_default());
     let _ = std::fs::create_dir_all(dir.join("logs"));

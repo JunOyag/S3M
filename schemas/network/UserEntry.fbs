@@ -36,6 +36,14 @@ table DeviceRecord {
   deleted: bool = false;          // oublié par l'utilisateur
 }
 
+// Une ligne de l'historique d'affichage de la phrase (ajout 2027-01-01,
+// deploiement.packaging#historique-phrase), visible des seuls appareils de l'Utilisateur.
+table PhraseEvent {
+  at: uint64;                     // date (unix, s)
+  kind: ubyte;                    // 1 créée, 2 affichée, 3 vérifiée, 4 saisie, 5 affichage non reconnu, 6 historique perdu ; autre : ignorée
+  device_id: [ubyte];             // 16 o, appareil où elle a eu lieu (DeviceRecord)
+}
+
 /// Clair chiffré sous K_self (§3.9).
 table UserEntryPlaintext {
   fs_root_hash: [ubyte];
@@ -50,6 +58,7 @@ table UserEntryPlaintext {
   devices: [DeviceRecord];        // ajout 2026-11-26 : 32 au plus
   mass_change_threshold: uint32;  // ajout 2026-12-11 (protocols.historique-versions#seuil) : 0 : 100
   mass_change_threshold_at: uint64; // dernière modification du seuil (fusion entre appareils)
+  phrase_events: [PhraseEvent];   // ajout 2027-01-01 (deploiement.packaging#historique-phrase) : 64 au plus, réunis entre appareils
 }
 
 /// Entrée DHT User (§3.9). TTL 315 360 000 s ; republication réactive, ou de secours après 31 536 000 s.
