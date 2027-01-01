@@ -85,9 +85,15 @@ l'ouverture de la conversation ; le Connecteur tient chaque message du
 Nœud non lu jusqu'à son ouverture, ou « Tout marquer comme lu ». Les
 messages non lus sont comptés dans la vue d'ensemble et signalés à
 l'ouverture du tableau de bord ; S3m les signale aussi par une
-notification à son démarrage. Le Nœud
-conserve ses messages 2 592 000 s (256 au plus, les plus anciens supprimés
-d'abord) et les messages reçus des Utilisateurs (`UserMessage`) 2 592 000 s.
+notification à son démarrage.
+
+### Conservation {: #conservation }
+
+Le Nœud conserve ses messages 2 592 000 s (256 au plus, dont 32 par
+destinataire ; au-delà, le plus ancien message du destinataire qui en a le plus
+est supprimé d'abord, ajout du 2027-01-01) et les messages reçus des
+Utilisateurs (`UserMessage`) 2 592 000 s.
+
 ### Décompte du quota {: #quota }
 
 Ajout du 2026-11-21. Chaque message conservé d'un Utilisateur occupe

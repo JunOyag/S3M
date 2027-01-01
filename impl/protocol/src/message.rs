@@ -25,6 +25,8 @@ pub const MAX_TEXT_BYTES: usize = 4096;
 pub const MAX_READ: usize = 64;
 /// Messages conservés au plus par le Nœud.
 pub const MAX_KEPT: usize = 256;
+/// Messages gardés au plus pour un même destinataire.
+pub const MAX_PER_USER: usize = 32;
 /// Conservation des messages par le Nœud.
 pub const RETENTION_S: u64 = 2_592_000;
 /// Messages d'un Utilisateur au plus par fenêtre de [`DAY_S`].
@@ -222,17 +224,33 @@ impl Outbox {
         if m.seq < self.next_seq(m.kind) {
             return Err(Refusal::Replayed);
         }
+        let to = m.recipient;
         self.sent.push((m, s));
+        // Messages adressés : un Utilisateur qui en provoque beaucoup ne perd
+        // que les siens.
+        if to.is_some() && self.sent.iter().filter(|(m, _)| m.recipient == to).count() > MAX_PER_USER {
+            if let Some(i) = self.sent.iter().position(|(m, _)| m.recipient == to) {
+                self.sent.remove(i);
+            }
+        }
         Ok(())
     }
 
-    /// Oublie les messages plus vieux que [`RETENTION_S`], puis les plus
-    /// anciens au-delà de [`MAX_KEPT`].
+    /// Oublie les messages plus vieux que [`RETENTION_S`], puis, au-delà de
+    /// [`MAX_KEPT`], le plus ancien du destinataire qui en a le plus ; les
+    /// messages à tous et les alertes en dernier.
     pub fn prune(&mut self, now: u64) {
         self.sent
             .retain(|(m, _)| m.timestamp.saturating_add(RETENTION_S) > now);
-        let extra = self.sent.len().saturating_sub(MAX_KEPT);
-        self.sent.drain(..extra);
+        while self.sent.len() > MAX_KEPT {
+            let mut by: std::collections::HashMap<Id, usize> = Default::default();
+            for r in self.sent.iter().filter_map(|(m, _)| m.recipient) {
+                *by.entry(r).or_default() += 1;
+            }
+            let heaviest = by.into_iter().filter(|(_, n)| *n > 1).max_by_key(|(_, n)| *n).map(|(r, _)| r);
+            let i = self.sent.iter().position(|(m, _)| heaviest.is_none() || m.recipient == heaviest);
+            self.sent.remove(i.unwrap_or(0));
+        }
     }
 
     /// Réponse à `ReadMessages` : les [`MAX_READ`] plus anciens messages
