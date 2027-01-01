@@ -29,6 +29,7 @@ impl<'a> DispersalEntry<'a> {
   pub const VT_SIG_PUB_DISPERSAL: flatbuffers::VOffsetT = 4;
   pub const VT_TIMESTAMP: flatbuffers::VOffsetT = 6;
   pub const VT_CIPHERTEXT: flatbuffers::VOffsetT = 8;
+  pub const VT_NODE_PROOF: flatbuffers::VOffsetT = 10;
 
   #[inline]
   pub unsafe fn init_from_table(table: flatbuffers::Table<'a>) -> Self {
@@ -41,6 +42,7 @@ impl<'a> DispersalEntry<'a> {
   ) -> flatbuffers::WIPOffset<DispersalEntry<'bldr>> {
     let mut builder = DispersalEntryBuilder::new(_fbb);
     builder.add_timestamp(args.timestamp);
+    if let Some(x) = args.node_proof { builder.add_node_proof(x); }
     if let Some(x) = args.ciphertext { builder.add_ciphertext(x); }
     if let Some(x) = args.sig_pub_dispersal { builder.add_sig_pub_dispersal(x); }
     builder.finish()
@@ -68,6 +70,13 @@ impl<'a> DispersalEntry<'a> {
     // which contains a valid value in this slot
     unsafe { self._tab.get::<flatbuffers::ForwardsUOffset<flatbuffers::Vector<'a, u8>>>(DispersalEntry::VT_CIPHERTEXT, None)}
   }
+  #[inline]
+  pub fn node_proof(&self) -> Option<flatbuffers::Vector<'a, u8>> {
+    // Safety:
+    // Created from valid Table for this object
+    // which contains a valid value in this slot
+    unsafe { self._tab.get::<flatbuffers::ForwardsUOffset<flatbuffers::Vector<'a, u8>>>(DispersalEntry::VT_NODE_PROOF, None)}
+  }
 }
 
 impl flatbuffers::Verifiable for DispersalEntry<'_> {
@@ -80,6 +89,7 @@ impl flatbuffers::Verifiable for DispersalEntry<'_> {
      .visit_field::<flatbuffers::ForwardsUOffset<flatbuffers::Vector<'_, u8>>>("sig_pub_dispersal", Self::VT_SIG_PUB_DISPERSAL, false)?
      .visit_field::<u64>("timestamp", Self::VT_TIMESTAMP, false)?
      .visit_field::<flatbuffers::ForwardsUOffset<flatbuffers::Vector<'_, u8>>>("ciphertext", Self::VT_CIPHERTEXT, false)?
+     .visit_field::<flatbuffers::ForwardsUOffset<flatbuffers::Vector<'_, u8>>>("node_proof", Self::VT_NODE_PROOF, false)?
      .finish();
     Ok(())
   }
@@ -88,6 +98,7 @@ pub struct DispersalEntryArgs<'a> {
     pub sig_pub_dispersal: Option<flatbuffers::WIPOffset<flatbuffers::Vector<'a, u8>>>,
     pub timestamp: u64,
     pub ciphertext: Option<flatbuffers::WIPOffset<flatbuffers::Vector<'a, u8>>>,
+    pub node_proof: Option<flatbuffers::WIPOffset<flatbuffers::Vector<'a, u8>>>,
 }
 impl<'a> Default for DispersalEntryArgs<'a> {
   #[inline]
@@ -96,6 +107,7 @@ impl<'a> Default for DispersalEntryArgs<'a> {
       sig_pub_dispersal: None,
       timestamp: 0,
       ciphertext: None,
+      node_proof: None,
     }
   }
 }
@@ -118,6 +130,10 @@ impl<'a: 'b, 'b> DispersalEntryBuilder<'a, 'b> {
     self.fbb_.push_slot_always::<flatbuffers::WIPOffset<_>>(DispersalEntry::VT_CIPHERTEXT, ciphertext);
   }
   #[inline]
+  pub fn add_node_proof(&mut self, node_proof: flatbuffers::WIPOffset<flatbuffers::Vector<'b , u8>>) {
+    self.fbb_.push_slot_always::<flatbuffers::WIPOffset<_>>(DispersalEntry::VT_NODE_PROOF, node_proof);
+  }
+  #[inline]
   pub fn new(_fbb: &'b mut flatbuffers::FlatBufferBuilder<'a>) -> DispersalEntryBuilder<'a, 'b> {
     let start = _fbb.start_table();
     DispersalEntryBuilder {
@@ -138,6 +154,7 @@ impl core::fmt::Debug for DispersalEntry<'_> {
       ds.field("sig_pub_dispersal", &self.sig_pub_dispersal());
       ds.field("timestamp", &self.timestamp());
       ds.field("ciphertext", &self.ciphertext());
+      ds.field("node_proof", &self.node_proof());
       ds.finish()
   }
 }

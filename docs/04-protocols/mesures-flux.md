@@ -126,7 +126,7 @@ Le Connecteur mesure seul ce qui ne concerne que cet appareil :
 Le Nœud tient, pour chaque Utilisateur et en total :
 
 - **Liens Connecteurs** :
-  - **par appareil** (`PeerId`) : octets montants et descendants de
+  - **par appareil** (`PeerId`), dès sa première requête acceptée : octets montants et descendants de
     l'échange de blocs sous l'`UserCredential` de l'Utilisateur, débit,
     adresse et pays de la dernière connexion
     ([dernière connexion](../05-securite/incidents-compromissions.md#nouvel-appareil)) ;

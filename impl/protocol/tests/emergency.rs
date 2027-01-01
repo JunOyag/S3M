@@ -36,6 +36,9 @@ fn manifest_roundtrips_through_the_signed_encrypted_entry() {
     // L'enveloppe est acceptée par la règle DHT (signature de sig_pub_emergency).
     let key = s3m_protocol::dht::emergency_dht_key(&k);
     assert!(s3m_protocol::dht::accept_record(&key, &env, None, 10, &|_, _| Ok(false)).is_ok());
+    // Entrée valide d'un autre attachement, de séquence plus haute : refusée.
+    let other = emergency_entry_envelope(&[8; 32], 6, 11, &[1; 12], &manifest(2, 11, 3, 4)).unwrap();
+    assert!(s3m_protocol::dht::accept_record(&key, &other, Some(&env), 20, &|_, _| Ok(false)).is_err());
 }
 
 #[test]

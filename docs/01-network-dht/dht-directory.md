@@ -15,24 +15,31 @@ ni la cartographie des stripes. Elle n'offre **aucune opération de
 suppression** pour l'`EmergencyManifest` : une entrée cesse d'être valide à
 l'expiration de sa durée de vie.
 
-## Clés de recherche
+## Clés de recherche {: #cle-de-recherche }
+
+Chaque clé de recherche, sauf celle d'un Nœud, **engage la clé qui signe**
+l'entrée : `SHA-256(clé de signature ‖ rôle)`. Un pair refuse une enveloppe
+dont le signataire ne correspond pas à la clé de recherche, à l'écriture comme
+à la lecture ou au rechargement du disque : personne ne peut occuper la place
+de l'entrée d'un autre (règle générale depuis le 2027-01-01).
 
 - **Node** : `pub_node` (octets bruts) — découverte publique nécessaire à
   l'appairage.
-- **User** : `user_dht_key = KDF(priv_user, "dht-lookup", —, pub_user)`
-  ([convention KDF](../03-crypto/symmetric-suite.md#kdf-hkdf-sha256)) —
-  jamais la clé publique brute. Connaître `pub_user` ne suffit donc pas à
-  localiser l'entrée ; seul le User (via sa clé privée) peut la calculer.
-- **DispersalManifest** : `dht_key = SHA-256(K_attach)` — voir
+- **User** : `user_dht_key = SHA-256(sig_pub_user ‖ "user")` — jamais la clé
+  publique de l'Utilisateur. Connaître `pub_user` ne suffit donc pas à
+  localiser l'entrée : il faut `sig_pub_user`, que l'Utilisateur dérive de sa
+  clé privée et ne montre qu'aux Nœuds auxquels il demande un rattachement ou
+  un dépôt de secours.
+- **DispersalManifest** : `dht_key = SHA-256(sig_pub_dispersal ‖ "dispersal")` —
+  calculable par qui connaît `K_attach`, voir
   [`crypto.k-attach`](../03-crypto/k-attach.md).
-- **EmergencyManifest** : `emergency_dht_key = SHA-256(K_attach ‖ "emergency")`
-  — voir [`protocols.espace-secours`](../04-protocols/espace-secours.md).
+- **EmergencyManifest** :
+  `emergency_dht_key = SHA-256(sig_pub_emergency ‖ "emergency")`, calculable de
+  même — voir [`protocols.espace-secours`](../04-protocols/espace-secours.md).
 - **Alert** : `SHA-256(pub_node_announce ‖ "alert")` — voir
   [`protocols.canal-noeud`](../04-protocols/canal-noeud.md#annuaire).
 - **Share** : `SHA-256(sig_pub_share ‖ "share")` — voir
-  [`protocols.partage`](../04-protocols/partage.md#pointeur). Comme pour
-  Alert, un pair n'accepte l'enveloppe que si sa clé de signature
-  correspond à la clé de recherche.
+  [`protocols.partage`](../04-protocols/partage.md#pointeur).
 
 ## Enveloppe signée
 
@@ -116,7 +123,7 @@ pour le détail de cette dérivation et son asymétrie d'usage.
 |---|---|---|
 | **Node** | IP/port, `timestamp`, preuve VDF, `pub_node_recovery`, `migration_pointer` optionnel, `pub_node_announce` optionnelle, `Encrypt(K_node_self, NodeSnapshotPointer)`, `Encrypt(K_node_config, NodeConfigBackup)` optionnel ([configuration du Nœud](../07-deploiement/configuration-noeud.md#publication)) | 15 552 000 s, republication toutes les 2 592 000 s |
 | **User** | `sig_pub_user`, `timestamp`, preuve VDF, `Encrypt(K_self, UserEntryPlaintext)`. **Pas d'IP/port** : le Connecteur n'accepte aucune connexion entrante | 315 360 000 s |
-| **DispersalManifest** | `sig_pub_dispersal` en clair, `timestamp`, `Encrypt(K_attach, DispersalRootPointer)` | 15 552 000 s, republication toutes les 2 592 000 s |
+| **DispersalManifest** | `sig_pub_dispersal` en clair, `timestamp`, `Encrypt(K_attach, DispersalRootPointer)`, [preuve d'origine](../07-deploiement/disaster-recovery.md#reprise) du Nœud | 15 552 000 s, republication toutes les 2 592 000 s |
 | **EmergencyManifest** (par `user_id`, indépendant du Nœud) | `sig_pub_emergency` en clair, `seq`, `timestamp`, `Encrypt(K_emergency_content, EmergencyManifest)` | 15 552 000 s, **ni republication ni suppression** |
 | **Alert** (par clé d'annonce) | `pub_node_announce` en clair, `timestamp`, alerte signée | 15 552 000 s depuis `timestamp`, enveloppe republiée telle quelle toutes les 2 592 000 s |
 | **Share** (par partage) | `sig_pub_share` en clair, `seq`, `timestamp`, `Encrypt(K_share_content, SharePointer)` | 15 552 000 s, republication par le propriétaire toutes les 2 592 000 s et à chaque changement |
@@ -158,7 +165,7 @@ ainsi que le sel du nœud racine (`dispersal_root_salt`, voir
 [`crypto.k-dispersal`](../03-crypto/k-dispersal.md)).
 
 **Conservation sur disque** (ajout du 2026-11-24) : chaque Nœud écrit
-toutes les minutes les entrées qu'il détient (`dht_records.json` dans ses
+toutes les minutes, si elles ont changé, les entrées qu'il détient (`dht_records.json` dans ses
 données, avec leur expiration) et les recharge au démarrage, sauf celles
 échues ; la réplication périodique de Kademlia les redistribue ensuite.
 Sans cela, un redémarrage simultané de tous les Nœuds effaçait l'annuaire,
@@ -206,6 +213,23 @@ offset_s = entier_big-endian( SHA-256( identifiant ) ) mod 2 592 000
 - La republication a lieu aux instants Unix `t` tels que
   `t ≡ offset_s (mod 2 592 000)` — ancrage sur l'époque Unix.
 
+## Place dans un Nœud {: #place }
+
+Ajout du 2027-01-01. Chaque Nœud réserve 32 Mio aux entrées reçues portant une
+preuve VDF (Node, User) et 32 Mio aux autres ; une entrée compte pour 8 Kio au
+moins. Quand une part est pleine, l'**origine** qui en occupe le plus cède sa
+place, en commençant par l'entrée la plus éloignée du Nœud (distance XOR). Une
+nouvelle entrée est refusée si elle vient de cette origine et qu'elle est plus
+éloignée encore.
+
+- L'origine est l'adresse de qui a remis l'entrée la première fois (en IPv6,
+  son réseau /64). Une adresse privée ou inconnue (pair relayé) désigne une
+  origine commune.
+- Les entrées publiées par le Nœud lui-même ne comptent pas et ne sont jamais
+  retirées.
+- Déclarations de fournisseur : 32 clés par origine, 1 024 pour une origine
+  commune, et 1 024 origines au plus.
+
 ## Tailles {: #tailles }
 
 Ajout du 2026-11-23 ([`deploiement.contacts`](../07-deploiement/contacts.md#taille)) :
@@ -243,9 +267,16 @@ mais datée de plus d'un jour dans l'avenir ne compte pas dans ces deux
 comparaisons.
 Le déchiffrement AEAD n'est possible qu'avec la clé correspondante.
 
+### Réponses différentes {: #lecture }
+
+Deux pairs peuvent rendre deux versions valides de la même entrée, l'une plus
+ancienne. Le lecteur garde la plus récente des réponses reçues et s'arrête à la
+troisième réponse valide, ou 1,5 s après la première (ajout du 2027-01-01).
+
 Un Connecteur qui relit une entrée qu'il a publiée lui-même interroge le
 réseau : un autre appareil a pu la remplacer. Sa propre copie ne sert que si
-aucun Nœud n'en rend une (attente de 5 s au plus ; ajout du 2026-12-28).
+elle est plus récente, ou si aucun Nœud n'en rend une (attente de 5 s au plus ;
+ajout du 2026-12-28).
 
 <!-- GENERATED:BACKLINKS:START (ne pas éditer, voir gen_docs.py) -->
 

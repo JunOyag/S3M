@@ -1,6 +1,6 @@
 // ---- EmergencyEntry.fbs ----
 // Entrée DHT de l'EmergencyManifest d'un user_id, indexée par
-// SHA-256(K_attach ‖ "emergency"). Payload d'une DhtEnvelope signée par
+// SHA-256(sig_pub_emergency ‖ "emergency"). Payload d'une DhtEnvelope signée par
 // sig_priv_emergency.
 // Source: ST-S3M-2026-V3-modifications.md §5.1 (V3, intégré 2026-11-19)
 include "../emergency/EmergencyManifest.fbs";

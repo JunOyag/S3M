@@ -13,7 +13,7 @@ use s3m_protocol::message::{
 };
 use serde::{Deserialize, Serialize};
 
-fn pub_of(seed: &[u8; 32]) -> Id {
+pub(crate) fn pub_of(seed: &[u8; 32]) -> Id {
     ed25519_dalek::SigningKey::from_bytes(seed)
         .verifying_key()
         .to_bytes()

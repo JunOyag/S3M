@@ -17,6 +17,7 @@ fn dht_entries_carry_distinct_file_identifiers() {
             sig_pub_dispersal: Some(key),
             timestamp: 42,
             ciphertext: None,
+            node_proof: None,
         },
     );
     dht::finish_dispersal_entry_buffer(&mut fbb, root);

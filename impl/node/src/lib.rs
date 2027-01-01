@@ -21,6 +21,8 @@ pub mod user2fa;
 pub mod chunk_store;
 pub mod daemon;
 pub mod dht_directory;
+pub mod dht_guard;
+pub mod doors;
 pub mod dispersal_db;
 pub mod dispersal_engine;
 pub mod emergency;
@@ -55,6 +57,7 @@ pub mod twin;
 pub mod upkeep;
 pub mod upnp;
 pub mod usage;
+pub mod vdf_guard;
 pub mod volatility;
 pub mod volumes;
 

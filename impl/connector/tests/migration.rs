@@ -71,6 +71,7 @@ fn old_dispersal_envelope(k_attach: &[u8; 32]) -> Vec<u8> {
             sig_pub_dispersal: Some(key),
             timestamp: 1,
             ciphertext: Some(ct),
+            node_proof: None,
         },
     );
     fbd::finish_dispersal_entry_buffer(&mut fbb, e);

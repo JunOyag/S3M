@@ -29,7 +29,7 @@ use s3m_core::symmetric_suite::hash_sha256;
 use s3m_core::version::CURRENT_HEADER;
 use s3m_protocol::dht::dispersal_dht_key;
 use s3m_protocol::dispersal::{
-    decode_index_node, decode_manifest, encode_index_node, IndexNodeDesc, encode_root_pointer, open_dispersal_entry, Id, PartnerDesc,
+    decode_index_node, decode_manifest, encode_index_node, IndexNodeDesc, encode_root_pointer, open_dispersal_entry, published_by, Id, PartnerDesc,
     StripeDesc,
 };
 use s3m_protocol::exchange::{Body, Request, Response};
@@ -557,9 +557,10 @@ pub async fn resume_snapshot(
     Ok(true)
 }
 
-/// Reprise à la reconnexion : vrai si une fiche de dispersion existe pour
-/// cet Utilisateur sous `K_attach(ce Nœud, Utilisateur, sel)` — preuve
-/// qu'il était rattaché à ce Nœud.
+/// Reprise à la reconnexion : vrai si une fiche de dispersion publiée par ce
+/// Nœud existe pour cet Utilisateur sous `K_attach(ce Nœud, Utilisateur, sel)`.
+/// Sa preuve d'origine montre qu'il était rattaché à ce Nœud ; la signature
+/// seule ne dit rien, l'Utilisateur peut la produire.
 pub async fn was_attached(
     service: &crate::service_lock::ServiceLock<NodeService>,
     dht: &DhtNode,
@@ -575,7 +576,7 @@ pub async fn was_attached(
     else {
         return Ok(false);
     };
-    Ok(open_dispersal_entry(&k_attach, &env).is_ok())
+    Ok(published_by(&priv_node, &env) && open_dispersal_entry(&k_attach, &env).is_ok())
 }
 
 /// Restaure le Nœud depuis le réseau en une fois (sauvegarde puis chaque
@@ -780,6 +781,9 @@ async fn recover_user(
     else {
         return Ok((UserDispersal::default(), 0)); // rien encore dispersé pour cet Utilisateur
     };
+    if !published_by(priv_node, &env) {
+        return Err("fiche de dispersion : origine refusée".into());
+    }
     let pointer = open_dispersal_entry(&k_attach, &env).map_err(|e| e.to_string())?;
     let mode = if fetch_data { DataMode::Restore } else { DataMode::CatalogueOnly };
     recover_from(service, f, user, &pointer, &kdc, mode, now).await

@@ -13,7 +13,7 @@ verified_by: []
 Une instance existe par couple **(Utilisateur, Nœud)** : c'est le catalogue
 complet des stripes, blocs et partenaires pour cet utilisateur. Chiffrée
 intégralement avec [`crypto.k-attach`](../../03-crypto/k-attach.md), ancrée en
-DHT sous `dht_key = H(K_attach)` (voir
+DHT sous `dht_key = SHA-256(sig_pub_dispersal ‖ "dispersal")` (voir
 [`network.dht-directory`](../../01-network-dht/dht-directory.md)).
 
 ## Champs de premier niveau

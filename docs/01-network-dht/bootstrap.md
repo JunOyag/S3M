@@ -180,9 +180,8 @@ Aucun état local préexistant n'est requis — seule la seed BIP-39 suffit
 (chemins de dérivation :
 [`crypto.identity-derivation`](../03-crypto/identity-derivation.md)) :
 
-1. Calcul de `user_dht_key = KDF(priv_user, "dht-lookup", —, pub_user)`
-   ([convention KDF](../03-crypto/symmetric-suite.md#kdf-hkdf-sha256)) depuis
-   la seed seule.
+1. Calcul de `user_dht_key` depuis la seed seule
+   ([clés de recherche](dht-directory.md#cle-de-recherche)).
 2. Résolution de l'entrée DHT User.
 3. Déchiffrement avec `K_self` ([`crypto.k-self`](../03-crypto/k-self.md))
    pour obtenir `fs_root_hash` et l'historique `attachments` ; le Node

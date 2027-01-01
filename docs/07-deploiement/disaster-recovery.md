@@ -99,8 +99,21 @@ dont la demande `Attach`
 ([`protocols.partenariat-automatique`](../04-protocols/partenariat-automatique.md#rattachement-automatique-des-utilisateurs))
 porte un identifiant valide est repris, quelle que soit la politique de
 rattachement, si son `DispersalManifest` existe dans la DHT sous
-`K_attach(ce Nœud, Utilisateur, sel)` : seul ce Nœud a pu le publier avec ce
-sel, c'est la preuve d'un rattachement passé. Le Nœud lui attribue le quota
+`K_attach(ce Nœud, Utilisateur, sel)` **et porte la preuve d'origine de ce
+Nœud** (correction du 2027-01-01) :
+
+```
+node_proof = KDF(priv_node, "dispersal-origin", —,
+                 sig_pub_dispersal, u64(timestamp), ciphertext)
+```
+
+La signature seule ne prouve pas un rattachement passé, puisque l'Utilisateur
+connaît lui aussi `K_attach` ; `priv_node`, lui, n'est connu que du Nœud. La
+même preuve est exigée avant toute reconstruction depuis une fiche. Au plus 64
+demandes attendent cette vérification ; quand la file est pleine, une demande
+portant une identité VDF valide remplace une demande qui n'en a pas.
+
+Le Nœud lui attribue le quota
 du rattachement automatique (modifiable), accepte sa prochaine racine telle
 quelle (comme pour tout Utilisateur dont il ne connaît encore aucune racine) et reconstruit sa copie locale (étape 6). La reprise vaut aussi pour
 une installation existante qui aurait perdu la liste de ses Utilisateurs

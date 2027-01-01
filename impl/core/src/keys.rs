@@ -27,7 +27,7 @@ use zeroize::Zeroize;
 
 use crate::error::CoreError;
 use crate::labels;
-use crate::symmetric_suite::kdf;
+use crate::symmetric_suite::{hash_sha256, kdf};
 
 /// `ed25519_priv_to_x25519(graine)` — équivalent exact de
 /// `crypto_sign_ed25519_sk_to_curve25519` (libsodium) pour une entrée de
@@ -77,11 +77,16 @@ pub fn derive_sig_priv_user(
     kdf(priv_user, labels::DHT_SIGNING, &[], &[pub_user])
 }
 
-/// `user_dht_key = KDF(priv_user, "dht-lookup", —, pub_user)` — clé de
-/// recherche de l'entrée User, calculable par le seul User.
+/// `user_dht_key = SHA-256(sig_pub_user ‖ "user")` — clé de recherche de
+/// l'entrée User : elle engage la clé qui la signe.
+pub fn user_dht_key(sig_pub_user: &[u8; 32]) -> [u8; 32] {
+    hash_sha256(&[&sig_pub_user[..], b"user"].concat())
+}
+
+/// [`user_dht_key`] retrouvée par l'Utilisateur depuis ses seules clés.
 pub fn derive_user_dht_key(
     priv_user: &[u8; 32],
     pub_user: &[u8; 32],
 ) -> Result<[u8; 32], CoreError> {
-    kdf(priv_user, labels::DHT_LOOKUP, &[], &[pub_user])
+    Ok(user_dht_key(&crate::hybrid::signer_id(&derive_sig_priv_user(priv_user, pub_user)?)?))
 }

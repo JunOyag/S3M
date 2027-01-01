@@ -1,6 +1,6 @@
 // ---- EmergencyManifest.fbs ----
 // Une instance par user_id en détresse. Chiffrée avec K_emergency_content ;
-// ancrée en DHT sous emergency_dht_key = H(K_attach || "emergency").
+// ancrée en DHT sous emergency_dht_key = SHA-256(sig_pub_emergency || "emergency").
 // Ne référence jamais de Connecteur émetteur : n'importe quel Connecteur du
 // même user_id peut la découvrir et la réconcilier (§3.12.4).
 // Source: ST-S3M-2026-V2.md §3.12.4

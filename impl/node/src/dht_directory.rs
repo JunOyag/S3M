@@ -12,6 +12,7 @@
 //!   republication est à la charge du propriétaire (pas de republication
 //!   automatique Kademlia).
 
+use std::net::IpAddr;
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -23,8 +24,10 @@ use libp2p::swarm::{NetworkBehaviour, SwarmEvent};
 use libp2p::{identity, tcp, yamux, Multiaddr, PeerId, StreamProtocol, Swarm};
 use s3m_core::vdf::VdfProof;
 use s3m_core::CoreError;
-use s3m_protocol::dht::{accept_record, DhtError};
+use s3m_protocol::dht::{accept_record, in_place, DhtError, Reading};
 use tokio::sync::{mpsc, oneshot};
+
+use crate::dht_guard::{open_store, source_of, Guard};
 
 // Protocole Kademlia : `s3m_protocol::network::kad_protocol` (propre au
 // réseau, `network.reseaux`).
@@ -33,9 +36,10 @@ use tokio::sync::{mpsc, oneshot};
 pub type SharedVdfVerifier =
     Arc<dyn Fn(&[u8; 33], &VdfProof) -> Result<bool, CoreError> + Send + Sync>;
 
-/// Vérificateur de production : `chiavdf` (feature `vdf` de `impl/core`).
+/// Vérificateur de production : `chiavdf` (feature `vdf` de `impl/core`), qui
+/// retient les preuves reconnues. Un seul par Nœud.
 pub fn chiavdf_verifier() -> SharedVdfVerifier {
-    Arc::new(s3m_core::vdf::verify_identity_proof)
+    crate::vdf_guard::remembering(Arc::new(s3m_core::vdf::verify_identity_proof))
 }
 
 /// Configuration de l'adaptateur.
@@ -130,7 +134,7 @@ impl DhtNode {
                 cfg.set_publication_interval(None);
                 cfg.set_record_ttl(None);
                 cfg.set_max_packet_size(s3m_protocol::dht::MAX_KAD_MESSAGE);
-                let mut kad = kad::Behaviour::with_config(id, MemoryStore::new(id), cfg);
+                let mut kad = kad::Behaviour::with_config(id, open_store(id), cfg);
                 kad.set_mode(Some(kad::Mode::Server));
                 Behaviour {
                     kad,
@@ -247,17 +251,21 @@ fn accept(
 }
 
 /// Entrée de l'annuaire gardée sur disque (`dht_records.json`) :
-/// `(clé, enveloppe, expiration Unix)`, en hexadécimal.
+/// `(clé, enveloppe, expiration Unix, origine)`, les deux premières en
+/// hexadécimal.
 #[derive(serde::Serialize, serde::Deserialize)]
 struct SavedRecord {
     k: String,
     v: String,
     exp: u64,
+    #[serde(default)]
+    s: String,
 }
 
 /// Recharge les entrées gardées sur disque (vérifiées à leur réception),
-/// sauf celles expirées. Rend le nombre d'entrées rechargées.
-pub fn load_records(store: &mut MemoryStore, path: &std::path::Path, now: u64) -> usize {
+/// sauf celles expirées ou rangées sous une clé qui n'est pas la leur. Rend le
+/// nombre d'entrées rechargées.
+pub fn load_records(store: &mut MemoryStore, guard: &mut Guard, path: &std::path::Path, now: u64) -> usize {
     let Ok(bytes) = std::fs::read(path) else {
         return 0;
     };
@@ -269,7 +277,12 @@ pub fn load_records(store: &mut MemoryStore, path: &std::path::Path, now: u64) -
         let (Ok(k), Ok(v)) = (hex::decode(&r.k), hex::decode(&r.v)) else {
             continue;
         };
-        let mut rec = Record::new(RecordKey::new(&k), v);
+        if !in_place(&k, &v) {
+            continue;
+        }
+        let key = RecordKey::new(&k);
+        guard.restored(&key, &v, r.s);
+        let mut rec = Record::new(key, v);
         rec.expires = Some(expiry_instant(r.exp, now));
         if store.put(rec).is_ok() {
             n += 1;
@@ -279,8 +292,12 @@ pub fn load_records(store: &mut MemoryStore, path: &std::path::Path, now: u64) -
 }
 
 /// Écrit les entrées détenues par ce Nœud sur disque (remplacement
-/// atomique) : un redémarrage, même de tout le réseau, ne les perd pas.
-pub fn save_records(store: &mut MemoryStore, path: &std::path::Path, now: u64) {
+/// atomique) : un redémarrage, même de tout le réseau, ne les perd pas. Rien
+/// n'est écrit si l'annuaire n'a pas changé.
+pub fn save_records(store: &mut MemoryStore, guard: &mut Guard, path: &std::path::Path, now: u64) {
+    if !guard.changed {
+        return;
+    }
     let at = Instant::now();
     let list: Vec<SavedRecord> = store
         .records()
@@ -291,6 +308,7 @@ pub fn save_records(store: &mut MemoryStore, path: &std::path::Path, now: u64) {
                 .expires
                 .map(|e| now + e.saturating_duration_since(at).as_secs())
                 .unwrap_or(now + 15_552_000),
+            s: guard.source(&r.key).to_string(),
         })
         .filter(|r| r.exp > now)
         .collect();
@@ -298,8 +316,8 @@ pub fn save_records(store: &mut MemoryStore, path: &std::path::Path, now: u64) {
         return;
     };
     let tmp = path.with_extension("json.tmp");
-    if std::fs::write(&tmp, json).is_ok() {
-        let _ = std::fs::rename(&tmp, path);
+    if std::fs::write(&tmp, json).and_then(|()| std::fs::rename(&tmp, path)).is_ok() {
+        guard.changed = false;
     }
 }
 
@@ -307,8 +325,11 @@ fn expiry_instant(expires_at: u64, now: u64) -> Instant {
     Instant::now() + s3m_protocol::dht::remaining_life(expires_at, now)
 }
 
+/// Contrôle des lectures en cours.
+pub(crate) const READ_TICK: Duration = Duration::from_millis(250);
+
 type PendingGets =
-    std::collections::HashMap<kad::QueryId, (Vec<u8>, oneshot::Sender<Option<Vec<u8>>>)>;
+    std::collections::HashMap<kad::QueryId, (Reading, oneshot::Sender<Option<Vec<u8>>>)>;
 type PendingClosest = std::collections::HashMap<kad::QueryId, oneshot::Sender<Vec<PeerId>>>;
 type PendingPuts =
     std::collections::HashMap<kad::QueryId, oneshot::Sender<Result<(), DhtNodeError>>>;
@@ -318,6 +339,10 @@ type PendingPuts =
 pub(crate) struct DhtLoop {
     vdf: SharedVdfVerifier,
     clock: Arc<dyn Fn() -> u64 + Send + Sync>,
+    /// Place des entrées reçues d'autrui.
+    pub(crate) guard: Guard,
+    /// Preuves VDF fausses reçues.
+    false_proofs: crate::vdf_guard::Failures,
     pending_get: PendingGets,
     pending_put: PendingPuts,
     pending_closest: PendingClosest,
@@ -331,10 +356,12 @@ pub(crate) struct DhtLoop {
 }
 
 impl DhtLoop {
-    pub(crate) fn new(vdf: SharedVdfVerifier, clock: Arc<dyn Fn() -> u64 + Send + Sync>) -> Self {
+    pub(crate) fn new(local: PeerId, vdf: SharedVdfVerifier, clock: Arc<dyn Fn() -> u64 + Send + Sync>) -> Self {
         Self {
             vdf,
             clock,
+            guard: Guard::new(local),
+            false_proofs: Default::default(),
             pending_get: Default::default(),
             pending_put: Default::default(),
             pending_closest: Default::default(),
@@ -386,7 +413,9 @@ impl DhtLoop {
                     ) {
                         let mut r = Record::new(found.record.key.clone(), found.record.value.clone());
                         r.expires = Some(expiry_instant(exp, now));
-                        let _ = store.put(r);
+                        if self.guard.admit(store, &r.key, &r.value, "") {
+                            let _ = store.put(r);
+                        }
                     }
                 }
             }
@@ -443,6 +472,7 @@ impl DhtLoop {
                         let _ = reply.send(Err(e.into()));
                     }
                     Ok(exp) => {
+                        self.guard.own(&rkey);
                         let mut record = Record::new(rkey, env);
                         record.expires = Some(expiry_instant(exp, now));
                         match kad.put_record(record, Quorum::One) {
@@ -464,14 +494,42 @@ impl DhtLoop {
                     let _ = reply.send(Some(v));
                 } else {
                     let id = kad.get_record(rkey);
-                    self.pending_get.insert(id, (key, reply));
+                    self.pending_get.insert(id, (Reading::new(key), reply));
                 }
             }
         }
     }
 
-    /// Événement Kademlia.
-    pub(crate) fn on_event(&mut self, kad: &mut kad::Behaviour<MemoryStore>, ev: kad::Event) {
+    /// Lectures en cours : la boucle qui porte l'annuaire appelle alors
+    /// [`Self::on_tick`] régulièrement.
+    pub(crate) fn reading(&self) -> bool {
+        !self.pending_get.is_empty()
+    }
+
+    pub(crate) fn on_tick(&mut self, kad: &mut kad::Behaviour<MemoryStore>) {
+        let late: Vec<kad::QueryId> = self.pending_get.iter().filter(|(_, (r, _))| r.waited()).map(|(id, _)| *id).collect();
+        for id in late {
+            self.end_reading(kad, &id);
+        }
+    }
+
+    fn end_reading(&mut self, kad: &mut kad::Behaviour<MemoryStore>, id: &kad::QueryId) {
+        if let Some((r, reply)) = self.pending_get.remove(id) {
+            let _ = reply.send(r.best());
+        }
+        if let Some(mut q) = kad.query_mut(id) {
+            q.finish();
+        }
+    }
+
+    /// Événement Kademlia. `ip` : adresse d'un pair connecté, si elle est
+    /// connue.
+    pub(crate) fn on_event(
+        &mut self,
+        kad: &mut kad::Behaviour<MemoryStore>,
+        ev: kad::Event,
+        ip: &dyn Fn(&PeerId) -> Option<IpAddr>,
+    ) {
         if let kad::Event::OutboundQueryProgressed {
             id, result, step, ..
         } = &ev
@@ -520,56 +578,54 @@ impl DhtLoop {
                         record: Some(record),
                     },
             } => {
-                let _ = kad.store_mut().add_provider(record);
+                // Le déclarant est celui qui parle (règle de Kademlia).
+                let from = source_of(ip(&record.provider));
+                if self.guard.admit_provider(&record.key, &from, Instant::now()) {
+                    let _ = kad.store_mut().add_provider(record);
+                }
             }
             // Enregistrement poussé par un pair : vérifié avant stockage.
             kad::Event::InboundRequest {
                 request:
                     kad::InboundRequest::PutRecord {
+                        source,
                         record: Some(record),
                         ..
                     },
             } => {
                 let now = clock();
+                let from = source_of(ip(&source));
+                if !self.false_proofs.allowed(&from, now) {
+                    return;
+                }
                 let store = kad.store_mut();
                 let previous = store.get(&record.key).map(|r| r.value.clone());
-                if let Ok(exp) = accept(
-                    record.key.as_ref(),
-                    &record.value,
-                    previous.as_deref(),
-                    vdf,
-                    now,
-                ) {
-                    let mut r = record;
-                    r.expires = Some(expiry_instant(exp, now));
-                    let _ = store.put(r);
+                match accept(record.key.as_ref(), &record.value, previous.as_deref(), vdf, now) {
+                    Ok(exp) => {
+                        let mut r = record;
+                        r.expires = Some(expiry_instant(exp, now));
+                        if self.guard.admit(store, &r.key, &r.value, &from) {
+                            let _ = store.put(r);
+                        }
+                    }
+                    Err(DhtError::InvalidVdf) => self.false_proofs.failed(&from),
+                    Err(_) => {}
                 }
             }
             kad::Event::OutboundQueryProgressed {
                 id, result, step, ..
             } => match result {
                 QueryResult::GetRecord(Ok(GetRecordOk::FoundRecord(peer_record))) => {
-                    let valid = self.pending_get.get(&id).map(|(key, _)| {
-                        accept(key, &peer_record.record.value, None, vdf, clock()).is_ok()
+                    let enough = self.pending_get.get_mut(&id).is_some_and(|(r, _)| {
+                        r.answer(&peer_record.record.value, clock(), &|id, p| vdf(id, p))
                     });
-                    if valid == Some(true) {
-                        if let Some((_, reply)) = self.pending_get.remove(&id) {
-                            let _ = reply.send(Some(peer_record.record.value));
-                        }
-                        if let Some(mut q) = kad.query_mut(&id) {
-                            q.finish();
-                        }
-                    } else if step.last {
-                        if let Some((_, reply)) = self.pending_get.remove(&id) {
-                            let _ = reply.send(None);
-                        }
+                    if enough || step.last {
+                        self.end_reading(kad, &id);
                     }
                 }
                 QueryResult::GetRecord(_) => {
                     if step.last {
-                        if let Some((_, reply)) = self.pending_get.remove(&id) {
-                            let _ = reply.send(None);
-                        }
+                        self.end_reading(kad, &id);
                     }
                 }
                 QueryResult::PutRecord(_) => {
@@ -592,9 +648,11 @@ async fn run(
     vdf: SharedVdfVerifier,
     clock: Arc<dyn Fn() -> u64 + Send + Sync>,
 ) {
-    let mut dl = DhtLoop::new(vdf, clock);
+    let mut dl = DhtLoop::new(*swarm.local_peer_id(), vdf, clock);
+    let mut read_tick = tokio::time::interval(READ_TICK);
     loop {
         tokio::select! {
+            _ = read_tick.tick(), if dl.reading() => dl.on_tick(&mut swarm.behaviour_mut().kad),
             cmd = rx.recv() => match cmd {
                 None => return,
                 Some(c) => {
@@ -604,7 +662,7 @@ async fn run(
             },
             event = swarm.select_next_some() => {
                 if let SwarmEvent::Behaviour(BehaviourEvent::Kad(ev)) = event {
-                    dl.on_event(&mut swarm.behaviour_mut().kad, ev);
+                    dl.on_event(&mut swarm.behaviour_mut().kad, ev, &|_| None);
                 }
             }
         }

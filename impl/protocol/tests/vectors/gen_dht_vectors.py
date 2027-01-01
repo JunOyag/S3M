@@ -23,7 +23,7 @@ FX = {
     "BLOB_NONCE": bytes([0x33]) * 12,
     "BLOB_PLAINTEXT": b"clair",
     "OFFSET_ID": bytes([0x44]) * 32,
-    "K_ATTACH": bytes([0x55]) * 32,
+    "SIGNER": bytes([0x55]) * 32,
 }
 SIG_LABEL = b"s3m/mainnet/sig/user-entry/v1"  # réseau mainnet (network.reseaux)
 BLOB_LABEL = b"dht-user-plaintext"
@@ -34,8 +34,8 @@ V = {
     "SIGNATURE": sk.sign(L(SIG_LABEL) + FX["SIG_PAYLOAD"]),
     "BLOB": FX["BLOB_NONCE"] + ChaCha20Poly1305(FX["BLOB_KEY"]).encrypt(
         FX["BLOB_NONCE"], FX["BLOB_PLAINTEXT"], L(BLOB_LABEL) + (1).to_bytes(2, "big")),
-    "DISPERSAL_DHT_KEY": sha256(FX["K_ATTACH"]).digest(),
-    "EMERGENCY_DHT_KEY": sha256(FX["K_ATTACH"] + b"emergency").digest(),
+    "DISPERSAL_DHT_KEY": sha256(FX["SIGNER"] + b"dispersal").digest(),
+    "EMERGENCY_DHT_KEY": sha256(FX["SIGNER"] + b"emergency").digest(),
 }
 offset = int.from_bytes(sha256(FX["OFFSET_ID"]).digest(), "big") % 2_592_000
 

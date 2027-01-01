@@ -9,7 +9,7 @@ use std::collections::HashSet;
 
 use s3m_core::labels::{
     AAD_CONTEXT_MASTER_KEY_WRAP, ALL_AAD_CONTEXTS, ALL_KDF_LABELS, ATTACHMENT_RECOVERY, NODE_CONFIG,
-    BLOCK, CHILD_WRAP, CONNECTOR_AUTH, DHT_LOOKUP, DHT_SIGNING, DISPERSAL_BLOCK, DISPERSAL_CONTENT,
+    BLOCK, CHILD_WRAP, CONNECTOR_AUTH, DHT_SIGNING, DISPERSAL_BLOCK, DISPERSAL_CONTENT, DISPERSAL_ORIGIN,
     DISPERSAL_SIGNING, ELEMENT, EMERGENCY_CONTENT, EMERGENCY_SIGNING, KDF_PREFIX, MASTER_KEY_WRAP,
     NODE_RECOVERY, NODE_SNAPSHOT, RETIRED_LABELS, ROOT_DESCRIPTOR, SHARE_CONTENT, SHARE_INVITE, SHARE_SIGNING,
     ROTATION_ENVELOPE, ROTATION_SECRET, ATTACH_HYBRID, KEM_ENCAPS, KEM_KEYGEN, MLDSA_KEYGEN,
@@ -47,12 +47,12 @@ fn labels_match_the_spec_registry() {
         (DISPERSAL_SIGNING, "dispersal-signing"),
         (DISPERSAL_CONTENT, "dispersal-content"),
         (DISPERSAL_BLOCK, "dispersal-block"),
+        (DISPERSAL_ORIGIN, "dispersal-origin"),
         (EMERGENCY_CONTENT, "emergency-content"),
         (EMERGENCY_SIGNING, "emergency-signing"),
         (ATTACHMENT_RECOVERY, "attachment-recovery"),
         (ROOT_DESCRIPTOR, "root-descriptor"),
         (NODE_RECOVERY, "node-recovery"),
-        (DHT_LOOKUP, "dht-lookup"),
         (DHT_SIGNING, "dht-signing"),
         (BLOCK, "block"),
         (MASTER_KEY_WRAP, "master-key-wrap"),

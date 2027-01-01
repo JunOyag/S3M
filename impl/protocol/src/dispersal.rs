@@ -9,6 +9,7 @@
 
 use flatbuffers::{FlatBufferBuilder, WIPOffset};
 use s3m_core::k_attach::derive_sig_priv_dispersal;
+use s3m_core::k_node_self::dispersal_origin;
 use s3m_core::symmetric_suite::hash_sha256;
 use s3m_core::CoreError;
 
@@ -343,8 +344,10 @@ pub fn decode_root_pointer(buf: &[u8]) -> Result<RootPointer, CatalogError> {
 // -------------------------------------------------------------- entrée DHT
 
 /// Entrée DHT DispersalManifest : pointeur chiffré sous `K_attach`, signé
-/// par `sig_priv_dispersal = KDF(K_attach, "dispersal-signing")`.
+/// par `sig_priv_dispersal = KDF(K_attach, "dispersal-signing")`, avec la
+/// preuve d'origine du Nœud ([`published_by`]).
 pub fn dispersal_entry_envelope(
+    priv_node: &[u8; 32],
     k_attach: &[u8; 32],
     timestamp: u64,
     nonce: &[u8; 12],
@@ -361,18 +364,34 @@ pub fn dispersal_entry_envelope(
     let mut b = FlatBufferBuilder::new();
     let key = b.create_vector(&sig_pub);
     let ct = b.create_vector(&blob);
+    let proof = b.create_vector(&dispersal_origin(priv_node, &sig_pub, timestamp, &blob)?);
     let e = fbd::DispersalEntry::create(
         &mut b,
         &fbd::DispersalEntryArgs {
             sig_pub_dispersal: Some(key),
             timestamp,
             ciphertext: Some(ct),
+            node_proof: Some(proof),
         },
     );
     fbd::finish_dispersal_entry_buffer(&mut b, e);
     let payload = b.finished_data().to_vec();
     let sig = sign(&sig_priv, EntryKind::Dispersal.signature_label(), &payload);
     Ok(build_envelope(&payload, &sig))
+}
+
+/// Cette entrée (déjà vérifiée par l'adaptateur DHT) a-t-elle été publiée telle
+/// quelle par le Nœud `priv_node` ? L'Utilisateur, qui connaît `K_attach`, peut
+/// signer une entrée valide, mais pas celle-ci.
+pub fn published_by(priv_node: &[u8; 32], envelope: &[u8]) -> bool {
+    let Some(payload) = flatbuffers::root::<fbd::DhtEnvelope>(envelope).ok().and_then(|e| e.payload()) else {
+        return false;
+    };
+    let Ok(e) = fbd::root_as_dispersal_entry(payload.bytes()) else { return false };
+    let (Some(key), Some(ct), Some(proof)) = (e.sig_pub_dispersal(), e.ciphertext(), e.node_proof()) else {
+        return false;
+    };
+    dispersal_origin(priv_node, key.bytes(), e.timestamp(), ct.bytes()).is_ok_and(|p| p[..] == *proof.bytes())
 }
 
 /// Déchiffre le pointeur d'une enveloppe DispersalManifest (déjà vérifiée

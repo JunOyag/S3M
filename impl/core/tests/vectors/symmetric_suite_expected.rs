@@ -31,7 +31,7 @@ mod generated {
     pub const K_DISPERSAL_BLOCK_HEX: &str = "65fddbfd25d82009b788a6c9dfa4934753bc205930e43f28a9553b062670c05e";
     pub const K_SELF_HEX: &str = "95e7f5bac54b72ff4f8084586eda835005fd64b3fd03e800ad4031dbb8570b63";
     pub const K_NODE_SELF_HEX: &str = "3b44edb205dae6f7ab979905d40cf2d2e072c84bb510c1d018a5e2ebb23006ef";
-    pub const USER_DHT_KEY_HEX: &str = "07d9ee7c52509fa1464510bfbf30eba8b43a9b3ac0a3ad42836562cc41c005fd";
+    pub const USER_DHT_KEY_HEX: &str = "c399a219f5e658889834ea2b9200ac671b3914e6679129b930d982e73d4d3709";
     pub const SIG_PRIV_USER_SEED_HEX: &str = "c1b1826a50c818f907848b6961575d23df7005212b48eb86e68b924e0173cbe7";
     pub const K_ELEM_HEX: &str = "acc7ff06ccdba2a78fc5257fe6daa8fb3d9354078fbcc0fc9db2d0e72e6262bc";
     pub const K_BLOCK_HEX: &str = "6774282511390edb09455e302aa3dc97a8727c00c0fadc0460cdd6f92099b9ff";

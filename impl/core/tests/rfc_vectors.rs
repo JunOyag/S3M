@@ -229,18 +229,18 @@ fn sig_priv_dispersal_matches_generated_vector() {
     assert_eq!(s, unhex32(SIG_PRIV_DISPERSAL_HEX));
 }
 
-/// Spec V3 (network.dht-directory) — `user_dht_key` et graine de
-/// `sig_priv_user` contre `cryptography` ; `pub_user` en entrée publique.
+/// network.dht-directory — `user_dht_key` et graine de `sig_priv_user`
+/// contre `cryptography` ; `pub_user` en entrée publique.
 #[test]
 fn dht_user_derivations_match_generated_vectors() {
-    use s3m_core::keys::{derive_sig_priv_user, derive_user_dht_key};
+    use s3m_core::keys::{derive_sig_priv_user, derive_user_dht_key, user_dht_key};
     let priv_user = unhex32(FX_PRIV_USER_HEX);
     let pub_user = unhex32(FX_PUB_USER_HEX);
-    assert_eq!(
-        derive_user_dht_key(&priv_user, &pub_user).unwrap(),
-        unhex32(USER_DHT_KEY_HEX)
-    );
+    // Toute clé de signature de 32 octets : ici les octets de `pub_user`.
+    assert_eq!(user_dht_key(&pub_user), unhex32(USER_DHT_KEY_HEX));
     let seed = derive_sig_priv_user(&priv_user, &pub_user).unwrap();
     assert_eq!(seed, unhex32(SIG_PRIV_USER_SEED_HEX));
-    assert_ne!(s3m_core::hybrid::signer_id(&seed).unwrap(), pub_user);
+    let signer = s3m_core::hybrid::signer_id(&seed).unwrap();
+    assert_ne!(signer, pub_user);
+    assert_eq!(derive_user_dht_key(&priv_user, &pub_user).unwrap(), user_dht_key(&signer));
 }
