@@ -20,7 +20,7 @@ const rowActions = new Function("el", "lab", "checkFormats", "askConfirm", "runA
 
 (async () => {
   const row = rowActions([
-    { nom: "fixe", "libellé": "A", champs: [], fixes: { "clé": "K1" }, confirmer: "?" },
+    { nom: "fixe", "libellé": "A", infobulle: "Effet", champs: [], fixes: { "clé": "K1" }, confirmer: "?" },
     { nom: "valeur", "libellé": "B", valeurs: { id: "7" } },
     { nom: "saisie", "libellé": "C", champs: ["note"], fixes: { "clé": "K2" }, valeurs: { id: "8" } },
   ]);
@@ -31,5 +31,7 @@ const rowActions = new Function("el", "lab", "checkFormats", "askConfirm", "runA
     ["valeur", { id: "7" }],
     ["saisie", { "clé": "K2", id: "8", note: "texte" }],
   ]);
+  const tips = row.kids.filter((k) => k.tag === "button").map((b) => b.title);
+  assert.deepStrictEqual(tips, ["Effet", undefined, undefined], "infobulle du bouton");
   console.log("ok : boutons de ligne");
 })().catch((e) => { console.error(e.message); process.exit(1); });

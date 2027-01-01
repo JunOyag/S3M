@@ -159,6 +159,26 @@ les clés d'un bucket. L'effet est immédiat.
 - Un bucket relié retiré emporte ses droits : le même nom repris plus tard
   repart sans aucun.
 
+## Modifier ou supprimer un bucket {: #modifier-bucket }
+
+Ajout du 2027-01-01, à la demande de l'utilisateur. Page « API S3 », sur la
+ligne du bucket, une seule fenêtre règle le nom et les [droits](#droits).
+
+| | Bucket de `/S3` | Bucket relié |
+|---|---|---|
+| Nouveau nom | le dossier est renommé aussi | le dossier garde son nom |
+| Droits déjà donnés | suivent le bucket | suivent le bucket |
+| Fin du bucket | « Supprimer » : dossier et fichiers supprimés, après confirmation | « Retirer » : dossier et fichiers restent |
+
+- Le nouveau nom suit les règles S3 et doit être libre. Un refus ne change
+  rien, droits compris.
+- L'ancien nom cesse aussitôt de répondre : les logiciels doivent recevoir le
+  nouveau.
+- Un dossier de `/S3` ignoré à cause de son nom se renomme au même endroit.
+- Chaque bouton des listes de buckets et de clés dit son effet au survol.
+- Les fichiers d'un bucket supprimé restent récupérables dans
+  l'[historique des versions](historique-versions.md).
+
 ## Correspondance {: #correspondance }
 
 | S3 | Espace S3m |
@@ -171,7 +191,8 @@ les clés d'un bucket. L'effet est immédiat.
   caractère nul. `a` et `a/b` ne peuvent pas exister ensemble : un fichier
   n'est pas un dossier. Le refus dit pourquoi.
 - **Suppression** : les dossiers devenus vides disparaissent, sauf le bucket.
-  Un bucket ne se supprime que vide.
+  Un logiciel S3 ne supprime un bucket que vide ; S3m
+  [le supprime avec ses fichiers](#modifier-bucket).
 - **Listage** : ordre des octets de la clé, 1 000 clés au plus par page.
 - **ETag** : MD5 du contenu, ou forme `<MD5>-<n>` pour un envoi en plusieurs
   parties. ETag, type et métadonnées (`x-amz-meta-*`) sont gardés sur

@@ -362,6 +362,10 @@ async fn explorer_creates_uploads_reads_moves_and_deletes() {
         assert!(s3(a, json!({})).is_err(), "{a}");
     }
     assert_eq!(keys().len(), 2);
+    // Chaque bouton dit son effet au survol ; clé active, clé révoquée.
+    let tips = |rows: Vec<Value>| rows.iter().flat_map(|r| r["_actions"].as_array().unwrap().clone())
+        .map(|a| (a["nom"].as_str().unwrap().to_string(), a["infobulle"].as_str().unwrap_or_default().to_string())).collect::<Vec<_>>();
+    assert!(tips(keys()).iter().all(|(_, t)| !t.is_empty()), "{:?}", tips(keys()));
     s3("s3_forget_key", json!({ "clé": id })).unwrap();
     assert_eq!(keys().len(), 1);
     // Chaque liste porte son bouton de création, API active.
@@ -372,6 +376,100 @@ async fn explorer_creates_uploads_reads_moves_and_deletes() {
     assert_eq!((forms("buckets s3"), forms("clés d'accès s3")), (vec!["s3_add_bucket".to_string()], vec!["s3_add_key".to_string()]));
     assert!(!forms("api s3").iter().any(|f| f.starts_with("s3_add")));
     sh.s3.settings.write().unwrap().active = false;
+
+    // Bucket renommé, droits réglés ou supprimé depuis sa ligne.
+    for p in ["/S3", "/S3/ancien", "/S3/Mes_Photos", "/S3/garde"] {
+        act("explorer_mkdir", json!({ "chemin": p })).unwrap();
+    }
+    act("explorer_write", json!({ "chemin": "/S3/ancien/a.txt", "offset": 0, "données": "00", "fin": true })).unwrap();
+    act("explorer_mkdir", json!({ "chemin": "/Relié" })).unwrap();
+    s3("s3_add_key", json!({ "nom de la clé": "deux" })).unwrap();
+    let two = row("deux")["identifiant de clé"].as_str().unwrap().to_string();
+    let field = format!("clé « deux » (…{})", &two[two.len() - 4..]);
+    let of = |b: &str| {
+        let s = sh.s3.settings.read().unwrap();
+        s.right(s.cles.iter().find(|k| k.id == two).unwrap(), b)
+    };
+    link("/Relié", "relie", &two).unwrap();
+    let edit = |v: Value| s3("s3_edit_bucket", v);
+    edit(json!({ "bucket": "ancien", "nom du bucket": "ancien", field.clone(): "lecture" })).unwrap();
+    assert_eq!((of("ancien"), names("/S3").contains(&"ancien".to_string())), (Right::Lecture, true));
+    // Refus : rien ne change, ni le nom ni les droits.
+    for bad in [
+        json!({ "bucket": "ancien", "nom du bucket": "Nom Refusé", field.clone(): "aucun" }),
+        json!({ "bucket": "ancien", "nom du bucket": "", field.clone(): "aucun" }),
+        json!({ "bucket": "ancien", "nom du bucket": "garde", field.clone(): "aucun" }),
+        json!({ "bucket": "ancien", "nom du bucket": "relie", field.clone(): "aucun" }),
+        json!({ "bucket": "ancien", "nom du bucket": "neuf", field.clone(): "tout" }),
+        json!({ "bucket": "relie", "nom du bucket": "garde", field.clone(): "aucun" }),
+        json!({ "bucket": "absent", "nom du bucket": "neuf" }),
+        json!({ "nom du bucket": "neuf" }),
+    ] {
+        assert!(edit(bad.clone()).is_err(), "{bad}");
+    }
+    assert_eq!((of("ancien"), of("relie")), (Right::Lecture, Right::Lecture));
+    assert_eq!(names("/S3").len(), 3, "{:?}", names("/S3"));
+    // Boutons de chaque ligne, API en marche ; un dossier caché par un bucket
+    // relié du même nom se renomme sans toucher à celui-ci.
+    act("explorer_mkdir", json!({ "chemin": "/S3/relie" })).unwrap();
+    let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    s3("s3_enable", json!({ "port": port })).unwrap();
+    let buckets = || {
+        let mut v = json!({});
+        s3m_connector::s3_api::status(&sh, &mut v);
+        v["buckets s3"]["_contenu"].as_array().unwrap().clone()
+    };
+    for _ in 0..100 {
+        if buckets().len() == 5 {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    let line = |path: &str| buckets().into_iter().find(|b| b["dossier"] == path).unwrap_or_else(|| panic!("{path} : {:?}", buckets()));
+    let buttons = |path: &str| {
+        let l = line(path);
+        let names = l["_actions"].as_array().unwrap().iter().map(|a| a["nom"].as_str().unwrap().to_string()).collect::<Vec<_>>();
+        (names.join(" "), l["_actions"][0]["panneau"]["formulaires"][0].get("grille").is_some())
+    };
+    assert_eq!(buttons("/S3/ancien"), ("s3_edit_bucket s3_delete_bucket".into(), true));
+    assert_eq!(buttons("/Relié"), ("s3_edit_bucket s3_unlink".into(), true));
+    assert_eq!(buttons("/S3/Mes_Photos"), ("s3_edit_bucket".into(), false));
+    assert_eq!(buttons("/S3/relie"), ("s3_edit_bucket".into(), false));
+    let all = tips(buckets());
+    assert!(all.iter().all(|(_, t)| !t.is_empty()), "{all:?}");
+    let tip = |n: &str| all.iter().find(|(a, _)| a == n).unwrap().1.clone();
+    assert!(tip("s3_delete_bucket").contains("tous ses fichiers") && tip("s3_unlink").contains("restent en place"), "{all:?}");
+    let mut sent = line("/S3/relie")["_actions"][0]["panneau"]["formulaires"][0]["fixes"].clone();
+    sent["nom du bucket"] = json!("cache");
+    edit(sent).unwrap();
+    assert_eq!((line("/S3/cache")["état"].clone(), line("/Relié")["bucket"].clone(), of("relie")), (json!("utilisable"), json!("relie"), Right::Lecture));
+    s3("s3_delete_bucket", json!({ "bucket": "cache" })).unwrap();
+    assert_eq!((buckets().len(), names("/S3").len()), (4, 3), "la liste suit aussitôt");
+    s3("s3_disable", json!({})).unwrap();
+    // Dans /S3, le dossier suit, avec ses fichiers et ses droits.
+    edit(json!({ "bucket": "ancien", "nom du bucket": "neuf" })).unwrap();
+    assert_eq!((names("/S3/neuf"), of("neuf"), of("ancien")), (vec!["a.txt".to_string()], Right::Lecture, Right::Ecriture));
+    // Nom refusé par S3 : pas un bucket, rien à supprimer ; corrigé ici aussi.
+    assert!(s3("s3_delete_bucket", json!({ "bucket": "Mes_Photos" })).is_err());
+    edit(json!({ "bucket": "Mes_Photos", "nom du bucket": "mes-photos" })).unwrap();
+    assert!(names("/S3").contains(&"mes-photos".to_string()) && !names("/S3").contains(&"Mes_Photos".to_string()));
+    // Relié : seul le nom du bucket change.
+    edit(json!({ "bucket": "relie", "nom du bucket": "etiquette", field.clone(): "ecriture" })).unwrap();
+    assert_eq!((tagged("/", "Relié"), of("etiquette"), of("relie")), (json!(["etiquette"]), Right::Ecriture, Right::Ecriture));
+    // Supprimer : jamais un bucket relié, ni autre chose qu'un bucket.
+    for bad in ["", "etiquette", "..", "neuf/a.txt", "absent", "/"] {
+        assert!(s3("s3_delete_bucket", json!({ "bucket": bad })).is_err(), "{bad}");
+    }
+    assert!(s3("s3_delete_bucket", json!({})).is_err());
+    assert_eq!((names("/S3").len(), names("/Relié").len()), (3, 0));
+    s3("s3_delete_bucket", json!({ "bucket": "neuf" })).unwrap();
+    assert!(!names("/S3").contains(&"neuf".to_string()));
+    assert_eq!(of("neuf"), Right::Ecriture, "ses droits partent avec lui");
+    s3("s3_unlink", json!({ "bucket": "etiquette" })).unwrap();
+    act("explorer_delete", json!({ "chemin": "/Relié" })).unwrap();
+    act("explorer_delete", json!({ "chemin": "/S3" })).unwrap();
+    s3("s3_remove_key", json!({ "clé": two })).unwrap();
+    s3("s3_forget_key", json!({ "clé": two })).unwrap();
 
     // Suppression d'un dossier non vide, contenu compris.
     // Synchronisation : blocs envoyés et comptés chez le Nœud.

@@ -1290,6 +1290,8 @@ function rowActions(list) {
     });
     const b = el("button", a["libellé"], "small" + (a["style"] ? " " + a["style"] : ""));
     b.type = "button";
+    // `infobulle` : effet du bouton, au survol.
+    if (a["infobulle"]) b.title = a["infobulle"];
     // `panneau` : le bouton ouvre un panneau (formulaires) ; `confirmer` :
     // confirmation avant l'envoi.
     const send = async (ev, key) => {
@@ -2084,7 +2086,8 @@ function actionForm(a, done) {
   // Tous les champs inactifs : rien à envoyer.
   if (inputs.length && inputs.every((x) => x.disabled)) b.disabled = true;
   f.appendChild(b);
-  if (a["grille"] && done) {
+  // `annuler` : même fenêtre, avec ou sans grille.
+  if ((a["grille"] || a["annuler"]) && done) {
     const no = el("button", "Annuler", "secondary cancel");
     no.type = "button";
     no.addEventListener("click", () => done());
