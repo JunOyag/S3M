@@ -44,6 +44,9 @@ const PAGE: i32 = 1000;
 const RIGHTS_SHOWN: usize = 6;
 /// Connexions ouvertes à la fois, accès distant autorisé.
 const MAX_REMOTE: usize = 256;
+/// Part d'un même appareil (en IPv6, d'un même réseau) : il n'occupe pas toute
+/// la place.
+pub const MAX_PER_PEER: usize = 64;
 /// Accès distant : attente au plus d'une requête sur une connexion ouverte.
 const IDLE: Duration = Duration::from_secs(60);
 const PUBLIC: &str = "adresse publique";
@@ -1139,11 +1142,44 @@ where
     s3_tls::close(c.into_parts().io.into_inner()).await;
 }
 
+/// Connexions ouvertes par appareil distant.
+#[derive(Clone, Default)]
+struct Peers(Arc<Mutex<std::collections::HashMap<String, usize>>>);
+
+/// Place prise par une connexion, rendue à sa fermeture.
+struct Seat(Peers, String);
+
+impl Peers {
+    fn enter(&self, ip: &std::net::IpAddr) -> Option<Seat> {
+        let who = s3m_protocol::network::home_of(ip);
+        let mut m = self.0.lock().unwrap();
+        let n = m.entry(who.clone()).or_default();
+        if *n >= MAX_PER_PEER {
+            return None;
+        }
+        *n += 1;
+        Some(Seat(self.clone(), who))
+    }
+}
+
+impl Drop for Seat {
+    fn drop(&mut self) {
+        let mut m = self.0 .0.lock().unwrap();
+        if let Some(n) = m.get_mut(&self.1) {
+            *n -= 1;
+            if *n == 0 {
+                m.remove(&self.1);
+            }
+        }
+    }
+}
+
 /// Sert l'API (`port` 0 : au choix du système) sur la boucle locale, ou sur
 /// toutes les adresses de la machine si une autorité est donnée.
 pub fn serve(port: u16, mut facade: Facade, settings: Arc<RwLock<Settings>>, remote: Option<Arc<Remote>>) -> std::io::Result<Running> {
     let listeners = if remote.is_some() { s3_tls::bind_all(port)? } else { s3m_protocol::local_api::bind_loopback(port)? };
     let slots = Arc::new(tokio::sync::Semaphore::new(MAX_REMOTE));
+    let peers = Peers::default();
     let port = listeners[0].local_addr()?.port();
     facade.settings = settings.clone();
     facade.store.set_links(settings.read().unwrap().liens.clone());
@@ -1156,7 +1192,7 @@ pub fn serve(port: u16, mut facade: Facade, settings: Arc<RwLock<Settings>>, rem
     for l in listeners {
         l.set_nonblocking(true)?;
         let l = tokio::net::TcpListener::from_std(l)?;
-        let (service, remote, slots) = (service.clone(), remote.clone(), slots.clone());
+        let (service, remote, slots, peers) = (service.clone(), remote.clone(), slots.clone(), peers.clone());
         tasks.push(tokio::spawn(async move {
             // Lâché avec la tâche : ferme les connexions ouvertes.
             let mut open = tokio::task::JoinSet::new();
@@ -1170,9 +1206,10 @@ pub fn serve(port: u16, mut facade: Facade, settings: Arc<RwLock<Settings>>, rem
                                 continue;
                             };
                             // Trop de connexions : fermée aussitôt.
+                            let Some(seat) = peers.enter(&peer.ip().to_canonical()) else { continue };
                             let Ok(slot) = slots.clone().try_acquire_owned() else { continue };
                             open.spawn(async move {
-                                let _slot = slot;
+                                let _held = (slot, seat);
                                 match s3_tls::receive(&remote, s, peer).await {
                                     Some(Accepted::Plain(s)) => answer(s, service, true).await,
                                     Some(Accepted::Tls(s)) => answer(*s, service, true).await,
@@ -1845,4 +1882,25 @@ pub fn action(sh: &Arc<Shared>, name: &str, v: &Value) -> Result<Value, String> 
 pub fn multipart_etag(parts: &[&[u8]]) -> String {
     let sums: Vec<u8> = parts.iter().flat_map(|p| hex::decode(md5_hex(p)).expect("hex")).collect();
     format!("{}-{}", md5_hex(&sums), parts.len())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `protocols.api-s3#acces-distant` : un appareil n'occupe pas toutes les
+    /// connexions ; une connexion fermée rend sa place.
+    #[test]
+    fn one_device_cannot_take_every_remote_connection() {
+        let peers = Peers::default();
+        let (a, b) = ("192.168.1.10".parse().unwrap(), "192.168.1.11".parse().unwrap());
+        let mut held: Vec<Seat> = (0..MAX_PER_PEER).map(|_| peers.enter(&a).unwrap()).collect();
+        assert!(peers.enter(&a).is_none());
+        assert!(peers.enter(&b).is_some(), "un autre appareil passe");
+        held.pop();
+        let last = peers.enter(&a);
+        assert!(last.is_some());
+        drop((held, last));
+        assert!(peers.0.lock().unwrap().is_empty());
+    }
 }
