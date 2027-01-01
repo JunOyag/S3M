@@ -161,7 +161,29 @@ tard ; extension d'application signée). Linux n'en a pas besoin :
   du disque. Windows demande en effet pour chaque fichier d'un dossier avant
   de le mettre à la corbeille, relit alors les fichiers libérés, et peut
   renoncer. Un dossier remis en place (corbeille, déplacement) est enregistré
-  avec son contenu.
+  avec son contenu. Un fichier supprimé pendant qu'un autre programme le tient
+  ouvert (antivirus, indexation) ne quitte le disque qu'à sa fermeture : le
+  Connecteur attend ce moment pour l'enregistrer. Un élément en cours de
+  suppression n'est jamais recréé par une mise à jour venue d'ailleurs.
+- **Nœud injoignable** : un changement local qui ne peut pas être enregistré
+  faute de lire l'espace (ancien contenu ou répertoire absent de l'appareil)
+  est repris au retour du Nœud : essais après 5 s, puis de plus en plus
+  espacés, jusqu'à 5 min.
+- **Connecteur fermé** (2027-01-01) : ce qui a été créé, modifié, renommé ou
+  supprimé dans le dossier pendant ce temps est enregistré à sa réouverture. Le
+  Connecteur le déduit d'un relevé de ce que le dossier montrait
+  (`dossier.json` dans les données de l'identité : numéro du fichier sur le
+  disque, taille, date), refait au plus toutes les 30 s et à l'arrêt.
+    - Changé aussi ailleurs entre-temps : règles de la
+      [résolution de conflit](write-queue.md#resolution-de-conflit). Un
+      fichier supprimé ici et modifié ailleurs est gardé ; modifié des deux
+      côtés, le plus récent garde le nom et l'autre est gardé à côté ; d'un
+      dossier supprimé ici, seul reste ce qui a changé ou s'est ajouté ailleurs.
+    - Dossier synchronisé effacé en entier, déplacé, recréé ou désinscrit de
+      Windows : aucune suppression n'en est déduite, les fichiers y reviennent.
+      De même sans relevé (premier lancement d'une version qui le tient).
+    - Noms échangés ou renommés en chaîne entre eux : l'espace fait foi, les
+      anciens noms reviennent.
 - **Modifications faites ailleurs** (autre appareil, Explorateur du tableau
   de bord, changements annulés) : dans les dossiers déjà
   ouverts, les fantômes sont créés, supprimés ou remplacés ; un fichier
