@@ -115,7 +115,7 @@ et faire apparaître les améliorations importantes ou critiques à cadrer.
 | CON-04 | P0 | Lecture de secours, Nœud arrêté | Fichiers lisibles depuis la parité des partenaires | ✅ · E2E ✅ IND-01, URG-02 |
 | CON-05 | P1 | Arrêt brutal du PC pendant un envoi | File d'écriture rejouée, aucun fichier tronqué côté Nœud | ✅ `write_queue` · E2E ✅ IND-03 (Connecteur tué) · 🟡 réel |
 | CON-06 | P1 | Nœud recréé vide (sans restauration) | Message « fichiers introuvables chez votre Nœud », racine non transmise | ✅ `files_missing` |
-| CON-07 | P1 | Disque du PC plein, dossier synchronisé déplacé ou supprimé | Erreur claire, aucune propagation de suppression non voulue | ❌ |
+| CON-07 | P1 | Disque du PC plein, dossier synchronisé déplacé ou supprimé | Erreur claire, aucune propagation de suppression non voulue | 🟡 dossier supprimé pendant que S3m est fermé : ✅ `cloud_folder::a_folder_lost_while_closed_does_not_empty_the_space` ; reste à faire |
 | CON-09 | P0 | Sauvegarde par l'API S3 locale avec restic et rclone, puis panne du Nœud | Contenus identiques, restauration depuis les partenaires, écritures gardées en attente, accès refusé sans clé valable | ✅ `s3_api::*` · E2E ✅ S3-00 à S3-04 |
 | CON-10 | P0 | API S3 ouverte aux autres machines, puis refermée | HTTPS et clé exigés, certificat vérifié, sauvegarde restic et rclone depuis une autre machine, plus rien une fois refermée | ✅ `s3_api::other_machines_need_https_the_right_certificate_and_a_key` · E2E ✅ S3-05 (2026-12-30) |
 | CON-11 | P0 | Bucket posé sur un dossier hors de `/S3`, droits par clé et par bucket | Rien sans droit, lecture seule respectée, dossier suivi quand S3m le renomme, retrait sans perte de fichier | ✅ `s3_api::a_bucket_may_point_to_a_folder_and_each_key_has_its_rights`, `explorer::*` · E2E ✅ S3-06 (2026-12-30) |
@@ -588,6 +588,28 @@ charge du PC. Deux causes :
 | `cloud_folder::a_file_deleted_while_held_open_does_not_come_back` | échec | réussi |
 | `cloud_folder::a_folder_deleted_during_a_refresh_is_not_recreated` | échec, 3 passages sur 3 | réussi, 3 passages sur 3 |
 | `cloud_folder::a_folder_deleted_elsewhere_leaves_the_disk_and_comes_back_when_undone`, PC très chargé (charge différente avant et après) | 37 passages réussis sur 40 | 40 sur 40 |
+
+**Changement fait pendant une panne du Nœud** (même page, corrigé le 2027-01-01) :
+si l'enregistrement demandait un bloc absent de l'appareil, il était oublié, même
+après le retour du Nœud. Un dossier créé dans ce cas était en plus marqué
+synchronisé, comme s'il existait dans l'espace.
+
+| Essai | Avant | Après |
+|---|---|---|
+| `cloud_folder::a_file_deleted_while_the_node_is_down_is_recorded_later` | échec | réussi |
+| `cloud_folder::a_file_changed_while_the_node_is_down_is_recorded_later` | échec | réussi |
+| `cloud_folder::a_folder_created_while_the_node_is_down_is_kept_and_recorded` | échec | réussi |
+
+**Changements faits pendant que S3m est fermé** (même page, corrigé le
+2027-01-01) : une modification restait sur le disque sans être enregistrée, un
+élément supprimé revenait, un renommage était annulé.
+
+| Essai | Avant | Après |
+|---|---|---|
+| `cloud_folder::changes_made_while_closed_are_recorded_when_reopened` | échec | réussi |
+| `cloud_folder::changes_made_on_both_sides_while_closed_are_both_kept` | échec | réussi |
+| `cloud_folder::changes_made_while_closed_wait_for_the_node` | échec | réussi |
+| `cloud_folder::a_folder_lost_while_closed_does_not_empty_the_space` (garde-fou) | réussi | réussi |
 
 ## 10. Parcours débutant (mode simple)
 

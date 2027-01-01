@@ -398,7 +398,7 @@ fn join(dir: &str, name: &str) -> String {
 }
 
 /// « dossier/nom (conflit AAAA-MM-JJ HHhMM).ext », unique parmi `taken`.
-fn conflict_name(path: &str, now: u64, taken: &[String]) -> String {
+pub(crate) fn conflict_name(path: &str, now: u64, taken: &[String]) -> String {
     let (dir, file) = path.rsplit_once('/').unwrap_or(("", path));
     let (stem, ext) = match file.rsplit_once('.') {
         Some((s, e)) if !s.is_empty() => (s, format!(".{e}")),

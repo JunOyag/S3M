@@ -120,3 +120,44 @@ fn changes_are_read_after_two_quiet_seconds() {
     assert_eq!(d.due(3_500), vec!["a".to_string()]);
     assert!(d.due(10_000).is_empty());
 }
+
+/// `protocols.acces-applicatif#mode-dossier` : changements faits pendant que
+/// le Connecteur était fermé, déduits du relevé précédent.
+#[test]
+fn changes_made_while_closed_are_told_apart() {
+    use s3m_connector::folder_sync::{while_closed, Known};
+    let known = |l: &[(&str, i64)]| -> std::collections::BTreeMap<String, Known> {
+        l.iter()
+            .map(|(p, id)| (p.to_string(), Known { id: *id, is_dir: !p.contains('.'), size: 1, modified_at: 1, open: true }))
+            .collect()
+    };
+    let disk = |l: &[(&str, i64)]| l.iter().map(|(p, id)| (p.to_string(), *id)).collect();
+    let run = |k: &[(&str, i64)], d: &[(&str, i64)]| {
+        let c = while_closed(&known(k), &disk(d));
+        let r: Vec<String> = c.renamed.iter().map(|(a, b)| format!("{a}>{b}")).collect();
+        (r.join(" "), c.deleted.join(" "))
+    };
+    let is = |r: &str, d: &str| (r.to_string(), d.to_string());
+    // Rien, fichier nouveau, fichier remplacé par un éditeur.
+    assert_eq!(run(&[("/a.t", 1)], &[("/a.t", 1), ("/n.t", 9)]), is("", ""));
+    assert_eq!(run(&[("/a.t", 1)], &[("/a.t", 0)]), is("", ""));
+    // Dossier supprimé : une fois, sans son contenu.
+    assert_eq!(run(&[("/d", 1), ("/d/a.t", 2), ("/d-e", 3)], &[]), is("", "/d /d-e"));
+    // Sorti d'un dossier ensuite supprimé.
+    assert_eq!(run(&[("/d", 1), ("/d/a.t", 2)], &[("/a.t", 2)]), is("/d/a.t>/a.t", "/d"));
+    // Dossier renommé, un fichier renommé et un autre supprimé dedans.
+    assert_eq!(
+        run(&[("/d", 1), ("/d/a.t", 2), ("/d/b.t", 3), ("/d/c.t", 4)], &[("/e", 1), ("/e/a.t", 2), ("/e/z.t", 3)]),
+        is("/d>/e /e/b.t>/e/z.t", "/e/c.t")
+    );
+    // Déplacé dans un dossier lui-même renommé : le dossier d'abord.
+    assert_eq!(
+        run(&[("/r.t", 1), ("/v", 2), ("/v/a.t", 3)], &[("/w", 2), ("/w/a.t", 3), ("/w/r.t", 1)]),
+        is("/v>/w /r.t>/w/r.t", "")
+    );
+    // Prend la place d'un fichier disparu.
+    assert_eq!(run(&[("/a.t", 1), ("/b.t", 2)], &[("/b.t", 1)]), is("/a.t>/b.t", ""));
+    // Ambigus : noms échangés, renommages en chaîne.
+    assert_eq!(run(&[("/a.t", 1), ("/b.t", 2)], &[("/a.t", 2), ("/b.t", 1)]), is("", ""));
+    assert_eq!(run(&[("/a.t", 1), ("/b.t", 2)], &[("/b.t", 1), ("/c.t", 2)]), is("", ""));
+}

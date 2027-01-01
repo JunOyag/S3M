@@ -4,7 +4,9 @@
 //! avant relecture. Les appels au système (Cloud Files sous Windows) sont
 //! dans `cloud_folder`.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+
+use serde::{Deserialize, Serialize};
 
 use crate::drive::{Drive, DriveError, Meta};
 
@@ -93,6 +95,151 @@ pub fn plan_refresh(remote: &[(String, Meta)], local: &[LocalEntry]) -> RefreshP
         }
     }
     plan
+}
+
+/// Élément du dossier synchronisé tel que l'appareil le montrait, gardé d'un
+/// lancement à l'autre : ce qui a changé pendant que le Connecteur était
+/// fermé s'en déduit.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Known {
+    /// Numéro du fichier sur le disque : inchangé par un renommage.
+    pub id: i64,
+    pub is_dir: bool,
+    /// Version de l'espace qu'il montrait.
+    pub size: u64,
+    pub modified_at: u64,
+    /// Dossier dont le contenu a été montré.
+    pub open: bool,
+}
+
+impl Known {
+    /// L'espace en est toujours à la version que l'appareil montrait.
+    pub fn is(&self, m: &Meta) -> bool {
+        self.is_dir == m.is_dir && (m.is_dir || (self.size, self.modified_at) == (m.size, m.modified_at))
+    }
+}
+
+/// Changements faits pendant que le Connecteur était fermé.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct WhileClosed {
+    /// `(ancien, nouveau)`, à appliquer dans cet ordre.
+    pub renamed: Vec<(String, String)>,
+    pub deleted: Vec<String>,
+}
+
+/// Compare ce que l'appareil montrait (`known`) et ce qui est sur le disque
+/// (`disk` : chemin → numéro, 0 pour un fichier ordinaire). Seuls les cas sans
+/// ambiguïté sont rendus : pour les autres (noms échangés, renommages en
+/// chaîne), l'espace fait foi.
+pub fn while_closed(known: &BTreeMap<String, Known>, disk: &BTreeMap<String, i64>) -> WhileClosed {
+    let with_id = |p: &&String| known[*p].id != 0;
+    let mut w = Walk {
+        known,
+        disk,
+        by_id: disk.iter().filter(|(_, id)| **id != 0).map(|(p, id)| (*id, p)).collect(),
+        known_by_id: known.keys().filter(with_id).map(|p| (known[p].id, p)).collect(),
+        seen: BTreeSet::new(),
+        gone: BTreeSet::new(),
+        out: WhileClosed::default(),
+    };
+    for p in known.keys() {
+        w.visit(p);
+    }
+    w.out
+}
+
+struct Walk<'a> {
+    known: &'a BTreeMap<String, Known>,
+    disk: &'a BTreeMap<String, i64>,
+    by_id: HashMap<i64, &'a String>,
+    known_by_id: HashMap<i64, &'a String>,
+    seen: BTreeSet<&'a str>,
+    gone: BTreeSet<String>,
+    out: WhileClosed,
+}
+
+impl<'a> Walk<'a> {
+    fn visit(&mut self, p: &'a str) {
+        let Some(k) = self.known.get(p).filter(|k| k.id != 0) else {
+            return;
+        };
+        if !self.seen.insert(p) {
+            return;
+        }
+        // Un dossier avant son contenu, et avant ce qui y a été déplacé.
+        let (known, disk) = (self.known, self.disk);
+        for (i, _) in p.match_indices('/').skip(1) {
+            if let Some((dir, _)) = known.get_key_value(&p[..i]) {
+                self.visit(dir);
+            }
+        }
+        let found = self.by_id.get(&k.id).copied();
+        for (i, _) in found.into_iter().flat_map(|q| q.match_indices('/')).skip(1) {
+            let host = disk.get(&found.expect("trouvé")[..i]).and_then(|id| self.known_by_id.get(id)).copied();
+            if let Some(dir) = host {
+                self.visit(dir);
+            }
+        }
+        // Emplacement attendu, une fois ses dossiers parents renommés.
+        let at = self.out.renamed.iter().fold(p.to_string(), |at, (from, to)| match at.strip_prefix(from.as_str()) {
+            Some(rest) if rest.starts_with('/') => format!("{to}{rest}"),
+            _ => at,
+        });
+        if disk.contains_key(&at) {
+            return;
+        }
+        match found {
+            Some(q) => {
+                // Nom déjà pris avant : remplacé seulement si son ancien
+                // fichier n'est plus nulle part.
+                if known.get(q).is_none_or(|old| !self.by_id.contains_key(&old.id)) {
+                    self.out.renamed.push((at, q.clone()));
+                }
+            }
+            None => {
+                let inside = at.match_indices('/').any(|(i, _)| self.gone.contains(&at[..i]));
+                if !inside {
+                    self.out.deleted.push(at.clone());
+                    self.gone.insert(at);
+                }
+            }
+        }
+    }
+}
+
+/// Retire de l'espace `path`, supprimé pendant que le Connecteur était fermé,
+/// sauf ce qui a changé ou s'est ajouté ailleurs entre-temps
+/// (`protocols.write-queue#resolution-de-conflit`). Rend `true` si quelque
+/// chose a été retiré.
+pub fn remove_unchanged(drive: &mut Drive, known: &BTreeMap<String, Known>, path: &str) -> Result<bool, DriveError> {
+    if unchanged(drive, known, path)? {
+        drive.remove_tree(path)?;
+        return Ok(true);
+    }
+    let mut any = false;
+    if drive.stat(path)?.is_some_and(|m| m.is_dir) && known.get(path).is_some_and(|k| k.is_dir) {
+        for (n, _) in drive.list(path)? {
+            any |= remove_unchanged(drive, known, &format!("{path}/{n}"))?;
+        }
+    }
+    Ok(any)
+}
+
+fn unchanged(drive: &mut Drive, known: &BTreeMap<String, Known>, path: &str) -> Result<bool, DriveError> {
+    let (Some(m), Some(k)) = (drive.stat(path)?, known.get(path)) else {
+        return Ok(false);
+    };
+    if !k.is(&m) {
+        return Ok(false);
+    }
+    if k.is_dir && k.open {
+        for (n, _) in drive.list(path)? {
+            if !unchanged(drive, known, &format!("{path}/{n}"))? {
+                return Ok(false);
+            }
+        }
+    }
+    Ok(true)
 }
 
 /// Chemins signalés modifiés, relus après [`QUIET_MS`] sans nouvel

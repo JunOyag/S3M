@@ -15,10 +15,15 @@ use s3m_connector::fs::BlockHash;
 struct MemNode {
     blocks: Mutex<HashMap<BlockHash, Vec<u8>>>,
     root: Mutex<BlockHash>,
+    /// Nœud injoignable.
+    down: std::sync::atomic::AtomicBool,
 }
 
 impl BlockIo for MemNode {
     fn get(&self, h: &BlockHash) -> Option<Vec<u8>> {
+        if self.down.load(std::sync::atomic::Ordering::SeqCst) {
+            return None;
+        }
         self.blocks.lock().unwrap().get(h).cloned()
     }
     fn put(&self, h: &BlockHash, frame: Vec<u8>) -> Result<(), String> {
@@ -445,6 +450,303 @@ fn a_folder_deleted_during_a_refresh_is_not_recreated() {
     stop();
     let _ = s3m_connector::cloud_folder::unregister(&root);
     let _ = std::fs::remove_dir_all(&base);
+}
+
+/// Dossier synchronisé dont le Nœud ne répond plus, sans aucun bloc gardé sur
+/// l'appareil ; `change` est fait pendant la panne, puis le Nœud revient et
+/// `recorded` est attendu.
+fn while_the_node_is_down(name: &str, change: impl Fn(&Path), recorded: impl Fn(&mut Drive) -> bool, after: impl Fn(&Path)) {
+    let _alone = alone();
+    let base = std::env::temp_dir().join(format!("p2p-cloud-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    let root = base.join("S3m");
+    let node = Arc::new(MemNode::default());
+    let mut d = Drive::open(node.clone(), [9; 32], base.join("ws"), Arc::new(|| 1_000)).unwrap();
+    d.create("/docs", true).unwrap();
+    for f in ["/docs/a.txt", "/docs/b.txt"] {
+        d.create(f, false).unwrap();
+        d.write(f, 0, &[7; 200_000]).unwrap();
+    }
+    d.sync().unwrap();
+    let drive = Arc::new(Mutex::new(d));
+    let stop = s3m_connector::cloud_folder::start(&root, drive.clone(), Arc::new(|_, _| {})).unwrap();
+    let docs = root.join("docs");
+    shell(&["dir", "/B"], &[&docs]);
+    assert_eq!(std::fs::read(docs.join("a.txt")).unwrap(), [7; 200_000]);
+    std::thread::sleep(Duration::from_secs(3));
+    node.down.store(true, std::sync::atomic::Ordering::SeqCst);
+    for e in std::fs::read_dir(base.join("ws").join("cache")).unwrap().flatten() {
+        let _ = std::fs::remove_file(e.path());
+    }
+    drive.lock().unwrap().clear_cache();
+    assert!(drive.lock().unwrap().stat("/docs/a.txt").is_err(), "le Nœud est nécessaire");
+    change(&docs);
+    std::thread::sleep(Duration::from_secs(4));
+    node.down.store(false, std::sync::atomic::Ordering::SeqCst);
+    wait("changement enregistré au retour du Nœud", || recorded(&mut drive.lock().unwrap()));
+    // Mise à jour des dossiers ouverts : rien ne revient, rien n'est perdu.
+    drive.lock().unwrap().create("/autre.txt", false).unwrap();
+    drive.lock().unwrap().sync().unwrap();
+    wait("mise à jour", || root.join("autre.txt").exists());
+    std::thread::sleep(Duration::from_secs(1));
+    after(&docs);
+    stop();
+    let _ = s3m_connector::cloud_folder::unregister(&root);
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// `protocols.acces-applicatif#mode-dossier` : supprimé pendant une panne du
+/// Nœud, enregistré à son retour.
+#[test]
+fn a_file_deleted_while_the_node_is_down_is_recorded_later() {
+    while_the_node_is_down(
+        "panne-sup",
+        |docs| {
+            shell(&["del", "/Q"], &[&docs.join("b.txt")]);
+            assert!(!docs.join("b.txt").exists());
+        },
+        |d| matches!(d.stat("/docs/b.txt"), Ok(None)),
+        |docs| assert!(!docs.join("b.txt").exists(), "fichier revenu"),
+    );
+}
+
+/// `protocols.acces-applicatif#mode-dossier` : modifié pendant une panne du
+/// Nœud, alors que l'ancien contenu n'est plus sur l'appareil.
+#[test]
+fn a_file_changed_while_the_node_is_down_is_recorded_later() {
+    while_the_node_is_down(
+        "panne-mod",
+        |docs| std::fs::write(docs.join("a.txt"), b"nouveau texte").unwrap(),
+        |d| d.read("/docs/a.txt", 0, 99).is_ok_and(|b| b == b"nouveau texte"),
+        |docs| assert_eq!(std::fs::read(docs.join("a.txt")).unwrap(), b"nouveau texte"),
+    );
+}
+
+/// `protocols.acces-applicatif#mode-dossier` : dossier créé pendant une panne
+/// du Nœud ; ni oublié, ni pris pour un dossier supprimé ailleurs.
+#[test]
+fn a_folder_created_while_the_node_is_down_is_kept_and_recorded() {
+    while_the_node_is_down(
+        "panne-dos",
+        |docs| {
+            std::fs::create_dir(docs.join("neuf")).unwrap();
+            std::fs::write(docs.join("neuf").join("n.txt"), b"neuf").unwrap();
+        },
+        |d| d.read("/docs/neuf/n.txt", 0, 99).is_ok_and(|b| b == b"neuf"),
+        |docs| assert_eq!(std::fs::read(docs.join("neuf").join("n.txt")).unwrap(), b"neuf"),
+    );
+}
+
+/// Dossier synchronisé arrêté puis relancé, comme S3m fermé puis rouvert.
+struct Reopened {
+    base: std::path::PathBuf,
+    root: std::path::PathBuf,
+    node: Arc<MemNode>,
+    drive: Arc<Mutex<Drive>>,
+    stop: Option<s3m_connector::cloud_folder::Stopper>,
+}
+
+impl Reopened {
+    fn new(name: &str, files: &[&str]) -> Self {
+        let base = std::env::temp_dir().join(format!("p2p-cloud-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let node = Arc::new(MemNode::default());
+        let mut d = Drive::open(node.clone(), [9; 32], base.join("ws"), Arc::new(|| 1_000)).unwrap();
+        for f in files {
+            for (i, _) in f.match_indices('/').skip(1) {
+                let _ = d.create(&f[..i], true);
+            }
+            d.create(f, false).unwrap();
+            d.write(f, 0, f.as_bytes()).unwrap();
+        }
+        d.sync().unwrap();
+        let mut s = Self { root: base.join("S3m"), base, node, drive: Arc::new(Mutex::new(d)), stop: None };
+        s.open();
+        shell(&["dir", "/B", "/S"], &[&s.root]);
+        s
+    }
+    fn open(&mut self) {
+        let options = s3m_connector::cloud_folder::FolderOptions {
+            state_file: Some(self.base.join("ws").join("telechargements.json")),
+            ..Default::default()
+        };
+        let hook = Arc::new(|_: &str, _| {});
+        self.stop = Some(s3m_connector::cloud_folder::start_with(&self.root, self.drive.clone(), hook, options).unwrap());
+    }
+    fn close(&mut self) {
+        self.stop.take().unwrap()();
+    }
+    fn at(&self, p: &str) -> std::path::PathBuf {
+        self.root.join(p.trim_start_matches('/').replace('/', "\\"))
+    }
+    /// Contenu dans l'espace ; `None` : absent.
+    fn stored(&self, p: &str) -> Option<Vec<u8>> {
+        let mut d = self.drive.lock().unwrap();
+        d.stat(p).unwrap()?;
+        Some(d.read(p, 0, 99).unwrap())
+    }
+    fn other_device(&self, change: impl Fn(&mut Drive)) {
+        let mut d = self.drive.lock().unwrap();
+        change(&mut d);
+        d.sync().unwrap();
+    }
+    fn settle(&self) {
+        std::thread::sleep(Duration::from_secs(5));
+    }
+    fn end(mut self) {
+        self.close();
+        let _ = s3m_connector::cloud_folder::unregister(&self.root);
+        let _ = std::fs::remove_dir_all(&self.base);
+    }
+}
+
+/// `protocols.acces-applicatif#mode-dossier` : modifié, supprimé, renommé ou
+/// créé pendant que S3m est fermé, enregistré à sa réouverture ; ce qu'un
+/// autre appareil a ajouté entre-temps n'est pas pris pour une suppression.
+#[test]
+fn changes_made_while_closed_are_recorded_when_reopened() {
+    let _alone = alone();
+    let mut s = Reopened::new(
+        "ferme",
+        &["/mod.txt", "/sup.txt", "/ren.txt", "/reste.txt", "/d/x.txt", "/d/e/y.txt", "/vieux/a.txt", "/vieux/b.txt"],
+    );
+    let _ = std::fs::read(s.at("/mod.txt")).unwrap();
+    let _ = std::fs::read(s.at("/vieux/b.txt")).unwrap();
+    std::thread::sleep(Duration::from_secs(3));
+    s.close();
+    std::fs::write(s.at("/mod.txt"), b"change").unwrap();
+    std::fs::remove_file(s.at("/sup.txt")).unwrap();
+    std::fs::remove_dir_all(s.at("/d")).unwrap();
+    std::fs::rename(s.at("/ren.txt"), s.at("/vieux/renomme.txt")).unwrap();
+    std::fs::rename(s.at("/vieux"), s.at("/recent")).unwrap();
+    std::fs::write(s.at("/recent/b.txt"), b"change aussi").unwrap();
+    std::fs::write(s.at("/recent/cree.txt"), b"cree").unwrap();
+    s.other_device(|d| {
+        d.create("/ailleurs.txt", false).unwrap();
+        d.write("/ailleurs.txt", 0, b"ailleurs").unwrap();
+    });
+    s.open();
+    let check = |s: &Reopened| {
+        let have = |p: &str, c: &str| assert_eq!(s.stored(p).as_deref(), Some(c.as_bytes()), "{p}");
+        have("/mod.txt", "change");
+        have("/recent/a.txt", "/vieux/a.txt");
+        have("/recent/b.txt", "change aussi");
+        have("/recent/cree.txt", "cree");
+        have("/recent/renomme.txt", "/ren.txt");
+        have("/reste.txt", "/reste.txt");
+        have("/ailleurs.txt", "ailleurs");
+        for p in ["/sup.txt", "/ren.txt"] {
+            assert_eq!(s.stored(p), None, "{p}");
+            assert!(!s.at(p).exists(), "{p} revenu");
+        }
+        for p in ["/d", "/vieux"] {
+            assert!(s.drive.lock().unwrap().stat(p).unwrap().is_none(), "{p}");
+            assert!(!s.at(p).exists(), "{p} revenu");
+        }
+        assert_eq!(std::fs::read(s.at("/recent/renomme.txt")).unwrap(), b"/ren.txt");
+        assert!(s.at("/ailleurs.txt").exists());
+        assert_eq!(s.drive.lock().unwrap().list("/").unwrap().len(), 4);
+        assert_eq!(s.drive.lock().unwrap().list("/recent").unwrap().len(), 4);
+    };
+    s.settle();
+    check(&s);
+    // Rouvert sans rien changer : rien ne bouge.
+    s.close();
+    let before = s.drive.lock().unwrap().revision();
+    s.open();
+    s.settle();
+    assert_eq!(s.drive.lock().unwrap().revision(), before);
+    check(&s);
+    s.end();
+}
+
+/// Changé des deux côtés pendant la fermeture
+/// (`protocols.write-queue#resolution-de-conflit`) : rien n'est perdu.
+#[test]
+fn changes_made_on_both_sides_while_closed_are_both_kept() {
+    let _alone = alone();
+    let mut s = Reopened::new("deux", &["/a.txt", "/b.txt", "/d/x.txt", "/d/y.txt"]);
+    let _ = std::fs::read(s.at("/a.txt")).unwrap();
+    std::thread::sleep(Duration::from_secs(3));
+    s.close();
+    std::fs::write(s.at("/a.txt"), b"ici").unwrap();
+    std::fs::remove_file(s.at("/b.txt")).unwrap();
+    std::fs::remove_dir_all(s.at("/d")).unwrap();
+    s.other_device(|d| {
+        for p in ["/a.txt", "/b.txt"] {
+            d.write(p, 0, b"modifie ailleurs").unwrap();
+        }
+        d.create("/d/ajoute.txt", false).unwrap();
+        d.write("/d/ajoute.txt", 0, b"ajoute").unwrap();
+    });
+    s.open();
+    s.settle();
+    let names: Vec<String> = s.drive.lock().unwrap().list("/").unwrap().into_iter().map(|(n, _)| n).collect();
+    let copy = names.iter().find(|n| n.starts_with("a (conflit ")).unwrap_or_else(|| panic!("{names:?}"));
+    assert_eq!(s.stored("/a.txt").unwrap(), b"ici", "le plus récent garde le nom");
+    assert_eq!(s.stored(&format!("/{copy}")).unwrap(), b"modifie ailleurs");
+    assert_eq!(s.stored("/b.txt").unwrap(), b"modifie ailleurs", "changé ailleurs : gardé");
+    assert!(s.at("/b.txt").exists());
+    assert_eq!(s.stored("/d/ajoute.txt").unwrap(), b"ajoute");
+    assert_eq!((s.stored("/d/x.txt"), s.stored("/d/y.txt")), (None, None));
+    s.end();
+}
+
+/// Dossier effacé en entier, ou retiré par S3m, pendant la fermeture : ce
+/// n'est pas une suppression des fichiers, ils y reviennent.
+#[test]
+fn a_folder_lost_while_closed_does_not_empty_the_space() {
+    let _alone = alone();
+    let mut s = Reopened::new("perdu", &["/a.txt", "/d/x.txt"]);
+    let whole = |s: &Reopened| {
+        s.settle();
+        assert_eq!(s.stored("/a.txt").unwrap(), b"/a.txt");
+        assert_eq!(s.stored("/d/x.txt").unwrap(), b"/d/x.txt");
+        shell(&["dir", "/B", "/S"], &[&s.root]);
+        assert!(s.at("/a.txt").exists() && s.at("/d/x.txt").exists());
+    };
+    s.close();
+    std::fs::remove_dir_all(&s.root).unwrap();
+    s.open();
+    whole(&s);
+    s.close();
+    assert!(s3m_connector::cloud_folder::retire(&s.root).unwrap());
+    std::fs::create_dir_all(&s.root).unwrap();
+    s.open();
+    whole(&s);
+    s.end();
+}
+
+/// Nœud injoignable à la réouverture : les changements attendent, même si S3m
+/// est refermé avant son retour.
+#[test]
+fn changes_made_while_closed_wait_for_the_node() {
+    let _alone = alone();
+    let mut s = Reopened::new("ferme-panne", &["/d/a.txt", "/d/b.txt", "/d/c.txt"]);
+    let _ = std::fs::read(s.at("/d/a.txt")).unwrap();
+    std::thread::sleep(Duration::from_secs(3));
+    s.close();
+    std::fs::write(s.at("/d/a.txt"), b"change").unwrap();
+    std::fs::remove_file(s.at("/d/b.txt")).unwrap();
+    std::fs::rename(s.at("/d/c.txt"), s.at("/d/c2.txt")).unwrap();
+    s.node.down.store(true, std::sync::atomic::Ordering::SeqCst);
+    for e in std::fs::read_dir(s.base.join("ws").join("cache")).unwrap().flatten() {
+        let _ = std::fs::remove_file(e.path());
+    }
+    s.drive.lock().unwrap().clear_cache();
+    s.open();
+    s.settle();
+    assert!(s.drive.lock().unwrap().stat("/d/a.txt").is_err(), "le Nœud est nécessaire");
+    s.close();
+    s.node.down.store(false, std::sync::atomic::Ordering::SeqCst);
+    s.open();
+    s.settle();
+    assert_eq!(s.stored("/d/a.txt").unwrap(), b"change");
+    assert_eq!(s.stored("/d/b.txt"), None);
+    assert_eq!(s.stored("/d/c.txt"), None);
+    assert_eq!(s.stored("/d/c2.txt").unwrap(), b"/d/c.txt");
+    assert!(!s.at("/d/b.txt").exists() && !s.at("/d/c.txt").exists() && s.at("/d/c2.txt").exists());
+    s.end();
 }
 
 /// Dossier déjà connecté par une autre identité : le refus de Windows

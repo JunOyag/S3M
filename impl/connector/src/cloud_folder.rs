@@ -23,8 +23,11 @@ use windows::Win32::Storage::FileSystem::{
     FILE_NOTIFY_CHANGE_FILE_NAME, FILE_NOTIFY_CHANGE_LAST_WRITE, FILE_NOTIFY_CHANGE_SIZE,
 };
 
-use crate::drive::{Drive, Meta};
-use crate::folder_sync::{apply_local_file, plan_refresh, Debounce, LocalEntry};
+use crate::access::AccessError;
+use crate::drive::{Drive, DriveError, Meta};
+use crate::folder_sync::{
+    apply_local_file, plan_refresh, remove_unchanged, while_closed, Debounce, Known, LocalEntry, WhileClosed,
+};
 
 /// Signalement d'une écriture : `(chemin, taille)` (écriture différée).
 pub type WriteHook = Arc<dyn Fn(&str, u64) + Send + Sync>;
@@ -60,6 +63,16 @@ pub struct Folder {
     /// [`Folder::refresh`].
     asked: Mutex<HashMap<String, Instant>>,
     pending: Mutex<Debounce>,
+    /// Éléments montrés par l'appareil, gardés d'un lancement à l'autre.
+    known: Mutex<BTreeMap<String, Known>>,
+    known_dirty: std::sync::atomic::AtomicBool,
+    /// Dossiers dont le relevé est à refaire (chemins du lecteur).
+    stale: Mutex<BTreeSet<String>>,
+    /// Changements faits pendant que le Connecteur était fermé, pas encore
+    /// repris.
+    closed: Mutex<Closed>,
+    /// Changements locaux que le Nœud injoignable empêche d'enregistrer.
+    postponed: Mutex<Postponed>,
     started: Instant,
     /// Arrêt demandé (identité arrêtée sans quitter S3m).
     stopped: std::sync::atomic::AtomicBool,
@@ -76,7 +89,8 @@ pub type MayFree = Arc<dyn Fn(&str) -> bool + Send + Sync>;
 /// Réglages du dossier synchronisé.
 #[derive(Clone, Default)]
 pub struct FolderOptions {
-    /// Où conserver les instants de téléchargement (données de l'identité).
+    /// Où conserver les instants de téléchargement (données de l'identité) ;
+    /// le relevé du dossier ([`KNOWN_FILE`]) est gardé à côté.
     pub state_file: Option<PathBuf>,
     /// Libération automatique : fichiers ni ouverts ni téléchargés depuis ce
     /// délai (secondes) ; 0 : jamais. Modifiable à chaud.
@@ -260,12 +274,94 @@ fn open(path: &Path, write: bool) -> std::io::Result<std::fs::File> {
         .open(path)
 }
 
+/// Relevé du dossier synchronisé, dans les données de l'identité.
+pub const KNOWN_FILE: &str = "dossier.json";
+/// Intervalle entre deux relevés (il y en a aussi un à l'arrêt) : chacun
+/// ouvre tous les fichiers des dossiers changés.
+const KNOWN_EVERY: Duration = Duration::from_secs(30);
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct KnownFile {
+    root: PathBuf,
+    items: BTreeMap<String, Known>,
+}
+
+/// Changements faits pendant que le Connecteur était fermé.
+#[derive(Default)]
+struct Closed {
+    moves: WhileClosed,
+    /// Éléments nouveaux ou modifiés.
+    changed: Vec<String>,
+}
+
+impl Closed {
+    fn is_empty(&self) -> bool {
+        self.moves.renamed.is_empty() && self.moves.deleted.is_empty() && self.changed.is_empty()
+    }
+}
+
+/// Le dossier est-il inscrit auprès de Windows (lancement précédent) ? Un
+/// dossier retiré, recréé ou déplacé ne l'est plus.
+fn registered(root: &Path) -> bool {
+    let w = wide(root.as_os_str());
+    let mut buf = [0u8; 1024];
+    unsafe {
+        CfGetSyncRootInfoByPath(
+            PCWSTR(w.as_ptr()),
+            CF_SYNC_ROOT_INFO_BASIC,
+            buf.as_mut_ptr() as *mut c_void,
+            buf.len() as u32,
+            None,
+        )
+    }
+    .is_ok()
+}
+
+/// Changements locaux à reprendre (chemins du lecteur). L'attente double
+/// tant que les reprises échouent : chacune occupe le lecteur.
+struct Postponed {
+    paths: BTreeSet<String>,
+    since: Instant,
+    wait: Duration,
+}
+
+impl Postponed {
+    const FIRST: Duration = Duration::from_secs(5);
+    const LONGEST: Duration = Duration::from_secs(300);
+
+    fn new() -> Self {
+        Self { paths: BTreeSet::new(), since: Instant::now(), wait: Self::FIRST / 2 }
+    }
+
+    fn add(&mut self, path: &str, now: Instant) {
+        if self.paths.is_empty() {
+            // Échec peu après la reprise précédente : même panne.
+            let same = now.duration_since(self.since) < self.wait * 2 + Duration::from_secs(10);
+            self.wait = if same { (self.wait * 2).min(Self::LONGEST) } else { Self::FIRST };
+            self.since = now;
+        }
+        self.paths.insert(path.to_string());
+    }
+
+    fn due(&mut self, now: Instant) -> BTreeSet<String> {
+        if now.duration_since(self.since) < self.wait {
+            return BTreeSet::new();
+        }
+        std::mem::take(&mut self.paths)
+    }
+}
+
+/// Lecture impossible pour l'instant (Nœud injoignable) : à reprendre.
+fn unavailable(e: &DriveError) -> bool {
+    matches!(e, DriveError::Node(_) | DriveError::Access(AccessError::Fs(_)))
+}
+
 /// Présence d'un élément sur le disque.
 enum Seen {
     Here,
     Gone,
-    /// Suppression en cours (un programme le tient encore ouvert), ou accès
-    /// refusé : à revoir.
+    /// Suppression en cours (un programme le tient encore ouvert), accès
+    /// refusé, ou Nœud injoignable : à revoir.
     Unknown,
 }
 
@@ -290,6 +386,11 @@ fn handle(f: &std::fs::File) -> HANDLE {
 
 /// `Some(synchronisé)` pour un fantôme, `None` pour un fichier ordinaire.
 fn placeholder_state(f: &std::fs::File) -> Option<bool> {
+    placeholder_info(f).map(|(in_sync, _)| in_sync)
+}
+
+/// `(synchronisé, numéro sur le disque)` d'un fantôme.
+fn placeholder_info(f: &std::fs::File) -> Option<(bool, i64)> {
     let mut buf = [0u8; 512];
     unsafe {
         CfGetPlaceholderInfo(
@@ -301,7 +402,7 @@ fn placeholder_state(f: &std::fs::File) -> Option<bool> {
         )
         .ok()?;
         let info = &*(buf.as_ptr() as *const CF_PLACEHOLDER_BASIC_INFO);
-        Some(info.InSyncState == CF_IN_SYNC_STATE_IN_SYNC)
+        Some((info.InSyncState == CF_IN_SYNC_STATE_IN_SYNC, info.FileId))
     }
 }
 
@@ -327,6 +428,253 @@ impl Folder {
         if std::fs::write(&tmp, serde_json::to_vec(&map).unwrap_or_default()).is_ok() {
             let _ = std::fs::rename(&tmp, f);
         }
+    }
+
+    fn known_file(&self) -> Option<PathBuf> {
+        self.options.state_file.as_ref().map(|f| f.with_file_name(KNOWN_FILE))
+    }
+
+    fn save_known(&self) {
+        let Some(f) = self.known_file() else {
+            return;
+        };
+        if !self.known_dirty.swap(false, std::sync::atomic::Ordering::Relaxed) {
+            return;
+        }
+        let k = KnownFile { root: self.root.clone(), items: self.known.lock().unwrap().clone() };
+        let tmp = f.with_extension("json.tmp");
+        if std::fs::write(&tmp, serde_json::to_vec(&k).unwrap_or_default()).is_ok() {
+            let _ = std::fs::rename(&tmp, f);
+        }
+    }
+
+    /// Le contenu de `dir` a pu changer sur le disque.
+    fn stale(&self, dir: &str) {
+        self.stale.lock().unwrap().insert(dir.to_string());
+    }
+
+    /// Refait le relevé des dossiers changés.
+    fn take_stock(&self) {
+        loop {
+            // Verrou relâché avant le relevé, qui peut en ajouter.
+            let next = self.stale.lock().unwrap().pop_first();
+            let Some(dir) = next else {
+                return;
+            };
+            self.take_stock_of(&dir);
+        }
+    }
+
+    fn take_stock_of(&self, dir: &str) {
+        if under(dir, crate::drive::SHARED_DIR) || crate::keychain::hidden(dir) {
+            return;
+        }
+        let Some(rd) = local_path(&self.root, dir).and_then(|p| std::fs::read_dir(p).ok()) else {
+            return;
+        };
+        // En train de partir : gardé jusqu'à ce que l'espace le sache.
+        let going = self.going(dir);
+        // Renommé pendant la fermeture, pas encore repris : l'ancien nom fait
+        // foi jusque-là.
+        let moving: Vec<String> = self.closed.lock().unwrap().moves.renamed.iter().map(|(_, to)| to.clone()).collect();
+        let populated = self.populated.lock().unwrap().clone();
+        let mut here = BTreeMap::new();
+        for e in rd.flatten() {
+            let path = join(dir, &e.file_name().to_string_lossy());
+            let (Ok(m), Ok(f)) = (e.metadata(), open(&e.path(), false)) else {
+                // Tenu ou en cours de suppression : relevé précédent gardé.
+                here.insert(path, None);
+                continue;
+            };
+            here.insert(path, Some((m.is_dir(), m.len(), mtime_s(&m), placeholder_info(&f))));
+        }
+        let mut known = self.known.lock().unwrap();
+        let mut dirty = false;
+        let inside: Vec<String> = known.keys().filter(|p| parent(p) == dir).cloned().collect();
+        for p in inside {
+            if !here.contains_key(&p) && !going.contains(&p) {
+                known.retain(|k, _| !under_exact(k, &p));
+                dirty = true;
+            }
+        }
+        for (path, seen) in here {
+            let Some((is_dir, size, modified_at, Some((in_sync, id)))) = seen else {
+                continue;
+            };
+            if under(&path, crate::drive::SHARED_DIR)
+                || crate::keychain::hidden(&path)
+                || moving.iter().any(|to| under_exact(&path, to))
+            {
+                continue;
+            }
+            let old = known.get(&path);
+            let new = if in_sync || is_dir {
+                Known {
+                    id,
+                    is_dir,
+                    size,
+                    modified_at,
+                    open: is_dir && (populated.contains(&path) || old.is_some_and(|o| o.open)),
+                }
+            } else {
+                // Modifié ici, pas encore enregistré : la version de départ
+                // reste celle du relevé précédent.
+                match old {
+                    Some(o) => Known { id, ..o.clone() },
+                    None => continue,
+                }
+            };
+            if old != Some(&new) {
+                if is_dir && old.is_none() {
+                    self.stale(&path);
+                }
+                known.insert(path, new);
+                dirty = true;
+            }
+        }
+        if dirty {
+            self.known_dirty.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
+    }
+
+    /// Reprend les changements faits pendant que le Connecteur était fermé.
+    /// Nœud injoignable : la suite est reprise plus tard.
+    fn catch_up(&self) {
+        if self.postponed.lock().unwrap().paths.contains("/") {
+            return;
+        }
+        let mut c = std::mem::take(&mut *self.closed.lock().unwrap());
+        if c.is_empty() {
+            return;
+        }
+        // Un élément qui échoue (Nœud injoignable) reste pour la suite, et
+        // n'empêche pas les autres.
+        let mut later = Closed::default();
+        for (from, to) in std::mem::take(&mut c.moves.renamed) {
+            match self.renamed_while_closed(&from, &to) {
+                Err(e) if unavailable(&e) => later.moves.renamed.push((from, to)),
+                _ => {}
+            }
+        }
+        for p in std::mem::take(&mut c.moves.deleted) {
+            let r = {
+                let mut d = self.drive.lock().unwrap();
+                remove_unchanged(&mut d, &self.known.lock().unwrap(), &p)
+            };
+            match r {
+                Err(e) if unavailable(&e) => later.moves.deleted.push(p),
+                r => {
+                    if r.unwrap_or(false) {
+                        (self.on_write)(&p, 0);
+                    }
+                    self.forget(&p);
+                    self.stale(parent(&p));
+                }
+            }
+        }
+        for p in std::mem::take(&mut c.changed) {
+            match self.changed_while_closed(&p) {
+                Err(e) if unavailable(&e) => later.changed.push(p),
+                _ => {}
+            }
+        }
+        if !later.is_empty() {
+            *self.closed.lock().unwrap() = later;
+            self.postpone("/");
+        }
+    }
+
+    fn renamed_while_closed(&self, from: &str, to: &str) -> Result<(), DriveError> {
+        {
+            let mut d = self.drive.lock().unwrap();
+            let mut known = self.known.lock().unwrap();
+            if d.stat(from)?.is_none() {
+                return Ok(());
+            }
+            // Place prise : remplacée seulement par la version que
+            // l'appareil montrait ; sinon l'espace fait foi.
+            if let Some(m) = d.stat(to)? {
+                if m.is_dir || !known.get(to).is_some_and(|k| k.is(&m)) {
+                    return Ok(());
+                }
+            }
+            // Rangé dans un dossier créé en même temps.
+            for (i, _) in to.match_indices('/').skip(1) {
+                if d.stat(&to[..i])?.is_none() {
+                    d.create(&to[..i], true)?;
+                }
+            }
+            d.rename_keeping(from, to, true)?;
+            known.retain(|k, _| !under_exact(k, to));
+            move_keys(&mut known, from, to);
+        }
+        (self.on_write)(to, 0);
+        self.stale(parent(from));
+        self.stale(parent(to));
+        Ok(())
+    }
+
+    /// Fichier créé ou modifié pendant que le Connecteur était fermé. Modifié
+    /// aussi ailleurs entre-temps : le plus récent garde le nom, l'autre est
+    /// gardé à côté (`protocols.write-queue#resolution-de-conflit`).
+    fn changed_while_closed(&self, path: &str) -> Result<(), DriveError> {
+        let Some(full) = local_path(&self.root, path) else {
+            return Ok(());
+        };
+        let Ok(meta) = std::fs::metadata(&full) else {
+            return Ok(());
+        };
+        let now = self.now_ms();
+        let touch = |p: &Path| self.pending.lock().unwrap().touch(&p.to_string_lossy(), now);
+        let remote = self.drive.lock().unwrap().stat(path)?;
+        let base = self.known.lock().unwrap().get(path).cloned();
+        let mine = mtime_s(&meta);
+        let conflict = !meta.is_dir()
+            && remote.is_some_and(|m| !m.is_dir && base.map_or(m.modified_at > mine, |k| !k.is(&m)))
+            && !self.same_content(path, &full)?;
+        if !conflict {
+            touch(&full);
+            return Ok(());
+        }
+        let theirs = remote.map_or(0, |m| m.modified_at);
+        let mut taken = Vec::new();
+        let name = loop {
+            let n = crate::drive::conflict_name(path, unix_now(), &taken);
+            let free = local_path(&self.root, &n).is_none_or(|p| matches!(seen(&p), Seen::Gone))
+                && self.drive.lock().unwrap().stat(&n)?.is_none();
+            if free {
+                break n;
+            }
+            taken.push(n);
+        };
+        if theirs <= mine {
+            self.drive.lock().unwrap().rename_keeping(path, &name, false)?;
+            (self.on_write)(&name, 0);
+            touch(&full);
+        } else if let Some(p) = local_path(&self.root, &name) {
+            match std::fs::rename(&full, &p) {
+                Ok(()) => touch(&p),
+                // Fichier tenu par une application : nouvel essai plus tard.
+                Err(e) => return Err(DriveError::Node(e.to_string())),
+            }
+        }
+        Ok(())
+    }
+
+    fn same_content(&self, path: &str, full: &Path) -> Result<bool, DriveError> {
+        let Ok(mine) = std::fs::read(full) else {
+            return Ok(false);
+        };
+        let mut d = self.drive.lock().unwrap();
+        if d.stat(path)?.is_none_or(|m| m.size != mine.len() as u64) {
+            return Ok(false);
+        }
+        for (i, c) in mine.chunks(CHUNK as usize).enumerate() {
+            if d.read(path, i as u64 * CHUNK, c.len())? != c {
+                return Ok(false);
+            }
+        }
+        Ok(true)
     }
 
     /// Libération automatique, au plus une fois par heure.
@@ -487,6 +835,8 @@ impl Folder {
             },
         };
         if unsafe { CfExecute(&op, &mut p) }.is_ok() && status == STATUS_SUCCESS {
+            self.stale(parent(&dir));
+            self.stale(&dir);
             self.populated.lock().unwrap().insert(dir);
         }
     }
@@ -554,10 +904,29 @@ impl Folder {
         self.asked.lock().unwrap().retain(|_, t| t.elapsed() < ASKED);
         let out: Vec<_> = self.leaving.lock().unwrap().clone().into_iter().collect();
         for (p, since) in out {
+            if self.postponed.lock().unwrap().paths.contains(&p) {
+                continue;
+            }
             let here = matches!(self.gone(&p), Seen::Here);
             if here && since.is_some_and(|t| t.elapsed() > STILL_HERE) {
                 self.leaving.lock().unwrap().remove(&p);
             }
+        }
+    }
+
+    fn postpone(&self, path: &str) {
+        self.postponed.lock().unwrap().add(path, Instant::now());
+    }
+
+    /// Changements laissés de côté : repris une fois le Nœud joignable.
+    fn resume(&self) {
+        if self.options.offline.as_ref().is_some_and(|f| f()) {
+            return;
+        }
+        let due = self.postponed.lock().unwrap().due(Instant::now());
+        let now = self.now_ms();
+        for p in due.iter().filter_map(|p| local_path(&self.root, p)) {
+            self.pending.lock().unwrap().touch(&p.to_string_lossy(), now);
         }
     }
 
@@ -572,6 +941,9 @@ impl Folder {
         let inside = |p: &&String| p.rfind('/').is_some_and(|i| &p[..i] == dir.trim_end_matches('/'));
         let mut out: BTreeSet<String> = self.asked.lock().unwrap().keys().filter(inside).cloned().collect();
         out.extend(self.leaving.lock().unwrap().keys().filter(inside).cloned());
+        let closed = self.closed.lock().unwrap();
+        out.extend(closed.moves.deleted.iter().filter(inside).cloned());
+        out.extend(closed.moves.renamed.iter().map(|(from, _)| from).filter(inside).cloned());
         out
     }
 
@@ -587,11 +959,20 @@ impl Folder {
             Seen::Gone => return Seen::Unknown,
             s => return s,
         }
-        if !crate::keychain::hidden(path) && self.drive.lock().unwrap().remove_tree(path).is_ok() {
-            (self.on_write)(path, 0);
+        if !crate::keychain::hidden(path) {
+            let r = self.drive.lock().unwrap().remove_tree(path);
+            match r {
+                Ok(()) => (self.on_write)(path, 0),
+                Err(e) if unavailable(&e) => {
+                    self.postpone(path);
+                    return Seen::Unknown;
+                }
+                Err(_) => {}
+            }
         }
         self.forget(path);
         self.settle(path);
+        self.stale(parent(path));
         Seen::Gone
     }
 
@@ -619,6 +1000,13 @@ impl Folder {
                             pop.remove(&d);
                             pop.insert(format!("{to}{}", &d[from.len()..]));
                         }
+                        drop(pop);
+                        let mut known = self.known.lock().unwrap();
+                        known.retain(|k, _| !under_exact(k, &to));
+                        move_keys(&mut known, &from, &to);
+                        drop(known);
+                        self.stale(parent(&from));
+                        self.stale(parent(&to));
                         true
                     }
                     // Pas encore dans le lecteur (fichier local récent) : la
@@ -657,6 +1045,7 @@ impl Folder {
         if path == "/" || crate::keychain::hidden(&path) {
             return;
         }
+        self.stale(parent(&path));
         let Ok(meta) = std::fs::metadata(full) else {
             return;
         };
@@ -674,13 +1063,19 @@ impl Folder {
             return;
         }
         if meta.is_dir() {
-            let created = {
+            let r = {
                 let mut d = self.drive.lock().unwrap();
                 match d.stat(&path) {
-                    Ok(None) => d.create(&path, true).is_ok(),
-                    _ => false,
+                    Ok(None) => d.create(&path, true).map(|()| true),
+                    r => r.map(|_| false),
                 }
             };
+            // Pas marqué synchronisé : il passerait pour supprimé ailleurs.
+            if r.as_ref().is_err_and(unavailable) {
+                self.postpone(&path);
+                return;
+            }
+            let created = r.unwrap_or(false);
             if created {
                 (self.on_write)(&path, 0);
                 // Dossier arrivé d'un bloc (déplacé, restauré de la
@@ -717,8 +1112,13 @@ impl Folder {
             let mut d = self.drive.lock().unwrap();
             apply_local_file(&mut d, &path, &content).and_then(|c| Ok((c, d.stat(&path)?)))
         };
-        let Ok((changed, Some(stored))) = r else {
-            return;
+        let (changed, stored) = match r {
+            Ok((changed, Some(stored))) => (changed, stored),
+            Err(e) if unavailable(&e) => {
+                self.postpone(&path);
+                return;
+            }
+            _ => return,
         };
         if changed {
             (self.on_write)(&path, content.len() as u64);
@@ -820,6 +1220,17 @@ impl Folder {
             };
             let mut plan = plan_refresh(&remote, &local);
             plan.create.retain(|n| !going.contains(&join(&dir, n)));
+            // Renommé pendant que le Connecteur était fermé, pas encore repris.
+            {
+                let closed = self.closed.lock().unwrap();
+                plan.remove.retain(|n| {
+                    let p = join(&dir, n);
+                    !closed.moves.renamed.iter().any(|(_, to)| under_exact(to, &p))
+                });
+            }
+            if plan != Default::default() {
+                self.stale(&dir);
+            }
             let meta_of = |n: &str| remote.iter().find(|(x, _)| x == n).map(|(_, m)| *m);
             if !plan.create.is_empty() {
                 let names: Vec<Vec<u16>> = plan
@@ -882,6 +1293,29 @@ impl Folder {
                     )
                 };
             }
+        }
+    }
+}
+
+/// Dossier parent d'un chemin du lecteur.
+fn parent(path: &str) -> &str {
+    match path.rfind('/') {
+        Some(0) | None => "/",
+        Some(i) => &path[..i],
+    }
+}
+
+/// `path` est `top` ou se trouve dessous, à la casse près.
+fn under_exact(path: &str, top: &str) -> bool {
+    path.strip_prefix(top).is_some_and(|r| r.is_empty() || r.starts_with('/'))
+}
+
+/// Suit le renommage de `from` en `to`, contenu compris.
+fn move_keys(known: &mut BTreeMap<String, Known>, from: &str, to: &str) {
+    let moved: Vec<String> = known.keys().filter(|k| under_exact(k, from)).cloned().collect();
+    for k in moved {
+        if let Some(v) = known.remove(&k) {
+            known.insert(format!("{to}{}", &k[from.len()..]), v);
         }
     }
 }
@@ -1066,18 +1500,7 @@ pub fn free_space_if(
 /// pas un dossier synchronisé.
 pub fn retire(root: &Path) -> Result<bool, String> {
     let w = wide(root.as_os_str());
-    let mut buf = [0u8; 1024];
-    let registered = unsafe {
-        CfGetSyncRootInfoByPath(
-            PCWSTR(w.as_ptr()),
-            CF_SYNC_ROOT_INFO_BASIC,
-            buf.as_mut_ptr() as *mut c_void,
-            buf.len() as u32,
-            None,
-        )
-    }
-    .is_ok();
-    if !registered {
+    if !registered(root) {
         return Ok(false);
     }
     fn clean(dir: &Path) {
@@ -1145,6 +1568,19 @@ pub fn start_with(
         .ok_or("le dossier doit être sur un disque local (C:, D:…)")?
         .trim_end_matches('\\')
         .to_lowercase();
+    // Relevé du lancement précédent, seulement si c'est bien le même dossier :
+    // effacé, déplacé ou recréé, il ne dit rien de ce que l'utilisateur a
+    // supprimé.
+    let same_folder = registered(&root);
+    let known = options
+        .state_file
+        .as_ref()
+        .filter(|_| same_folder)
+        .and_then(|f| std::fs::read(f.with_file_name(KNOWN_FILE)).ok())
+        .and_then(|b| serde_json::from_slice::<KnownFile>(&b).ok())
+        .filter(|k| k.root == root)
+        .map(|k| k.items)
+        .unwrap_or_default();
     let wroot = wide(root.as_os_str());
     let provider = wide(std::ffi::OsStr::new("S3m"));
     let version = wide(std::ffi::OsStr::new("1"));
@@ -1186,9 +1622,26 @@ pub fn start_with(
     // Dossiers déjà présents localement (lancement précédent) : ouverts.
     let mut populated = BTreeSet::from(["/".to_string()]);
     let mut stack = vec![root.clone()];
+    let mut disk = BTreeMap::new();
+    let mut closed = Closed::default();
+    // Un dossier illisible n'est pas un dossier vidé.
+    let mut readable = true;
     while let Some(d) = stack.pop() {
-        if let Ok(rd) = std::fs::read_dir(&d) {
+        let rd = std::fs::read_dir(&d);
+        readable &= rd.is_ok();
+        if let Ok(rd) = rd {
             for e in rd.flatten() {
+                let path = drive_path(&root, &e.path())
+                    .filter(|p| !crate::keychain::hidden(p) && !under(p, crate::drive::SHARED_DIR));
+                if let Some(p) = path {
+                    let f = open(&e.path(), false);
+                    readable &= f.is_ok();
+                    let info = f.ok().and_then(|f| placeholder_info(&f));
+                    disk.insert(p.clone(), info.map_or(0, |(_, id)| id));
+                    if !info.is_some_and(|(in_sync, _)| in_sync) {
+                        closed.changed.push(p);
+                    }
+                }
                 if e.file_type().map(|t| t.is_dir()).unwrap_or(false) {
                     let p = e.path();
                     if std::fs::read_dir(&p)
@@ -1204,6 +1657,12 @@ pub fn start_with(
             }
         }
     }
+    if readable {
+        closed.moves = while_closed(&known, &disk);
+    }
+    // Un dossier avant son contenu.
+    closed.changed.sort();
+    let populated_dirs = populated.clone();
     let folder: &'static Folder = Box::leak(Box::new(Folder {
         root: root.clone(),
         norm_root,
@@ -1213,6 +1672,11 @@ pub fn start_with(
         leaving: Default::default(),
         asked: Default::default(),
         pending: Mutex::new(Debounce::default()),
+        postponed: Mutex::new(Postponed::new()),
+        stale: Mutex::new(populated_dirs),
+        known: Mutex::new(known),
+        known_dirty: true.into(),
+        closed: Mutex::new(closed),
         started: Instant::now(),
         stopped: Default::default(),
         hydrated: Mutex::new(
@@ -1270,6 +1734,8 @@ pub fn start_with(
 
     // La racine n'est pas un fantôme : ses entrées sont fournies ici, puis
     // celles des dossiers ouverts lors d'un lancement précédent.
+    // Avant cela, ce qui a changé pendant que le Connecteur était fermé.
+    folder.catch_up();
     folder.refresh();
     // Surveillance des modifications locales.
     let watcher = std::thread::spawn(move || watch(folder));
@@ -1283,10 +1749,13 @@ pub fn start_with(
         let mut last_revision = folder.drive.lock().unwrap().revision();
         let mut moving: Option<(u64, Instant)> = None;
         let mut last_upkeep = Instant::now();
+        let mut last_known = Instant::now();
         loop {
             std::thread::sleep(Duration::from_millis(500));
             if folder.stopped.load(std::sync::atomic::Ordering::SeqCst) {
                 folder.save_hydrated();
+                folder.take_stock();
+                folder.save_known();
                 return;
             }
             // Chaque minute : instants de téléchargement conservés ; chaque
@@ -1303,7 +1772,14 @@ pub fn start_with(
                     }
                 }
             }
+            folder.resume();
+            folder.catch_up();
             folder.left();
+            if last_known.elapsed() >= KNOWN_EVERY {
+                last_known = Instant::now();
+                folder.take_stock();
+                folder.save_known();
+            }
             let now = folder.now_ms();
             let due = folder.pending.lock().unwrap().due(now);
             for p in due {
@@ -1391,6 +1867,11 @@ fn watch(folder: &'static Folder) {
             continue;
         }
         let now = folder.now_ms();
+        if n == 0 {
+            // Trop de changements à la fois : relevé à refaire partout.
+            let all = folder.populated.lock().unwrap().clone();
+            folder.stale.lock().unwrap().extend(all);
+        }
         let bytes = unsafe { std::slice::from_raw_parts(buf.as_ptr() as *const u8, n as usize) };
         let mut off = 0usize;
         while off + 12 <= bytes.len() {
@@ -1404,6 +1885,9 @@ fn watch(folder: &'static Folder) {
                 .collect();
             let rel = String::from_utf16_lossy(&name);
             let full = folder.root.join(rel);
+            if let Some(p) = drive_path(&folder.root, &full) {
+                folder.stale(parent(&p));
+            }
             folder
                 .pending
                 .lock()
@@ -1427,6 +1911,25 @@ pub fn unregister(root: &Path) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Reprises de plus en plus espacées pendant une panne, puis de nouveau
+    /// rapides.
+    #[test]
+    fn postponed_changes_are_retried_less_and_less_often() {
+        let s = Duration::from_secs;
+        let t = Instant::now();
+        let mut p = Postponed { since: t, ..Postponed::new() };
+        let mut at = t;
+        for wait in [5, 10, 20, 40, 80, 160, 300, 300] {
+            p.add("/a", at);
+            p.add("/b", at + s(1));
+            assert!(p.due(at + s(wait - 1)).is_empty());
+            assert_eq!(p.due(at + s(wait)).len(), 2);
+            at += s(wait + 3);
+        }
+        p.add("/a", at + s(3_600));
+        assert_eq!(p.due(at + s(3_605)).len(), 1);
+    }
 
     #[test]
     fn local_paths_never_leave_the_synced_folder() {
