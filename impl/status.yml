@@ -238,6 +238,8 @@ entries:
     status: done
     owner: claude-code
     tests:
+      - dispersal::only_the_node_can_prove_it_published_an_entry
+      - partnering::free_identities_cannot_keep_a_returning_user_out_of_the_queue
       - bootstrap::cold_path_resolves_current_node_from_seed_alone
       - migration::new_node_rebuilds_from_parity_and_signs_with_its_own_key
       - publish::user_entry_is_published_on_new_roots_and_restores_a_new_device
@@ -677,6 +679,14 @@ entries:
     status: done
     owner: claude-code
     tests:
+      - entries::an_entry_signed_by_someone_else_never_takes_a_lookup_key
+      - dht::a_reading_keeps_the_freshest_valid_answer
+      - partition::the_freshest_answer_wins_whoever_answers_first
+      - dht_records::a_record_out_of_place_is_not_reloaded
+      - dht_guard::one_machine_filling_the_directory_only_loses_its_own_place
+      - dht_guard::resending_an_entry_does_not_change_its_origin
+      - dht_guard::own_entries_always_have_a_place
+      - dht_guard::provider_declarations_are_limited_by_origin_and_expire
       - fuzz::random_directory_envelopes_never_panic
       - partition::a_partitioned_directory_converges_once_reconnected
       - dht::signature_over_labelled_payload_matches_generated_vector
@@ -732,6 +742,9 @@ entries:
     status: done
     owner: claude-code
     tests:
+      - vdf_guard::a_recognized_proof_is_checked_once_and_a_false_one_is_not_remembered
+      - vdf_guard::an_origin_sending_false_proofs_waits_for_the_next_minute
+      - exchange::false_proofs_are_not_checked_endlessly
       - vdf_smoke::roundtrip_verifies_with_protocol_constants
       - vdf_smoke::roundtrip_verifies_with_fast_t
       - vdf_smoke::proof_is_rejected_for_another_identity
@@ -935,6 +948,8 @@ entries:
       - cloud_folder::a_folder_lost_while_closed_does_not_empty_the_space
       - cloud_folder::changes_made_while_closed_wait_for_the_node
       - cloud_folder::local_paths_never_leave_the_synced_folder
+      - cloud_folder::names_that_change_length_in_lowercase_open_normally
+      - folder_sync::the_path_under_the_folder_keeps_its_own_characters
       - drive::parent_folder_names_are_refused_when_writing
     notes: >-
       Révision du 2026-12-10 : #mode-web (daemon::access_mode « web », setup::parse_access / access_form ; moteur de fichiers et cache sans montage ni dossier, accès prêt dès le démarrage).
@@ -1111,6 +1126,7 @@ entries:
     status: done
     owner: claude-code
     tests:
+      - exchange::a_refused_peer_is_not_counted_as_a_device
       - usage::slots_align_on_300_seconds
       - usage::volume_sums_within_slot_and_zero_fills_gaps
       - usage::capacity_keeps_last_value_across_gaps
@@ -1607,6 +1623,9 @@ entries:
     status: done
     owner: claude-code
     tests:
+      - exchange::a_root_seal_has_a_maximum_length
+      - exchange::delegations_and_cancelled_migrations_are_limited_per_day
+      - exchange::deferred_operations_do_not_pile_up
       - exchange::silent_partners_purge_is_due_once_a_day
       - exchange::a_doubtful_clock_does_not_consume_the_silent_purge
       - exchange::confirmed_commit_survives_a_crash_through_the_commit_log
@@ -1729,6 +1748,7 @@ entries:
     status: done
     owner: claude-code
     tests:
+      - partnering::the_subnet_limit_counts_where_the_request_really_comes_from
       - exchange::a_dual_stack_node_counts_in_both_its_subnets
       - exchange::the_dispersal_catalog_takes_the_ipv4_address_or_else_the_ipv6_one
       - partnering::a_user_added_by_the_operator_attaches_at_first_contact_without_proof
@@ -1856,6 +1876,9 @@ entries:
     status: done
     owner: claude-code
     tests:
+      - doors::one_public_address_cannot_take_every_connection
+      - doors::an_ipv6_home_network_counts_as_one
+      - doors::private_addresses_are_only_bound_by_the_total
       - nat::a_node_reachable_only_over_ipv6_still_needs_relays
       - network::only_global_unicast_ipv6_is_public
       - network::listening_everywhere_is_doubled_in_ipv6_and_a_chosen_address_is_kept
@@ -1978,6 +2001,7 @@ entries:
     status: done
     owner: claude-code
     tests:
+      - s3_api::one_device_cannot_take_every_remote_connection
       - s3_api::an_object_is_an_ordinary_file_of_the_space
       - s3_api::impossible_keys_are_refused_and_nothing_else_is_reachable
       - s3_api::listing_follows_key_order_page_after_page
@@ -2038,6 +2062,7 @@ entries:
     status: done
     owner: claude-code
     tests:
+      - message::a_noisy_user_only_loses_its_own_messages
       - message::user_messages_are_unread_until_their_conversation_is_opened
       - channel::node_messages_are_unread_until_opened
       - message::addressed_info_reaches_only_its_recipient_and_alerts_cannot_carry_it
@@ -2058,6 +2083,7 @@ entries:
     status: done
     owner: claude-code
     tests:
+      - exchange::a_burst_of_versions_never_evicts_the_lasting_ones
       - history::a_past_version_is_browsed_restored_then_purged
       - rollback::the_whole_space_goes_back_and_a_node_rollback_is_refused
       - exchange::attached_connector_reads_writes_and_commits_with_conflict_detection

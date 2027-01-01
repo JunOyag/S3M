@@ -103,6 +103,10 @@ et faire apparaître les améliorations importantes ou critiques à cadrer.
 | DHT-07 | P1 | Adresse IPv6 filtrée par la box, ou changement de préfixe | Jamais publiée sans la connexion réelle d'un autre Nœud ; retirée dès qu'elle disparaît | ✅ `reach6`, `nat` · E2E ✅ V6-00 (publication ; filtrage et changement de préfixe : unitaires seulement) · 🟡 réel |
 | DHT-08 | P1 | Nœud ou Connecteur sans IPv4, pair sans IPv6 | Fonctionnement normal en IPv6 ; joint par un relais à deux familles | E2E ✅ V6-01 à V6-04 (2026-12-29) · 🟡 réel |
 | DHT-09 | P0 | Entrée signée mais datée loin dans l'avenir, reçue du réseau ou relue du disque | Refusée au-delà de 1 jour ; durée de vie toujours bornée ; une entrée valide la remplace | ✅ `dht::entries_dated_in_the_future_are_refused_beyond_the_clock_tolerance`, `dht_records::an_absurd_expiry_on_disk_is_bounded` (2026-12-31) |
+| DHT-10 | P0 | Entrée valide signée par une autre clé, présentée sous la clé de recherche d'un Utilisateur, d'une fiche de dispersion ou de secours ; relue du disque | Refusée partout | ✅ `entries`, `dispersal`, `emergency`, `dht`, `dht_records::a_record_out_of_place_is_not_reloaded` (2027-01-01) |
+| DHT-11 | P0 | Une seule origine remplit l'annuaire d'un Nœud | Les entrées des autres et celles du Nœud restent ; elle ne perd que les siennes | ✅ `dht_guard` (2027-01-01) |
+| DHT-12 | P1 | Deux Nœuds rendent deux versions valides de la même entrée | La plus récente est lue | ✅ `partition::the_freshest_answer_wins_whoever_answers_first` (2027-01-01) |
+| DHT-13 | P1 | Une machine ouvre beaucoup de connexions vers un Nœud | Limitée à sa part ; les autres entrent toujours | ✅ `doors` (2027-01-01) |
 | DHT-06 | P2 | Aucun Nœud sur le réseau local, aucun pair connu | Message clair dans l'assistant ; saisie d'une adresse permet d'entrer | 🟡 |
 
 ## 5. Connecteur et données
@@ -144,7 +148,7 @@ et faire apparaître les améliorations importantes ou critiques à cadrer.
 | PAR-04 | P1 | Lien de partage transmis à un tiers | Documenter la portée (le porteur lit) | 🟡 |
 | PAR-05 | P2 | Propriétaire supprimé pour inactivité | Partages caducs, message clair au destinataire | ❌ |
 | PAR-06 | P0 | Invitation hybride (X25519 + ML-KEM) : code de contact manquant, altéré, ou d'un algorithme inconnu | Refus expliqué, jamais d'invitation affaiblie | ✅ `share`, `contact_card`, `share_rotation` · E2E ✅ CNT-01 (2026-12-29) |
-| PAR-08 | P0 | Partage reçu contenant des noms impossibles (`..`, séparateurs) | Entrées écartées, reste du partage affiché, rien d'écrit hors du dossier synchronisé | ✅ `shares::*`, `cloud_folder::a_received_share_cannot_write_outside_its_folder` (vrai dossier Windows, 2026-12-31) · ❌ lecteurs WinFsp et FUSE |
+| PAR-08 | P0 | Partage reçu contenant des noms impossibles (`..`, séparateurs) | Entrées écartées, reste du partage affiché, rien d'écrit hors du dossier synchronisé | ✅ `shares::*`, `cloud_folder::a_received_share_cannot_write_outside_its_folder` (vrai dossier Windows, 2026-12-31) ; noms qui changent de longueur en minuscules ✅ `cloud_folder::names_that_change_length_in_lowercase_open_normally` (2027-01-01) · ❌ lecteurs WinFsp et FUSE |
 | PAR-09 | P1 | Utilisateur qui retire le partage d'un autre | Sans effet sur le partage visé | ✅ `share::a_user_cannot_revoke_the_share_of_another_user` (2026-12-31) |
 | PAR-07 | P1 | QR code d'un code de contact lu par la caméra | Code complet lu | 🟡 caméra simulée dans Chrome le 2026-12-29 ; vraie caméra à essayer |
 
