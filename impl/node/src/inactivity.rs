@@ -129,7 +129,7 @@ pub fn forget_user(
     s.released.remove(u);
     s.last_user_ip.remove(u);
     s.user_labels.remove(u);
-    s.reclaim.retain(|(x, _)| x != u);
+    s.reclaim.retain(|r| r.user != *u);
     s.dispersal_queue.retain(|(x, _)| x != u);
     s.salts.forget(&hex::encode(u));
     drop(s);

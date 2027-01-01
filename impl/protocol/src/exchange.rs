@@ -25,6 +25,8 @@ use crate::rotation::RotationEnvelope;
 // Nom du protocole libp2p requête/réponse : `crate::network::blocks_protocol`.
 /// Taille maximale d'un message (requête ou réponse), préfixe exclu.
 pub const MAX_MESSAGE_BYTES: usize = 1 << 20;
+/// Descripteur scellé d'une racine : 47 octets aujourd'hui, marge comprise.
+pub const MAX_ROOT_SEAL: usize = 128;
 /// Version courante des messages.
 pub const VERSION: u16 = 1;
 /// Durée de validité d'une autorisation de secours (6 mois).

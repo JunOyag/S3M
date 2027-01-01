@@ -23,7 +23,9 @@ gardée avec son descripteur scellé
 ([`crypto.k-self#k-root`](../03-crypto/k-self.md#k-root)), sa date de
 validation et sa date de remplacement ; elle est oubliée au-delà de la
 conservation. Le Nœud ne voit que des hash : il ne sait pas quels blocs
-appartiennent à quelle version.
+appartiennent à quelle version. Un espace garde au plus 20 000 versions ;
+au-delà, celle qui a duré le moins longtemps est oubliée (ajout du
+2027-01-01).
 
 | Requête (`UserCredential`) | Réponse |
 |---|---|

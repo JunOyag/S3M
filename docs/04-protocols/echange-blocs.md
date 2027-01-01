@@ -304,6 +304,19 @@ communiqué par un Nœud plus ancien) donnent la taille du lecteur monté et
 l'espace affiché par le Connecteur. Un `CommitRoot` dont
 `new_root = base_root` ne change rien : il sert à lire cet état.
 
+### Limites par Utilisateur {: #limites }
+
+Ajout du 2027-01-01. Ce qu'un Utilisateur fait garder au Nœud en dehors de ses
+blocs est borné ; au-delà, la requête est refusée :
+
+| Objet | Limite |
+|---|---|
+| `CommitRoot.root_seal` | 128 octets |
+| versions gardées | 20 000 ([`protocols.historique-versions`](historique-versions.md)) |
+| `Delegate` nouveaux et `CancelMigration` | 32 par jour en tout |
+| opérations différées en attente | 8 ; un retrait du MFA déjà programmé n'est pas programmé deux fois |
+| `StartMigration.old_node_addrs` | 16 adresses de 256 octets |
+
 ### CommitRoot durable {: #commitroot-durable }
 
 Ajout du 2026-12-09 (campagne de bout en bout, cas CHA-01 et CHA-03 :

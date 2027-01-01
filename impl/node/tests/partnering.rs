@@ -175,6 +175,72 @@ fn proposals_are_accepted_within_policy_and_verified_entries_only() {
     }
 }
 
+/// Les adresses publiées ne sont que déclarées : deux Nœuds vus depuis le même
+/// réseau comptent ensemble, même s'ils en annoncent d'autres
+/// (`protocols.partenariat-automatique#negociation`).
+#[test]
+fn the_subnet_limit_counts_where_the_request_really_comes_from() {
+    let far = |seed: &[u8; 32], ip: &str| {
+        let p = NodeEntryParams {
+            ip,
+            port: 4002,
+            timestamp: NOW,
+            proof: &proof(),
+            pub_node_recovery: &[0; 32],
+            snapshot_pointer: None,
+            addrs: &[],
+            pub_node_announce: None,
+            name: None,
+            config_ciphertext: None,
+            migration_pointer: None,
+        };
+        node_entry_envelope(seed, &p, &[1; 12]).unwrap()
+    };
+    let mut b = NodeService::new(B);
+    b.vdf = Some(permissive());
+    b.partner_policy.subnet_limit = 1;
+    let mut ask = |seed: u8, declared: &str, seen: &str| {
+        b.caller_ip = Some(seen.parse().unwrap());
+        let s = [seed; 32];
+        let r = {
+            let body = Body::ProposePartnership { allowance_blocks: 500, node_entry: far(&s, declared) };
+            b.handle(b"a", Some(pk(&s)), b"b", Request { credential: None, body }, NOW)
+        };
+        matches!(r, Response::PartnershipAnswer { granted_blocks } if granted_blocks > 0)
+    };
+    assert!(ask(0x61, "8.8.8.8", "9.9.9.1"));
+    assert!(!ask(0x62, "1.1.1.1", "9.9.9.2"), "même réseau constaté");
+    assert!(!ask(0x63, "9.9.9.7", "1.1.1.1"), "même réseau déclaré");
+    assert!(ask(0x64, "1.1.1.1", "1.1.1.1"));
+    // Adresse privée (conteneur, réseau local) : rien à en déduire.
+    assert!(ask(0x65, "4.4.4.4", "172.17.0.1") && ask(0x66, "5.5.5.5", "172.17.0.1"));
+}
+
+/// File des reprises à vérifier : des identités gratuites ne peuvent pas en
+/// interdire l'accès (`deploiement.disaster-recovery#reprise`).
+#[test]
+fn free_identities_cannot_keep_a_returning_user_out_of_the_queue() {
+    let mut b = NodeService::new(B);
+    b.vdf = Some(permissive());
+    for n in 0..MAX_RECLAIM as u8 {
+        b.handle(b"c", None, b"n", attach_req(&[n; 32], [1; 16], None), NOW);
+        b.handle(b"c", None, b"n", attach_req(&[n; 32], [1; 16], None), NOW);
+    }
+    assert_eq!(b.reclaim.len(), MAX_RECLAIM, "une demande par Utilisateur");
+    // Preuve invalide : la file reste telle quelle.
+    b.vdf = Some(Arc::new(|_, _| false));
+    b.handle(b"c", None, b"n", attach_req(&[0xf0; 32], [1; 16], None), NOW);
+    assert!(!b.reclaim.iter().any(|r| r.user == pk(&[0xf0; 32])));
+    b.vdf = Some(permissive());
+    b.handle(b"c", None, b"n", attach_req(&[0xf1; 32], [1; 16], None), NOW);
+    assert!(b.reclaim.iter().any(|r| r.user == pk(&[0xf1; 32])), "identité prouvée");
+    assert_eq!(b.reclaim.len(), MAX_RECLAIM);
+    // Une identité prouvée n'a droit qu'à une place.
+    let sig = derive_sig_priv_user(&[0xf1; 32], &pk(&[0xf1; 32])).unwrap();
+    b.handle(b"c", None, b"n", attach_req(&[0xf2; 32], [1; 16], Some(sig)), NOW);
+    assert!(!b.reclaim.iter().any(|r| r.user == pk(&[0xf2; 32])));
+}
+
 fn attach_req(user: &[u8; 32], salt: [u8; 16], sig_seed: Option<[u8; 32]>) -> Request {
     let pub_user = pk(user);
     let k = attach::k_attach(user, &B, &salt);

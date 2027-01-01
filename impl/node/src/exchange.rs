@@ -398,6 +398,9 @@ pub struct NodeService {
     pub revoked_shares: HashMap<Id, std::collections::HashSet<Id>>,
     /// Sous-réseau de chaque partenaire (diversité des adresses).
     pub subnets: HashMap<Id, Vec<String>>,
+    /// Sous-réseau d'où un partenaire a demandé son accord, constaté et non
+    /// déclaré.
+    pub seen_subnets: HashMap<Id, String>,
     /// Adresse TCP directe de chaque partenaire inscrite au catalogue de
     /// dispersion : IPv4 s'il en a une, sinon IPv6.
     pub catalog_addrs: HashMap<Id, (String, u16)>,
@@ -419,13 +422,17 @@ pub struct NodeService {
     /// Demandes de rattachement à vérifier pour une reprise : `(utilisateur,
     /// sel)` dont la preuve est valide (`deploiement.disaster-recovery`
     /// § Reprise à la reconnexion).
-    pub reclaim: Vec<(Id, Vec<u8>)>,
+    pub reclaim: Vec<Reclaim>,
+    /// Adresse du pair dont la requête est en cours, si elle est connue.
+    pub caller_ip: Option<IpAddr>,
     /// Blocs libérés par leur Utilisateur, encore sur disque :
     /// `utilisateur → (hash → instant de libération)`
     /// (`protocols.echange-blocs` § Libération).
     pub released: HashMap<Id, std::collections::BTreeMap<Id, u64>>,
     /// Débit servi par partage : `(minute, blocs)`.
     share_rate: HashMap<Id, (u64, u32)>,
+    /// Délégations et annulations de migration acceptées par Utilisateur.
+    daily: Daily,
     /// Dernière adresse IP vue par Utilisateur (carte du dashboard).
     pub last_user_ip: HashMap<Id, String>,
     pub record_user_ips: bool,
@@ -449,8 +456,51 @@ pub struct NodeService {
     pub usage: std::sync::Arc<std::sync::Mutex<crate::usage::UsageBook>>,
     /// Identités VDF déjà vérifiées pour un dépôt d'urgence.
     emergency_verified: std::collections::HashSet<Id>,
+    /// Preuves VDF fausses reçues.
+    false_proofs: crate::vdf_guard::Failures,
     limiter: RescueLimiter,
 }
+
+/// Demande de reprise à vérifier (`deploiement.disaster-recovery#reprise`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Reclaim {
+    pub user: Id,
+    pub salt: Vec<u8>,
+    /// Identité VDF vérifiée du demandeur ; une seule demande par identité.
+    pub identity: Option<Id>,
+}
+
+/// Demandes de reprise en attente au plus.
+pub const MAX_RECLAIM: usize = 64;
+
+/// Actes gardés en mémoire par le Nœud pour un Utilisateur, par jour.
+#[derive(Default)]
+struct Daily(HashMap<Id, std::collections::VecDeque<u64>>);
+
+/// Actes de [`Daily`] par Utilisateur et par jour.
+pub const DAILY_ACTS: usize = 32;
+
+impl Daily {
+    fn allow(&mut self, u: &Id, now: u64) -> bool {
+        self.0.retain(|_, q| {
+            q.retain(|t| now < t.saturating_add(86_400));
+            !q.is_empty()
+        });
+        let q = self.0.entry(*u).or_default();
+        if q.len() >= DAILY_ACTS {
+            return false;
+        }
+        q.push_back(now);
+        true
+    }
+}
+
+/// Versions gardées par espace (`protocols.historique-versions`).
+pub const MAX_ROOT_VERSIONS: usize = 20_000;
+/// Opérations différées en attente par Utilisateur.
+pub const MAX_PENDING_OPS: usize = 8;
+/// Longueur d'une adresse d'ancien Nœud.
+const MAX_ADDR: usize = 256;
 
 fn store_refusal(e: StoreError) -> Refusal {
     match e {
@@ -538,6 +588,7 @@ impl NodeService {
             capacity_bytes: 0,
             revoked_shares: Default::default(),
             subnets: HashMap::new(),
+            seen_subnets: HashMap::new(),
             catalog_addrs: HashMap::new(),
             need_room: Default::default(),
             cycle_stripes: 0,
@@ -545,11 +596,14 @@ impl NodeService {
             restoring: Default::default(),
             rebuild: Default::default(),
             reclaim: Default::default(),
+            caller_ip: None,
             released: HashMap::new(),
             share_rate: HashMap::new(),
+            daily: Daily::default(),
             migrations: Default::default(),
             salts: Default::default(),
             usage: Default::default(),
+            false_proofs: Default::default(),
             limiter: RescueLimiter::default(),
         }
     }
@@ -851,6 +905,9 @@ impl NodeService {
             return Err(Refusal::Unauthorized);
         }
         let minute = now / 60;
+        if self.share_rate.len() >= 1024 {
+            self.share_rate.retain(|_, r| r.0 == minute);
+        }
         let r = self.share_rate.entry(g.share_id).or_insert((minute, 0));
         if r.0 != minute {
             *r = (minute, 0);
@@ -952,7 +1009,7 @@ impl NodeService {
             Body::StartMigration { grant, old_node_addrs } => {
                 let u = self.user(cred, from, local)?;
                 let g = s3m_protocol::migration::verify_grant_as_new_node(&grant, &u, self.signer_of(&u), &self.node_id, now)?;
-                if old_node_addrs.len() > 16 {
+                if old_node_addrs.len() > 16 || old_node_addrs.iter().any(|a| a.len() > MAX_ADDR) {
                     return Err(Refusal::Malformed);
                 }
                 let mid = hex::encode(g.migration_id);
@@ -1011,6 +1068,9 @@ impl NodeService {
                     // Ancien Nœud : autorisation révoquée, gel levé.
                     if migration_id.len() != 16 {
                         return Err(Refusal::Malformed);
+                    }
+                    if !self.migrations.revoked.contains_key(&mid) && !self.daily.allow(&u, now) {
+                        return Err(Refusal::RateLimited);
                     }
                     self.migrations.revoked.insert(mid.clone(), now);
                     let thaw = self
@@ -1415,6 +1475,9 @@ impl NodeService {
                     return Ok(r);
                 }
                 let (base, new) = (id32(&base_root)?, id32(&new_root)?);
+                if root_seal.len() > s3m_protocol::exchange::MAX_ROOT_SEAL {
+                    return Err(Refusal::Malformed);
+                }
                 // Une lecture neutre d'un appareil sans racine (`0 → 0`) ne
                 // consomme pas l'adoption.
                 let cur = self.users.get(&u).ok_or(Refusal::Unauthorized)?.root;
@@ -1547,12 +1610,18 @@ impl NodeService {
                 )))
             }
             Body::Delegate(d) => {
-                self.user(cred, from, local)?;
+                let u = self.user(cred, from, local)?;
                 open_delegation(&d, now)?;
                 if d.delegate_node_id != self.node_id {
                     return Err(Refusal::Unauthorized);
                 }
-                self.delegations.push(d);
+                self.delegations.retain(|x| now < x.expires_at);
+                if !self.delegations.contains(&d) {
+                    if !self.daily.allow(&u, now) {
+                        return Err(Refusal::RateLimited);
+                    }
+                    self.delegations.push(d);
+                }
                 Ok(Response::Ack { freed: 0 })
             }
             Body::StoreFragment { data } => {
@@ -1713,29 +1782,23 @@ impl NodeService {
                 if !verify_connector_proof(&k, from, local, proof) {
                     return Err(Refusal::Unauthorized);
                 }
+                let sig_pub = id32(&sig_pub_user)?;
+                let vdf_proof = s3m_core::vdf::VdfProof { y: vdf_y, pi: vdf_pi };
                 // Reprise possible : vérifiée hors de la requête (fiche de
                 // dispersion de cet Utilisateur pour ce Nœud dans l'annuaire).
-                if !self.reclaim.iter().any(|(u, _)| *u == pub_user) && self.reclaim.len() < 64 {
-                    self.reclaim.push((pub_user, salt.clone()));
-                }
+                let needed = p.enabled || self.reclaim.len() >= MAX_RECLAIM;
+                let proven = if needed && verify_attach_signature(&sig_pub, &pub_user, &self.node_id, &signature) {
+                    self.proven(&sig_pub, &vdf_proof, now)
+                } else {
+                    Ok(false)
+                };
+                self.note_reclaim(pub_user, &salt, (proven == Ok(true)).then_some(sig_pub));
                 if !p.enabled {
                     return Err(Refusal::Unauthorized);
                 }
-                let sig_pub = id32(&sig_pub_user)?;
                 // Migration annulée : l'Utilisateur peut se rattacher de nouveau.
                 let retry = self.migrations.cancelled.contains(&hex::encode(pub_user));
-                if (self.used_attach_identities.contains(&sig_pub) && !retry)
-                    || !verify_attach_signature(&sig_pub, &pub_user, &self.node_id, &signature)
-                {
-                    return Err(Refusal::Unauthorized);
-                }
-                let identity = s3m_core::vdf::tagged_identity(s3m_core::vdf::KEY_ALGORITHM_HYBRID, &sig_pub)
-                    .map_err(|_| Refusal::Unauthorized)?;
-                let proof = s3m_core::vdf::VdfProof {
-                    y: vdf_y,
-                    pi: vdf_pi,
-                };
-                if !self.vdf.as_ref().is_some_and(|v| v(&identity, &proof)) {
+                if (self.used_attach_identities.contains(&sig_pub) && !retry) || !proven? {
                     return Err(Refusal::Unauthorized);
                 }
                 let used: u64 = self
@@ -1784,13 +1847,11 @@ impl NodeService {
                     return Err(Refusal::Unauthorized);
                 }
                 if !self.emergency_verified.contains(&identity) {
-                    let tagged = s3m_core::vdf::tagged_identity(s3m_core::vdf::KEY_ALGORITHM_HYBRID, &identity)
-                        .map_err(|_| Refusal::Unauthorized)?;
                     let proof = s3m_core::vdf::VdfProof {
                         y: vdf_y.clone(),
                         pi: vdf_pi.clone(),
                     };
-                    if !self.vdf.as_ref().is_some_and(|v| v(&tagged, &proof)) {
+                    if !self.proven(&identity, &proof, now)? {
                         return Err(Refusal::Unauthorized);
                     }
                     self.emergency_verified.insert(identity);
@@ -2078,13 +2139,54 @@ impl NodeService {
         }
     }
 
+    /// La preuve VDF de `sig_pub` est-elle valide ? `RateLimited` si la même
+    /// origine vient d'en envoyer trop de fausses
+    /// (`network.vdf-identity#cout-du-controle`).
+    fn proven(&mut self, sig_pub: &Id, proof: &s3m_core::vdf::VdfProof, now: u64) -> Result<bool, Refusal> {
+        let Some(vdf) = self.vdf.clone() else { return Ok(false) };
+        let from = crate::dht_guard::source_of(self.caller_ip);
+        if !self.false_proofs.allowed(&from, now) {
+            return Err(Refusal::RateLimited);
+        }
+        let ok = s3m_core::vdf::tagged_identity(s3m_core::vdf::KEY_ALGORITHM_HYBRID, sig_pub).is_ok_and(|id| vdf(&id, proof));
+        if !ok {
+            self.false_proofs.failed(&from);
+        }
+        Ok(ok)
+    }
+
+    /// Demande de reprise rangée. File pleine : une identité prouvée prend la
+    /// place d'une demande qui ne l'est pas, pour qu'une rafale d'identités
+    /// gratuites n'empêche pas un Utilisateur de revenir.
+    fn note_reclaim(&mut self, user: Id, salt: &[u8], identity: Option<Id>) {
+        if self.reclaim.iter().any(|r| r.user == user) {
+            return;
+        }
+        let known = identity.is_none() || self.reclaim.iter().any(|r| r.identity == identity);
+        // Une identité déjà dans la file ne protège pas une seconde demande.
+        let entry = Reclaim { user, salt: salt.to_vec(), identity: identity.filter(|_| !known) };
+        if self.reclaim.len() >= MAX_RECLAIM {
+            let Some(i) = self.reclaim.iter().position(|r| r.identity.is_none()).filter(|_| !known) else { return };
+            self.reclaim.remove(i);
+        }
+        self.reclaim.push(entry);
+    }
+
     fn propose(&mut self, from_node: Option<Id>, entry: &[u8], allowance: u64, now: u64) -> u64 {
         let Some(p) = from_node else { return 0 };
         if self.blacklisted.contains(&p) {
             return 0;
         }
+        let seen = self
+            .caller_ip
+            .map(|i| i.to_canonical())
+            .filter(s3m_protocol::network::is_public_ip)
+            .and_then(|i| subnet(&i.to_string()));
         if let Some(st) = self.partners.get(&p) {
             // Renégociation.
+            if let Some(n) = seen {
+                self.seen_subnets.insert(p, n);
+            }
             let q = self.grant(st, allowance);
             let st = self.partners.get_mut(&p).expect("partenaire");
             st.quota = q;
@@ -2098,8 +2200,15 @@ impl NodeService {
         let Some(vdf) = self.vdf.clone() else {
             return 0;
         };
+        let from = crate::dht_guard::source_of(self.caller_ip);
+        if !self.false_proofs.allowed(&from, now) {
+            return 0;
+        }
         let check = |id: &[u8; 33], proof: &s3m_core::vdf::VdfProof| Ok(vdf(id, proof));
-        if s3m_protocol::dht::accept_record(&p, entry, None, now, &check).is_err() {
+        if let Err(e) = s3m_protocol::dht::accept_record(&p, entry, None, now, &check) {
+            if matches!(e, s3m_protocol::dht::DhtError::InvalidVdf) {
+                self.false_proofs.failed(&from);
+            }
             return 0;
         }
         let addrs = entry_multiaddrs(&p, entry);
@@ -2107,7 +2216,10 @@ impl NodeService {
             return 0;
         }
         // Diversité des adresses (`protocols.partenariat-automatique#negociation`).
-        let nets = subnets_of(&addrs);
+        // Les adresses publiées sont déclaratives : celle d'où vient la demande
+        // compte aussi.
+        let mut nets = subnets_of(&addrs);
+        nets.extend(seen.clone().filter(|n| !nets.contains(n)));
         let full = |n: &String| self.subnets.values().filter(|s| s.contains(n)).count() >= pol.subnet_limit;
         if pol.subnet_limit > 0 && nets.iter().any(full) {
             return 0;
@@ -2125,6 +2237,7 @@ impl NodeService {
         let q = st.quota;
         self.partners.insert(p, st);
         self.subnets.insert(p, nets);
+        self.seen_subnets.extend(seen.map(|n| (p, n)));
         self.new_partners.push((p, addrs));
         q
     }
@@ -2177,6 +2290,13 @@ impl NodeService {
     /// sont prévenus (message adressé) et peuvent l'annuler.
     fn defer(&mut self, u: Id, kind: crate::user2fa::PendingKind, delay: u64, now: u64) -> Response {
         let list = self.pending_ops.entry(u).or_default();
+        // Retrait du MFA déjà programmé : pas de second.
+        if let Some(p) = list.iter().find(|p| p.kind == kind && kind == crate::user2fa::PendingKind::Remove2fa) {
+            return Response::Deferred { id: p.id, due_at: p.due_at };
+        }
+        if list.len() >= MAX_PENDING_OPS {
+            return Response::Failure(Refusal::RateLimited);
+        }
         let id = now.saturating_mul(100) + list.len() as u64 % 100;
         let due = now + delay;
         let text = kind.notice(delay / 3_600);
@@ -2326,7 +2446,7 @@ impl NodeService {
                 *u = new;
             }
         }
-        self.reclaim.retain(|(u, _)| *u != old);
+        self.reclaim.retain(|r| r.user != old);
         self.revoked_users.insert(old);
         self.renamed_users.push((old, new));
     }
@@ -2377,6 +2497,13 @@ impl NodeService {
                     committed_by: self.root_by.get(&u).cloned().unwrap_or_default(),
                 },
             );
+            // Trop de versions : la plus brève part. Une rafale de versions
+            // ne chasse donc jamais celles qui ont duré.
+            let h = self.root_history.entry(u).or_default();
+            if h.len() > MAX_ROOT_VERSIONS {
+                let brief = (0..h.len()).min_by_key(|i| h[*i].replaced_at.saturating_sub(h[*i].valid_from));
+                brief.map(|i| h.remove(i));
+            }
         }
         if changed {
             self.root_since.insert(u, now);
@@ -2616,8 +2743,12 @@ async fn read_frame<T: futures::AsyncRead + Unpin + Send>(io: &mut T) -> std::io
     if n > MAX_MESSAGE_BYTES {
         return Ok(Frame::TooLarge);
     }
-    let mut buf = vec![0u8; n];
-    io.read_exact(&mut buf).await?;
+    // Mémoire prise au fil des octets reçus, jamais sur la seule annonce.
+    let mut buf = Vec::new();
+    io.take(n as u64).read_to_end(&mut buf).await?;
+    if buf.len() < n {
+        return Err(std::io::ErrorKind::UnexpectedEof.into());
+    }
     Ok(Frame::Data(buf))
 }
 
@@ -2927,8 +3058,11 @@ fn serve(
     {
         follow_key_upgrade(st, &n, &upgrades, s3m_protocol::key_upgrade::current().as_ref(), now);
     }
+    sv.caller_ip = ip;
     let r = sv.handle(&peer.to_bytes(), node_id_of(&peer), &local.to_bytes(), req, now);
-    if let (Some(u), Some(ip), false) = (user, ip, matches!(r, Response::Failure(_))) {
+    sv.caller_ip = None;
+    let accepted = !matches!(r, Response::Failure(_));
+    if let (Some(u), Some(ip), true) = (user, ip, accepted) {
         if sv.record_user_ips && sv.users.contains_key(&u) {
             sv.last_user_ip.insert(u, ip.to_string());
             sv.note_device_ip(&u, &peer.to_bytes(), &ip.to_string());
@@ -2942,7 +3076,11 @@ fn serve(
     drop(sv);
     let out = encode_response(&r);
     if let Some(u) = device {
-        book.lock().unwrap().device(&u, &peer.to_bytes(), now, data.len() as u64, out.len() as u64);
+        // Un pair refusé n'est pas un appareil de l'Utilisateur qu'il nomme.
+        let mut b = book.lock().unwrap();
+        if accepted || b.has_device(&u, &peer.to_bytes()) {
+            b.device(&u, &peer.to_bytes(), now, data.len() as u64, out.len() as u64);
+        }
     } else if let Some(n) = partner {
         book.lock().unwrap().link(&n, None, now, out.len() as u64, data.len() as u64);
     }
@@ -3069,6 +3207,16 @@ impl ExchangeLoop {
         }
     }
 
+    /// Adresse IP d'un pair connecté (hors relais).
+    pub(crate) fn ip_of(&self, peer: &PeerId) -> Option<IpAddr> {
+        self.peer_ips.get(peer).copied()
+    }
+
+    /// Plus aucune connexion avec `peer`.
+    pub(crate) fn on_gone(&mut self, peer: &PeerId) {
+        self.peer_ips.remove(peer);
+    }
+
     /// Dernier échange avec `peer` en échec : injoignable.
     fn unreachable(&self, peer: &PeerId) {
         if let (Some(b), Some(n)) = (&self.usage, node_id_of(peer)) {
@@ -3163,6 +3311,7 @@ async fn run(
                 SwarmEvent::ConnectionEstablished { peer_id, endpoint, .. } => {
                     el.on_connected(&mut swarm, peer_id, endpoint.get_remote_address());
                 }
+                SwarmEvent::ConnectionClosed { peer_id, num_established: 0, .. } => el.on_gone(&peer_id),
                 SwarmEvent::OutgoingConnectionError { peer_id: Some(p), error, .. } => {
                     el.on_dial_error(p, error.to_string());
                 }
@@ -3174,3 +3323,27 @@ async fn run(
 }
 
 
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Un pair qui nomme un Utilisateur sans preuve ne compte pas comme l'un de
+    /// ses appareils (`protocols.mesures-flux#noeud`).
+    #[test]
+    fn a_refused_peer_is_not_counted_as_a_device() {
+        let user = [7u8; 32];
+        let mut s = NodeService::new([1; 32]);
+        let acc = UserAccount { salt: vec![1; s3m_core::k_attach::ATTACHMENT_LEN], quota_bytes: 1, used_bytes: 0, root: [0; 32] };
+        s.users.insert(user, acc);
+        let book = s.usage.clone();
+        let service = crate::service_lock::ServiceLock::new(s);
+        let cred = Credential::User { user_id: user.to_vec(), proof: vec![0; 32] };
+        let data = s3m_protocol::exchange::encode_request(&Request { credential: Some(cred), body: Body::ListDevices });
+        for _ in 0..3 {
+            let out = serve(&service, PeerId::random(), PeerId::random(), None, &data, 1_000);
+            assert!(matches!(decode_response(&out), Ok(Response::Failure(Refusal::Unauthorized))));
+        }
+        assert!(book.lock().unwrap().users.get(&hex::encode(user)).is_none_or(|u| u.devices.is_empty()));
+    }
+}

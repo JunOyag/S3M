@@ -576,7 +576,13 @@ pub async fn run_partnering(
             .filter(|(_, p)| p.status == "partenaire" || p.status == "retrait")
             .filter_map(|(n, p)| Some((id(n)?, all_addrs(p))))
             .collect();
-        s.subnets = current.iter().map(|(n, a)| (*n, subnets_of(a))).collect();
+        s.seen_subnets.retain(|n, _| current.iter().any(|(c, _)| c == n));
+        let nets = |n: &Id, a: &[String]| {
+            let mut v = subnets_of(a);
+            v.extend(s.seen_subnets.get(n).filter(|x| !v.contains(*x)).cloned());
+            v
+        };
+        s.subnets = current.iter().map(|(n, a)| (*n, nets(n, a))).collect();
         s.catalog_addrs = current.iter().filter_map(|(n, a)| Some((*n, catalog_addr(a)?))).collect();
     }
     let crowded = |st: &PartneringState, cand: &Peer| {

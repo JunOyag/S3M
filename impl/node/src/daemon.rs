@@ -4015,7 +4015,7 @@ async fn restore_tick(sh: &Shared, fabric: &NetFabric, d: &mut DispersalState, n
     let mut r = before.clone();
     // Reprise à la reconnexion : fiche de dispersion retrouvée.
     let cands = std::mem::take(&mut sh.service.lock().unwrap().reclaim);
-    for (u, salt) in cands {
+    for crate::exchange::Reclaim { user: u, salt, .. } in cands {
         let id = hex::encode(u);
         if r.as_ref().is_some_and(|r| r.users.contains_key(&id))
             || d.users
@@ -4473,6 +4473,7 @@ pub async fn start_with(
     service.record_user_ips = config.record_user_ips;
     service.history_retention_s = config.history_days * 86_400;
     let vdf = chiavdf_verifier();
+    let shared_vdf = vdf.clone();
     let check: VdfCheck = Arc::new(move |id, proof| vdf(id, proof).unwrap_or(false));
     service.vdf = Some(check);
     let had_state = state_path(&config).exists();
@@ -4590,7 +4591,7 @@ pub async fn start_with(
             .iter()
             .map(|b| parse(b))
             .collect::<Result<_, _>>()?,
-        vdf: chiavdf_verifier(),
+        vdf: shared_vdf,
         clock: system_clock(),
         service: service.clone(),
         upnp: config.upnp,
