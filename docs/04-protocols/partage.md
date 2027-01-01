@@ -147,7 +147,19 @@ morceau = "S3MQ1:" ‖ i ‖ "/" ‖ n ‖ ":" ‖ repère ‖ ":" ‖ 172 carac
   480 ou 720 lignes : en petit, le bruit disparaît ; en grand, un QR code éloigné
   reste lisible.
 - **Limite assumée** : une photo ou une impression ne suffit pas. À distance, le
-  texte du code se copie et se colle.
+  texte du code se copie et se colle, ou l'[image animée](#qr-image) s'envoie.
+
+### Image animée à envoyer {: #qr-image }
+
+Ajout du 2027-01-01 (demandé par l'utilisateur). « Enregistrer le QR code (GIF) »
+télécharge le QR code animé en un fichier GIF : mêmes QR codes et même rythme qu'à
+l'écran, en boucle, deux couleurs, 10 pixels par point (490 × 490). Le destinataire
+l'affiche sur un autre écran et le scanne comme celui d'un tableau de bord.
+
+- L'image ne contient que le code de contact, donc des clés publiques. Comme pour le
+  texte, l'empreinte se compare de vive voix.
+- **Limite assumée** : S3m ne lit pas le fichier lui-même. Avec un seul écran, c'est
+  le texte du code qu'il faut demander.
 
 ## Invitation {: #invitation }
 

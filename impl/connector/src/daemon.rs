@@ -2835,7 +2835,10 @@ fn contacts_status(sh: &Shared, v: &mut Value) {
         },
         "_formulaires": [{ "nom": "copy_my_id", "libellé": "Copier mon code de contact", "style": "secondary",
             "texte": "Communiquez votre code de contact (ou faites scanner le QR code à l'écran : il défile, une photo ne suffit pas) : on vous ajoute à ses contacts, puis on peut vous partager des fichiers. Vérifiez ensemble l'empreinte.",
-            "champs": [] }],
+            "champs": [] },
+            { "nom": "save_my_qr", "libellé": "Enregistrer le QR code (GIF)", "style": "secondary",
+              "texte": "Image animée à envoyer. Pour vous ajouter, la personne l'affiche sur un autre écran et la scanne avec S3m.",
+              "champs": [] }],
     });
     let contacts = v["contacts"].take();
     v["contacts"] = json!({ "_contenu": contacts, "_formulaires": [{ "nom": "add_contact", "libellé": "Ajouter un contact",
@@ -2865,12 +2868,39 @@ fn my_code(sh: &Shared) -> String {
 
 /// QR code animé d'un code de contact (`protocols.partage#qr-anime`) : un seul
 /// (125 × 125) ne se lisait que sur une image parfaite.
+fn code_qrs(code: &str) -> Vec<qrcode::QrCode> {
+    let qr = |t: String| qrcode::QrCode::with_error_correction_level(t.as_bytes(), qrcode::EcLevel::L).ok();
+    s3m_protocol::contact_card::qr_parts(code).into_iter().filter_map(qr).collect()
+}
+
 fn code_qr_svgs(code: &str) -> Vec<String> {
-    let svg = |t: String| {
-        let c = qrcode::QrCode::with_error_correction_level(t.as_bytes(), qrcode::EcLevel::L).ok()?;
-        Some(c.render::<qrcode::render::svg::Color>().module_dimensions(1, 1).quiet_zone(true).build())
-    };
-    s3m_protocol::contact_card::qr_parts(code).into_iter().filter_map(svg).collect()
+    let svg = |c: qrcode::QrCode| c.render::<qrcode::render::svg::Color>().module_dimensions(1, 1).quiet_zone(true).build();
+    code_qrs(code).into_iter().map(svg).collect()
+}
+
+/// Le même, en image GIF à transmettre (`protocols.partage#qr-image`).
+fn code_qr_gif(code: &str) -> Result<Vec<u8>, gif::EncodingError> {
+    /// Côté d'un point, et marge blanche en points.
+    const PX: usize = 10;
+    const QUIET: usize = 4;
+    let qrs = code_qrs(code);
+    let side = (qrs.first().map_or(0, |q| q.width()) + 2 * QUIET) * PX;
+    let size = u16::try_from(side).expect("petit QR code");
+    let mut out = Vec::new();
+    let mut e = gif::Encoder::new(&mut out, size, size, &[255, 255, 255, 0, 0, 0])?;
+    e.set_repeat(gif::Repeat::Infinite)?;
+    for q in &qrs {
+        let (w, points) = (q.width(), q.to_colors());
+        let dark = |i: usize| {
+            let (x, y) = ((i % side / PX).checked_sub(QUIET)?, (i / side / PX).checked_sub(QUIET)?);
+            (x < w && y < w && points[y * w + x] == qrcode::Color::Dark).then_some(())
+        };
+        let buffer = (0..side * side).map(|i| u8::from(dark(i).is_some())).collect::<Vec<u8>>().into();
+        // 25 centièmes de seconde, comme à l'écran.
+        e.write_frame(&gif::Frame { width: size, height: size, delay: 25, buffer, ..Default::default() })?;
+    }
+    drop(e);
+    Ok(out)
 }
 
 /// QR code (SVG) d'un texte.
@@ -2903,6 +2933,11 @@ pub fn contact_action(sh: &Shared, name: &str, v: &Value) -> Result<Value, Strin
                       "La personne l'ajoute dans S3m, page Contacts, « Ajouter un contact ».".to_string()],
             "à copier": me } }),
         );
+    }
+    if name == "save_my_qr" {
+        let gif = code_qr_gif(&my_code(sh)).map_err(|e| e.to_string())?;
+        return Ok(json!({ "ok": true, "message": "QR code enregistré",
+            "télécharger": { "nom": "mon-contact-s3m.gif", "hex": hex::encode(gif), "type": "image/gif" } }));
     }
     let now = (sh.clock)();
     let mut c = sh.contacts.lock().unwrap();
@@ -5762,7 +5797,7 @@ pub async fn start(
                 "usage" => usage_view(&sh, &v),
                 "set_mount_point" => set_mount_point(&sh, &v),
                 "set_access" => set_access(&sh, &v),
-                "add_contact" | "edit_contact" | "delete_contact" | "copy_my_id"
+                "add_contact" | "edit_contact" | "delete_contact" | "copy_my_id" | "save_my_qr"
                 | "export_contacts" | "import_contacts" => contact_action(&sh, name, &v),
                 n if crate::s3_api::ACTIONS.contains(&n) => crate::s3_api::action(&sh, name, &v),
                 "free_space" => free_space_action(&sh, &v),
