@@ -2604,6 +2604,7 @@ pub async fn publish_user_entry(
         contacts,
         mass_change_threshold: threshold.0,
         mass_change_threshold_at: threshold.1,
+        phrase_events: Vec::new(),
     };
     if entry.is_some_and(|e| crate::publish::lacks(&e, &plain)) {
         sh.user_entry.lock().unwrap().outdated = true;

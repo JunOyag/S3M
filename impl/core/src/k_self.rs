@@ -29,6 +29,14 @@ pub fn derive_k_self(priv_user: &[u8; 32]) -> Result<[u8; 32], CoreError> {
     kdf(priv_user, labels::ATTACHMENT_RECOVERY, &[], &[])
 }
 
+/// Sceau d'une ligne de l'historique d'affichage de la phrase
+/// (`deploiement.packaging#historique-phrase`), chaîné au précédent (`prev`,
+/// zéros pour la première) ; `private` : clé privée de l'identité que la
+/// phrase redonne (Utilisateur ou Nœud).
+pub fn phrase_history_seal(private: &[u8; 32], prev: &[u8; 32], line: &[u8]) -> Result<[u8; 32], CoreError> {
+    kdf(private, labels::PHRASE_HISTORY, &[], &[prev, line])
+}
+
 /// `K_root = KDF(priv_user, "root-descriptor")` — sortie 32 o
 /// (`crypto.k-self#k-root`).
 pub fn derive_k_root(priv_user: &[u8; 32]) -> Result<[u8; 32], CoreError> {

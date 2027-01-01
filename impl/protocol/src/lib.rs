@@ -49,6 +49,7 @@ pub mod mfa;
 pub mod migration;
 pub mod network;
 pub mod node_config;
+pub mod phrase_history;
 pub mod phrase_proof;
 pub mod pseudo;
 pub mod rotation;

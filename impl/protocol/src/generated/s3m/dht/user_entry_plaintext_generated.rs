@@ -38,6 +38,7 @@ impl<'a> UserEntryPlaintext<'a> {
   pub const VT_DEVICES: flatbuffers::VOffsetT = 22;
   pub const VT_MASS_CHANGE_THRESHOLD: flatbuffers::VOffsetT = 24;
   pub const VT_MASS_CHANGE_THRESHOLD_AT: flatbuffers::VOffsetT = 26;
+  pub const VT_PHRASE_EVENTS: flatbuffers::VOffsetT = 28;
 
   #[inline]
   pub unsafe fn init_from_table(table: flatbuffers::Table<'a>) -> Self {
@@ -50,6 +51,7 @@ impl<'a> UserEntryPlaintext<'a> {
   ) -> flatbuffers::WIPOffset<UserEntryPlaintext<'bldr>> {
     let mut builder = UserEntryPlaintextBuilder::new(_fbb);
     builder.add_mass_change_threshold_at(args.mass_change_threshold_at);
+    if let Some(x) = args.phrase_events { builder.add_phrase_events(x); }
     builder.add_mass_change_threshold(args.mass_change_threshold);
     if let Some(x) = args.devices { builder.add_devices(x); }
     if let Some(x) = args.padding { builder.add_padding(x); }
@@ -149,6 +151,13 @@ impl<'a> UserEntryPlaintext<'a> {
     // which contains a valid value in this slot
     unsafe { self._tab.get::<u64>(UserEntryPlaintext::VT_MASS_CHANGE_THRESHOLD_AT, Some(0)).unwrap()}
   }
+  #[inline]
+  pub fn phrase_events(&self) -> Option<flatbuffers::Vector<'a, flatbuffers::ForwardsUOffset<PhraseEvent<'a>>>> {
+    // Safety:
+    // Created from valid Table for this object
+    // which contains a valid value in this slot
+    unsafe { self._tab.get::<flatbuffers::ForwardsUOffset<flatbuffers::Vector<'a, flatbuffers::ForwardsUOffset<PhraseEvent>>>>(UserEntryPlaintext::VT_PHRASE_EVENTS, None)}
+  }
 }
 
 impl flatbuffers::Verifiable for UserEntryPlaintext<'_> {
@@ -170,6 +179,7 @@ impl flatbuffers::Verifiable for UserEntryPlaintext<'_> {
      .visit_field::<flatbuffers::ForwardsUOffset<flatbuffers::Vector<'_, flatbuffers::ForwardsUOffset<DeviceRecord>>>>("devices", Self::VT_DEVICES, false)?
      .visit_field::<u32>("mass_change_threshold", Self::VT_MASS_CHANGE_THRESHOLD, false)?
      .visit_field::<u64>("mass_change_threshold_at", Self::VT_MASS_CHANGE_THRESHOLD_AT, false)?
+     .visit_field::<flatbuffers::ForwardsUOffset<flatbuffers::Vector<'_, flatbuffers::ForwardsUOffset<PhraseEvent>>>>("phrase_events", Self::VT_PHRASE_EVENTS, false)?
      .finish();
     Ok(())
   }
@@ -187,6 +197,7 @@ pub struct UserEntryPlaintextArgs<'a> {
     pub devices: Option<flatbuffers::WIPOffset<flatbuffers::Vector<'a, flatbuffers::ForwardsUOffset<DeviceRecord<'a>>>>>,
     pub mass_change_threshold: u32,
     pub mass_change_threshold_at: u64,
+    pub phrase_events: Option<flatbuffers::WIPOffset<flatbuffers::Vector<'a, flatbuffers::ForwardsUOffset<PhraseEvent<'a>>>>>,
 }
 impl<'a> Default for UserEntryPlaintextArgs<'a> {
   #[inline]
@@ -204,6 +215,7 @@ impl<'a> Default for UserEntryPlaintextArgs<'a> {
       devices: None,
       mass_change_threshold: 0,
       mass_change_threshold_at: 0,
+      phrase_events: None,
     }
   }
 }
@@ -262,6 +274,10 @@ impl<'a: 'b, 'b> UserEntryPlaintextBuilder<'a, 'b> {
     self.fbb_.push_slot::<u64>(UserEntryPlaintext::VT_MASS_CHANGE_THRESHOLD_AT, mass_change_threshold_at, 0);
   }
   #[inline]
+  pub fn add_phrase_events(&mut self, phrase_events: flatbuffers::WIPOffset<flatbuffers::Vector<'b , flatbuffers::ForwardsUOffset<PhraseEvent<'b >>>>) {
+    self.fbb_.push_slot_always::<flatbuffers::WIPOffset<_>>(UserEntryPlaintext::VT_PHRASE_EVENTS, phrase_events);
+  }
+  #[inline]
   pub fn new(_fbb: &'b mut flatbuffers::FlatBufferBuilder<'a>) -> UserEntryPlaintextBuilder<'a, 'b> {
     let start = _fbb.start_table();
     UserEntryPlaintextBuilder {
@@ -291,6 +307,7 @@ impl core::fmt::Debug for UserEntryPlaintext<'_> {
       ds.field("devices", &self.devices());
       ds.field("mass_change_threshold", &self.mass_change_threshold());
       ds.field("mass_change_threshold_at", &self.mass_change_threshold_at());
+      ds.field("phrase_events", &self.phrase_events());
       ds.finish()
   }
 }

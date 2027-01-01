@@ -2141,6 +2141,15 @@ entries:
       - entries::device_lists_merge_by_latest_change
       - rotation::devices_are_named_merged_and_shown_in_node_messages
     notes: ""
+  network.PhraseEvent:
+    kind: schema
+    status: done
+    owner: claude-code
+    tests:
+      - phrase_history::events_from_every_device_are_gathered
+      - contacts_sync::contacts_follow_the_identity_on_all_its_devices
+      - entries::user_entry_is_accepted_and_opens_with_the_user_key_only
+    notes: ""
   network.ContactRecord:
     kind: schema
     status: done
