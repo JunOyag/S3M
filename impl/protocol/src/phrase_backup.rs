@@ -72,7 +72,7 @@ impl Owner {
 pub fn typed(name: &str, submit: &str) -> Value {
     const OPEN: &str = "Saisir les 24 mots";
     json!({ "nom": name, "libellé": OPEN, "panneau": { "titre": OPEN, "formulaires": [{
-        "nom": name, "libellé": submit, "champs": [PHRASE_FIELD], "annuler": true, "coller": true,
+        "nom": name, "libellé": submit, "champs": [PHRASE_FIELD], "annuler": true, "coller": true, "court": 12,
         "types": { PHRASE_FIELD: "mots" }, "cases": { PHRASE_FIELD: phrase_proof::PHRASE_WORDS },
         "texte": [
             "Chaque mot dans sa case. Dès la 2e lettre, une liste propose les mots possibles ; à la 4e, le mot se complète. Espace passe à la case suivante.",
@@ -155,7 +155,7 @@ impl Backup<'_> {
             }
             let mut f = json!({ "nom": name, "libellé": "Vérifier", "champs": fields, "annuler": true, "texte": text,
                 "types": { PHRASE_FIELD: "mots", RECOGNIZED: "choix" },
-                "cases": { PHRASE_FIELD: phrase_proof::word_count(self.phrase) },
+                "cases": { PHRASE_FIELD: phrase_proof::word_count(self.phrase) }, "coller": true,
                 "libellés": { RECOGNIZED: "Reconnaissez-vous tous les affichages de l'historique ?" },
                 "options": { RECOGNIZED: [["", "Choisissez…"], ["oui", "Oui, c'était moi à chaque fois"], ["non", "Non, au moins un n'est pas de moi"]] },
                 "formats": { RECOGNIZED: { "regexp": "^(oui|non)$", "erreur": "Dites si vous reconnaissez tous les affichages" } } });

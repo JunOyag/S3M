@@ -133,6 +133,8 @@ fn the_whole_phrase_is_typed_word_by_word_in_a_grid() {
     let f = &forms.iter().find(|f| f["nom"] == VERIFY_WHOLE).unwrap()["panneau"]["formulaires"][0];
     assert_eq!(f["types"]["phrase de récupération"], "mots");
     assert_eq!(f["cases"]["phrase de récupération"], 24);
+    // La phrase peut être collée, mais en entier.
+    assert!(f["coller"] == true && f["court"].is_null(), "{f}");
 }
 
 #[test]
@@ -143,9 +145,7 @@ fn a_phrase_to_restore_opens_a_grid_that_can_be_pasted_into() {
     assert_eq!((f["nom"].as_str(), f["libellé"].as_str()), (Some("restore"), Some("Reprendre cette identité")));
     assert_eq!(f["types"]["phrase de récupération"], "mots");
     assert_eq!((f["cases"]["phrase de récupération"].as_u64(), f["coller"].as_bool()), (Some(24), Some(true)));
-    // La vérification se fait depuis le papier.
-    let v = Bench::new("coller", Kind::Typed).view(110);
-    assert!(!v.to_string().contains("coller"), "{v}");
+    assert_eq!(f["court"], 12, "phrase de 12 mots acceptée");
 }
 
 #[test]

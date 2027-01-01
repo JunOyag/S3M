@@ -1167,14 +1167,15 @@ function firstHole(values, short) {
 
 // Phrase entière, une case par mot, dans la même grille : champ caché `name`,
 // dont la valeur est la suite des mots, et ses cases (`cells`). `paste` : la
-// phrase peut être collée, et n'avoir que 12 mots (phrase à reprendre).
-function wordsField(name, count, paste) {
+// phrase peut être collée ; `short` : nombre de mots d'une phrase plus courte
+// acceptée (phrase à reprendre).
+function wordsField(name, count, paste, short) {
   const { grid, fields } = proofGrid(Array.from({ length: count }, (_, i) => i + 1), count);
   const input = el("input");
   input.type = "hidden";
   input.name = name;
   input.cells = Object.values(fields);
-  input.hole = () => input.cells[firstHole(input.cells.map((c) => c.value), paste ? 12 : 0)];
+  input.hole = () => input.cells[firstHole(input.cells.map((c) => c.value), short)];
   Object.defineProperty(input, "value", { get: () => input.cells.map((c) => c.value.trim()).filter(Boolean).join(" ") });
   if (paste) input.cells.forEach((cell, at) => cell.addEventListener("paste", (ev) => {
     const r = spreadWords(ev.clipboardData.getData("text"), at, count);
@@ -2136,7 +2137,7 @@ function actionForm(a, done) {
     const type = types[name];
     // `mots` : phrase entière ; `cases` : { champ: nombre de mots }.
     if (type === "mots") {
-      const w = wordsField(name, a["cases"][name], a["coller"]);
+      const w = wordsField(name, a["cases"][name], a["coller"], a["court"]);
       f.append(w.grid, w.input);
       return w.input;
     }

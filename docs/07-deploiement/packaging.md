@@ -1000,8 +1000,9 @@ toutes cases ouvertes, avec la même complétion.
   de la liste BIP-39 est signalé en rouge.
 - **Case oubliée** : rien n'est envoyé, le curseur va à cette case. Une phrase de
   12 mots remplit les 12 premières.
-- La [vérification des 24 mots](#sauvegarde-phrase) n'accepte pas ce collage :
-  elle se fait depuis le papier.
+- La [vérification des 24 mots](#sauvegarde-phrase) accepte aussi ce collage,
+  avec la phrase entière. Elle demande pourtant de partir du papier : une copie
+  collée ne prouve pas que le papier est juste.
 
 ### Sauvegarde de la phrase de récupération {: #sauvegarde-phrase }
 
