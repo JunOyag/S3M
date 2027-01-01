@@ -611,6 +611,16 @@ synchronisé, comme s'il existait dans l'espace.
 | `cloud_folder::changes_made_while_closed_wait_for_the_node` | échec | réussi |
 | `cloud_folder::a_folder_lost_while_closed_does_not_empty_the_space` (garde-fou) | réussi | réussi |
 
+**Version 0.1.0-beta.12** (code de `c271549`), trois bancs démarrés à 2 min 30
+d'intervalle :
+
+| Exécution | Périmètre | Résultat |
+|---|---|---|
+| `20270101-093552`, `-093822`, `-094052` | campagne complète, 17 scénarios | **17 scénarios sur 17, 105 cas sur 105** |
+
+Ce banc est sous Linux : le dossier synchronisé de Windows est couvert par les
+tests `cloud_folder` et par des essais manuels dans l'Explorateur Windows.
+
 ## 10. Parcours débutant (mode simple)
 
 À mener avec une personne qui découvre S3m, sans aide, en mode simple ;
