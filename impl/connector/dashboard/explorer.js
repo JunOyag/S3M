@@ -200,7 +200,8 @@ function modal(title, build, buttons, check) {
       if (last) main = x;
       row.appendChild(x);
     });
-    row.appendChild(cross);
+    // « Annuler » ferme déjà la fenêtre.
+    if (!buttons.some((b) => b.label === "Annuler")) row.appendChild(cross);
     f.appendChild(row);
     f.onsubmit = async (ev) => {
       ev.preventDefault();

@@ -652,7 +652,8 @@ async function runAction(nom, body, button, label) {
 
 // Panneau modal : titre, contenu, puis barre fixe en bas (`foot`) avec la
 // croix de fermeture, toujours visible même si le contenu défile ; fermé par
-// Échap. `show` l'affiche, une fois le contenu ajouté.
+// Échap. Pas de croix à côté d'un bouton « Annuler » (classe `cancel`), qui
+// ferme déjà. `show` affiche le panneau, une fois le contenu ajouté.
 function modal(title, closable = true) {
   const d = el("dialog", undefined, "panel");
   const head = el("div", undefined, "panel-head");
@@ -663,6 +664,7 @@ function modal(title, closable = true) {
     d.remove();
   };
   const show = () => {
+    if (foot.querySelector(".cancel")) foot.querySelector(".close")?.remove();
     d.appendChild(foot);
     d.showModal();
     d.scrollTop = 0;
@@ -729,7 +731,7 @@ function refreshPanel(status) {
 }
 
 function openPanel(p) {
-  const { d, close, show } = modal(p["titre"] || "Modifier");
+  const { d, close, foot, show } = modal(p["titre"] || "Modifier");
   // `large` : panneau élargi (tableaux).
   d.classList.toggle("wide", !!p["large"]);
   const texts = Array.isArray(p["texte"]) ? p["texte"] : p["texte"] ? [p["texte"]] : [];
@@ -737,7 +739,15 @@ function openPanel(p) {
   const body = panelBody(p);
   d.appendChild(body);
   if (p["clé"]) livePanel = { key: p["clé"], d, close, body, json: JSON.stringify([p["contenu"], p["message"]]) };
-  (p["formulaires"] || []).forEach((a) => d.appendChild(actionForm(a, close)));
+  const forms = (p["formulaires"] || []).map((a) => d.appendChild(actionForm(a, close)));
+  // Formulaire unique avec « Annuler » : ses boutons dans la barre fixe.
+  const no = forms.length === 1 && forms[0].querySelector(".cancel");
+  if (no) {
+    const yes = forms[0].querySelector("button[type=submit]");
+    forms[0].id = "panel-form";
+    yes.setAttribute("form", "panel-form");
+    foot.prepend(no, yes);
+  }
   show();
   // `ouverture` : action silencieuse à l'ouverture (ex. marquer lu).
   if (p["ouverture"]) callAction(p["ouverture"]["nom"], p["ouverture"]["valeurs"] || {}).then(refresh, () => {});
@@ -1079,7 +1089,7 @@ function askConfirm(text, okLabel, title) {
     const { d, close, foot, show } = modal(title || "Confirmer");
     d.classList.add("confirm");
     d.appendChild(el("p", text));
-    const no = el("button", "Annuler", "secondary");
+    const no = el("button", "Annuler", "secondary cancel");
     no.type = "button";
     const yes = el("button", okLabel || "Confirmer", /supprim|retir|purg|oubli|effac|révoqu/i.test(text) ? "danger" : "");
     yes.type = "button";
@@ -1127,7 +1137,7 @@ function proofDialog(a, positions, count) {
     f.appendChild(el("p", T("label.proof_help"), "form-text"));
     const proof = proofGrid(positions, count);
     f.appendChild(proof.grid);
-    const no = el("button", "Annuler", "secondary");
+    const no = el("button", "Annuler", "secondary cancel");
     no.type = "button";
     const yes = el("button", "Valider");
     yes.type = "submit";
@@ -2068,7 +2078,7 @@ function actionForm(a, done) {
   if (inputs.length && inputs.every((x) => x.disabled)) b.disabled = true;
   f.appendChild(b);
   if (a["grille"] && done) {
-    const no = el("button", "Annuler", "secondary");
+    const no = el("button", "Annuler", "secondary cancel");
     no.type = "button";
     no.addEventListener("click", () => done());
     f.appendChild(no);
