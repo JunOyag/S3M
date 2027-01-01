@@ -53,6 +53,20 @@ référence du commit qui met à jour docs/ en conséquence)*
 
 ---
 
+## `deploiement.packaging`, `crypto.identity-derivation`, `network.PhraseEvent` — Sauvegarde de la phrase de récupération
+
+**Constat** (2027-01-01) : la phrase est affichée à la création, avec le conseil de
+la noter, mais rien ne vérifie qu'elle l'est, et elle ne peut plus être revue sans
+changer d'identité.
+**Question** : comment aider l'utilisateur à la sauvegarder sans l'exposer ?
+**Impact si non résolu** : identité perdue avec le dernier appareil.
+**Résolution** (2027-01-01 ; validée par l'utilisateur, qui a demandé l'historique
+des affichages et sa protection) : `deploiement.packaging#sauvegarde-phrase`.
+Affichage possible jusqu'à la vérification, 4 mots ou 24, « Plus tard » permis.
+Historique scellé et publié dans la fiche chiffrée ; code, empreinte ou mot de
+passe Windows avant l'affichage. Écartés : phrase coupée en deux, « 25ᵉ mot »,
+partage en parts (SLIP-39), phrase de passe sur le Connecteur.
+
 ## `network.dht-directory`, `deploiement.disaster-recovery`, `network.traversee-nat`, `protocols.echange-blocs` — Seconde passe de durcissement
 
 **Constat** (2027-01-01) : relecture de sécurité. Les clés de recherche de

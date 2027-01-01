@@ -159,10 +159,15 @@ et faire apparaître les améliorations importantes ou critiques à cadrer.
 | IDE-01 | P0 | Appareil neuf, phrase de récupération seule, entrée User présente | Nœud trouvé automatiquement, fichiers lisibles | E2E ✅ DEV-00, FIC-08 · 🟡 réel |
 | IDE-02 | P0 | Appareil neuf, phrase seule, entrée User expirée | Nœud saisi, sel et racine rendus par le Nœud, fichiers lisibles | ✅ unitaires · ❌ bout en bout |
 | IDE-03 | P0 | Vol de la phrase de récupération | Le voleur lit tout ; il faut pouvoir **changer d'identité** en conservant ses fichiers | ✅ `rotation::*` (2026-11-25, `a1393dc`) · E2E ✅ ROT-01 |
-| IDE-04 | P0 | Perte de la phrase et de tous les appareils | Données irrécupérables (assumé) : vérifier que l'utilisateur en est clairement prévenu à la création | 🟡 |
+| IDE-04 | P0 | Perte de la phrase et de tous les appareils | Données irrécupérables (assumé) : vérifier que l'utilisateur en est clairement prévenu à la création | ✅ avertissement à la création et rappel à l'accueil jusqu'à la vérification : `phrase::the_assistant_hides_the_phrase_until_asked`, `phrase_backup::*` (2027-01-01) |
 | IDE-05 | P1 | Utilisateur inactif au-delà de sa durée | Supprimé avec ses fragments ; éternel jamais supprimé | ✅ `inactivity::*` · ❌ réel |
 | IDE-06 | P1 | Plusieurs identités sur un même PC, archivage, réactivation, suppression | Aucune fuite entre identités, lecteurs distincts | 🟡 |
 | IDE-07 | P2 | Reprise d'une identité sur un Nœud qui l'a supprimée | Traitée comme nouvelle, message clair | ❌ |
+| IDE-08 | P0 | Phrase notée puis vérifiée (4 mots, ou 24 avec une faute de copie) | Plus jamais affichée ensuite, mot juste donné pour corriger le papier | ✅ `phrase_backup::*` (protocole et Nœud), `rotation::*` · page parcourue dans Chrome le 2027-01-01 |
+| IDE-09 | P0 | Historique des affichages effacé ou modifié sur le disque | Signalé, phrase plus affichée, lignes retrouvées depuis les autres appareils | ✅ `phrase_history::*`, `contacts_sync::*`, `phrase_backup::a_node_without_its_history_does_not_show_its_phrase` (2027-01-01) |
+| IDE-10 | P0 | « Afficher ma phrase » sous Windows, session avec code, empreinte ou mot de passe | Windows le demande ; refus ou annulation : rien d'affiché, rien d'inscrit | ✅ refus simulé (`phrase_backup::a_refused_windows_prompt_shows_and_records_nothing`) · ❌ vraie demande à essayer |
+| IDE-11 | P1 | Fiche à imprimer | Une page, 24 cases vides, aucun mot de la phrase | ✅ `phrase_backup::the_sheet_has_empty_boxes_and_never_the_words` · Chrome le 2027-01-01 · ❌ imprimante réelle |
+| IDE-12 | P1 | 24 mots saisis ou collés dans la grille (vérifier, reprendre, ressaisir) | Aucun mot ne déborde dans la case suivante, retour arrière efface, collage de toute la phrase, 12 mots acceptés à la reprise | ✅ `dashboard_shared::*` (`test.js`), `phrase_backup::a_phrase_to_restore_opens_a_grid_that_can_be_pasted_into` · assistants du Nœud et du Connecteur parcourus dans Chrome le 2027-01-01 |
 
 ## 9. Administration et exploitation
 
