@@ -151,6 +151,7 @@ et faire apparaître les améliorations importantes ou critiques à cadrer.
 | PAR-08 | P0 | Partage reçu contenant des noms impossibles (`..`, séparateurs) | Entrées écartées, reste du partage affiché, rien d'écrit hors du dossier synchronisé | ✅ `shares::*`, `cloud_folder::a_received_share_cannot_write_outside_its_folder` (vrai dossier Windows, 2026-12-31) ; noms qui changent de longueur en minuscules ✅ `cloud_folder::names_that_change_length_in_lowercase_open_normally` (2027-01-01) · ❌ lecteurs WinFsp et FUSE |
 | PAR-09 | P1 | Utilisateur qui retire le partage d'un autre | Sans effet sur le partage visé | ✅ `share::a_user_cannot_revoke_the_share_of_another_user` (2026-12-31) |
 | PAR-07 | P1 | QR code d'un code de contact lu par la caméra | Code complet lu en quelques secondes malgré le flou, l'angle et le bruit | ✅ `contact_card::a_code_is_split_into_small_qr_codes_that_give_it_back`, `dashboard_shared::*` · d'un Connecteur à l'autre dans Chrome le 2027-01-01, 4 caméras simulées avec défauts (2,5 à 15 s) · ✅ vraie caméra, essai de l'utilisateur le 2027-01-01 |
+| PAR-10 | P2 | QR code de contact enregistré en image GIF, affiché puis filmé | Mêmes QR codes qu'à l'écran, 250 ms chacun, en boucle ; contact ajouté | ✅ `share_rotation::an_invitation_needs_the_contact_code_and_brings_back_the_owner_one` · téléchargé puis filmé par une caméra simulée dans Chrome le 2027-01-01 · ❌ vraie caméra et messagerie à essayer |
 
 ## 8. Identités utilisateur
 
