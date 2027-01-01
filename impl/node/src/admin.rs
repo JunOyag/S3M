@@ -21,6 +21,7 @@ use s3m_protocol::admin::{
     VERSION,
 };
 use s3m_protocol::mfa::{action_binding, assertion_of, binding, Assertion, ASSERTION_FIELD, CODE_FIELD, LOGIN};
+use s3m_protocol::phrase_backup;
 use sha1::Sha1;
 
 use crate::local_http::{ActionFn, StatusFn};
@@ -48,6 +49,10 @@ pub const LOCAL_ONLY: &[&str] = &[
     "mfa_challenge",
     "key_challenge",
     s3m_protocol::phrase_proof::OPEN_ACTION,
+    phrase_backup::SHOW,
+    phrase_backup::VERIFY,
+    phrase_backup::VERIFY_WHOLE,
+    phrase_backup::REMINDER,
     "add_security_key",
     "remove_security_key",
 ];
@@ -525,6 +530,7 @@ impl Auth {
                         }
                         if !setup {
                             add_remote_code(&mut v, self.current_secret().is_some(), self.keys().is_some());
+                            phrase_backup::strip_remote(&mut v, phrase_backup::Owner::Node);
                         }
                         AdminResponse::Result(v)
                     }

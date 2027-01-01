@@ -232,7 +232,7 @@ async fn node_starts_serves_a_guarded_dashboard_and_persists_its_state() {
     // Page « Sécurité », entre l'accueil et les utilisateurs.
     let ids: Vec<&str> = pages.iter().take(3).map(|p| p["id"].as_str().unwrap()).collect();
     assert_eq!(ids, ["accueil", "securite", "utilisateurs"]);
-    assert_eq!(pages[1]["sections"], serde_json::json!(["opérations critiques en attente", "2FA du nœud", "clés de sécurité du nœud", "phrase secrète du Nœud", "remplacement de ce nœud"]));
+    assert_eq!(pages[1]["sections"], serde_json::json!(["opérations critiques en attente", "phrase de récupération du Nœud", "historique de la phrase du Nœud", "2FA du nœud", "clés de sécurité du nœud", "phrase secrète du Nœud", "remplacement de ce nœud"]));
     let shown = pages.iter().filter(|p| p["sections"].as_array().unwrap().iter().any(|s| s == "2FA du nœud" || s == "clés de sécurité du nœud" || s == "phrase secrète du Nœud"));
     assert_eq!(shown.count(), 1, "sur cette page seulement");
     // Réglages de `node.json` compris (ce test n'a pas de fichier source).
@@ -425,7 +425,7 @@ async fn critical_actions_need_the_node_2fa_or_wait_72_hours() {
     let st = status(&sh, now);
 
     s3m_protocol::i18n::assert_no_french(&st);
-    assert!(st["bandeau"]["texte"].as_str().unwrap().contains("2FA"));
+    assert!(st["bandeau"][0]["texte"].as_str().unwrap().contains("2FA"), "{}", st["bandeau"]);
     // Le formulaire d'une action critique porte le champ « code 2FA ».
     assert!(st.to_string().contains("code 2FA"));
     // Sans code : différée, puis annulée.
@@ -441,7 +441,7 @@ async fn critical_actions_need_the_node_2fa_or_wait_72_hours() {
     let secret = admin_secret(&sh).unwrap();
     let code = |t: u64| format!("{:06}", s3m_node::admin::hotp(&secret, t / 30, 6));
     act(&sh, "enable_node_2fa", serde_json::json!({ "code": code(clock()) })).unwrap();
-    assert!(status(&sh, now).get("bandeau").is_none(), "bandeau retiré");
+    assert!(!status(&sh, now)["bandeau"].to_string().contains("double authentification"), "bandeau retiré");
     // Secret confirmé : QR code plus jamais réaffiché, même avec la phrase.
     assert!(act(&sh, "show_totp", with_proof(&sh, now, serde_json::json!({}))).unwrap_err().contains("plus affiché"));
     assert!(!status(&sh, now).to_string().contains("<svg"));
@@ -476,7 +476,7 @@ async fn critical_actions_need_the_node_2fa_or_wait_72_hours() {
     assert_eq!(admin_secret(&sh), Some(secret));
     run_due_node_ops(&sh, now + 73 * 3600);
     assert!(admin_secret(&sh).is_some_and(|s| s != secret), "exécutée à échéance");
-    assert!(status(&sh, now).get("bandeau").is_some(), "2FA à réactiver");
+    assert!(status(&sh, now)["bandeau"].to_string().contains("2FA"), "2FA à réactiver");
     // État conservé sur disque, chiffré ; retrait : secret oublié.
     let stored = sh.secrets.lock().unwrap().get().operator.clone();
     assert!(!stored.totp_on && stored.secret() == admin_secret(&sh));

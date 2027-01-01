@@ -32,6 +32,8 @@ use crate::publish::{cached_user_proof, ensure_user_proof, publish_if_changed, r
 use crate::write_back::{Scheduler, WriteBackConfig};
 use crate::write_queue::WriteQueue;
 use s3m_protocol::entries::{Attachment, UserPlain};
+use s3m_protocol::phrase_backup::{self, Backup, Owner};
+use s3m_protocol::phrase_history::{path_of, History, Kind};
 
 /// `Q_max` par défaut : 4 GiO.
 pub const DEFAULT_Q_MAX_BYTES: u64 = 4 << 30;
@@ -598,6 +600,13 @@ pub(crate) fn device_key(dir: &Path) -> Result<[u8; 32], DaemonError> {
     }
 }
 
+/// Identifiant public de l'appareil (`DeviceRecord.device_id`).
+pub(crate) fn device_id(device: &[u8; 32]) -> [u8; 16] {
+    let mut s = s3m_protocol::network::tag_bytes(b"s3m/appareil-id");
+    s.extend_from_slice(device);
+    s3m_core::symmetric_suite::hash_sha256(&s)[..16].try_into().unwrap()
+}
+
 /// L'autorisation est conservée sous forme de réponse `GrantIssued`.
 fn load_grant(dir: &Path) -> Option<SignedGrant> {
     match decode_response(&std::fs::read(dir.join("grant.bin")).ok()?).ok()? {
@@ -845,6 +854,9 @@ pub struct Shared {
     /// Preuve de la phrase avant l'activation du 2FA
     /// (`securite.incidents-compromissions#preuve-phrase`).
     pub phrase_proof: Mutex<s3m_protocol::phrase_proof::State>,
+    /// Affichages et vérifications de la phrase
+    /// (`deploiement.packaging#historique-phrase`).
+    pub phrase_history: Mutex<History>,
     pub security: Mutex<Option<crate::exchange::Security>>,
     /// Défis de clés de sécurité en cours.
     pub mfa: crate::mfa::Pending,
@@ -1252,19 +1264,7 @@ fn full_status(sh: &Shared) -> Value {
     if let Some(s) = keyring_status(&sh.config.seed_file) {
         v["trousseau du bureau"] = s;
     }
-    // Nouvelle phrase après un changement d'identité, jusqu'à confirmation.
-    let new_phrase = shown_phrase(sh);
-    if let Some(w) = &new_phrase {
-        v["nouvelle phrase de récupération"] = json!({
-            "_contenu": {
-                "24 mots": w.trim(),
-                "important": "Votre identité a changé : cette nouvelle phrase remplace l'ancienne, qui ne donne plus accès à vos fichiers. Notez-la sur papier et gardez-la hors de cet ordinateur.",
-            },
-            "_formulaires": [{ "nom": "phrase_noted", "libellé": "Je l'ai notée en lieu sûr", "champs": [],
-                "confirmer": "Avez-vous bien noté les 24 mots ? Ils ne seront plus affichés." }],
-        });
-        v["à signaler"] = json!("Notez votre nouvelle phrase de récupération : page Accueil");
-    }
+    phrase_status(sh, &mut v);
     let setup = onboarding(sh);
     v["résumé"] = connector_summary(&v);
     if let Some(m) = &setup {
@@ -1311,12 +1311,7 @@ fn full_status(sh: &Shared) -> Value {
     // chaque action) : aucun écran ne les regroupe.
     v["pages"] = json!([
         { "id": "accueil", "titre": "Accueil", "résumé": true,
-          "sections": match (new_phrase.is_some(), setup.is_some()) {
-              (true, true) => json!(["nouvelle phrase de récupération", "mise en route", "favoris", "récents"]),
-              (true, false) => json!(["nouvelle phrase de récupération", "favoris", "récents"]),
-              (false, true) => json!(["mise en route", "favoris", "récents"]),
-              (false, false) => json!(["favoris", "récents"]),
-          }, "actions": ["sync_now"] },
+          "sections": if setup.is_some() { json!(["mise en route", "favoris", "récents"]) } else { json!(["favoris", "récents"]) }, "actions": ["sync_now"] },
         { "id": "explorateur", "titre": "Mes fichiers", "groupe": "Fichiers", "cadre": "explorer.html", "sections": [], "actions": [] },
         { "id": "fichiers", "titre": "Synchronisation", "groupe": "Fichiers",
           "sections": ["accès aux fichiers", "historique des versions", "libération d'espace", "toujours sur cet appareil", "lecteur", "file d'écriture", "blocs pas encore dispersés", "dernier nettoyage"],
@@ -1339,13 +1334,13 @@ fn full_status(sh: &Shared) -> Value {
           "sections": ["écriture d'urgence"], "actions": [] },
         { "id": "flux", "titre": "Flux et espace", "groupe": "Mon Nœud", "cadre": "flux.html?source=connector", "sections": [], "actions": [] },
         { "id": "securite", "titre": "Mon compte", "groupe": "Mon compte",
-          "sections": ["opérations de sécurité en attente", "2FA à réactiver", "utilisateur", "trousseau du bureau", crate::old_keys::SECTION, "mes appareils", "sécurité renforcée (2FA)", "mes clés de sécurité", "clé d'attachement"], "actions": ["rotate_identity"], "titre des actions": "Identité compromise" },
+          "sections": ["opérations de sécurité en attente", "2FA à réactiver", "utilisateur", phrase_backup::SECTIONS_USER.0, phrase_backup::SECTIONS_USER.1, "trousseau du bureau", crate::old_keys::SECTION, "mes appareils", "sécurité renforcée (2FA)", "mes clés de sécurité", "clé d'attachement"], "actions": ["rotate_identity"], "titre des actions": "Identité compromise" },
         { "id": "stockage-local", "titre": "Stockage local", "groupe": "Mon compte", "sections": ["stockage local"], "actions": [] },
         { "id": "diagnostic", "titre": "État de santé", "groupe": "Système", "autres": true,
           "sections": ["santé", "incidents d'intégrité", "autorisation de secours", "annuaire (entrée User)", "configuration"], "actions": [] },
         { "id": "journal", "titre": "Journal", "groupe": "Système", "sections": ["journal"], "actions": [] }
     ]);
-    simple_pages(sh, &mut v, new_phrase.is_some(), setup.is_some());
+    simple_pages(sh, &mut v, setup.is_some());
     v
 }
 
@@ -1380,7 +1375,7 @@ fn home_lists(sh: &Shared, v: &mut Value) {
 /// Mode simple (`deploiement.packaging#modes`) : écrans essentiels (et
 /// Messages s'il y en a), état en une phrase avec la conduite à tenir. Le
 /// mode expert garde tous les écrans.
-fn simple_pages(sh: &Shared, v: &mut Value, new_phrase: bool, setup: bool) {
+fn simple_pages(sh: &Shared, v: &mut Value, setup: bool) {
     let t = tray_view(sh);
     let (etat, faire) = match t.state {
         TrayState::Ok => ("🟢 Tout est à jour : vos fichiers sont protégés.".to_string(), "Rien à faire.".to_string()),
@@ -1413,9 +1408,6 @@ fn simple_pages(sh: &Shared, v: &mut Value, new_phrase: bool, setup: bool) {
         "messages non lus de mon Nœud": t.unread_messages,
     });
     let mut accueil = vec![];
-    if new_phrase {
-        accueil.push("nouvelle phrase de récupération");
-    }
     if setup {
         accueil.push("mise en route");
     }
@@ -1465,7 +1457,7 @@ fn simple_pages(sh: &Shared, v: &mut Value, new_phrase: bool, setup: bool) {
         json!({ "id": "changer-noeud", "titre": "Changer de Nœud", "groupe": "Mon Nœud", "sections": ["migration", "nœuds de destination"],
                 "actions": ["start_node_move", "cancel_node_move", "dismiss_node_move", "wait_node_move", "fresh_node_move"] }),
         json!({ "id": "compte", "titre": "Mon compte", "groupe": "Mon compte",
-                "sections": ["opérations de sécurité en attente", "2FA à réactiver", "utilisateur", "trousseau du bureau", crate::old_keys::SECTION, "mes appareils", "sécurité renforcée (2FA)", "mes clés de sécurité", "clé d'attachement"],
+                "sections": ["opérations de sécurité en attente", "2FA à réactiver", "utilisateur", phrase_backup::SECTIONS_USER.0, phrase_backup::SECTIONS_USER.1, "trousseau du bureau", crate::old_keys::SECTION, "mes appareils", "sécurité renforcée (2FA)", "mes clés de sécurité", "clé d'attachement"],
                 "actions": ["rotate_identity"], "titre des actions": "Identité compromise" }),
         json!({ "id": "stockage-local", "titre": "Stockage local", "groupe": "Mon compte", "sections": ["stockage local"], "actions": [] }),
     ]);
@@ -2546,6 +2538,9 @@ fn adopt_published(sh: &Shared, p: &UserPlain) {
         sh.session.adopt_node_keys(&a.node_keys);
     }
     adopt_mass_threshold(sh, (p.mass_change_threshold, p.mass_change_threshold_at));
+    if let Err(e) = sh.phrase_history.lock().unwrap().adopt(&p.phrase_events) {
+        journal_line(sh, &format!("historique de la phrase : {e}"));
+    }
     let mut c = sh.contacts.lock().unwrap();
     if c.adopt(&p.contacts, (sh.clock)()) {
         if let Err(e) = c.save(&sh.config.data_dir) {
@@ -2604,7 +2599,7 @@ pub async fn publish_user_entry(
         contacts,
         mass_change_threshold: threshold.0,
         mass_change_threshold_at: threshold.1,
-        phrase_events: Vec::new(),
+        phrase_events: sh.phrase_history.lock().unwrap().events().to_vec(),
     };
     if entry.is_some_and(|e| crate::publish::lacks(&e, &plain)) {
         sh.user_entry.lock().unwrap().outdated = true;
@@ -3850,7 +3845,7 @@ pub fn rotate_identity(sh: &Arc<Shared>, v: &Value) -> Result<Value, String> {
     // suite échoue ici, la nouvelle phrase n'est pas perdue.
     let kept = s3m_protocol::vault::write_like(&sh.config.seed_file, &sh.config.data_dir.join(PENDING_PHRASE_FILE), &new_words)
         .map_err(|e| e.to_string())
-        .and_then(|()| save_pending(sh, &salt, 0, (sh.clock)() + 600));
+        .and_then(|()| save_pending(sh, &salt, 0, (sh.clock)() + 600, 0));
     if let Err(e) = kept {
         restore_keys(sh);
         forget_pending(&sh.config.data_dir);
@@ -3871,17 +3866,17 @@ pub fn rotate_identity(sh: &Arc<Shared>, v: &Value) -> Result<Value, String> {
                 security_refresh(sh, &rt);
             }
             restore_keys(sh);
-            save_pending(sh, &salt, id, due)?;
+            save_pending(sh, &salt, id, due, (sh.clock)())?;
             return Ok(json!({ "ok": true,
-                "message": format!("Changement d'identité programmé le {} (dans 72 h) : sans 2FA, votre Nœud attend ce délai, pendant lequel tous vos appareils sont prévenus et peuvent l'annuler (Mon compte). Notez dès maintenant la nouvelle phrase ci-dessous ; elle ne servira qu'après le changement.", local_date(due)),
-                "24 mots": new_words, "fermer": "J'ai noté ma nouvelle phrase" }));
+                "message": format!("Changement d'identité programmé le {} (dans 72 h) : sans 2FA, votre Nœud attend ce délai, pendant lequel tous vos appareils sont prévenus et peuvent l'annuler (Mon compte). Notez dès maintenant la nouvelle phrase ; elle ne servira qu'après le changement.", local_date(due)),
+                "révéler": phrase_backup::reveal(NEW_PHRASE_TITLE, &new_words) }));
         }
         Ok(crate::exchange::RotateOutcome::Done(succession)) => {
             rt.block_on(crate::rotation::carry_root(sh, &new_words, &salt));
             apply_rotation(sh, &new_words, &salt, Some(&kc), None, &succession)?
         }
     }
-    let _ = std::fs::write(sh.config.data_dir.join(NEW_PHRASE_FILE), hex::encode(new_pub));
+    rotated_phrase_history(sh, &new_words, Kind::Created, Some((sh.clock)()));
     // Redémarrage différé : la réponse (et la phrase) parvient d'abord à
     // la page.
     let later = sh.clone();
@@ -3893,9 +3888,10 @@ pub fn rotate_identity(sh: &Arc<Shared>, v: &Value) -> Result<Value, String> {
     });
     Ok(json!({ "ok": true,
         "message": "Nouvelle identité en place : l'ancienne phrase est révoquée par votre Nœud. Notez la nouvelle phrase. L'identité redémarre ensuite (1 à 2 minutes : calcul de sa preuve d'identité) ; vos fichiers restent lisibles, et ceux encore protégés par l'ancienne clé sont marqués dans l'Explorateur.",
-        "24 mots": new_words,
-        "fermer": "J'ai noté ma nouvelle phrase" }))
+        "révéler": phrase_backup::reveal(NEW_PHRASE_TITLE, &new_words) }))
 }
+
+const NEW_PHRASE_TITLE: &str = "Votre nouvelle phrase de récupération";
 
 /// Remplaçant ignoré par l'utilisateur.
 const MIGRATION_IGNORED_FILE: &str = "remplacant-ignore.txt";
@@ -4139,14 +4135,9 @@ fn save_proof(dir: &std::path::Path, st: &s3m_protocol::phrase_proof::State) {
 
 /// Ouverture de la grille : nouvelles positions à chaque fois.
 fn open_phrase_proof(sh: &Shared) -> Result<Value, String> {
-    use s3m_protocol::phrase_proof::{opened, word_count};
-    let mut r = [0u8; 8];
-    getrandom::getrandom(&mut r).map_err(|e| e.to_string())?;
-    let words = word_count(&sh.mnemonic);
-    let mut st = sh.phrase_proof.lock().unwrap();
-    let p = st.open(&r, words, (sh.clock)());
-    save_proof(&sh.config.data_dir, &st);
-    Ok(opened(&p.map_err(|e| e.to_string())?, words))
+    let r = backup(sh).open((sh.clock)());
+    save_proof(&sh.config.data_dir, &sh.phrase_proof.lock().unwrap());
+    r
 }
 
 /// Vérifie les mots de la phrase demandés par la grille
@@ -4256,12 +4247,15 @@ pub struct PendingRotation {
     /// encore reçue (`due` : date à partir de laquelle la trancher).
     pub id: u64,
     pub due: u64,
+    /// Date de l'affichage de la nouvelle phrase, pour son historique.
+    #[serde(default)]
+    pub shown_at: u64,
 }
 pub const PENDING_ROTATION_FILE: &str = "rotation-en-attente.json";
 pub const PENDING_PHRASE_FILE: &str = "rotation.seed";
 
-fn save_pending(sh: &Shared, salt: &[u8; 16], id: u64, due: u64) -> Result<(), String> {
-    let p = PendingRotation { words: String::new(), salt: hex::encode(salt), id, due };
+fn save_pending(sh: &Shared, salt: &[u8; 16], id: u64, due: u64, shown_at: u64) -> Result<(), String> {
+    let p = PendingRotation { words: String::new(), salt: hex::encode(salt), id, due, shown_at };
     std::fs::write(sh.config.data_dir.join(PENDING_ROTATION_FILE), serde_json::to_vec(&p).expect("sérialisable")).map_err(|e| e.to_string())
 }
 
@@ -4380,8 +4374,7 @@ pub async fn rotation_tick(sh: &Shared) {
             let r = tokio::task::block_in_place(|| {
                 let words = words?;
                 apply_rotation(sh, &words, &salt, None, None, &succession)?;
-                let (_, new_user) = user_keys(&words, 0).map_err(|e| e.to_string())?;
-                let _ = std::fs::write(sh.config.data_dir.join(NEW_PHRASE_FILE), hex::encode(new_user));
+                rotated_phrase_history(sh, &words, Kind::Created, (pending.shown_at > 0).then_some(pending.shown_at));
                 Ok::<(), String>(())
             });
             match r {
@@ -4399,13 +4392,59 @@ pub async fn rotation_tick(sh: &Shared) {
 /// Texte affiché pendant le redémarrage d'une identité.
 pub const RESTARTING_TEXT: &str = "Cette identité redémarre (nouvelle identité, nouveau Nœud ou nouvel accès aux fichiers). Cela prend quelques secondes, ou 1 à 2 minutes si une nouvelle preuve d'identité est calculée. Vos fichiers ne sont pas perdus : la page se met à jour seule.";
 
-/// Nouvelle phrase à montrer après une rotation, jusqu'à confirmation : le
-/// fichier ne porte que l'identité, la phrase se lit dans son rangement.
-pub const NEW_PHRASE_FILE: &str = "nouvelle-phrase.txt";
+fn backup(sh: &Shared) -> Backup<'_> {
+    Backup { owner: Owner::User, history: &sh.phrase_history, tries: &sh.phrase_proof, phrase: &sh.mnemonic }
+}
 
-fn shown_phrase(sh: &Shared) -> Option<String> {
-    let mark = std::fs::read_to_string(sh.config.data_dir.join(NEW_PHRASE_FILE)).ok()?;
-    (mark.trim() == hex::encode(sh.pub_user)).then(|| sh.mnemonic.clone())
+/// Affichage, vérification et rappel de la phrase.
+pub fn phrase_action(sh: &Shared, name: &str, v: &Value) -> Result<Value, String> {
+    let r = backup(sh).act(name, v, &|| (sh.clock)(), &s3m_protocol::presence::ask);
+    save_proof(&sh.config.data_dir, &sh.phrase_proof.lock().unwrap());
+    r
+}
+
+/// Phrase de récupération : vérification, historique et bandeau
+/// (`deploiement.packaging#sauvegarde-phrase`).
+fn phrase_status(sh: &Shared, v: &mut Value) {
+    let now = (sh.clock)();
+    let names = sh.names.lock().unwrap().clone();
+    let devices = sh.devices.lock().unwrap().clone();
+    let device = |id: &[u8; 16]| match devices.iter().find(|d| d.device_id == *id) {
+        _ if *id == sh.device_id => "cet appareil".to_string(),
+        Some(d) if !d.name.is_empty() => d.name.clone(),
+        _ => "autre appareil".to_string(),
+    };
+    let sheet = [
+        ("identité", s3m_protocol::pseudo::display(&[Some(names.pseudo.as_str())], &sh.pub_user)),
+        ("nœud", s3m_protocol::pseudo::display(&[Some(names.node_label.as_str())], &sh.pub_node)),
+    ];
+    backup(sh).show_in(v, now, &device, &sheet);
+    if let Some(b) = phrase_backup::banner(Owner::User, &sh.phrase_history.lock().unwrap(), now) {
+        let mut all = banners(v);
+        all.push(b);
+        v["bandeau"] = Value::Array(all);
+    }
+}
+
+/// Commence l'historique de la phrase `words`, rangée dans `seed` : créée ici
+/// ou reçue ([`Kind::Created`]), ou saisie ([`Kind::Typed`]).
+pub fn start_phrase_history(seed: &Path, data_dir: &Path, (words, index): (&str, u32), first: Kind, now: u64) -> Result<History, String> {
+    s3m_protocol::vault::private_dir(data_dir).map_err(|e| e.to_string())?;
+    let (private, _) = user_keys(words, index).map_err(|e| e.to_string())?;
+    let device = device_id(&device_key(data_dir).map_err(|e| e.to_string())?);
+    History::start(&path_of(seed), &private, device, first, now).map_err(|e| format!("historique de la phrase : {e}"))
+}
+
+/// Nouvelle phrase en place après une rotation ; `shown` : date de son
+/// affichage sur cet appareil. Un échec n'annule pas la rotation : sans
+/// historique, la phrase sera à vérifier.
+pub(crate) fn rotated_phrase_history(sh: &Shared, words: &str, first: Kind, shown: Option<u64>) {
+    let now = (sh.clock)();
+    let r = start_phrase_history(&sh.config.seed_file, &sh.config.data_dir, (words, 0), first, shown.unwrap_or(now))
+        .and_then(|mut h| shown.map_or(Ok(()), |t| h.add(Kind::Shown, t)).map_err(|e| e.to_string()));
+    if let Err(e) = r {
+        eprintln!("{}", s3m_protocol::i18n::tr(&e));
+    }
 }
 
 /// Version passée de la racine (`protocols.historique-versions`).
@@ -5503,12 +5542,6 @@ pub async fn start(
     if crate::setup::foreign_phrase(&config.data_dir, &priv_user, &pub_user) {
         return Err(DaemonError::Config("la phrase de récupération gardée sur cet ordinateur est celle d'une autre identité".into()));
     }
-    // Phrase à montrer écrite en clair par une version antérieure : réduite
-    // à l'identité.
-    let shown = config.data_dir.join(NEW_PHRASE_FILE);
-    if std::fs::read_to_string(&shown).is_ok_and(|w| w.trim() == mnemonic.trim()) {
-        let _ = std::fs::write(&shown, hex::encode(pub_user));
-    }
     // Après une rotation : version courante et anciennes clés du trousseau.
     let keychain = crate::keychain::Keychain::load(&config.data_dir);
     let version = keychain.as_ref().map_or(KEY_VERSION, |k| k.version);
@@ -5533,11 +5566,7 @@ pub async fn start(
         .map_err(|e| DaemonError::Config(e.to_string()))?;
     let client = BlockClient::start_with(keypair)?;
     let session = NodeSession::new(client, addr, &priv_user, &pub_user, &pub_node, &salt)?.with_keys_dir(&config.data_dir);
-    let device_id: [u8; 16] = {
-        let mut s = s3m_protocol::network::tag_bytes(b"s3m/appareil-id");
-        s.extend_from_slice(&device);
-        s3m_core::symmetric_suite::hash_sha256(&s)[..16].try_into().unwrap()
-    };
+    let device_id = device_id(&device);
     let devices = own_device(load_devices(&config.data_dir), device_id, &session.client().peer_id().to_bytes(), clock());
     let mut keeper = GrantKeeper::new(device);
     keeper.grant = load_grant(&config.data_dir);
@@ -5617,6 +5646,7 @@ pub async fn start(
         audit: Mutex::new(crate::audit::load(&config.data_dir, config.audit)),
         audit_wake: Default::default(),
         phrase_proof: Mutex::new(load_proof(&config.data_dir)),
+        phrase_history: Mutex::new(History::open(&path_of(&config.seed_file), &priv_user, device_id, clock())),
         mfa: Default::default(),
         security: Mutex::new(None),
         device_seen: Mutex::new(std::collections::HashMap::new()),
@@ -5755,10 +5785,7 @@ pub async fn start(
                     s3m_protocol::vault::to_plain(&sh.config.seed_file, &sh.mnemonic).map_err(|e| e.to_string())?;
                     Ok(json!({ "ok": true, "message": "Phrase de récupération remise dans un fichier de votre compte" }))
                 }
-                "phrase_noted" => {
-                    let _ = std::fs::remove_file(sh.config.data_dir.join(NEW_PHRASE_FILE));
-                    Ok(json!({ "ok": true, "message": "Merci : la phrase n'est plus affichée" }))
-                }
+                n if phrase_backup::ACTIONS.contains(&n) => phrase_action(&sh, n, &v),
                 "resume_after_mass_change" | "approve_mass_change" | "lift_space_freeze" | "discard_mass_change" | "set_mass_change_threshold" => {
                     mass_change_action(&sh, name, &v)
                 }

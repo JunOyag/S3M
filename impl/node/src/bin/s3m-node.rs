@@ -88,6 +88,7 @@ fn init(dir: &Path, identity: bool) -> Result<(), Box<dyn std::error::Error>> {
         // Identité neuve : la phrase reste dans node.seed (Nœud d'essai).
         let phrase = s3m_node::daemon::generate_mnemonic()?;
         s3m_protocol::vault::write_private(&dir.join("node.seed"), phrase.as_bytes())?;
+        s3m_node::daemon::start_phrase_history(&s3m_node::daemon::Config { seed_file: dir.join("node.seed"), ..config.clone() }, &phrase, s3m_protocol::phrase_history::Kind::Created)?;
         std::fs::write(
             s3m_node::daemon::new_identity_marker(&dir.join("node.seed")),
             b"",
@@ -418,6 +419,7 @@ fn reconcile(root: &Path) -> Result<(), Box<dyn std::error::Error>> {
 
 #[tokio::main]
 async fn main() {
+    s3m_protocol::presence::enable();
     let mut args: Vec<String> = std::env::args().skip(1).collect();
     // Version (`deploiement.packaging#version`) : première ligne, ou seule
     // avec `--version`.

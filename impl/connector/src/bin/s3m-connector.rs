@@ -25,6 +25,7 @@ fn init(dir: &Path) -> Result<(), Box<dyn std::error::Error>> {
     }
     let mnemonic = generate_mnemonic()?;
     s3m_protocol::vault::write_private(&seed, (mnemonic.clone() + "\n").as_bytes())?;
+    start_phrase_history(&seed, &dir.join("data"), (&mnemonic, 0), s3m_protocol::phrase_history::Kind::Created, system_clock())?;
     let (_, pub_user) = user_keys(&mnemonic, 0)?;
     let salt = hex::encode(&random32()?[..16]);
     let config = Config {
@@ -176,6 +177,7 @@ async fn stop_signal() {
 
 #[tokio::main]
 async fn main() {
+    s3m_protocol::presence::enable();
     let mut args: Vec<String> = std::env::args().skip(1).collect();
     // Version (`deploiement.packaging#version`) : première ligne, ou seule
     // avec `--version`.

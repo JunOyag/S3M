@@ -164,7 +164,7 @@
 ["label.drive", "Lecteur", "Drive", "드라이브"],
 ["label.network_drive_where_your_s3m_files_appear", "Lecteur réseau où apparaissent vos fichiers S3m.", "Network drive where your S3m files appear.", "S3m 파일이 나타나는 네트워크 드라이브."],
 ["label.reading_the_history", "Lecture de l'historique…", "Reading the history…", "기록 읽는 중…"],
-["label.the_24_words_of_an_existing_identity", "Les 24 mots d'une identité existante, séparés par des espaces.", "The 24 words of an existing identity, separated by spaces.", "기존 신원의 24개 단어(공백으로 구분)."],
+["label.the_24_words_of_an_existing_identity", "Les 24 mots d'une identité existante.", "The 24 words of an existing identity.", "기존 신원의 24개 단어."],
 ["label.the_24_words_given_when_the_announcement", "Les 24 mots remis à la création de la clé d'annonce.", "The 24 words given when the announcement key was created.", "공지 키를 만들 때 받은 24개 단어."],
 ["label.directory_entries_expire_they_must_be_republished", "Les entrées de l'annuaire expirent : elles doivent être republiées au moins tous les 30 jours.", "Directory entries expire: they must be republished at least every 30 days.", "디렉터리 항목은 만료되므로 최소 30일마다 다시 게시해야 합니다."],
 ["label.names_are_visible_only_to_your_devices", "Les noms sont visibles de vos seuls appareils (chiffrés dans votre entrée de l'annuaire). Un appareil absent de cette liste qui se connecte à votre compte vous est signalé par votre Nœud.", "Names are visible only to your devices (encrypted in your directory entry). Your Node warns you when a device not in this list connects to your account.", "이름은 내 기기에서만 보입니다(디렉터리 항목에 암호화됨). 이 목록에 없는 기기가 계정에 연결하면 노드가 알려 줍니다."],
