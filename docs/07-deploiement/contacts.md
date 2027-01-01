@@ -35,7 +35,7 @@ joignable.
 
 Ajout du 2026-12-29. Inviter un contact demande sa clé ML-KEM, reçue dans son
 [code de contact](../04-protocols/partage.md#code-de-contact). Un code fait
-1 281 octets : 200 ne tiennent pas dans l'entrée User (64 Kio). Ils sont gardés
+1 284 octets : 200 ne tiennent pas dans l'entrée User (64 Kio). Ils sont gardés
 sur l'appareil (`cles-contacts.json`) et copiés dans l'espace de l'Utilisateur,
 chiffré, sous `/.s3m/cles-contacts.json`
 ([dossier masqué](../05-securite/incidents-compromissions.md#trousseau)).
@@ -50,6 +50,20 @@ chiffré, sous `/.s3m/cles-contacts.json`
 - **Code inconnu** : le contact est affiché « à demander pour l'inviter à un
   partage ». Coller son code dans « Ajouter un contact » complète sa fiche.
 - L'export contient les codes ; 1 000 codes au plus sont gardés.
+
+### Identifiant seul {: #identifiant-seul }
+
+Ajout du 2027-01-01 (validé par l'utilisateur). Un identifiant saisi à la place du
+code de contact reste accepté : il suffit pour afficher le pseudo de la personne, et
+son code arrive avec un partage reçu d'elle. C'est pourtant le plus souvent une
+erreur. La fenêtre « Ajouter un contact » demande donc une confirmation et rappelle
+que rien ne peut lui être partagé sans son code ; « Annuler » revient à la saisie.
+
+- Identifiant invalide, déjà dans la liste ou pseudo déjà pris : refusé d'abord,
+  sans confirmation.
+- Code déjà connu, reçu avec un partage : ajouté sans confirmation.
+- Le moteur ne demande cette confirmation qu'à la page (`prévenir`) : les autres
+  appels de l'API locale ne changent pas.
 
 ## Fusion entre appareils {: #fusion }
 

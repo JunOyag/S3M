@@ -2198,6 +2198,7 @@ entries:
       - contact_keys::codes_reach_the_other_devices_through_the_hidden_folder
       - contact_keys::the_copy_is_rewritten_under_the_new_master_key
       - share_rotation::shares_survive_the_rotation_and_the_old_phrase_cannot_forge_them
+      - share_rotation::an_invitation_needs_the_contact_code_and_brings_back_the_owner_one
     notes: >-
       Carnet local (impl/connector/src/contacts.rs, contacts.json), publié et fusionné par l'entrée User (publish.rs, daemon.rs publish_user_entry), marques, 200 au plus, suivi d'une rotation d'identité (share_ops.rs), messages de l'annuaire jusqu'à 64 Kio (Nœud et Connecteur). Non essayé entre deux machines réelles ni dans la campagne de bout en bout.
   deploiement.pseudos:

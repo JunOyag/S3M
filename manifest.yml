@@ -1929,6 +1929,7 @@ pages:
       - contact_keys::codes_reach_the_other_devices_through_the_hidden_folder
       - contact_keys::the_copy_is_rewritten_under_the_new_master_key
       - share_rotation::shares_survive_the_rotation_and_the_old_phrase_cannot_forge_them
+      - share_rotation::an_invitation_needs_the_contact_code_and_brings_back_the_owner_one
   - id: deploiement.appairage-admin
     kind: narrative
     path: 07-deploiement/appairage-admin.md

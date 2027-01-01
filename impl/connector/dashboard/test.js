@@ -164,4 +164,27 @@ const rowActions = new Function("el", "lab", "checkFormats", "askConfirm", "runA
   assert.strictEqual(collectPart(null, " S3MC1:ABC ").whole, "S3MC1:ABC", "code en un seul QR code");
   assert.strictEqual(collectPart(null, "S3MQ1:4/3:AA:X").whole, undefined, "morceau impossible");
   console.log("ok : QR code animé");
+
+  // Le moteur demande une confirmation : rien n'est annoncé comme fait avant ;
+  // acceptée, l'action repart avec `valeurs` ; refusée, la fenêtre reste ouverte.
+  const ra = src.indexOf("async function runAction(");
+  for (const accept of [true, false]) {
+    const posts = [], toasts = [];
+    const fetch = async (_, o) => {
+      const v = JSON.parse(o.body);
+      posts.push(v);
+      return { ok: true, json: async () => (v.sûr ? { message: "Fait" } : { "à confirmer": { texte: "Continuer ?", oui: "Oui", valeurs: { "sûr": true } } }) };
+    };
+    const asked = [];
+    const runAction = new Function("withWizardLang", "fetch", "token", "toast", "showReveal", "refresh", "askConfirm",
+      src.slice(ra, src.indexOf("\n}\n", ra) + 2) + "; return runAction;")(
+      (_, b) => b, fetch, "t", (m) => toasts.push(m), () => {}, () => {}, async (...a) => (asked.push(a), accept));
+    const button = {};
+    assert.strictEqual(await runAction("x", { a: 1 }, button, "X"), accept);
+    assert.deepStrictEqual(asked, [["Continuer ?", "Oui"]]);
+    assert.deepStrictEqual(posts, accept ? [{ a: 1 }, { a: 1, "sûr": true }] : [{ a: 1 }]);
+    assert.deepStrictEqual(toasts, accept ? ["Fait"] : []);
+    assert.strictEqual(button.disabled, false);
+  }
+  console.log("ok : confirmation demandée par le moteur");
 })().catch((e) => { console.error(e.message); process.exit(1); });
