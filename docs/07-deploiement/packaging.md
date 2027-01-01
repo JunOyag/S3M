@@ -656,7 +656,8 @@ Ergonomie (ajout du 2026-11-27) :
   plus celles du navigateur. Entrée valide (Échap annule) ; une erreur
   s'affiche dans la fenêtre. Les boutons et une croix de fermeture sont dans
   une barre fixe en bas, la croix dans le coin inférieur droit : visibles
-  même quand le contenu défile. Même règle dans les tableaux de bord ; une
+  même quand le contenu défile. Pas de croix si la fenêtre a un bouton
+  « Annuler ». Même règle dans les tableaux de bord ; une
   fenêtre qui montre un secret une seule fois n'a pas de croix.
 - **Page** : son titre porte le pseudo de l'identité.
 
