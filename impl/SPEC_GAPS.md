@@ -53,6 +53,18 @@ référence du commit qui met à jour docs/ en conséquence)*
 
 ---
 
+## `protocols.partage`, `deploiement.packaging` — QR code de contact illisible par une vraie caméra
+
+**Constat** (2027-01-01, signalé par l'utilisateur) : depuis les invitations
+hybrides, un code de contact (2 061 caractères) donne un QR code de 125 × 125
+points. Il n'avait été lu que sur une image parfaite ; avec un peu de flou, d'angle
+ou de bruit, jamais.
+**Question** : comment l'échanger par caméra, sans annuaire ni perte de la clé ML-KEM ?
+**Impact si non résolu** : ajout d'un contact par copier-coller seulement.
+**Résolution** (2027-01-01 ; validée par l'utilisateur) : `protocols.partage#qr-anime`.
+12 petits QR codes qui défilent, réunis par le lecteur ; format du code de contact
+inchangé. Écarté : clé cherchée dans l'annuaire (format et publication à ajouter).
+
 ## `deploiement.packaging`, `crypto.identity-derivation`, `network.PhraseEvent` — Sauvegarde de la phrase de récupération
 
 **Constat** (2027-01-01) : la phrase est affichée à la création, avec le conseil de
