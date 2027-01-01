@@ -148,4 +148,20 @@ const rowActions = new Function("el", "lab", "checkFormats", "askConfirm", "runA
   const filled = (n, size) => Array.from({ length: size }, (_, i) => (i < n ? "zoo" : " "));
   assert.deepStrictEqual([[24, 0], [23, 0], [12, 0], [12, 12], [13, 12], [0, 12]].map(([n, short]) => firstHole(filled(n, 24), short)), [-1, 23, 12, -1, 13, 0]);
   console.log("ok : phrase collée");
+
+  // QR code animé : morceaux dans n'importe quel ordre, répétés ou non.
+  const collectPart = grab("collectPart")();
+  const part = (i, id, data) => `S3MQ1:${i}/3:${id}:${data}`;
+  let s = null;
+  for (const [text, count] of [[part(2, "AA", "B:"), 1], [part(2, "AA", "B:"), 1], [part(3, "AA", "C"), 2]]) {
+    s = collectPart(s, text);
+    assert.deepStrictEqual([s.count, s.max, s.whole], [count, 3, undefined]);
+  }
+  s = collectPart(s, part(1, "BB", "X"));
+  assert.strictEqual(s.count, 1, "QR code d'une autre personne : on recommence");
+  for (const [i, d] of [[3, "C"], [1, "A"], [2, "B:"]]) s = collectPart(s, part(i, "AA", d));
+  assert.strictEqual(s.whole, "AB:C");
+  assert.strictEqual(collectPart(null, " S3MC1:ABC ").whole, "S3MC1:ABC", "code en un seul QR code");
+  assert.strictEqual(collectPart(null, "S3MQ1:4/3:AA:X").whole, undefined, "morceau impossible");
+  console.log("ok : QR code animé");
 })().catch((e) => { console.error(e.message); process.exit(1); });

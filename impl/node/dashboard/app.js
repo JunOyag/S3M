@@ -453,6 +453,39 @@ function loadJsQR() {
   });
 }
 
+// QR code animé (`protocols.partage#qr-anime`) : range le morceau lu dans
+// `state`, dans n'importe quel ordre. `whole` : texte complet, ou texte d'un QR
+// code ordinaire ; `count` sur `max` : morceaux déjà lus.
+function collectPart(state, text) {
+  const m = /^S3MQ1:(\d+)\/(\d+):([A-Z0-9]+):(.+)$/.exec(text.trim());
+  if (!m) return { whole: text.trim() };
+  const i = Number(m[1]);
+  const max = Number(m[2]);
+  // Autre QR code : on recommence.
+  const s = state && state.id === m[3] && state.max === max ? state : { id: m[3], max, got: {}, count: 0 };
+  if (i < 1 || i > max) return s;
+  s.got[i] = m[4];
+  s.count = Object.keys(s.got).length;
+  if (s.count === max) s.whole = Array.from({ length: max }, (_, k) => s.got[k + 1]).join("");
+  return s;
+}
+
+// Image de la vidéo réduite à `height` lignes par moitiés successives : chaque
+// point est une moyenne (le navigateur, seul, saute des points et garde le bruit).
+function shrunk(video, canvas, ctx, height) {
+  let w = video.videoWidth;
+  let h = video.videoHeight;
+  const to = Math.min(h, height);
+  const wide = Math.round((w * to) / h);
+  if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
+  ctx.imageSmoothingQuality = "high";
+  ctx.drawImage(video, 0, 0);
+  const resize = (x, y) => { ctx.drawImage(canvas, 0, 0, w, h, 0, 0, x, y); w = x; h = y; };
+  while (h / 2 >= to) resize(Math.round(w / 2), Math.round(h / 2));
+  if (h !== to) resize(wide, to);
+  return ctx.getImageData(0, 0, w, h);
+}
+
 // Fenêtre de lecture : rend le texte du QR code (ou null si fermée).
 function scanQr() {
   return new Promise(async (resolve) => {
@@ -462,8 +495,11 @@ function scanQr() {
     video.muted = true;
     video.style.width = "100%";
     video.style.borderRadius = "8px";
-    const note = el("p", "Présentez le QR code devant la caméra.", "muted");
-    d.append(video, note);
+    const note = el("p", "Présentez le QR code devant la caméra, et gardez-la en place tant qu'il défile.", "muted");
+    const bar = el("progress");
+    bar.style.width = "100%";
+    bar.hidden = true;
+    d.append(video, bar, note);
     show();
     let stream = null;
     let done = false;
@@ -477,8 +513,7 @@ function scanQr() {
     d.addEventListener("close", () => finish(null));
     try {
       const jsQR = await loadJsQR();
-      // Caméra arrière d'un téléphone si possible. Haute définition : un code
-      // de contact donne un QR code dense, illisible en 640 × 480.
+      // Caméra arrière d'un téléphone si possible.
       stream = await navigator.mediaDevices.getUserMedia({
         video: { facingMode: "environment", width: { ideal: 1920 }, height: { ideal: 1080 } },
         audio: false,
@@ -487,15 +522,32 @@ function scanQr() {
       await video.play();
       const canvas = document.createElement("canvas");
       const ctx = canvas.getContext("2d", { willReadFrequently: true });
+      // Une hauteur d'image par passage. En petit, le bruit de la caméra
+      // disparaît et la lecture est rapide ; en grand, un QR code éloigné
+      // reste lisible.
+      const sizes = [360, 240, 300, 480, 720];
+      const good = [];
+      let turn = 0;
+      let size = sizes[0];
+      let parts = null;
       const tick = () => {
         if (done) return;
         if (video.readyState >= 2 && video.videoWidth) {
-          canvas.width = video.videoWidth;
-          canvas.height = video.videoHeight;
-          ctx.drawImage(video, 0, 0);
-          const img = ctx.getImageData(0, 0, canvas.width, canvas.height);
+          const img = shrunk(video, canvas, ctx, size);
           const code = jsQR(img.data, img.width, img.height, { inversionAttempts: "dontInvert" });
-          if (code && code.data) return finish(code.data.trim());
+          if (code && code.data) {
+            if (!good.includes(size)) good.push(size);
+            parts = collectPart(parts, code.data);
+            if (parts.whole) return finish(parts.whole);
+            bar.hidden = false;
+            bar.max = parts.max;
+            bar.value = parts.count;
+            note.textContent = T("label.qr_progress", { n: parts.count, max: parts.max });
+          } else {
+            // Hauteur suivante, le plus souvent parmi celles qui ont déjà lu.
+            turn++;
+            size = good.length && turn % 6 ? good[turn % good.length] : sizes[turn % sizes.length];
+          }
         }
         requestAnimationFrame(tick);
       };
@@ -1203,7 +1255,24 @@ function progressNode(v) {
   return box;
 }
 
+// QR code animé : les images défilent, 4 par seconde. L'image montrée dépend
+// de l'heure : la page peut se redessiner sans le faire recommencer.
+function animatedQr(svgs) {
+  const box = el("div", undefined, "qr-loop");
+  const images = svgs.map((s) => {
+    const i = box.appendChild(el("img", undefined, "qr large"));
+    i.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(s);
+    i.alt = "QR code";
+    return i;
+  });
+  const show = () => images.forEach((i, j) => i.classList.toggle("on", j === Math.floor(Date.now() / 250) % images.length));
+  show();
+  const timer = setInterval(() => (box.isConnected ? show() : clearInterval(timer)), 125);
+  return box;
+}
+
 function valueNode(v, k) {
+  if (v !== null && typeof v === "object" && Array.isArray(v["_qr"])) return animatedQr(v["_qr"]);
   if (v !== null && typeof v === "object" && !Array.isArray(v) && "_barre" in v) return progressNode(v);
   // `{ "_texte": …, "_badge": … }` : texte suivi d'un badge (ex. « Cet appareil »).
   if (v !== null && typeof v === "object" && !Array.isArray(v) && "_badge" in v) {
@@ -1219,8 +1288,6 @@ function valueNode(v, k) {
     const i = el("img", undefined, "qr");
     i.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(v);
     i.alt = "QR code";
-    // Code de contact : QR code dense, illisible en petit.
-    if (v.length > 40000) i.classList.add("large");
     return i;
   }
   if (copyable(k, v)) {

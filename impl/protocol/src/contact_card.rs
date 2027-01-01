@@ -100,6 +100,20 @@ pub fn text(card: &[u8]) -> String {
     format!("{CARD_PREFIX}{}", base32_encode(card))
 }
 
+/// Caractères d'un code portés par chaque QR code : version 6 (41 × 41) avec la
+/// correction L, encore lisible par une caméra de 720 lignes un peu floue.
+const QR_PART: usize = 172;
+
+/// Textes du QR code animé d'un code de contact
+/// (`protocols.partage#qr-anime`) : `S3MQ1:<i>/<n>:<repère>:<morceau>`. Le
+/// repère (fin de la signature) distingue deux codes ; l'intégrité vient de
+/// la signature du code, vérifiée une fois réuni.
+pub fn qr_parts(code: &str) -> Vec<String> {
+    let mark = &code[code.len().saturating_sub(8)..];
+    let n = code.len().div_ceil(QR_PART);
+    (0..n).map(|i| format!("S3MQ1:{}/{n}:{mark}:{}", i + 1, &code[i * QR_PART..code.len().min((i + 1) * QR_PART)])).collect()
+}
+
 /// Octets d'un texte `S3MC1:…` (espaces et retours à la ligne ignorés) ;
 /// `None` : ce n'est pas un code de contact.
 pub fn from_text(text: &str) -> Option<Result<Vec<u8>, String>> {

@@ -1,7 +1,7 @@
 //! Code de contact (`protocols.partage#code-de-contact`).
 
 use s3m_core::hybrid::user_kem_public;
-use s3m_protocol::contact_card::{build, from_text, open, own_card, text};
+use s3m_protocol::contact_card::{build, from_text, open, own_card, qr_parts, text};
 
 const ALICE: [u8; 32] = [1; 32];
 const BOB: [u8; 32] = [2; 32];
@@ -28,6 +28,25 @@ fn a_contact_card_carries_the_identifier_and_the_key_and_cannot_be_altered() {
         assert!(open(&bad).is_none(), "octet {i}");
     }
     assert!(open(&[]).is_none() && open(&[0; 64]).is_none());
+}
+
+/// `protocols.partage#qr-anime` : petits QR codes (41 × 41), lisibles par une
+/// caméra ordinaire.
+#[test]
+fn a_code_is_split_into_small_qr_codes_that_give_it_back() {
+    let code = text(&own_card(&ALICE).unwrap());
+    let parts = qr_parts(&code);
+    assert_eq!(parts.len(), 12);
+    let field = |p: &str, i: usize| p.splitn(4, ':').nth(i).unwrap().to_string();
+    for (i, p) in parts.iter().enumerate() {
+        // Version 6, correction L, mode alphanumérique : 195 caractères.
+        assert!(p.len() <= 195 && p.chars().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || "/:".contains(c)), "{p}");
+        assert_eq!((field(p, 0), field(p, 1)), ("S3MQ1".into(), format!("{}/12", i + 1)));
+        assert_eq!(field(p, 2), field(&parts[0], 2));
+    }
+    assert_eq!(parts.iter().map(|p| field(p, 3)).collect::<String>(), code);
+    let other = qr_parts(&text(&own_card(&BOB).unwrap()));
+    assert_ne!(field(&other[0], 2), field(&parts[0], 2), "deux codes ne se mélangent pas");
 }
 
 /// Changement d'algorithme : deux clés pendant la transition, l'inconnue est

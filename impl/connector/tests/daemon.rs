@@ -164,6 +164,9 @@ async fn connector_watches_its_node_keeps_a_rescue_grant_and_serves_its_dashboar
     let (base, token) = url.split_once("/#token=").unwrap();
     let port: u16 = base.rsplit(':').next().unwrap().parse().unwrap();
     let ok = http_get(port, "/api/status", token).await;
+    // `protocols.partage#qr-anime` : 12 petits QR codes (41 points et la marge).
+    let qr: Vec<&str> = ok.split("viewBox=\\\"0 0 49 49\\\"").collect();
+    assert_eq!(qr.len() - 1, 12, "QR code de contact animé");
     assert!(
         // Titre envoyé sous sa clé (aucun texte français en transit).
         ok.starts_with("HTTP/1.1 200") && ok.contains("label.s3m_connector"),

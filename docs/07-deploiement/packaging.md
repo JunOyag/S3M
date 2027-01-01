@@ -764,10 +764,9 @@ partage). Ajout du 2026-11-26 : la fenêtre
 téléphone, décodeur jsQR embarqué, aucun envoi d'image) qui remplit
 le code de contact ; le bouton est grisé, avec une explication au survol, sans
 caméra ou hors contexte sûr (tableau de bord ouvert en http distant). Un code
-de contact donne un QR code dense : il est affiché en grand, et la caméra est
-demandée en haute définition (révisé le 2026-12-29). Image nette, il est lu
-s'il occupe un peu plus de la moitié de la hauteur en 1080p ; sinon, le code
-se copie et se colle.
+de contact donne un [QR code animé](../04-protocols/partage.md#qr-anime)
+(révisé le 2027-01-01) : la fenêtre de lecture indique combien de morceaux sont
+lus, et se ferme seule quand il est complet, en quelques secondes.
 
 ### Partages {: #partages }
 

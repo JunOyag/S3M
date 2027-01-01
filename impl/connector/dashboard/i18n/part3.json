@@ -53,7 +53,7 @@
 ["label.proposed", "Proposés", "Proposed", "제안됨"],
 ["label.prepare_this_change", "Préparer ce changement", "Prepare this change", "이 변경 준비"],
 ["label.prepare_the_addition", "Préparer l'ajout", "Prepare the addition", "추가 준비"],
-["label.hold_the_qr_code_in_front_of", "Présentez le QR code devant la caméra.", "Hold the QR code in front of the camera.", "QR 코드를 카메라에 비추세요."],
+["label.hold_the_qr_code_in_front_of", "Présentez le QR code devant la caméra, et gardez-la en place tant qu'il défile.", "Hold the QR code in front of the camera, and keep it there while the code changes.", "QR 코드를 카메라에 비추고, 코드가 바뀌는 동안 그대로 두세요."],
 ["label.nickname", "Pseudo", "Nickname", "닉네임"],
 ["label.nickname_fingerprint", "Pseudo / Empreinte", "Nickname / Fingerprint", "닉네임 / 지문"],
 ["label.nickname_you_gave_followed_by_the_fingerprint", "Pseudo donné par vous, suivi de l'empreinte : seule l'empreinte identifie avec certitude.", "Nickname you gave, followed by the fingerprint: only the fingerprint identifies with certainty.", "내가 붙인 닉네임 뒤에 지문이 붙습니다. 지문만이 확실하게 식별합니다."],
