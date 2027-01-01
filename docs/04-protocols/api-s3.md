@@ -26,7 +26,7 @@ voient aucune différence, et aucun format n'est modifié.
   réseau local ou à Internet ([portée](#portee)). C'est la seule exception à
   la règle « aucun service réseau pour l'accès aux fichiers ».
 - **Requêtes signées** (AWS Signature Version 4) : une requête anonyme, mal
-  signée, ou signée par une clé révoquée est refusée. La signature protège
+  signée, ou signée par une clé révoquée ou expirée est refusée. La signature protège
   aussi d'une page web malveillante ouverte dans un navigateur.
 - **Adresses de type chemin** : `http://localhost:<port>/<bucket>/<clé>`. La
   région est libre (`us-east-1` convient).
@@ -91,7 +91,23 @@ d'aucune clé de S3m et ne permet de déchiffrer rien d'autre. Le secret est
 affiché une fois. Il est gardé sur l'appareil, dans un fichier réservé au
 compte, car la vérification d'une signature en a besoin ; il n'est jamais
 publié ni synchronisé. Une clé se nomme et se révoque, avec effet immédiat.
-Dix clés au plus.
+Dix clés au plus, sans compter les révoquées.
+
+Durée de validité et trace des révocations : ajout du 2027-01-01, à la demande
+de l'utilisateur.
+
+- **Durée de validité** : illimitée (présélectionnée), 30, 60 ou 90 jours, ou un
+  nombre de jours de 1 à 3650. Elle se compte depuis la création, à l'heure de
+  l'appareil. Une clé créée avant cet ajout est illimitée.
+- **Échéance** : signalée dans la liste 7 jours avant. Ensuite, la clé est
+  refusée. Une requête déjà commencée se termine ; un objet envoyé en plusieurs
+  parties s'arrête à la partie suivante.
+- **Modification** : une seule fenêtre règle le nom, la durée et les
+  [droits](#droits). Une nouvelle durée part du jour même et rend valable une clé
+  expirée, avec le même secret ; sans nouvelle durée, l'échéance ne bouge pas.
+- **Clé révoquée** : définitive, son secret est effacé aussitôt. Son nom, son
+  identifiant et la date restent affichés 30 jours, ou jusqu'à ce que
+  l'utilisateur la retire de la liste.
 
 ## Buckets reliés à un dossier {: #buckets-relies }
 
@@ -143,6 +159,26 @@ les clés d'un bucket. L'effet est immédiat.
 - Un bucket relié retiré emporte ses droits : le même nom repris plus tard
   repart sans aucun.
 
+## Modifier ou supprimer un bucket {: #modifier-bucket }
+
+Ajout du 2027-01-01, à la demande de l'utilisateur. Page « API S3 », sur la
+ligne du bucket, une seule fenêtre règle le nom et les [droits](#droits).
+
+| | Bucket de `/S3` | Bucket relié |
+|---|---|---|
+| Nouveau nom | le dossier est renommé aussi | le dossier garde son nom |
+| Droits déjà donnés | suivent le bucket | suivent le bucket |
+| Fin du bucket | « Supprimer » : dossier et fichiers supprimés, après confirmation | « Retirer » : dossier et fichiers restent |
+
+- Le nouveau nom suit les règles S3 et doit être libre. Un refus ne change
+  rien, droits compris.
+- L'ancien nom cesse aussitôt de répondre : les logiciels doivent recevoir le
+  nouveau.
+- Un dossier de `/S3` ignoré à cause de son nom se renomme au même endroit.
+- Chaque bouton des listes de buckets et de clés dit son effet au survol.
+- Les fichiers d'un bucket supprimé restent récupérables dans
+  l'[historique des versions](historique-versions.md).
+
 ## Correspondance {: #correspondance }
 
 | S3 | Espace S3m |
@@ -155,7 +191,8 @@ les clés d'un bucket. L'effet est immédiat.
   caractère nul. `a` et `a/b` ne peuvent pas exister ensemble : un fichier
   n'est pas un dossier. Le refus dit pourquoi.
 - **Suppression** : les dossiers devenus vides disparaissent, sauf le bucket.
-  Un bucket ne se supprime que vide.
+  Un logiciel S3 ne supprime un bucket que vide ; S3m
+  [le supprime avec ses fichiers](#modifier-bucket).
 - **Listage** : ordre des octets de la clé, 1 000 clés au plus par page.
 - **ETag** : MD5 du contenu, ou forme `<MD5>-<n>` pour un envoi en plusieurs
   parties. ETag, type et métadonnées (`x-amz-meta-*`) sont gardés sur

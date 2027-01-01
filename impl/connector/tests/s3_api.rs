@@ -11,7 +11,7 @@ use std::time::Duration;
 use hmac::{Hmac, Mac};
 use s3m_connector::drive::*;
 use s3m_connector::fs::BlockHash;
-use s3m_connector::s3_api::{multipart_etag, public_address, serve, AccessKey, Facade, Right, Scope, Settings};
+use s3m_connector::s3_api::{multipart_etag, public_address, serve, AccessKey, Facade, Right, Scope, Settings, Validity};
 use s3m_connector::s3_store::*;
 use s3m_connector::s3_tls::{nearby, Authority, Remote};
 use sha2::{Digest, Sha256};
@@ -342,8 +342,8 @@ fn text(r: &Reply) -> String {
 #[tokio::test(flavor = "multi_thread")]
 async fn only_signed_requests_are_served_and_revocation_is_immediate() {
     let b = bench("http");
-    let key = |id: &str| AccessKey { defaut: Right::Ecriture, droits: Default::default(), nom: id.into(), id: id.into(), secret: format!("secret-{id}"), le: 0 };
-    let set = Arc::new(RwLock::new(Settings { active: true, port: 0, portee: Scope::Ordinateur, adresse: None, cles: vec![key("CLE1"), key("CLE2")], liens: vec![] }));
+    let key = |id: &str| AccessKey { defaut: Right::Ecriture, droits: Default::default(), nom: id.into(), id: id.into(), secret: format!("secret-{id}"), le: 0, validite: None };
+    let set = Arc::new(RwLock::new(Settings { active: true, port: 0, portee: Scope::Ordinateur, adresse: None, cles: vec![key("CLE1"), key("CLE2")], liens: vec![], revoquees: vec![] }));
     let run = serve(0, Facade::new(b.store.clone(), 1 << 30, Duration::ZERO), set.clone(), None).unwrap();
     let c = |id: &str, secret: &str| Client { at: LOCAL, tls: None, port: run.port, id: id.into(), secret: secret.into() };
     let ok = c("CLE1", "secret-CLE1");
@@ -427,10 +427,34 @@ async fn only_signed_requests_are_served_and_revocation_is_immediate() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn an_expired_key_is_refused_until_its_validity_is_renewed() {
+    let b = bench("expiree");
+    let now = || std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
+    let key = |id: &str, validite| AccessKey { defaut: Right::Ecriture, droits: Default::default(), nom: id.into(), id: id.into(), secret: "s".into(), le: 0, validite };
+    let cles = vec![key("PASSE", Some(Validity { jours: 1, depuis: now() - 86_400 })), key("COURT", Some(Validity { jours: 1, depuis: now() - 86_340 })), key("SANS", None)];
+    let set = Arc::new(RwLock::new(Settings { active: true, cles, ..Default::default() }));
+    let run = serve(0, Facade::new(b.store.clone(), 1 << 30, Duration::ZERO), set.clone(), None).unwrap();
+    let c = |id: &str| Client { at: LOCAL, tls: None, port: run.port, id: id.into(), secret: "s".into() };
+    for id in ["COURT", "SANS"] {
+        assert_eq!(c(id).send("PUT", &format!("/sauve/{id}"), "", &[], b"x").await.0, 200, "{id}");
+    }
+    for (m, p) in [("PUT", "/sauve/x"), ("GET", "/sauve/SANS"), ("GET", "/"), ("DELETE", "/sauve/SANS")] {
+        let r = c("PASSE").send(m, p, "", &[], b"").await;
+        assert!(r.0 == 403 && text(&r).contains("expired access key"), "{m} {p} {}", text(&r));
+    }
+    // Échéance atteinte API en marche : refusée sans redémarrage.
+    set.write().unwrap().cles[1].validite = Some(Validity { jours: 1, depuis: now() - 86_400 });
+    assert_eq!(c("COURT").send("GET", "/sauve/SANS", "", &[], b"").await.0, 403);
+    // Durée renouvelée : même identifiant, même secret.
+    set.write().unwrap().cles[0].validite = Some(Validity { jours: 30, depuis: now() });
+    assert_eq!(c("PASSE").send("GET", "/sauve/SANS", "", &[], b"").await.2, b"x");
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_full_write_queue_asks_to_retry_later() {
     let b = bench("pleine");
-    let k = AccessKey { defaut: Right::Ecriture, droits: Default::default(), nom: "k".into(), id: "K".into(), secret: "s".into(), le: 0 };
-    let set = Arc::new(RwLock::new(Settings { active: true, port: 0, portee: Scope::Ordinateur, adresse: None, cles: vec![k], liens: vec![] }));
+    let k = AccessKey { defaut: Right::Ecriture, droits: Default::default(), nom: "k".into(), id: "K".into(), secret: "s".into(), le: 0, validite: None };
+    let set = Arc::new(RwLock::new(Settings { active: true, port: 0, portee: Scope::Ordinateur, adresse: None, cles: vec![k], liens: vec![], revoquees: vec![] }));
     let run = serve(0, Facade::new(b.store.clone(), 100, Duration::ZERO), set, None).unwrap();
     let c = Client { at: LOCAL, tls: None, port: run.port, id: "K".into(), secret: "s".into() };
     // Plus gros que le budget, mais rien n'attend : accepté.
@@ -455,8 +479,8 @@ fn trusting(a: &Authority) -> Arc<rustls::ClientConfig> {
 #[tokio::test(flavor = "multi_thread")]
 async fn other_machines_need_https_the_right_certificate_and_a_key() {
     let b = bench("distant");
-    let k = AccessKey { defaut: Right::Ecriture, droits: Default::default(), nom: "k".into(), id: "K".into(), secret: "s".into(), le: 0 };
-    let set = Arc::new(RwLock::new(Settings { active: true, port: 0, portee: Scope::Reseau, adresse: None, cles: vec![k], liens: vec![] }));
+    let k = AccessKey { defaut: Right::Ecriture, droits: Default::default(), nom: "k".into(), id: "K".into(), secret: "s".into(), le: 0, validite: None };
+    let set = Arc::new(RwLock::new(Settings { active: true, port: 0, portee: Scope::Reseau, adresse: None, cles: vec![k], liens: vec![], revoquees: vec![] }));
     let authority = Authority::open(&b.dir).unwrap();
     let pem = authority.pem().to_string();
     // Adresse de cette machine hors boucle locale : vue comme une autre.
@@ -527,7 +551,7 @@ async fn other_machines_need_https_the_right_certificate_and_a_key() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_form_is_refused_before_its_content() {
     let b = bench("formulaire");
-    let set = Arc::new(RwLock::new(Settings { active: true, port: 0, portee: Scope::Ordinateur, adresse: None, cles: vec![], liens: vec![] }));
+    let set = Arc::new(RwLock::new(Settings { active: true, port: 0, portee: Scope::Ordinateur, adresse: None, cles: vec![], liens: vec![], revoquees: vec![] }));
     let run = serve(0, Facade::new(b.store.clone(), 1 << 30, Duration::ZERO), set, None).unwrap();
     for kind in ["multipart/form-data; boundary=b", "Multipart/Form-Data; boundary=b"] {
         let mut s = tokio::net::TcpStream::connect((LOCAL, run.port)).await.unwrap();
@@ -545,7 +569,7 @@ async fn a_form_is_refused_before_its_content() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_refusal_reaches_a_client_still_sending_its_file() {
     let b = bench("refus");
-    let set = Arc::new(RwLock::new(Settings { active: true, port: 0, portee: Scope::Reseau, adresse: None, cles: vec![], liens: vec![] }));
+    let set = Arc::new(RwLock::new(Settings { active: true, port: 0, portee: Scope::Reseau, adresse: None, cles: vec![], liens: vec![], revoquees: vec![] }));
     let authority = Authority::open(&b.dir).unwrap();
     let tls = tokio_rustls::TlsConnector::from(trusting(&authority));
     let u = std::net::UdpSocket::bind("0.0.0.0:0").unwrap();
@@ -606,6 +630,7 @@ async fn a_bucket_may_point_to_a_folder_and_each_key_has_its_rights() {
         id: id.into(),
         secret: "s".into(),
         le: 0,
+        validite: None,
     };
     let cles = vec![
         key("TOUT", Right::Ecriture, &[]),
@@ -613,7 +638,7 @@ async fn a_bucket_may_point_to_a_folder_and_each_key_has_its_rights() {
         key("ECRIT", Right::Lecture, &[("photos-ete", Right::Ecriture)]),
     ];
     let liens = vec![Link { bucket: "photos-ete".into(), dossier: "/Docs/Photos Été".into(), cree }];
-    let set = Arc::new(RwLock::new(Settings { active: true, port: 0, portee: Scope::Ordinateur, adresse: None, cles, liens }));
+    let set = Arc::new(RwLock::new(Settings { active: true, port: 0, portee: Scope::Ordinateur, adresse: None, cles, liens, revoquees: vec![] }));
     let run = serve(0, Facade::new(b.store.clone(), 1 << 30, Duration::ZERO), set.clone(), None).unwrap();
     let c = |id: &str| Client { at: LOCAL, tls: None, port: run.port, id: id.into(), secret: "s".into() };
     let (all, reads, writes) = (c("TOUT"), c("LIT"), c("ECRIT"));

@@ -12,3 +12,15 @@ fn node_and_connector_dashboards_are_identical() {
         );
     }
 }
+
+/// Un bouton de ligne dit quel élément il vise (`fixes`) : sans cela,
+/// « Révoquer » une clé d'accès S3 n'avait aucun effet.
+#[test]
+fn row_buttons_send_what_they_target() {
+    let out = match std::process::Command::new("node").arg("dashboard/test.js").output() {
+        Ok(out) => out,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return eprintln!("node absent : essai non mené"),
+        Err(e) => panic!("{e}"),
+    };
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+}

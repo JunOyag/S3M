@@ -903,7 +903,7 @@ Un bucket est un dossier placé dans `/S3`. **Créez-en un avant d'envoyer des f
 
 ![Dans S3M, le bucket photos est le dossier S3/photos](assets/connecteur-s3-bucket.png)
 
-Nom : 3 à 63 caractères, minuscules sans accent, chiffres, tirets et points. Un dossier `Mes_Photos` reste invisible pour les logiciels S3.
+Nom : 3 à 63 caractères, minuscules sans accent, chiffres, tirets et points. Un dossier `Mes_Photos` reste invisible pour les logiciels S3 : « Modifier », sur sa ligne, le renomme. Après un changement de nom, donnez le nouveau à vos logiciels. « Supprimer » efface le bucket **et ses fichiers**.
 
 ---
 
@@ -931,7 +931,9 @@ Renommé ou déplacé dans S3M, le dossier garde son bucket. Renommé depuis le 
 
 ![Buckets, clés autorisées et droits](assets/connecteur-s3-droits.png)
 
-« Droits », sur un bucket ou sur une clé : aucun accès, lecture seule, ou lecture et écriture. L'écriture permet aussi de supprimer. Un dossier relié n'est ouvert qu'aux clés que vous choisissez ; donnez une clé à chaque logiciel, avec le strict nécessaire. La première ligne vaut pour les buckets créés plus tard dans `/S3`. Vos clés d'avant gardent leur accès à `/S3`, sans plus.
+« Modifier », sur un bucket ou sur une clé : aucun accès, lecture seule, ou lecture et écriture. L'écriture permet aussi de supprimer. Un dossier relié n'est ouvert qu'aux clés que vous choisissez ; donnez une clé à chaque logiciel, avec le strict nécessaire. La première ligne vaut pour les buckets créés plus tard dans `/S3`. Vos clés d'avant gardent leur accès à `/S3`, sans plus.
+
+Une clé peut avoir une **durée de validité** : illimitée, 30, 60, 90 jours ou un autre nombre. L'échéance est signalée 7 jours avant ; « Modifier » la repousse, même après coup, sans rien changer dans votre logiciel. Une clé révoquée l'est pour de bon ; elle reste affichée 30 jours.
 
 Clés, droits et dossiers reliés restent **sur cet ordinateur** : sur un autre appareil, recréez-les.
 

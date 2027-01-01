@@ -138,7 +138,7 @@ def run(w, case):
 
     @case("S3-06", "Bucket posé sur un dossier : lecture seule, puis écriture, dossier renommé, bucket retiré", needs=["S3-01"])
     def _():
-        rights = lambda r: w.c1.act("s3_key_rights", _={"clé": st["id"], "bucket « docs »": r})
+        rights = lambda r: w.c1.act("s3_edit_key", _={"clé": st["id"], "bucket « docs »": r})
         once = "--retries 1 --low-level-retries 1"
         w.c1.act("explorer_mkdir", chemin="/Projets")
         w.c1.act("explorer_mkdir", chemin="/Projets/Docs")
