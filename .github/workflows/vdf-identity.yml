@@ -22,6 +22,9 @@ on:
       - '.github/workflows/vdf-identity.yml'
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 env:
   CARGO_TERM_COLOR: always
 
@@ -41,10 +44,12 @@ jobs:
       run:
         working-directory: impl/core
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Installer Rust (stable)
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          toolchain: stable
 
       - name: Linux — cmake, GMP, libclang
         if: runner.os == 'Linux'
@@ -63,7 +68,7 @@ jobs:
             Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
 
       - name: Compiler les tests (feature vdf)
-        run: cargo test --features vdf --no-run
+        run: cargo test --locked --features vdf --no-run
 
       - name: Windows — DLL MPIR dans le PATH
         if: runner.os == 'Windows'
@@ -81,4 +86,4 @@ jobs:
           $dir.FullName | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
       
       - name: "Tests (feature vdf — arbitrage SPEC_GAPS : la VDF se teste en CI)"
-        run: cargo test --features vdf
+        run: cargo test --locked --features vdf
