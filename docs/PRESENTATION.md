@@ -997,7 +997,7 @@ Un partage transmet des clés, pas une copie : quelqu'un qui a déjà lu un fich
 
 | Action | Effet et cas d'usage |
 |---|---|
-| Ajouter un contact | Son code de contact `S3MC1:…`, collé, ou lu par la caméra sur son écran (QR code animé). **Comparez l'empreinte de vive voix.** Sans ce code, vous ne pouvez pas l'inviter à un partage ; il arrive seul avec un partage reçu de lui. |
+| Ajouter un contact | Son code de contact `S3MC1:…`, collé, ou lu par la caméra sur son écran (QR code animé). **Comparez l'empreinte de vive voix.** Sans ce code, vous ne pouvez pas l'inviter à un partage ; il arrive seul avec un partage reçu de lui. Son identifiant seul est accepté, après confirmation. |
 | Exporter / importer | Pour donner la liste à un proche. Vos propres appareils ont déjà tous la même. |
 
 Un contact change d'identité ? Sa fiche suit seule s'il partage quelque chose avec vous. Sinon, demandez-lui son nouveau code de contact.
