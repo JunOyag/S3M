@@ -39,7 +39,7 @@ async fn explorer_creates_uploads_reads_moves_and_deletes() {
     );
     // Sans historique : les blocs remplacés sont libérés aussitôt.
     ns.history_retention_s = 0;
-    let clock: Arc<dyn Fn() -> u64 + Send + Sync> = Arc::new(|| 1_000_000);
+    let clock: Arc<dyn Fn() -> u64 + Send + Sync> = Arc::new(|| 1_700_000_000);
     let service = Arc::new(s3m_node::service_lock::ServiceLock::new(ns));
     let node = BlockServer::start(
         NODE,
@@ -231,8 +231,8 @@ async fn explorer_creates_uploads_reads_moves_and_deletes() {
     let mut v = json!({});
     s3m_connector::s3_api::status(&sh, &mut v);
     s3m_protocol::i18n::keyify(&mut v);
-    assert_eq!(v["buckets s3"][0]["bucket"], "contacts");
-    let grid = &v["clés d'accès s3"][0]["_actions"][0]["panneau"]["formulaires"][0]["grille"];
+    assert_eq!(v["buckets s3"]["_contenu"][0]["bucket"], "contacts");
+    let grid = &v["clés d'accès s3"]["_contenu"][0]["_actions"][0]["panneau"]["formulaires"][0]["grille"];
     assert_eq!((&grid["valeurs"]["buckets de /S3"], &grid["valeurs"]["bucket « contacts »"]), (&json!("aucun"), &json!("lecture")), "{grid}");
     assert_eq!((&grid["champs"][1], &grid["options"][0][0]), (&json!("bucket « contacts »"), &json!("aucun")));
     s3("s3_unlink", json!({ "bucket": "contacts" })).unwrap();
@@ -245,7 +245,7 @@ async fn explorer_creates_uploads_reads_moves_and_deletes() {
     };
     use s3m_connector::s3_api::Right;
     assert_eq!(rights(), (Right::Lecture, Right::Aucun));
-    s3("s3_key_rights", json!({ "clé": key, "buckets de /S3": "lecture", "bucket « ete »": "ecriture" })).unwrap();
+    s3("s3_edit_key", json!({ "clé": key, "buckets de /S3": "lecture", "bucket « ete »": "ecriture" })).unwrap();
     assert_eq!(rights(), (Right::Ecriture, Right::Lecture));
     // Le droit des nouveaux buckets ne touche pas ceux qui existent ; celui
     // d'un bucket suit son renommage, et disparaît avec lui.
@@ -256,7 +256,7 @@ async fn explorer_creates_uploads_reads_moves_and_deletes() {
     for p in ["/S3", "/S3/ancien", "/S3/ferme"] {
         act("explorer_mkdir", json!({ "chemin": p })).unwrap();
     }
-    s3("s3_key_rights", json!({ "clé": key, "buckets de /S3": "ecriture", "bucket « ferme »": "aucun" })).unwrap();
+    s3("s3_edit_key", json!({ "clé": key, "buckets de /S3": "ecriture", "bucket « ferme »": "aucun" })).unwrap();
     assert_eq!((of("ancien"), of("ferme"), of("nouveau")), (Right::Lecture, Right::Aucun, Right::Ecriture));
     act("explorer_move", json!({ "de": "/S3/ferme", "vers": "/S3/clos" })).unwrap();
     assert_eq!((of("clos"), of("ferme")), (Right::Aucun, Right::Ecriture));
@@ -289,6 +289,89 @@ async fn explorer_creates_uploads_reads_moves_and_deletes() {
     assert_eq!(rights().0, Right::Aucun);
     s3("s3_unlink", json!({ "bucket": "ete" })).unwrap();
     assert!(names("/").contains(&"Photos".to_string()), "retirer un bucket ne touche pas au dossier");
+
+    // Durée de validité et révocation (`protocols.api-s3#cles`).
+    const DAY: u64 = 86_400;
+    let keys = || {
+        let mut v = json!({});
+        s3m_connector::s3_api::status(&sh, &mut v);
+        v["clés d'accès s3"]["_contenu"].as_array().unwrap().clone()
+    };
+    let row = |n: &str| keys().into_iter().find(|k| k["nom"] == n).unwrap();
+    let back = |n: &str, s: u64| sh.s3.settings.write().unwrap().cles.iter_mut().find(|k| k.nom == n).unwrap().validite.as_mut().unwrap().depuis = 1_700_000_000 - s;
+    for bad in ["", "0", "-1", "1.5", "3651", "x"] {
+        let e = s3("s3_add_key", json!({ "nom de la clé": "courte", "durée de validité": "autre", "nombre de jours": bad })).unwrap_err();
+        assert!(e.contains("3650"), "{bad} : {e}");
+    }
+    assert!(s3("s3_add_key", json!({ "nom de la clé": "courte", "durée de validité": "toujours" })).is_err());
+    assert_eq!(keys().len(), 1, "un refus ne crée rien");
+    assert_eq!((&row("essai")["état"], &row("essai")["fin de validité"]), (&json!("🟢 Active"), &json!("illimitée")));
+    s3("s3_add_key", json!({ "nom de la clé": "courte", "durée de validité": "30" })).unwrap();
+    let id = row("courte")["identifiant de clé"].as_str().unwrap().to_string();
+    for (elapsed, state) in [(0, "🟢 Active"), (23 * DAY - 1, "🟢 Active"), (23 * DAY, "🟠 Expire dans 7 jours"), (29 * DAY, "🟠 Expire dans 1 jour"), (30 * DAY - 1, "🟠 Expire dans 1 jour"), (30 * DAY, "🔴 Expirée")] {
+        back("courte", elapsed);
+        assert_eq!((&row("courte")["état"], &row("courte")["fin de validité"]), (&json!(state), &json!(1_700_000_000 - elapsed + 30 * DAY)), "{elapsed}");
+    }
+    // Nouvelle durée, comptée du jour : la clé expirée resert, même secret.
+    let secret = || sh.s3.settings.read().unwrap().cles.iter().find(|k| k.id == id).map(|k| k.secret.clone());
+    let before = secret().unwrap();
+    s3("s3_edit_key", json!({ "clé": id, "durée de validité": "autre", "nombre de jours": "3650" })).unwrap();
+    assert_eq!((&row("courte")["état"], &row("courte")["fin de validité"]), (&json!("🟢 Active"), &json!(1_700_000_000 + 3650 * DAY)));
+    s3("s3_edit_key", json!({ "clé": id, "durée de validité": "illimitee" })).unwrap();
+    assert_eq!((row("courte")["fin de validité"].clone(), secret().unwrap()), (json!("illimitée"), before.clone()));
+    // Champs de la fenêtre relus tels quels, jamais pris pour des libellés.
+    let mut v = json!({ "k": keys() });
+    s3m_protocol::i18n::keyify(&mut v);
+    assert_eq!(v["k"][0]["_actions"].as_array().unwrap().len(), 2, "modifier, révoquer");
+    let form = &v["k"][0]["_actions"][0]["panneau"]["formulaires"][0];
+    assert_eq!((&form["nom"], &form["valeurs"]["durée de validité"], &form["visible_si"]["nombre de jours"][1]), (&json!("s3_edit_key"), &json!("illimitee"), &json!("autre")), "{form}");
+    // Nom, durée et droits d'un coup ; une échéance gardée ne repart pas.
+    s3("s3_edit_key", json!({ "clé": id, "durée de validité": "30" })).unwrap();
+    back("courte", 10 * DAY);
+    let form = row("courte")["_actions"][0]["panneau"]["formulaires"][0].clone();
+    assert_eq!((&form["valeurs"]["nom de la clé"], &form["valeurs"]["durée de validité"]), (&json!("courte"), &json!("garder")));
+    let end = row("courte")["fin de validité"].clone();
+    s3("s3_edit_key", json!({ "clé": id, "nom de la clé": "longue", "durée de validité": "garder", "buckets de /S3": "lecture" })).unwrap();
+    assert_eq!((&row("longue")["fin de validité"], &row("longue")["droits"]), (&end, &json!(["nouveaux buckets : lecture seule"])));
+    for bad in [json!({ "nom de la clé": " " }), json!({ "nom de la clé": "x", "durée de validité": "0" }), json!({ "nom de la clé": "x", "buckets de /S3": "tout" })] {
+        let mut v = bad.clone();
+        v["clé"] = json!(id);
+        assert!(s3("s3_edit_key", v).is_err(), "{bad}");
+        assert_eq!(row("longue")["fin de validité"], end, "un refus ne change rien");
+    }
+    s3("s3_edit_key", json!({ "clé": id, "nom de la clé": "courte" })).unwrap();
+    // Révoquée : plus de secret nulle part, mais encore dans la liste.
+    s3("s3_remove_key", json!({ "clé": id })).unwrap();
+    assert_eq!(secret(), None);
+    let file = std::fs::read_to_string(dir.join("data/api-s3.json")).unwrap();
+    assert!(file.contains(&id) && !file.contains(&before), "{file}");
+    let r = keys().pop().unwrap();
+    assert_eq!((&r["nom"], &r["état"], &r["fin de validité"], &r["_gris"]), (&json!("courte"), &json!("⚫ Révoquée"), &json!(1_700_000_000), &json!(true)));
+    assert_eq!(r["_actions"].as_array().unwrap().iter().map(|a| a["nom"].as_str().unwrap()).collect::<Vec<_>>(), ["s3_forget_key"]);
+    for a in ["s3_edit_key", "s3_remove_key"] {
+        assert!(s3(a, json!({ "clé": id, "durée de validité": "30" })).is_err(), "{a} : une révocation est définitive");
+    }
+    // Retirée de la liste à la demande, ou seule au bout de 30 jours.
+    sh.s3.settings.write().unwrap().revoquees[0].revoquee = 1_700_000_000 - 30 * DAY + 1;
+    assert_eq!(keys().len(), 2);
+    sh.s3.settings.write().unwrap().revoquees[0].revoquee = 1_700_000_000 - 30 * DAY;
+    assert_eq!(keys().len(), 1);
+    sh.s3.settings.write().unwrap().revoquees[0].revoquee = 1_700_000_000;
+    // Élément visé absent de la demande : refus, jamais un faux succès.
+    for a in ["s3_forget_key", "s3_remove_key", "s3_edit_key", "s3_unlink"] {
+        assert!(s3(a, json!({})).is_err(), "{a}");
+    }
+    assert_eq!(keys().len(), 2);
+    s3("s3_forget_key", json!({ "clé": id })).unwrap();
+    assert_eq!(keys().len(), 1);
+    // Chaque liste porte son bouton de création, API active.
+    sh.s3.settings.write().unwrap().active = true;
+    let mut v = json!({});
+    s3m_connector::s3_api::status(&sh, &mut v);
+    let forms = |s: &str| v[s]["_formulaires"].as_array().unwrap().iter().map(|f| f["nom"].as_str().unwrap().to_string()).collect::<Vec<_>>();
+    assert_eq!((forms("buckets s3"), forms("clés d'accès s3")), (vec!["s3_add_bucket".to_string()], vec!["s3_add_key".to_string()]));
+    assert!(!forms("api s3").iter().any(|f| f.starts_with("s3_add")));
+    sh.s3.settings.write().unwrap().active = false;
 
     // Suppression d'un dossier non vide, contenu compris.
     // Synchronisation : blocs envoyés et comptés chez le Nœud.

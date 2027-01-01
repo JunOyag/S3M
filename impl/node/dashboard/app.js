@@ -293,6 +293,7 @@ const LABELS = {
   "api s3": ["API S3", "Accès aux fichiers de /S3 pour les logiciels de sauvegarde."],
   "buckets s3": ["Buckets S3", "Les dossiers de /S3, vus par les logiciels comme des buckets."],
   "clés d'accès s3": ["Clés d'accès S3", "Une clé par logiciel, révocable à tout moment."],
+  "fin de validité": ["Fin de validité", "Date d'expiration de la clé, ou de sa révocation."],
   "mise en route": ["Mise en route", "Étapes avant de pouvoir utiliser pleinement une nouvelle identité."],
   "restauration au démarrage": ["Restauration au démarrage", ""],
 
@@ -1277,7 +1278,7 @@ function checkFormats(formats, inputs) {
 function rowActions(list) {
   const td = el("td", undefined, "row-actions" + ((list || []).length > 3 ? " many" : ""));
   for (const a of list || []) {
-    // `champs` : zones de saisie dans la ligne, envoyées avec `valeurs`.
+    // `champs` : zones de saisie dans la ligne, envoyées avec `fixes` et `valeurs`.
     const inputs = (a["panneau"] ? [] : a["champs"] || []).map((name) => {
       const i = el("input", undefined, "row-input");
       i.name = name;
@@ -1296,7 +1297,7 @@ function rowActions(list) {
       if (a["panneau"]) return openPanel(a["panneau"]);
       if (!checkFormats(a["formats"], inputs.filter((i) => !key || i.name !== "code 2FA"))) return;
       if (a["confirmer"] && !(await askConfirm(a["confirmer"]))) return;
-      const v = Object.assign({}, a["valeurs"] || {});
+      const v = Object.assign({}, a["fixes"] || {}, a["valeurs"] || {});
       inputs.forEach((i) => (v[i.name] = i.value));
       if (a["preuve_phrase"]) {
         const words = await askProof(a);
@@ -1519,6 +1520,8 @@ function render(value, key) {
         const r = body.insertRow();
         // `_gras` : ligne mise en évidence (ex. message non lu).
         if (o["_gras"]) r.classList.add("unread");
+        // `_gris` : ligne qui n'est plus en service (ex. clé révoquée).
+        if (o["_gris"]) r.classList.add("off");
         if (o["_explorer"] && !o["_ouvrir"]) {
           r.classList.add("clickable");
           r.tabIndex = 0;
@@ -1546,6 +1549,8 @@ function render(value, key) {
           const v = o[c];
           if ((v !== null && typeof v === "object" && "_badge" in v) || copyable(c, v)) td.appendChild(valueNode(v, c));
           else td.textContent = text;
+          // État, droits ou date : coupé entre les mots, jamais au milieu.
+          if (["état", "droits", "clés autorisées"].includes(c) || (typeof v === "number" && isUnixTime(v))) td.classList.add("words");
           // Journal : toujours en anglais, jamais traduit.
           if (c === "événement" || c === "source") td.translate = false;
           // Nom exigé tel quel par les logiciels S3 : ni majuscule, ni traduction.
@@ -1718,6 +1723,7 @@ function choiceGrid(f, g) {
     f.appendChild(i);
     return i;
   });
+  if (g["texte"]) f.appendChild(el("p", g["texte"], "form-text"));
   f.appendChild(t);
   return inputs;
 }
@@ -1895,7 +1901,7 @@ function actionForm(a, done) {
     return box;
   }
   const plainFields = a["champs"] || [];
-  const f = el("form", undefined, plainFields.length > 3 ? "form grid" : "form");
+  const f = el("form", undefined, plainFields.length > 3 || (plainFields.length && a["grille"]) ? "form grid" : "form");
   const values = a["valeurs"] || {};
   const types = a["types"] || {};
   const help = a["aide"] || {};
@@ -1929,8 +1935,7 @@ function actionForm(a, done) {
     return box;
   }
   // `preuve_phrase` : mots de la phrase demandés dans une fenêtre, à l'envoi.
-  // `grille` : tableau de choix, à la place des champs.
-  const inputs = a["grille"] ? choiceGrid(f, a["grille"]) : plainFields.map((name) => {
+  const inputs = plainFields.map((name) => {
     const l = el("label");
     labelsOf[name] = l;
     const type = types[name];
@@ -2056,6 +2061,8 @@ function actionForm(a, done) {
     f.appendChild(l);
     return i;
   });
+  // `grille` : tableau de choix, sous les champs.
+  if (a["grille"]) inputs.push(...choiceGrid(f, a["grille"]));
   // Visibilité conditionnelle des champs.
   const sync = () => {
     Object.entries(visibleIf).forEach(([name, [other, want]]) => {

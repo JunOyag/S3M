@@ -931,7 +931,9 @@ Renommé ou déplacé dans S3M, le dossier garde son bucket. Renommé depuis le 
 
 ![Buckets, clés autorisées et droits](assets/connecteur-s3-droits.png)
 
-« Droits », sur un bucket ou sur une clé : aucun accès, lecture seule, ou lecture et écriture. L'écriture permet aussi de supprimer. Un dossier relié n'est ouvert qu'aux clés que vous choisissez ; donnez une clé à chaque logiciel, avec le strict nécessaire. La première ligne vaut pour les buckets créés plus tard dans `/S3`. Vos clés d'avant gardent leur accès à `/S3`, sans plus.
+« Droits » sur un bucket, « Modifier » sur une clé : aucun accès, lecture seule, ou lecture et écriture. L'écriture permet aussi de supprimer. Un dossier relié n'est ouvert qu'aux clés que vous choisissez ; donnez une clé à chaque logiciel, avec le strict nécessaire. La première ligne vaut pour les buckets créés plus tard dans `/S3`. Vos clés d'avant gardent leur accès à `/S3`, sans plus.
+
+Une clé peut avoir une **durée de validité** : illimitée, 30, 60, 90 jours ou un autre nombre. L'échéance est signalée 7 jours avant ; « Modifier » la repousse, même après coup, sans rien changer dans votre logiciel. Une clé révoquée l'est pour de bon ; elle reste affichée 30 jours.
 
 Clés, droits et dossiers reliés restent **sur cet ordinateur** : sur un autre appareil, recréez-les.
 

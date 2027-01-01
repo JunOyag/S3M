@@ -50,6 +50,7 @@
   .form h3 { width: 100%; margin: 0 0 4px; font-size: 13px; color: var(--muted); font-weight: 600; }
   .form.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 10px 16px; }
   .form.grid button { justify-self: start; align-self: end; }
+  .form.grid .form-text, .form.grid .choice-grid { grid-column: 1 / -1; }
   label.check { display: flex; flex-direction: row; align-items: center; gap: 8px; color: var(--fg); }
   label.check input { min-width: 0; }
   label.inactive { opacity: .55; cursor: not-allowed; }
@@ -127,6 +128,7 @@
 [title]{cursor:help}
 th[data-col]{cursor:pointer}
 td.short{white-space:nowrap}
+td.words{word-break:normal;overflow-wrap:break-word}
   /* Panneaux, formulaires, tableaux (2026-11-22) */
   .row-actions .row-input { width: 11em; margin: 1px 2px; font: inherit; }
   textarea, select { font: inherit; padding: 6px 8px; border: 1px solid var(--line); border-radius: 4px; background: var(--bg); color: var(--fg); }
@@ -184,6 +186,7 @@ td.short{white-space:nowrap}
   button.row-link:hover span:first-child, button.row-link:focus-visible span:first-child { text-decoration: underline; }
   .screen-tabs { margin: 0; }
   tr.unread td { font-weight: 700; }
+  tr.off td { color: var(--muted); }
   tr.unread td:first-child { box-shadow: inset 3px 0 0 var(--accent); }
   .send-delay { display: inline-flex; gap: 10px; align-items: center; }
   .send-delay .muted { font-size: 13px; color: var(--fg); font-weight: 600; }

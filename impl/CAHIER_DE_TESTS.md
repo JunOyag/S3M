@@ -120,6 +120,7 @@ et faire apparaître les améliorations importantes ou critiques à cadrer.
 | CON-10 | P0 | API S3 ouverte aux autres machines, puis refermée | HTTPS et clé exigés, certificat vérifié, sauvegarde restic et rclone depuis une autre machine, plus rien une fois refermée | ✅ `s3_api::other_machines_need_https_the_right_certificate_and_a_key` · E2E ✅ S3-05 (2026-12-30) |
 | CON-11 | P0 | Bucket posé sur un dossier hors de `/S3`, droits par clé et par bucket | Rien sans droit, lecture seule respectée, dossier suivi quand S3m le renomme, retrait sans perte de fichier | ✅ `s3_api::a_bucket_may_point_to_a_folder_and_each_key_has_its_rights`, `explorer::*` · E2E ✅ S3-06 (2026-12-30) |
 | CON-12 | P0 | Portée de l'API S3 : ce PC, réseau local, Internet | Adresses d'Internet refusées en « Réseau local », certificat valable pour l'adresse publique en « Internet », rien d'ouvert en « Ce PC » | ✅ `s3_api::the_local_network_excludes_the_internet`, `s3_api::other_machines_need_https_the_right_certificate_and_a_key` · E2E ✅ S3-05 (2026-12-31) ; vraie box : à faire à la main |
+| CON-13 | P1 | Clé d'accès S3 limitée dans le temps, puis renouvelée ; clé révoquée | Échéance annoncée, refus dès l'échéance, même secret après renouvellement ; révocation définitive et visible, secret effacé | ✅ `s3_api::an_expired_key_is_refused_until_its_validity_is_renewed`, `explorer::explorer_creates_uploads_reads_moves_and_deletes`, `dashboard_shared::row_buttons_send_what_they_target` |
 | CON-08 | P2 | Libération d'espace puis réouverture hors ligne d'un fichier libéré | Message clair ; lecture de secours si possible | 🟡 |
 
 ## 6. Accès concurrents
@@ -620,6 +621,17 @@ d'intervalle :
 
 Ce banc est sous Linux : le dossier synchronisé de Windows est couvert par les
 tests `cloud_folder` et par des essais manuels dans l'Explorateur Windows.
+
+**Boutons S3 sans effet depuis la page** (`protocols.api-s3`, de la 0.1.0-beta.10
+à la 0.1.0-beta.12, corrigé le 2027-01-01) : « Révoquer » une clé et « Retirer »
+un bucket n'indiquaient pas l'élément visé. La clé restait active alors que la
+page annonçait « Clé révoquée ». Les essais précédents appelaient le moteur sans
+passer par la page.
+
+| Essai | Avant | Après |
+|---|---|---|
+| `dashboard_shared::row_buttons_send_what_they_target` | échec | réussi |
+| clic dans un navigateur sur « Révoquer », « Retirer », « Retirer de la liste » | « Clé inconnue » (vu par l'utilisateur sur « Révoquer ») | élément visé envoyé, 3 sur 3 |
 
 ## 10. Parcours débutant (mode simple)
 

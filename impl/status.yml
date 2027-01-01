@@ -1992,6 +1992,9 @@ entries:
       - s3_api::a_key_from_before_the_rights_keeps_its_access
       - s3_api::the_local_network_excludes_the_internet
       - s3_api::a_public_address_is_an_address_or_a_name_reachable_from_the_internet
+      - s3_api::an_expired_key_is_refused_until_its_validity_is_renewed
+      - dashboard_shared::row_buttons_send_what_they_target
+      - explorer::explorer_creates_uploads_reads_moves_and_deletes
     notes: "connector/src/s3_store.rs (clé ↔ fichier, listage, parties), s3_api.rs (service s3s, clés, droits, buckets reliés, écran), s3_tls.rs (accès distant : autorité, HTTPS). Clients réels rclone et restic : scénario api_s3."
   protocols.partage:
     kind: narrative

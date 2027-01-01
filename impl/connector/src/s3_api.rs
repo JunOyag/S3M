@@ -28,6 +28,13 @@ use crate::s3_tls::{self, Accepted, Authority, Remote};
 pub const DEFAULT_PORT: u16 = 8780;
 /// Clés d'accès au plus.
 pub const MAX_KEYS: usize = 10;
+const DAY: u64 = 86_400;
+/// Durée de validité au plus, en jours.
+const MAX_DAYS: u32 = 3650;
+/// Échéance signalée ce temps avant.
+const SOON: u64 = 7 * DAY;
+/// Une clé révoquée reste ce temps dans la liste.
+const REVOKED_SHOWN: u64 = 30 * DAY;
 /// Attente au plus quand la file d'écriture est pleine.
 const FULL_WAIT: Duration = Duration::from_secs(45);
 /// Morceau lu dans l'espace à la fois.
@@ -44,8 +51,12 @@ const FILE: &str = "api-s3.json";
 /// Section du tableau de bord.
 pub const SECTION: &str = "api s3";
 pub const BUCKETS: &str = "buckets s3";
+pub const KEYS: &str = "clés d'accès s3";
+const VALIDITY: &str = "durée de validité";
+const DAYS: &str = "nombre de jours";
+const NAME: &str = "nom de la clé";
 const BUCKET_RULES: &str = "3 à 63 caractères : minuscules sans accent, chiffres, tirets et points. Exemple : sauvegarde";
-pub const ACTIONS: [&str; 12] = ["s3_link_info", "s3_link", "s3_unlink", "s3_key_rights", "s3_bucket_rights", "s3_add_bucket", "s3_enable", "s3_disable", "s3_scope", "s3_certificate", "s3_add_key", "s3_remove_key"];
+pub const ACTIONS: [&str; 13] = ["s3_link_info", "s3_link", "s3_unlink", "s3_edit_key", "s3_bucket_rights", "s3_add_bucket", "s3_enable", "s3_disable", "s3_scope", "s3_certificate", "s3_add_key", "s3_remove_key", "s3_forget_key"];
 
 // ---------------------------------------------------------------- réglages
 
@@ -110,6 +121,44 @@ fn full() -> Right {
     Right::Ecriture
 }
 
+/// Durée de validité, comptée depuis un instant.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Validity {
+    pub jours: u32,
+    pub depuis: u64,
+}
+
+impl Validity {
+    fn end(self) -> u64 {
+        self.depuis.saturating_add(u64::from(self.jours) * DAY)
+    }
+
+    /// Choix de l'utilisateur ; `None` : illimitée.
+    fn parse(v: &Value, now: u64) -> Result<Option<Self>, String> {
+        let text = |k: &str| match v.get(k) {
+            Some(Value::String(s)) => s.trim().to_string(),
+            Some(Value::Number(n)) => n.to_string(),
+            _ => String::new(),
+        };
+        let days = match text(VALIDITY).as_str() {
+            "" | "illimitee" => return Ok(None),
+            "autre" => text(DAYS),
+            n => n.to_string(),
+        };
+        let jours = days.parse().ok().filter(|n| (1..=MAX_DAYS).contains(n)).ok_or_else(|| format!("durée de validité : de 1 à {MAX_DAYS} jours"))?;
+        Ok(Some(Validity { jours, depuis: now }))
+    }
+}
+
+/// Clé révoquée, montrée un temps dans la liste ; son secret est effacé.
+#[derive(Clone, Serialize, Deserialize)]
+pub struct Revoked {
+    pub nom: String,
+    pub id: String,
+    pub le: u64,
+    pub revoquee: u64,
+}
+
 #[derive(Clone, Serialize, Deserialize)]
 pub struct AccessKey {
     /// Droit sur les buckets de `/S3` qui n'ont pas de droit propre.
@@ -122,6 +171,21 @@ pub struct AccessKey {
     pub id: String,
     pub secret: String,
     pub le: u64,
+    /// Absente : illimitée.
+    #[serde(default)]
+    pub validite: Option<Validity>,
+}
+
+impl AccessKey {
+    fn expired(&self, now: u64) -> bool {
+        self.validite.is_some_and(|v| v.end() <= now)
+    }
+}
+
+impl Revoked {
+    fn shown(&self, now: u64) -> bool {
+        now < self.revoquee.saturating_add(REVOKED_SHOWN)
+    }
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -141,6 +205,8 @@ pub struct Settings {
     /// Buckets posés sur un dossier hors de `/S3`.
     #[serde(default)]
     pub liens: Vec<Link>,
+    #[serde(default)]
+    pub revoquees: Vec<Revoked>,
 }
 
 fn default_port() -> u16 {
@@ -149,7 +215,7 @@ fn default_port() -> u16 {
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { active: false, port: DEFAULT_PORT, portee: Scope::Ordinateur, adresse: None, cles: vec![], liens: vec![] }
+        Settings { active: false, port: DEFAULT_PORT, portee: Scope::Ordinateur, adresse: None, cles: vec![], liens: vec![], revoquees: vec![] }
     }
 }
 
@@ -272,11 +338,12 @@ struct Auth(Arc<RwLock<Settings>>);
 impl S3Auth for Auth {
     async fn get_secret_key(&self, access_key: &str) -> S3Result<SecretKey> {
         let s = self.0.read().unwrap();
-        s.cles
-            .iter()
-            .find(|k| k.id == access_key)
-            .map(|k| SecretKey::from(k.secret.as_str()))
-            .ok_or_else(|| s3_error!(InvalidAccessKeyId, "unknown or revoked access key"))
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+        match s.cles.iter().find(|k| k.id == access_key) {
+            Some(k) if k.expired(now) => Err(s3_error!(InvalidAccessKeyId, "expired access key: renew its validity on the S3 API page of S3m")),
+            Some(k) => Ok(SecretKey::from(k.secret.as_str())),
+            None => Err(s3_error!(InvalidAccessKeyId, "unknown or revoked access key")),
+        }
     }
 }
 
@@ -1183,6 +1250,27 @@ fn choices() -> Vec<[&'static str; 2]> {
     vec![["ecriture", "Lecture et écriture"], ["lecture", "Lecture seule"], ["aucun", "Aucun accès"]]
 }
 
+const VALIDITY_HELP: &str = "Passé ce délai, la clé est refusée jusqu'à ce que vous renouveliez sa durée.";
+const NAME_HELP: &str = "Exemple : restic sur ce PC";
+/// Durée laissée telle quelle.
+const KEEP: &str = "garder";
+const DAYS_HELP: &str = "De 1 à 3650 jours";
+
+fn validities() -> Vec<[&'static str; 2]> {
+    vec![["illimitee", "Illimitée"], ["30", "30 jours"], ["60", "60 jours"], ["90", "90 jours"], ["autre", "Autre…"]]
+}
+
+fn key_state(k: &AccessKey, now: u64) -> String {
+    match k.validite.map(Validity::end) {
+        Some(end) if end <= now => "🔴 Expirée".into(),
+        Some(end) if end - now <= SOON => match (end - now).div_ceil(DAY) {
+            1 => "🟠 Expire dans 1 jour".into(),
+            n => format!("🟠 Expire dans {n} jours"),
+        },
+        _ => "🟢 Active".into(),
+    }
+}
+
 /// Champ d'un bucket ou d'une clé dans les panneaux de droits. Deux clés
 /// peuvent porter le même nom : la fin de l'identifiant les distingue.
 fn bucket_field(b: &str) -> String {
@@ -1193,20 +1281,19 @@ fn key_field(k: &AccessKey) -> String {
     format!("clé « {} » (…{})", k.nom, &k.id[k.id.len().saturating_sub(4)..])
 }
 
-/// Panneau de droits : une ligne `(champ, nom, détail, droit)` par bucket ou
+/// Tableau de droits : une ligne `(champ, nom, détail, droit)` par bucket ou
 /// par clé, une colonne par droit.
-fn rights_form(action: &str, title: &str, head: &str, fixed: Value, rows: Vec<(String, String, String, Right)>) -> Value {
+fn rights_grid(head: &str, rows: Vec<(String, String, String, Right)>) -> Value {
     // Champs et valeurs sous des noms que la traduction laisse intacts.
     let fields: Vec<&str> = rows.iter().map(|r| r.0.as_str()).collect();
     let values: serde_json::Map<String, Value> = rows.iter().map(|r| (r.0.clone(), json!(r.3))).collect();
-    json!({ "nom": action, "libellé": "Droits", "style": "secondary", "panneau": { "titre": title, "formulaires": [{
-        "nom": action, "libellé": "Enregistrer", "fixes": fixed,
-        "texte": "L'écriture permet aussi de supprimer.",
-        "grille": { "entête": head, "champs": fields, "valeurs": values, "options": [["aucun", "Aucun accès"], ["lecture", "Lecture seule"], ["ecriture", "Lecture et écriture"]],
-            "lignes": rows.iter().map(|(_, name, detail, _)| json!({ "nom": name, "détail": detail })).collect::<Vec<_>>() } }] } })
+    json!({ "entête": head, "champs": fields, "valeurs": values, "texte": "L'écriture permet aussi de supprimer.",
+        "options": [["aucun", "Aucun accès"], ["lecture", "Lecture seule"], ["ecriture", "Lecture et écriture"]],
+        "lignes": rows.iter().map(|(_, name, detail, _)| json!({ "nom": name, "détail": detail })).collect::<Vec<_>>() })
 }
 
-fn key_rights_form(set: &Settings, k: &AccessKey, folders: &[Folder]) -> Value {
+/// Tout ce qui se règle sur une clé : nom, durée, droits.
+fn key_form(set: &Settings, k: &AccessKey, folders: &[Folder]) -> Value {
     let mut rows = vec![(DEFAULT_RIGHT.to_string(), String::new(), "Nouveaux buckets de /S3".to_string(), k.defaut)];
     rows.extend(
         folders
@@ -1214,12 +1301,25 @@ fn key_rights_form(set: &Settings, k: &AccessKey, folders: &[Folder]) -> Value {
             .filter(|f| f.linked || f.state == FolderState::Usable)
             .map(|f| (bucket_field(&f.name), f.name.clone(), f.path.clone(), set.right(k, &f.name))),
     );
-    rights_form("s3_key_rights", &format!("Droits de la clé « {} »", k.nom), "bucket", json!({ "clé": k.id }), rows)
+    // Enregistrer un droit ne fait pas repartir la durée.
+    let mut periods = validities();
+    if k.validite.is_some() {
+        periods.insert(0, [KEEP, "Garder l'échéance actuelle"]);
+    }
+    json!({ "nom": "s3_edit_key", "libellé": "Modifier", "style": "secondary", "panneau": { "titre": format!("Modifier la clé « {} »", k.nom), "formulaires": [{
+        "nom": "s3_edit_key", "libellé": "Enregistrer", "fixes": { "clé": k.id },
+        "texte": "Une nouvelle durée part d'aujourd'hui. Une clé expirée redevient valable, avec le même secret.",
+        "champs": [NAME, VALIDITY, DAYS], "types": { VALIDITY: "choix", DAYS: "number" },
+        "valeurs": { NAME: k.nom, VALIDITY: periods[0][0] }, "options": { VALIDITY: periods },
+        "visible_si": { DAYS: [VALIDITY, "autre"] },
+        "aide": { NAME: NAME_HELP, VALIDITY: VALIDITY_HELP, DAYS: DAYS_HELP },
+        "grille": rights_grid("bucket", rows) }] } })
 }
 
 fn bucket_rights_form(set: &Settings, b: &str) -> Value {
     let rows = set.cles.iter().map(|k| (key_field(k), k.nom.clone(), k.id.clone(), set.right(k, b))).collect();
-    rights_form("s3_bucket_rights", &format!("Droits sur le bucket « {b} »"), "clé", json!({ "bucket": b }), rows)
+    json!({ "nom": "s3_bucket_rights", "libellé": "Droits", "style": "secondary", "panneau": { "titre": format!("Droits sur le bucket « {b} »"), "formulaires": [{
+        "nom": "s3_bucket_rights", "libellé": "Enregistrer", "fixes": { "bucket": b }, "grille": rights_grid("clé", rows) }] } })
 }
 
 /// Droits d'une clé, un par ligne ; `folders` vide : API éteinte.
@@ -1332,20 +1432,23 @@ pub fn status(sh: &Shared, v: &mut Value) {
         }
     }
     folders.sort_by(|a, b| a.name.cmp(&b.name));
-    let mut forms = vec![];
+    let (mut forms, mut bucket_forms, mut key_forms) = (vec![], vec![], vec![]);
     if set.active {
-        forms.push(json!({ "nom": "s3_add_bucket", "libellé": "Créer un bucket",
+        bucket_forms.push(json!({ "nom": "s3_add_bucket", "libellé": "Créer un bucket",
             "panneau": { "titre": "Créer un bucket", "formulaires": [{ "nom": "s3_add_bucket", "libellé": "Créer",
                 "texte": "Un bucket est un dossier de /S3. Les logiciels y déposent leurs fichiers ; à la racine, S3 n'accepte que des buckets.",
                 "champs": ["nom du bucket"],
                 "aide": { "nom du bucket": BUCKET_RULES } }] } }));
         if set.cles.len() < MAX_KEYS {
-            forms.push(json!({ "nom": "s3_add_key", "libellé": "Créer une clé d'accès",
+            key_forms.push(json!({ "nom": "s3_add_key", "libellé": "Créer une clé d'accès",
                 "panneau": { "titre": "Créer une clé d'accès", "formulaires": [{ "nom": "s3_add_key", "libellé": "Créer",
                     "texte": "Une clé par logiciel : vous pourrez la révoquer sans toucher aux autres. Son secret ne s'affiche qu'une fois.",
-                    "champs": ["nom de la clé", DEFAULT_RIGHT], "types": { DEFAULT_RIGHT: "choix" }, "options": { DEFAULT_RIGHT: choices() },
-                    "valeurs": { DEFAULT_RIGHT: "ecriture" },
-                    "aide": { "nom de la clé": "Exemple : restic sur ce PC", DEFAULT_RIGHT: DEFAULT_HELP } }] } }));
+                    "champs": [NAME, DEFAULT_RIGHT, VALIDITY, DAYS],
+                    "types": { DEFAULT_RIGHT: "choix", VALIDITY: "choix", DAYS: "number" },
+                    "options": { DEFAULT_RIGHT: choices(), VALIDITY: validities() },
+                    "valeurs": { DEFAULT_RIGHT: "ecriture", VALIDITY: "illimitee" },
+                    "visible_si": { DAYS: [VALIDITY, "autre"] },
+                    "aide": { NAME: NAME_HELP, DEFAULT_RIGHT: DEFAULT_HELP, VALIDITY: VALIDITY_HELP, DAYS: DAYS_HELP } }] } }));
         }
         forms.push(json!({ "nom": "s3_scope", "portée": {
             "valeurs": { "portée": set.portee, "adresse publique": set.adresse }, "port": set.port,
@@ -1376,7 +1479,8 @@ pub fn status(sh: &Shared, v: &mut Value) {
         "_note": "Pour les logiciels de sauvegarde (restic, rclone, Duplicati…). Chaque dossier de /S3 est un « bucket » : créez-en un avant d'envoyer des fichiers. Pour ouvrir un autre dossier : « Mes fichiers », menu ⋯ du dossier, « API S3 ». Une clé d'accès n'ouvre que les buckets permis par ses droits.",
         "_formulaires": forms,
     });
-    v[BUCKETS] = json!(folders.iter().map(|f| {
+    let now = (sh.clock)();
+    v[BUCKETS] = json!({ "_formulaires": bucket_forms, "_contenu": folders.iter().map(|f| {
         let bucket = f.state == FolderState::Usable || f.linked;
         let mut actions = vec![];
         if bucket && !set.cles.is_empty() {
@@ -1386,7 +1490,7 @@ pub fn status(sh: &Shared, v: &mut Value) {
             actions.push(json!({ "nom": "s3_unlink", "libellé": "Retirer", "style": "secondary", "champs": [], "fixes": { "bucket": f.name },
                 "confirmer": "Retirer ce bucket ? Les logiciels n'y auront plus accès ; le dossier et ses fichiers restent en place." }));
         }
-        let keys: Vec<String> = set.cles.iter().filter(|_| bucket).filter_map(|k| set.right(k, &f.name).of(&k.nom)).collect();
+        let keys: Vec<String> = set.cles.iter().filter(|k| bucket && !k.expired(now)).filter_map(|k| set.right(k, &f.name).of(&k.nom)).collect();
         json!({
             "bucket": f.name, "dossier": f.path,
             "état": match f.state {
@@ -1398,13 +1502,26 @@ pub fn status(sh: &Shared, v: &mut Value) {
             "clés autorisées": keys,
             "_actions": actions,
         })
-    }).collect::<Vec<_>>());
-    v["clés d'accès s3"] = json!(set.cles.iter().map(|k| json!({
-        "nom": k.nom, "identifiant de clé": k.id, "créée le": k.le,
+    }).collect::<Vec<_>>() });
+    let mut keys: Vec<Value> = set.cles.iter().map(|k| json!({
+        "nom": k.nom, "identifiant de clé": k.id,
+        "état": key_state(k, now),
+        "fin de validité": k.validite.map_or(json!("illimitée"), |v| json!(v.end())),
+        "créée le": k.le,
         "droits": rights_text(&set, k, &folders),
-        "_actions": [key_rights_form(&set, k, &folders), { "nom": "s3_remove_key", "libellé": "Révoquer", "style": "danger", "champs": [], "fixes": { "clé": k.id },
-                       "confirmer": "Révoquer cette clé ? Le logiciel qui l'utilise ne pourra plus accéder à vos fichiers." }],
-    })).collect::<Vec<_>>());
+        "_actions": [key_form(&set, k, &folders), { "nom": "s3_remove_key", "libellé": "Révoquer", "style": "danger", "champs": [], "fixes": { "clé": k.id },
+                       "confirmer": "Révoquer cette clé ? Le logiciel qui l'utilise ne pourra plus accéder à vos fichiers. C'est définitif." }],
+    })).collect();
+    keys.extend(set.revoquees.iter().rev().filter(|k| k.shown(now)).map(|k| json!({
+        "nom": k.nom, "identifiant de clé": k.id,
+        "état": "⚫ Révoquée", "fin de validité": k.revoquee, "créée le": k.le, "droits": [], "_gris": true,
+        "_actions": [{ "nom": "s3_forget_key", "libellé": "Retirer de la liste", "style": "secondary", "champs": [], "fixes": { "clé": k.id } }],
+    })));
+    v[KEYS] = json!({ "_contenu": keys, "_formulaires": key_forms });
+}
+
+fn key_name(s: &str) -> Result<String, String> {
+    if s.is_empty() { Err("donnez un nom à cette clé".into()) } else { Ok(s.chars().take(60).collect()) }
 }
 
 pub fn action(sh: &Arc<Shared>, name: &str, v: &Value) -> Result<Value, String> {
@@ -1538,14 +1655,22 @@ pub fn action(sh: &Arc<Shared>, name: &str, v: &Value) -> Result<Value, String> 
             })?;
             Ok(json!({ "ok": true, "message": "Bucket retiré : le dossier et ses fichiers restent en place" }))
         }
-        "s3_key_rights" => {
+        "s3_edit_key" => {
             let id = text("clé");
+            // Champ absent : inchangé.
+            let name = v.get(NAME).map(|_| key_name(&text(NAME))).transpose()?;
+            let validity = match text(VALIDITY).as_str() {
+                "" | KEEP => None,
+                _ => Some(Validity::parse(v, (sh.clock)())?),
+            };
             let fields = v.as_object().ok_or("demande invalide")?;
             let present = present(sh)?;
             store_settings(sh, |s| {
                 // Le droit des nouveaux buckets ne change pas celui des présents.
                 let links: Vec<String> = s.liens.iter().map(|l| l.bucket.clone()).collect();
                 let k = s.cles.iter_mut().find(|k| k.id == id).ok_or("clé inconnue")?;
+                k.nom = name.unwrap_or(std::mem::take(&mut k.nom));
+                k.validite = validity.unwrap_or(k.validite);
                 if let Some(d) = v.get(DEFAULT_RIGHT).and_then(Value::as_str) {
                     let before = std::mem::replace(&mut k.defaut, Right::parse(d)?);
                     if before != k.defaut {
@@ -1559,7 +1684,7 @@ pub fn action(sh: &Arc<Shared>, name: &str, v: &Value) -> Result<Value, String> 
                 }
                 Ok(())
             })?;
-            Ok(json!({ "ok": true, "message": "Droits enregistrés" }))
+            Ok(json!({ "ok": true, "message": "Clé modifiée" }))
         }
         "s3_bucket_rights" => {
             let bucket = text("bucket");
@@ -1578,14 +1703,12 @@ pub fn action(sh: &Arc<Shared>, name: &str, v: &Value) -> Result<Value, String> 
                 "" => Right::Ecriture,
                 r => Right::parse(r)?,
             };
-            let nom: String = text("nom de la clé").chars().take(60).collect();
-            if nom.is_empty() {
-                return Err("donnez un nom à cette clé".into());
-            }
+            let nom = key_name(&text(NAME))?;
+            let validite = Validity::parse(v, (sh.clock)())?;
             if sh.s3.settings.read().unwrap().cles.len() >= MAX_KEYS {
                 return Err(format!("{MAX_KEYS} clés au plus : révoquez-en une"));
             }
-            let k = AccessKey { defaut, droits: BTreeMap::new(), nom, id: format!("S3M{}", random_text(17)?), secret: random_text(40)?, le: (sh.clock)() };
+            let k = AccessKey { defaut, droits: BTreeMap::new(), nom, id: format!("S3M{}", random_text(17)?), secret: random_text(40)?, le: (sh.clock)(), validite };
             change(&|s| s.cles.push(k.clone()))?;
             let s = sh.s3.settings.read().unwrap().clone();
             let address = match (public_url(&s), s.portee) {
@@ -1600,8 +1723,23 @@ pub fn action(sh: &Arc<Shared>, name: &str, v: &Value) -> Result<Value, String> 
         }
         "s3_remove_key" => {
             let id = text("clé");
-            change(&|s| s.cles.retain(|k| k.id != id))?;
+            let now = (sh.clock)();
+            store_settings(sh, |s| {
+                let at = s.cles.iter().position(|k| k.id == id).ok_or("clé inconnue")?;
+                let k = s.cles.remove(at);
+                s.revoquees.retain(|k| k.shown(now));
+                s.revoquees.push(Revoked { nom: k.nom, id: k.id, le: k.le, revoquee: now });
+                Ok(())
+            })?;
             Ok(json!({ "ok": true, "message": "Clé révoquée" }))
+        }
+        "s3_forget_key" => {
+            let id = text("clé");
+            if !sh.s3.settings.read().unwrap().revoquees.iter().any(|k| k.id == id) {
+                return Err("clé inconnue".into());
+            }
+            change(&|s| s.revoquees.retain(|k| k.id != id))?;
+            Ok(json!({ "ok": true, "message": "Clé retirée de la liste" }))
         }
         _ => Err(format!("action inconnue : {name}")),
     }
