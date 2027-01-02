@@ -843,7 +843,7 @@ dependencies = [
 
 [[package]]
 name = "s3m-core"
-version = "0.1.0-beta.12"
+version = "0.1.0-beta.13"
 dependencies = [
  "aws-lc-rs",
  "aws-lc-sys",

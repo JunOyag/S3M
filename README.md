@@ -40,7 +40,7 @@ l'**essaim**.
 
 ## Limites à connaître
 
-- **Projet jeune** (version 0.1.0-beta.12) : gardez une autre copie de vos données.
+- **Projet jeune** (version 0.1.0-beta.13) : gardez une autre copie de vos données.
 - **Démarrage lent** : il faut 12 partenaires, et leur confiance se gagne en semaines.
 - **Aucune récupération** si vous perdez la phrase et tous vos appareils.
 - **Métadonnées visibles** : votre Nœud voit volumes, horaires et adresse IP ; l'adresse des Nœuds est
@@ -57,7 +57,7 @@ Le détail est dans [Threat model et limites](docs/PRESENTATION.md#annexe-f).
 
 ## Nouveautés
 
-> **Vous venez de la 0.1.0-beta.7 ?** Le post-quantique a changé les formats, sans conversion : la beta.12 refuse
+> **Vous venez de la 0.1.0-beta.7 ?** Le post-quantique a changé les formats, sans conversion : la beta.13 refuse
 > les identités et les données des versions précédentes. Copiez d'abord vos fichiers hors de S3M, puis
 > réinstallez à neuf vos Nœuds **et** vos Connecteurs.
 
