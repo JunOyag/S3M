@@ -644,6 +644,18 @@ passer par la page.
 | `dashboard_shared::row_buttons_send_what_they_target` | échec | réussi |
 | clic dans un navigateur sur « Révoquer », « Retirer », « Retirer de la liste » | « Clé inconnue » (vu par l'utilisateur sur « Révoquer ») | élément visé envoyé, 3 sur 3 |
 
+**Version 0.1.0-beta.13** (code de `b780dc7`), trois bancs démarrés à 2 min 30
+d'intervalle :
+
+| Exécution | Périmètre | Résultat |
+|---|---|---|
+| `20270102-090301`, `-090531`, `-090801` | campagne complète, 17 scénarios | **17 scénarios sur 17, 105 cas sur 105** |
+
+Hors du banc, qui n'a ni écran ni caméra : la page a été parcourue dans Chrome (phrase
+de récupération, contacts, QR code animé et GIF), et le QR code animé lu par une vraie
+caméra le 2027-01-01. Restent à essayer en usage réel : la demande du code ou de
+l'empreinte Windows, et l'image GIF.
+
 ## 10. Parcours débutant (mode simple)
 
 À mener avec une personne qui découvre S3m, sans aide, en mode simple ;

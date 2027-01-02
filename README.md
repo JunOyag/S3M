@@ -61,6 +61,10 @@ Le détail est dans [Threat model et limites](docs/PRESENTATION.md#annexe-f).
 > les identités et les données des versions précédentes. Copiez d'abord vos fichiers hors de S3M, puis
 > réinstallez à neuf vos Nœuds **et** vos Connecteurs.
 
+- **Phrase de récupération** : [masquée, vérifiée, puis plus jamais affichée](docs/07-deploiement/packaging.md),
+  avec un historique des affichages et une fiche à imprimer (beta.13).
+- **Contacts** : [QR code animé](docs/04-protocols/partage.md), lisible par une caméra ordinaire, ou en image à
+  envoyer (beta.13).
 - **API compatible S3** : restic, rclone et d'autres logiciels de
   sauvegarde peuvent [écrire dans S3M](docs/04-protocols/api-s3.md) depuis votre ordinateur. À activer dans le
   Connecteur, en mode expert, page « API S3 ». Depuis la beta.11, elle s'ouvre aussi, au choix,
